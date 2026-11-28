@@ -1,0 +1,422 @@
+# News Digest: spec (redesign)
+
+Status: draft for Daly's review, 2026-11-28. Read with [architecture.md](architecture.md). Research:
+[text generation](research/text-generation.md), [TTS](research/tts.md), [stack](research/stack.md),
+[open source](research/open-source.md).
+
+## 1. Decisions
+
+Made by Daly (2026-11-28):
+
+| Topic | Decision |
+|---|---|
+| License | MIT for code and docs. Music is excluded and has its own notice. |
+| Music | Bundle both Pixabay tracks in `music/` with a `MUSIC.md` notice. Config can point to the user's own file. |
+| Daly's profile and Tunisia feeds | Ship as named examples (`examples/profile.tunisia.md`, `examples/sources.tunisia.json`) next to generic ones. |
+| Git history | The new repo uses Daly's public name and email from its first commit and is published with its own history (Daly, after first choosing a squash). The old repo is never published. |
+| Pipeline | Option A: the app fetches feeds, Reddit and articles in code. The model has no tools in every method. |
+| Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
+| Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
+| MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
+| Radio section breaks | One TTS request per section (at most 7 sections), after one live test that Daly approves. The test runs first (plan M0.5), on a day Daly picks. Fallback: one request plus whisper. |
+| Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
+| Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
+| Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
+| Reddit | Public JSON listing (`/r/<sub>/top.json`), with scores and comments. No MCP. |
+
+Taken by the coordinator from research recommendations (Daly can change them in review):
+
+| Topic | Choice | Why |
+|---|---|---|
+| Install | `uv tool install` from git, `[radio]` extra. No Docker in v1. | Agent CLIs must be logged in on the host. |
+| Users | One install per friend, single user. | Each friend uses their own plan, keys and data. |
+| Remote access | Tailscale HTTP serve with a login allowlist on the main port; a second local-only port for the same machine. Host allowlist always on. | Today a missing header counts as local, which a TCP forward would open to the whole tailnet. |
+| Scheduler | Built-in daily scheduler with catch-up, plus `news-digest run` for cron or timers. | Same on Linux, macOS and WSL. |
+| Schema checks | `jsonschema` package. | The app has dependencies anyway. |
+| Claude subscription users | No `--bare` (it ignores subscription logins). Use `--safe-mode` (or `--setting-sources ""`) so CLAUDE.md, hooks and plugins are not loaded, in an empty temp folder with `--system-prompt-file` and no tools. T2.2 confirms the flags. | Works with Pro/Max logins. |
+| TTS | Gemini via `generateContent` (countTokens dry run), default `gemini-3.8-flash-tts`, never auto-retry. OpenAI-compatible adapter targets OpenRouter. No OpenAI Realtime adapter. | Proven in the prototype; OpenAI `/v1/audio/speech` models end on 6 Jan 2027. |
+| Distribution | Git URL only, no PyPI at first. | Small audience. |
+
+Answered by Daly later on 2026-11-28: spec approved; new repo `~/workspaces/misc/news-digest-app`; author
+`Daly <30472228+daliovic@users.noreply.github.com>`; SECURITY.md uses GitHub private vulnerability reporting; the
+M0.5 TTS test runs today with `gemini-3.8-flash-lite-tts` (20 free requests left on that model).
+
+Still open (Daly): the two Pixabay attribution links (needed in M7).
+
+## 2. Scope
+
+### MVP (v0.1)
+
+1. Install with `uv tool install`; commands `init`, `doctor`, `serve`, `run`, `radio <run_id>`, `import`,
+   `install-service`.
+2. Daily digest run (manual or scheduled) with Option A pipeline: feeds (RSS, HN, Lobste.rs, Reddit JSON),
+   feedback, history, shortlist, article reading, digest, validation.
+3. Text methods: `claude_cli`, `openai_compat`, `anthropic_compat`, with a free "Test" check each.
+4. Web app: latest digest, archive, story timeline (developing stories), search, feedback (up, down, done, undo),
+   settings (profile, sources, preferences, provider status), run page with live log and cancel, about page.
+5. Radio: script, TTS per section (Gemini and OpenAI-compatible), join, mix with the bundled music, player page,
+   quota counter, cost estimate, cache.
+6. Security as in [architecture.md, section 7](architecture.md#7-security).
+7. Import of Daly's `~/news-digests` (read only).
+8. Open-source files: README, LICENSE (MIT), MUSIC.md, CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, examples, CI.
+
+### After the MVP
+
+- `codex_cli` method (first, once a tester has Codex).
+- Whisper fallback for radio (only if the live test fails).
+- Two anchors (Gemini multi-speaker) as an option.
+- Radio in more languages with checked prompts (English works from day one, Arabic is the tuned one).
+- Podcast RSS feed of episodes for phone apps. Static HTML export of a digest. launchd plist for macOS.
+- Dockerfile for API-only users. PyPI release.
+
+### Out of scope
+
+User accounts, shared hosting, local TTS voices, a SPA, a mobile app.
+
+## 3. Configuration
+
+`~/.config/news-digest/config.toml` (path can be changed with `--config` or `NEWS_DIGEST_CONFIG`). Example
+(this is `examples/config.example.toml`):
+
+```toml
+data_dir = "~/.local/share/news-digest"
+timezone = "Africa/Tunis"            # IANA name; default: system time zone
+language = "en"                      # digest language
+
+[server]
+port = 8765                          # in tailscale mode, the port `tailscale serve` points to
+local_port = 8766                    # tailscale mode only: second listener for this machine, never served by Tailscale
+remote_access = "off"                # "off" (local only) | "tailscale"
+allowed_logins = []                  # tailscale mode; empty = the tailnet owner (start fails if it cannot be detected)
+hosts = []                           # extra allowed Host entries as "name[:port]"; the MagicDNS name and serve port are detected
+
+[digest]
+window = "24h"
+for_you_max = 8
+history_runs = 5
+areas = [                            # decision areas, in priority order (ids: a-z and -)
+  { id = "money",    title = "Money & banks" },
+  { id = "security", title = "Security & privacy" },
+  { id = "work",     title = "Work & tech stack" },
+  { id = "life",     title = "Daily life" },
+]
+
+[text]
+method = "claude_cli"                # claude_cli | openai_compat | anthropic_compat | codex_cli
+model = "haiku"                      # default model
+models = ["haiku", "sonnet", "opus"] # choices offered on the run page (as today)
+timeout_s = 600
+max_input_tokens = 100000
+max_output_tokens = 8000             # required by Anthropic-compatible APIs
+max_budget_usd = 1.0                 # claude_cli only
+
+# [text]                             # API example
+# method = "openai_compat"
+# base_url = "https://openrouter.ai/api/v1"
+# model = "google/gemini-3-flash"
+# structured = "json_schema"         # json_schema | json_object | none
+# api_key_file = "~/.config/openrouter/api-key"
+# api_key_env = "OPENROUTER_API_KEY" # optional override
+# base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
+
+[text.tasks.radio_script]            # optional per-task override (any [text] key)
+model = "opus"
+max_output_tokens = 16000            # full Arabic diacritics need a lot of tokens
+
+[radio]
+enabled = true
+auto_after_digest = false
+language = "ar"
+script_rules = "msa-tunisia"         # prompt variant: "msa-tunisia" | "plain"
+music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an absolute path to your own file
+section_break_s = 2.0
+target_minutes = 7
+max_sections = 7                     # one TTS request per section; keep under the free daily cap
+keep_wav_days = 7                    # section WAVs and voice.wav are deleted after this (episode.mp3 is kept)
+cache_days = 14                      # cache/tts entries older than this are pruned
+
+[tts]
+provider = "gemini"                  # gemini | openai_compat
+model = "gemini-3.8-flash-tts"
+voice = "Aoede"
+style = "news broadcast"
+api_key_file = "~/.config/gemini/api-key"
+daily_request_cap = 10               # counts failed requests too
+min_interval_s = 30                  # wait between section requests (free-tier per-minute limits); check RPM in AI Studio
+quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
+
+[tts.prices]                         # USD per 1M tokens; the app warns when `checked` is over 60 days old
+checked = "2026-11-28"
+input = 0.50                         # doubles to 1.00 on 2027-01-01
+output = 9.00                        # doubles to 18.00 on 2027-01-01
+```
+
+Rules: unknown keys are an error with the key name. A key value (not a path) found in config stops the app. Paths
+expand `~`. Validation errors name the file and the key.
+
+## 4. Data model
+
+### 4.1 Run folder
+
+`<data_dir>/runs/<run_id>/`, `run_id` = `YYYY-MM-DD-HHMM` in `timezone` (as today).
+
+| File | Written by | Content |
+|---|---|---|
+| `raw.json` | fetch | every item with ref, source, URL, time, score, comments, discussion URL |
+| `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description` |
+| `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`) |
+| `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
+| `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
+| `digest.json` | pipeline | see 4.2 |
+| `jobs/<job_id>.jsonl` | jobs | events of one job (digest or radio, retries included) |
+| `radio/` | radio job | see 4.6 |
+
+### 4.2 digest.json (version 2)
+
+The model writes the content fields. The app adds the rest.
+
+```json
+{
+  "version": 2,
+  "run_id": "2026-11-28-0800",
+  "generated_at": "2026-11-28T08:03:12+01:00",
+  "window_hours": 24,
+  "method": {"kind": "claude_cli", "model": "sonnet"},
+  "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6},
+  "usage": {"input_tokens": 28100, "output_tokens": 4200, "cost_usd": 0.12},
+  "warnings": ["TAP: feed failed (HTTPError 404)"],
+
+  "overview": "Two or three sentences.",
+  "for_you": [{
+    "slug": "bank-x-card-breach", "area": "security", "status": "act",
+    "headline": "...", "summary": "...", "impact": "...", "action": "... or null",
+    "links": [{"label": "BleepingComputer", "ref": "a1"}, {"label": "HN thread", "ref": "12", "thread": true}],
+    "basis": "Read: BleepingComputer article, covered by 3 outlets",
+    "previous": {"run": "2026-11-22-0800", "slug": "bank-x-card-breach"}
+  }],
+  "sections": [
+    {"id": "money", "items": [{"headline": "...", "ref": "7", "status": "watch", "note": "... or null", "slug": null}]},
+    {"id": "forums", "items": [{"headline": "...", "ref": "r3", "note": null}]},
+    {"id": "also", "items": [{"headline": "...", "ref": "81"}]}
+  ]
+}
+```
+
+Rules (checked by `validate.py`):
+
+- Refs are strings: `"12"` feed item, `"rN"` Reddit post, `"aN"` article. Every ref must exist in this run.
+  Reddit items (`rN`) have score and comments from the JSON listing; any item may lack score, comments or
+  description, and the app shows only what exists.
+- `area` and section ids come from `[digest] areas`, plus `forums` and `also`. Status is `act`, `watch` or `know`.
+- `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections. Up to 8 items per area section,
+  6 per forum source, 8 in `also`.
+- `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
+- No URLs (`http`, `www.`) and no em dashes in text fields. Length caps per field (headline 140, summary 900, etc.).
+- The app adds display data from refs: URL, time, source, points and comments (the model no longer writes `meta`
+  or times). Forum items are grouped by source by the app.
+- Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
+
+### 4.3 SQLite (`app.db`)
+
+```sql
+runs     (id TEXT PK, created_at, status TEXT,              -- running | ok | failed | cancelled
+          method TEXT, model TEXT, window_hours INT, items INT, feed_errors INT,
+          input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT)
+jobs     (id INTEGER PK, kind TEXT,                          -- digest | radio
+          run_id TEXT, status TEXT,                          -- queued | running | ok | failed | cancelled
+          trigger TEXT,                                      -- manual | schedule | cli
+          started_at, ended_at, error TEXT)
+feedback (id INTEGER PK, run_id TEXT, item_key TEXT,         -- slug, or ref when no slug
+          kind TEXT,                                         -- up | down | done
+          area TEXT, headline TEXT, source TEXT, created_at, undone_at)
+tts_usage(id INTEGER PK, provider TEXT, model TEXT, day TEXT, -- day in the provider's quota zone
+          job_id INT, ok INT, input_tokens INT, output_tokens INT, cost_usd REAL, created_at)
+prefs    (key TEXT PK, value TEXT)                           -- JSON values, see 4.4
+schema_version (version INT)
+```
+
+WAL mode. Migrations are numbered SQL files run on start.
+
+### 4.4 Preferences (edited in the app)
+
+`window`, `model` (one of `[text] models`), `muted_topics` (list), `muted_sources` (list), `schedule_enabled`,
+`schedule_time` (`HH:MM`), `radio_auto` (bool), `music` (one of the bundled tracks or the config path). Defaults come
+from config; a value in prefs wins over config.
+
+### 4.5 Profile and sources
+
+`<data_dir>/profile.md`: free Markdown, same idea as today's `profile.md` (who, what I use, decision areas, how to
+judge). The area ids in the profile should match `[digest] areas`; `doctor` warns when they do not.
+`<data_dir>/sources.json`: today's format, but Reddit becomes normal entries, `"type": "reddit"` with `"subreddit"`
+and `"limit"` (today it is a separate `"reddit": {section: [subs]}` map; `import` converts it). Both are edited in
+the app (textarea with validation) or by hand.
+
+### 4.6 Radio files
+
+`runs/<run_id>/radio/`:
+
+- `script.json`: `{"language": "ar", "sections": [{"id": "intro", "lines": [{"speaker": "A", "text": "..."}]}]}`
+- `sections/<n>-<id>.wav`: one TTS output per section (24 kHz mono 16-bit). Linked from the cache.
+- `voice.wav`: sections joined with `section_break_s` of silence.
+- Retention: section WAVs and `voice.wav` are deleted `keep_wav_days` after a good mix; `episode.mp3`,
+  `episode.json` and `script.json` are kept. `cache/tts` is pruned after `cache_days`. About 40 MB per day
+  otherwise.
+- `episode.mp3`: final mix, ID3 comment with the music credit.
+- `episode.json`: `{run_id, language, duration_s, sections: [{id, title, start_s}], tts: {provider, model, voice,
+  style, requests, cost_usd}, music: {file, title, author, source_url, license}, created_at}`.
+
+## 5. Backend API
+
+All pages are GET. Every request must have an allowed `Host` (architecture section 7). All writes are POST with the
+page token (`X-ND-Token` header or `token` form field) and an `Origin` that is present and allowed. JSON responses use `{"error": "..."}` with a 4xx code on failure.
+
+| Method and path | Purpose |
+|---|---|
+| `GET /` | latest digest (or a first-run page with next steps) |
+| `GET /runs` | archive: list of runs with status, method, cost, radio badge |
+| `GET /r/{run_id}` | one digest |
+| `GET /r/{run_id}/radio` | radio player page |
+| `GET /media/{run_id}/episode.mp3` | episode audio (HTTP Range supported) |
+| `GET /story/{slug}` | timeline of a developing story across runs |
+| `GET /search?q=` | search headlines and summaries |
+| `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
+| `GET /jobs` | run page: start, current job, last jobs |
+| `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?}`; 409 if a job is running |
+| `GET /api/jobs/{id}` | job state |
+| `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
+| `POST /api/jobs/{id}/cancel` | cancel |
+| `GET /api/radio/estimate?run_id=` | requests, audio minutes, cost, quota left (never calls TTS; Gemini countTokens per section) |
+| `POST /api/feedback` | `{run_id, item_key, kind}` toggle |
+| `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today) |
+| `POST /api/prefs/mute` | `{kind: "source" or "topic", value}`; the "Mute" button on digest items, as today |
+| `POST /api/providers/test` | `{kind: "text" or "tts"}`; checks login or key without using quota (architecture 3.5) |
+| `GET /about` | version, licenses, music credits |
+| `GET /static/*` | CSS, JS |
+
+## 6. Frontend pages
+
+Server-rendered with Jinja2. One CSS file based on today's `template.html` and `app.css`. Mobile first, single
+column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS uses logical properties.
+
+- **Digest**: eyebrow, heading, stats, overview, "For you" cards (status pill, developing badge with a link to the
+  story, summary, impact, action, links, basis), area sections, forums, also happening, warnings, footer. Feedback
+  buttons on every item. A "Listen" button when an episode exists, or "Make radio episode" with the estimate.
+- **Archive**: runs by date, failed runs shown with their error.
+- **Story**: all runs of one slug in order.
+- **Search**: results with run date and area.
+- **Run page**: "Run now" (window), "Make radio" (for a run), current job with stage list and live log, cancel,
+  the last 20 jobs.
+- **Radio player**: native `<audio>`, chapter buttons from `episode.json`, the script text (RTL for Arabic), the
+  music credit, cost and voice info.
+- **Settings**: preferences form, profile and sources editors, read-only provider summary from config with "Test"
+  buttons, TTS quota left today.
+- **About**: version, MIT license, music credits with links, a note on third-party content.
+
+JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
+
+### 6.1 Visual design
+
+Daly's direction (2026-11-28): the look should be similar to the ElevenLabs web app (a screenshot was shared). We
+copy the style, not the brand: our own name, icons and content, no ElevenLabs logo, wording or assets.
+
+- **Layout**: a fixed left sidebar (about 240 px) with the app name at the top, main links with an icon each
+  (Home, Archive, Stories, Radio, Run, Settings), an "Areas" group below them (one link per configured area, like
+  the "Pinned" group), and About at the bottom. A thin top bar over the content holds the page title on the left
+  and a rounded search field in the middle ("Search digests..."). On a phone the sidebar becomes a drawer opened
+  from a button in the top bar.
+- **Home**: a centered heading for the day (for example "Saturday, 28 November") with the overview under it, a row
+  of round-cornered icon tiles for quick actions (Listen, Run now, Archive, Stories, Settings), then the "For you"
+  cards and the area sections.
+- **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
+  16 px radius and no heavy shadows, plenty of white space. Primary buttons are black pills with white text;
+  secondary buttons are white pills with a grey border. Active sidebar link: light grey rounded background.
+  One sans-serif font stack (system UI, with an Arabic-capable fallback such as Noto Sans Arabic for RTL text).
+  Status pills (act, watch, know) are the only strong colors, kept soft.
+- **Dark mode**: same layout with a near-black background, following the system setting.
+- **Icons**: a small set of inline SVG icons from Lucide (ISC license), vendored in `static/`, with the license in
+  `THIRD_PARTY.md`.
+- **Radio player**: a wide card with a large round play button, a waveform-like progress bar, and chapter chips
+  under it.
+- No build step: plain CSS with custom properties for colors and spacing.
+
+## 7. Radio pipeline (detail)
+
+1. **Section plan** (app): `intro` (greeting, date, overview), `act` (only if there are `act` stories), one section
+   per area with content, `world` (also happening, if any), `outro`. Each entry has the digest text it may use.
+   If there are more than `max_sections` (default 7), the app merges the smallest neighbouring area sections until
+   the count fits, as the prototype did (its 7: intro, act, Tunisia life, money, work + security + stack,
+   life + world, outro). The M0.5 test uses exactly that 7-section plan.
+2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + rules. Rules for
+   `msa-tunisia` (from the approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names
+   (ماي، أفريل), numbers written as words, facts only from the digest, attribute claims to sources, about
+   `target_minutes` long. `plain` rules: same without the Arabic-specific parts.
+3. **Checks**: section ids and order match the plan; no digits (`0-9`, `٠-٩`); for Arabic, at least 60% of Arabic
+   letters carry a diacritic (threshold in config, tuned in M6); each section fits the provider limit (Gemini: 8,192
+   input tokens via countTokens; OpenAI-compatible: characters). One retry with the error list, like the digest.
+4. **Estimate and quota**: requests = number of sections not in the cache. Refuse to start if the daily cap would be
+   passed. Show requests, minutes, cost and quota left ("local count"), and ask the user to confirm in the UI
+   (scheduled runs skip the confirm but still respect the cap).
+5. **TTS** per section, in order. Each attempt is written to `tts_usage` before the request is sent. Stop at the
+   first failure (no retry). Requests are spaced by `min_interval_s`. A 429 whose error details name a per-day quota sets that day's count to
+   the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. A new radio job on the same run reuses
+   `script.json`, and finished sections stay cached, so "Try again" only redoes the missing ones. Only "Rewrite
+   script" (`rewrite_script: true`) runs the script task again, and its estimate warns that all sections will be
+   synthesized again.
+6. **Join**: sections with `section_break_s` of silence; section start times recorded.
+7. **Mix**: as in [architecture.md, section 3.6](architecture.md#36-radio-pipeline). The music file is chosen in
+   preferences (either bundled track or the user's file).
+8. **Save** episode files and set `runs.has_radio`.
+
+Cache key: SHA-256 of provider, model, voice, style, language, section text, output format and a recipe version.
+
+## 8. Open-source readiness
+
+- The new repo is published with its own history; it uses the public author name and email Daly picks from its
+  first commit. The old repo is never published.
+- Files: `README.md` (what it is, screenshot, quick start, providers, radio, credits, third-party content note),
+  `LICENSE` (MIT), `THIRD_PARTY.md` (Lucide icons, ISC), `MUSIC.md` (both tracks: title, author, Pixabay link, Pixabay Content License, "not under MIT, do
+  not redistribute the file on its own"), `music/README.md` (short pointer), `CONTRIBUTING.md` (short),
+  `SECURITY.md`, `CHANGELOG.md`, `examples/`.
+- Credits shown in the README, the about page, the player page, `episode.json` and the MP3 ID3 comment.
+- No personal data in the code: time zone, paths, areas, models, owner check all come from config. No real digests,
+  feed data or prototype audio in the repo; test fixtures are synthetic.
+- `.gitignore`: config copies, data, keys, `.env`, audio output, caches.
+- CI (GitHub Actions, added when the repo is published): `ruff check`, `pytest`, gitleaks. No live provider calls.
+- SemVer tags from `v0.1.0`.
+
+## 9. Test plan
+
+Tools: `pytest` (no Jest or Vitest in this project). No test may call a real provider or spend quota.
+
+- **Unit**
+  - fetch parsers (RSS, Atom, HN, Lobste.rs, Reddit JSON) on saved synthetic feeds; `clean()` strips control and
+    bidi characters; URL normalizing.
+  - brief building, refs, trimming when over `max_input_tokens`.
+  - validators: one test per rule (bad ref, repeated ref, URL in text, em dash, bad slug, bad `previous`, too long).
+  - section plan: never more than `max_sections`; merging keeps order.
+  - SSRF guard: loopback, private, CGNAT and redirect-to-private URLs are refused.
+  - `radio_script` checks: digits, diacritics ratio, section order.
+  - config loading: unknown key, key value in config, bad paths, file mode warning.
+  - quota counter: counts failures, resets at the right zone midnight, refuses over the cap, a per-day 429 sets it to the cap, a per-minute 429 does not (recorded responses of both kinds).
+  - retry after a mid-job TTS failure sends only the missing sections; "Try again" never reruns the script task.
+  - TTS cache key changes when any input changes.
+- **Adapters** (with recorded HTTP responses and fake CLIs on `PATH`)
+  - `claude_cli`: argv contains the isolation flags; stream-json parsing; `structured_output` missing gives
+    `InvalidOutput`; cancel sends SIGINT.
+  - `openai_compat`, `anthropic_compat`: request body (schema placement, no `tools`), error mapping (401, 429, 5xx).
+  - `gemini` TTS: countTokens is sent with the exact same body before generateContent; WAV and raw PCM both decoded;
+    no retry on errors. `openai_compat` TTS: body and audio decode.
+- **Pipeline** (with `FakeText` and `FakeTTS`): a full digest run on fixtures; one retry then failure on invalid
+  output; a prompt-injection fixture (an item that asks for a URL or a secret) cannot produce a link or text with a
+  URL; radio job end to end on a short synthetic script (sine-wave "voice"), producing an MP3 with the right length
+  and section starts.
+- **Mix**: compare the gain curve of `radio/mix.py` with the prototype's `mix_radio.py` on the same input (levels
+  within 0.5 dB).
+- **Web** (Starlette `TestClient`): bad `Host` refused on GET and POST; missing or wrong `Origin` refused on POST;
+  token checked on every POST; tailscale mode refuses missing or unknown logins on the main port and serves the
+  local port without them; start fails in tailscale mode when no owner and no allowlist; off mode refuses Tailscale
+  headers; path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; v1 and v2
+  digests render; RTL page has `dir="rtl"`.
+- **Manual checks before release** (Daly approves each one that uses quota): one real run per MVP text method;
+  the TTS test (M0.5); listening check of a full episode; install on a clean machine or user with
+  `uv tool install`; phone access over Tailscale.

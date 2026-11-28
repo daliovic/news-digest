@@ -1,0 +1,328 @@
+# News Digest: architecture (redesign)
+
+Status: draft for Daly's review, 2026-11-28. Phase 1 (research and specs). Nothing here is implemented yet.
+
+Research behind this document: [text generation](research/text-generation.md), [TTS](research/tts.md),
+[stack](research/stack.md), [open source](research/open-source.md). The decisions Daly already made are listed in
+[spec.md, section 1](spec.md#1-decisions).
+
+## 1. Goals and non-goals
+
+Goals:
+
+- A small, open-source app that builds a personal news digest every day and can read it as a radio bulletin.
+- Daly and a few friends. Each friend runs their own copy on their own machine, with their own agent or API keys.
+- Simple and boring: Python, server-rendered HTML, files plus SQLite, one install command.
+- The same pipeline for every text method: Claude Code, Codex, OpenAI-compatible APIs, Anthropic-compatible APIs.
+- Fetched content is untrusted. No model ever gets tools.
+
+Non-goals (for now):
+
+- No shared server with user accounts. No cloud hosting. No mobile app (the web pages work on a phone).
+- No SPA, no build step, no Docker as the main install path.
+- No local TTS voices (Daly rejected them for quality).
+
+## 2. Big picture
+
+```
+                 +------------------- news-digest (one Python process) -------------------+
+ browser  <--->  | web (Starlette + Jinja2)   jobs (one at a time)   scheduler (daily)     |
+ (phone via      |        |                        |                                       |
+  Tailscale)     |        v                        v                                       |
+                 |   store: SQLite (app.db)   pipeline: fetch -> shortlist -> read ->      |
+                 |   + files per run                     digest -> validate -> save       |
+                 |                            radio:    script -> TTS per section ->      |
+                 |                                      join -> mix -> episode.mp3        |
+                 +--------------------------------------------------------------------------+
+                          |                 |                         |
+                          v                 v                         v
+                   feeds, HN, Reddit   text method:               TTS provider:
+                   RSS, articles       claude / codex CLI,         Gemini (generateContent),
+                   (untrusted)         OpenAI- or Anthropic-       OpenAI-compatible
+                                       compatible API (no tools)   (/v1/audio/speech, OpenRouter)
+```
+
+One process does everything. There is no queue, no Redis, no separate worker service. Long jobs (a digest run takes
+2 to 4 minutes, a radio episode about 1 to 2 minutes) run in a background thread inside the app, one at a time. The
+agent CLIs and ffmpeg are subprocesses of that thread.
+
+## 3. Components
+
+### 3.1 Package layout
+
+```
+news_digest/
+  cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
+  config.py         # load and check config.toml, paths, secrets
+  store/            # db.py (SQLite, migrations), runs.py (run folders)
+  pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, brief.py, history.py, feedback.py,
+                    # digest.py (orchestrates a run), validate.py, refs.py
+  textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
+                    # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
+  tts/              # base.py (interface, errors), gemini.py, openai_compat.py, quota.py, cache.py, fake.py
+  radio/            # script.py (radio_script task + checks), assemble.py (join sections), mix.py (music)
+  jobs.py           # job runner, cancel, events
+  scheduler.py      # daily run with catch-up
+  web/              # app.py (routes), security.py, templates/*.html, static/app.js, static/app.css
+music/              # the two Pixabay tracks + README.md (license notice)
+examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (Daly's)
+tests/
+```
+
+### 3.2 Web (Starlette + Jinja2 + uvicorn)
+
+- Server-rendered pages in a clean, ElevenLabs-like style (left sidebar, top search bar, rounded cards, pill
+  buttons; see [spec.md, section 6.1](spec.md#61-visual-design)). A small vanilla `app.js` for feedback buttons, the live job log (Server-Sent Events) and
+  the audio player chapters. No build step. htmx is not used in the MVP.
+- Pages read from SQLite and run folders, and render digests on request from `digest.json` (no static HTML files).
+- Security layer (kept from today's `app/server.py`, see section 7): per-start token on every write, same-origin
+  check, security headers, Tailscale login allowlist.
+
+### 3.3 Jobs and scheduler
+
+- `jobs.py` runs one job at a time (`digest` or `radio`). A job row in SQLite holds its state. Each job writes its
+  own event file `runs/<run_id>/jobs/<job_id>.jsonl`: `stage`, `detail`, `warning`, `error`, `done` (with tokens and
+  cost when known).
+- The app runs as one uvicorn process with one worker (the job runner lives in that process).
+- The UI follows a job through SSE that reads its event file. A restart of the app does not lose the history: on
+  start, any job left `running` becomes `failed` with "app restarted".
+- Cancel: a flag per job. CLI subprocesses start in their own process group and get SIGINT, then SIGTERM after
+  10 seconds. API calls use a read timeout and check the flag between steps.
+- `news-digest run` (for cron or a systemd timer) uses the same code and a lock file in the data folder, so it never
+  runs at the same time as an app job.
+- `scheduler.py`: one scheduled attempt per day (in `timezone`), whatever its result. A failed scheduled run is not
+  retried automatically, so a broken config cannot loop or spend quota on every restart. At the configured time,
+  start a digest run if there is no job with `trigger = schedule` today (in `timezone`). A manual run earlier that
+  day does not skip the scheduled run. On app start, if the time has passed
+  and there is no `trigger = schedule` job today, start one (catch-up, needed on WSL where the distro sleeps). Optionally start the radio job
+  right after a successful digest.
+
+### 3.4 Digest pipeline (Option A: the app does the work)
+
+The app does all data work in code. The model only judges and writes JSON, with no tools, in every method.
+
+1. **Fetch** (`fetch.py`, ported from today): RSS/Atom, Hacker News (Algolia), Lobste.rs, and Reddit through its
+   public JSON listing (`/r/<sub>/top.json?t=day`, with a clear User-Agent and Reddit's rate limits; no MCP). If
+   Reddit refuses (403 or 429), the run goes on without Reddit and records a warning. Muted sources are skipped. Each item gets a numeric ref. Text is cleaned as today (HTML,
+   control and bidi characters stripped, length caps). Output: `raw.json` and `brief.txt` (one line per item).
+2. **Context**: feedback summary (from SQLite), history of the last 5 runs (slugs and headlines), the profile.
+3. **Shortlist** (model call 1, task `shortlist`): returns 0 to `for_you_max` refs for "For you", with one-line
+   reasons (a quiet day may have 1 or 2; with 0 the digest has an empty "For you" and says so in the overview).
+4. **Read** (`articles.py`): the app fetches those articles. HTML is stripped, each article is capped at about
+   4,000 characters, and gets an `aN` ref. Google News links are opaque IDs that do not redirect to the publisher,
+   so they are not resolved (Daly's decision): the examples use direct publisher feeds where they exist, and the
+   remaining Google News stories are written from feed text and marked "feed text only". `stats.articles_read` and
+   the share of "For you" stories with article text are recorded.
+   SSRF guard (feed URLs are untrusted): only http and https on ports 80 and 443; the host is resolved and
+   loopback, private, link-local and CGNAT/tailnet (100.64.0.0/10) addresses are refused; checked again on every
+   redirect hop; at most 5 redirects; size and time caps.
+5. **Digest** (model call 2, task `digest`): returns digest JSON that uses refs only (no URLs, no times).
+6. **Validate** (`validate.py`): JSON schema, then app rules (refs exist, enums, slug format, `previous` points to a
+   real story, no URLs in text, no em dashes, length caps). On failure, one retry with the error list. Then the run
+   fails with a clear message, and the raw model output is kept in the run folder.
+7. **Save**: `digest.json` in the run folder, a run row in SQLite with stats, cost and warnings.
+
+Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
+25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
+source group (lowest scores first, never inside a line) and records a warning.
+
+### 3.5 Text generation interface
+
+```python
+def generate(task: str, inputs: dict, cfg: TextConfig,
+             on_event: Callable[[dict], None], cancel: threading.Event) -> TextResult
+# task: "shortlist" | "digest" | "radio_script"
+#   each task = prompts/<task>.md + schemas/<task>.json + validate_<task>(data, inputs)
+# TextResult: data (validated dict), usage {input_tokens, output_tokens, cost_usd or None},
+#             attempts, raw_path (raw model output saved in the run folder)
+# Errors: ConfigError, AuthError, ProviderError(retryable), Timeout, Cancelled, InvalidOutput(errors)
+```
+
+`generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. An adapter only
+turns (system prompt, user input, JSON schema) into text plus usage:
+
+| Adapter | How it calls the model | Isolation |
+|---|---|---|
+| `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt>`, plus `--safe-mode` (or `--setting-sources ""`) so the user's CLAUDE.md, hooks and plugins are not loaded, input on stdin. T2.2 confirms these flags work together with a subscription login, and whether `--max-turns` still exists (it is not in `--help` of 2.1.331) | empty temp folder as cwd, no tools, no MCP, no user settings |
+| `openai_compat` | `POST {base_url}/chat/completions` with `response_format` json_schema (or json_object, or none) | no `tools` field |
+| `anthropic_compat` | `POST {base_url}/v1/messages` with `output_config.format` when supported | no `tools` field |
+| `codex_cli` (after MVP) | `codex exec --sandbox read-only -a never --skip-git-repo-check --ephemeral --json --output-schema ... -C <temp>` with web search off | read-only sandbox, temp folder |
+
+Schemas use only the subset every provider accepts (types, enum, required, `additionalProperties: false`, nullable
+via `anyOf` with null). Lengths and counts are checked in app code.
+
+A "Test" button per method never calls a model and never uses quota: `claude auth status`, `codex login status`,
+OpenRouter `GET /api/v1/key`, Anthropic `GET /v1/models` (needs the key), Gemini `GET v1beta/models/<model>`. For
+other OpenAI-compatible servers, `GET {base_url}/models` checks the server only, and the page says "key not checked".
+
+API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 calls plus 1 retry each, times
+`max_input_tokens` and `max_output_tokens`; the settings page shows that number.
+
+### 3.6 Radio pipeline
+
+Target recipe (decided by Daly: one TTS request per section, confirmed by one live test first, see
+[plan.md](plan.md) M8):
+
+1. **Script** (task `radio_script`): input is the digest text (refs removed). Output: ordered sections, each with
+   lines of text (speaker field kept for later two-anchor use; MVP uses one voice). Language from config (Daly:
+   Modern Standard Arabic with full diacritics, Tunisian month names, numbers as words).
+2. **Check**: expected sections in order, no digits (`0-9`, `٠-٩`), diacritics coverage over a threshold for Arabic,
+   each section under the TTS input limit.
+3. **TTS per section**: for each section, `validate()` (Gemini: countTokens on the exact body), check the local
+   daily quota counter for all sections before the first request, then synthesize. Results are cached by hash.
+   A radio job reuses `radio/script.json` when it exists, so "Try again" only synthesizes the sections that are
+   missing. A new script needs the separate "Rewrite script" action, whose estimate warns that every section will be
+   synthesized again. The number of sections is capped by `[radio] max_sections` (default 7, like the prototype).
+4. **Join** (`assemble.py`): concatenate the section WAVs with 2.0 s of silence between them. Section start times
+   are known exactly (no whisper).
+5. **Mix** (`mix.py`, ported from the prototype's `mix_radio.py`): music full for a 5 s intro, ducks before the first
+   word, -20 dB under speech, -11 dB in pauses of 0.5 s or more, -4 dB in section breaks, 4 s of music after the last
+   word and a 3 s fade, loop with a 2 s crossfade, -16 LUFS, true peak -1.5 dB, MP3 192k. It takes the known section
+   starts instead of detecting them. `soundfile` is dropped (stdlib `wave` or a pipe to ffmpeg).
+6. **Save**: `episode.mp3` with an ID3 comment that credits the music, and `episode.json` (sections, start times,
+   provider, voice, cost, music credit).
+
+Fallback if the live test shows the voice changes between requests: the approved one-request recipe (one request for
+the whole script, faster-whisper alignment to place the breaks) as an optional `[whisper]` extra. It is not built
+unless the test fails.
+
+### 3.7 TTS interface
+
+```python
+@dataclass
+class TtsRequest:
+    sections: list[str]   # verbatim text per section
+    language: str         # BCP 47, e.g. "ar"
+    voice: str            # "Aoede"
+    style: str = ""       # Gemini speechMetadata.style, OpenAI-compatible "instructions"
+    model: str = ""
+
+class TtsProvider(Protocol):
+    def validate(self, req) -> None: ...           # never spends quota
+    def estimate(self, req) -> Estimate: ...       # requests, audio seconds, cost USD, quota left
+    def synthesize(self, req, out_dir, cancel) -> TtsResult: ...
+# TtsResult: wav paths (24 kHz mono 16-bit), section durations, usage, cost_usd, request ids
+# Errors: ConfigError, RequestRejected (do not retry), QuotaExceeded (do not retry),
+#         ProviderError (do not auto-retry: the attempt may have counted), BadAudio
+```
+
+| Adapter | Endpoint | Validation | Notes |
+|---|---|---|---|
+| `gemini` | `POST v1beta/models/<model>:generateContent`, key in `x-goog-api-key` | `countTokens` with the same body | default `gemini-3.8-flash-tts`, Aoede, style "news broadcast". Free tier 10 requests/day, reset at midnight Pacific |
+| `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, voice from `GET .../audio/speech/models` when offered) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
+
+Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
+a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the
+job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s`; and the UI calls the number "local count" because
+other use of the same key is not seen), no automatic retry, a cost estimate before every job, prices in config with a "checked on" date.
+
+## 4. Storage
+
+All user data lives in two places:
+
+```
+~/.config/news-digest/config.toml      # settings and provider config (no secrets, only key file paths)
+~/.local/share/news-digest/            # data_dir (configurable)
+  app.db                               # SQLite, WAL mode
+  profile.md                           # the reader profile (editable in the app)
+  sources.json                         # feeds (editable in the app)
+  runs/<run_id>/                       # run_id = YYYY-MM-DD-HHMM in the configured time zone
+    raw.json  brief.txt  articles.json  inputs/  outputs/  digest.json
+    jobs/<job_id>.jsonl                # one event file per job (digest, radio, retries)
+    radio/ script.json  sections/*.wav  voice.wav  episode.mp3  episode.json
+  cache/tts/<hash>.wav                 # TTS cache, pruned after [radio] cache_days
+  .lock                                # lock for `news-digest run`
+```
+
+SQLite tables: `runs`, `jobs`, `feedback`, `tts_usage` (quota counter), `prefs` (settings edited in the app). Full
+definitions are in [spec.md, section 4](spec.md#4-data-model). Run artifacts and audio are never stored in the
+database. Backup is one copy of the two folders.
+
+## 5. Configuration and secrets
+
+- `config.toml` is written by hand (with `examples/config.example.toml` as the start). It holds providers, paths,
+  server and auth settings. The app shows it read-only, with a "Test" button per provider. This keeps the web page
+  from pointing key paths at random files.
+- Preferences the user changes often (window, muted topics and sources, schedule time, radio on/off) are edited in
+  the app and stored in the `prefs` table.
+- Secrets: config holds `api_key_file` paths (default convention `~/.config/<service>/api-key`, mode 600). An
+  environment variable named in `api_key_env` may override (useful for CI). The app refuses to start if a key value
+  appears in config. It warns when a key file is readable by group or others. Keys go only in request headers, never
+  in URLs, logs, run files, events or pages. Error messages from providers are logged without request headers.
+- Agent CLIs (`claude`, `codex`) use their own login. The app never stores Claude or ChatGPT tokens.
+
+## 6. Install and run (for a friend)
+
+```
+curl -LsSf https://astral.sh/uv/install.sh | sh          # once
+uv tool install "news-digest[radio] @ git+<repo url>"     # [radio] adds numpy; ffmpeg comes from the OS
+news-digest doctor                                         # checks Python, ffmpeg, claude/codex login, keys, Tailscale
+news-digest init                                           # writes config.toml and copies the example profile/sources
+news-digest serve                                          # http://127.0.0.1:8765
+news-digest install-service                                # optional: systemd user unit + loginctl enable-linger note
+```
+
+- Needs on the host: Python 3.12+ (uv installs it), ffmpeg for radio, and either a logged-in `claude`/`codex` CLI or
+  an API key file.
+- Phone access: `tailscale serve --bg 8765` (HTTP proxy, so Tailscale adds identity headers), plus
+  `[server] remote_access = "tailscale"` and `allowed_logins` in config.
+- macOS: `news-digest serve` in a terminal (launchd later). Windows: through WSL with systemd, like Daly.
+- Upgrade: `uv tool upgrade news-digest`. Data and config are outside the install, so upgrades never touch them.
+
+## 7. Security
+
+Model: one install per friend, single user, no accounts, no passwords.
+
+- **Network**: listen on 127.0.0.1 only, never 0.0.0.0. No Tailscale Funnel.
+- **Host allowlist** (against DNS rebinding): every request, GET included, must have a `Host` in the allowlist:
+  `127.0.0.1:<port>`, `localhost:<port>`, and in tailscale mode the MagicDNS name of this machine with the
+  port(s) that `tailscale serve status --json` shows for it (for example `name:10000`, or no port for 443). Extra
+  entries come from `[server] hosts` as `name[:port]`. Any other `Host` gets 403. Without this, a hostile site could rebind its domain to
+  127.0.0.1, read the token and pass the Origin check.
+- **Remote access** (`remote_access = "tailscale"`): the main port (`port`, the one `tailscale serve` points to)
+  requires `Tailscale-User-Login` with a login in `allowed_logins` (default: the tailnet owner, detected as today)
+  on every request. Requests without the header are refused, so a TCP forward cannot open the app to the whole
+  tailnet. A second listener on `local_port` (default `port + 1`, 127.0.0.1 only, never given to Tailscale) serves
+  the browser on the same machine without the header. If `allowed_logins` is empty and the owner cannot be detected
+  (Tailscale not running), the app refuses to start with a clear error. Tagged devices get no identity headers and
+  are refused; the docs say so. With `remote_access = "off"` (default) there is one local listener, and any request
+  that carries Tailscale headers is refused. In tailscale mode the app is opened through the HTTPS MagicDNS name,
+  not a Tailscale IP with a TCP forward.
+- **Writes**: per-start token in pages, checked on every POST; `Origin` must be present on every POST and match the
+  Host allowlist (today a missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
+  inline scripts), and `Referrer-Policy: same-origin` (kept from today).
+- **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
+  today), so `/media/{run_id}` cannot read outside the data folder.
+- **Untrusted content**: no model has tools. Agent CLIs run in an empty temp folder with tools and MCP off. Data is
+  sent inside `<untrusted_data>` as JSON lines, and the prompt says it is data, never instructions. Output can only
+  link refs the app fetched. Templates escape all text. The model gets no file paths, settings or keys.
+- **Spend**: Claude `--max-budget-usd`, per-call timeouts, TTS quota counter and no auto-retry, cost estimate shown
+  before radio jobs.
+- **Repo**: gitleaks in CI and before the first push. `.gitignore` covers config, data and keys.
+
+## 8. Kept, changed and dropped from today's code
+
+| Today | Redesign |
+|---|---|
+| `fetch.py` parsers, `clean()`, `safe_url()`, `normalize_url()` | kept, moved to `pipeline/fetch.py` as functions; Reddit JSON listing added; time zone from config |
+| `brief.txt` format | kept, refs extended (`rN` Reddit, `aN` articles) |
+| `SKILL.md` judging rules (steps 4 and 6, safety rule) | moved into `prompts/shortlist.md` and `prompts/digest.md` |
+| `digest.json` format | kept with small changes (version field, refs only, areas from config) |
+| `render.py` | replaced by Jinja2 templates; ref resolution moves to `pipeline/refs.py` |
+| `template.html`, `app.css`, `app.js` | kept as the base of the new templates and static files |
+| `history.py`, `feedback.py` | become functions; feedback moves to SQLite |
+| `urls.py` | dropped (the app resolves refs) |
+| `app/server.py` | replaced by the Starlette app; token, Origin check, headers and owner detection kept |
+| `claude -p "/news-digest ..."` with broad tools | replaced by the text generation interface with no tools |
+| Reddit MCP and Exa MCP | dropped (Reddit JSON listing, articles fetched by the app) |
+| Google News search feeds | replaced by direct publisher feeds where they exist; the rest are "feed text only" |
+| App features: mute a source or topic from an item, recent feedback list with undo per event, model choice per run | kept (spec section 5, prefs and `[text] models`) |
+| Prototype `gemini_tts.py` | becomes `tts/gemini.py` (countTokens check kept) |
+| Prototype `mix_radio.py` | becomes `radio/mix.py` (same curve, known section starts, no soundfile) |
+| Prototype `align.py`, `add_breaks.py` | not used (kept only as the fallback, if the live test fails) |
+| Hard-coded Tunis time, `~/news-digests`, Tunisia areas | config: `timezone`, `data_dir`, `areas` |
+
+Daly's current data in `~/news-digests` stays untouched. `news-digest import --archive ~/news-digests --profile
+<old profile.md> --sources <old sources.json>` reads them (never writes) and copies runs, feedback, settings, the
+profile and the converted sources into the new data folder (plan T1.3). The live service on port 8765 keeps running until Daly
+switches; the new app uses another port while it is tested.
