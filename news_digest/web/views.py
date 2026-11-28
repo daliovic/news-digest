@@ -393,29 +393,15 @@ class Builder:
     # --- across runs
 
     def mentions(self, slug: str) -> list[Mention]:
-        """Every appearance of a story, oldest run first.
-
-        A story can change its slug from one run to the next; `previous` links the two. So the story is every
-        slug linked to this one through `previous`, in either direction.
-        """
+        """Every appearance of a story (all slugs linked to this one by `previous`), oldest run first."""
         digests = list(reversed(self.store.digests()))
-        links: dict[str, set[str]] = {}
-        for _, d in digests:
-            for entry in _entries(d):
-                own, prev = clean_slug(entry.data.get("slug")), _previous(entry.data.get("previous"))
-                if own and prev and prev[1] != own:
-                    links.setdefault(own, set()).add(prev[1])
-                    links.setdefault(prev[1], set()).add(own)
-        story, todo = {slug}, [slug]
-        while todo:
-            for other in links.get(todo.pop(), ()):
-                if other not in story:
-                    story.add(other)
-                    todo.append(other)
+        story = _story_of(digests)
+        key = story.get(slug, slug)
         out = []
         for run_id, d in digests:
             for entry in _entries(d):
-                if clean_slug(entry.data.get("slug")) in story:
+                own = clean_slug(entry.data.get("slug"))
+                if own and story.get(own, own) == key:
                     out.append(self._mention(run_id, entry))
         return out
 
@@ -433,17 +419,23 @@ class Builder:
         return hits
 
     def developing(self) -> list[tuple[str, Mention, int]]:
-        """Slugs seen in more than one run: (slug, latest mention, number of runs), latest first."""
+        """Stories seen in more than one run: (latest slug, latest mention, number of runs), latest first.
+
+        Slugs linked by `previous` count as one story, so a story whose slug changed is still listed.
+        """
+        digests = self.store.digests()
+        story = _story_of(digests)
         seen: dict[str, tuple[Mention, set[str]]] = {}
-        for run_id, d in self.store.digests():
+        for run_id, d in digests:  # newest first, so the first mention of a story is its latest
             for entry in _entries(d):
                 slug = clean_slug(entry.data.get("slug"))
                 if not slug:
                     continue
-                if slug not in seen:
-                    seen[slug] = (self._mention(run_id, entry), set())
-                seen[slug][1].add(run_id)
-        rows = [(slug, m, len(runs)) for slug, (m, runs) in seen.items() if len(runs) > 1]
+                key = story.get(slug, slug)
+                if key not in seen:
+                    seen[key] = (self._mention(run_id, entry), set())
+                seen[key][1].add(run_id)
+        rows = [(m.slug or key, m, len(runs)) for key, (m, runs) in seen.items() if len(runs) > 1]
         return sorted(rows, key=lambda r: (r[1].run_id, r[2]), reverse=True)
 
     def _mention(self, run_id: str, entry: "_Entry") -> Mention:
@@ -488,6 +480,34 @@ def _entries(d: dict) -> Iterator[_Entry]:
             for item in _dicts(g.get("items")):
                 yield _Entry(item, area_id, title, False)
 
+
+
+def _story_of(digests: list[tuple[str, dict]]) -> dict[str, str]:
+    """Map each slug to one key per story. Slugs linked by `previous` (in either direction) share a key.
+
+    A story can change its slug from one run to the next; `previous` links the two.
+    """
+    links: dict[str, set[str]] = {}
+    for _, d in digests:
+        for entry in _entries(d):
+            own, prev = clean_slug(entry.data.get("slug")), _previous(entry.data.get("previous"))
+            if own and prev and prev[1] != own:
+                links.setdefault(own, set()).add(prev[1])
+                links.setdefault(prev[1], set()).add(own)
+    key: dict[str, str] = {}
+    for start in sorted(links):
+        if start in key:
+            continue
+        group, todo = {start}, [start]
+        while todo:
+            for other in links.get(todo.pop(), ()):
+                if other not in group:
+                    group.add(other)
+                    todo.append(other)
+        root = min(group)
+        for member in group:
+            key[member] = root
+    return key
 
 def _find_story(d: dict, slug: str) -> dict | None:
     for entry in _entries(d):

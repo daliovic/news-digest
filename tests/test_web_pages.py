@@ -357,3 +357,22 @@ def test_feed_text_only_is_one_rule_for_cards_and_rows(data_dir):
     # an item the read step never tried has no badge
     unread = html.split("Example payment app adds two-step login", 1)[1].split("</li>", 1)[0]
     assert "Feed text only" not in unread
+
+
+def test_stories_page_lists_a_story_whose_slug_changed_every_run(tmp_path):
+    """Two runs, two slugs linked by `previous`: one developing story on /stories."""
+    data_dir = make_data_dir(tmp_path / "data")
+    for run_id in V1_RUNS:  # keep only the two v2 runs
+        shutil.rmtree(data_dir / "runs" / run_id)
+    earlier = data_dir / "runs" / V2_EARLIER / "digest.json"
+    doc = json.loads(earlier.read_text(encoding="utf-8"))
+    doc["for_you"][0]["slug"] = "examplia-copied-cards"
+    earlier.write_text(json.dumps(doc), encoding="utf-8")
+    latest = data_dir / "runs" / V2_RUN / "digest.json"
+    doc = json.loads(latest.read_text(encoding="utf-8"))
+    doc["for_you"][0]["previous"] = {"run": V2_EARLIER, "slug": "examplia-copied-cards"}
+    latest.write_text(json.dumps(doc), encoding="utf-8")
+    html = client_for(make_config(data_dir)).get("/stories").text
+    assert html.count('class="row-title" href="/story/') == 1
+    assert 'href="/story/examplia-bank-skimming"' in html  # the latest slug
+    assert "2 runs" in text_of(html)
