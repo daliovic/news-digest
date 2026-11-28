@@ -15,18 +15,16 @@ from news_digest.pipeline.validate import SLUG
 from news_digest.store.runs import RUN_ID
 
 
-def recent_history(data_dir: Path, limit: int, *, before: str | None = None) -> list[HistoryEntry]:
+def recent_history(data_dir: Path, limit: int) -> list[HistoryEntry]:
     """The stories of the last `limit` runs with a digest, newest run first.
 
-    `before` (a run id) leaves out that run and every later one, so a run never sees itself.
+    The run that asks has no `digest.json` yet, so it is never in its own history.
     """
     if limit <= 0:
         return []
     out: list[HistoryEntry] = []
     taken = 0
     for run_id in _run_ids(data_dir / "runs"):
-        if before is not None and run_id >= before:
-            continue
         digest = _read_digest(data_dir / "runs" / run_id / "digest.json")
         if digest is None:
             continue

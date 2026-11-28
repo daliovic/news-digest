@@ -56,13 +56,6 @@ def test_limit_counts_runs_not_stories(data_dir):
     assert recent_history(data_dir, 0) == []
 
 
-def test_before_leaves_out_that_run_and_later_ones(data_dir):
-    assert {e.run for e in recent_history(data_dir, 5, before="2026-11-27-0800")} == {
-        "2026-11-23-0800",
-        "2026-11-22-0800",
-    }
-
-
 def test_runs_without_a_readable_digest_do_not_count(data_dir):
     (data_dir / "runs" / "2026-11-28-0800").mkdir()  # a run that is still going
     write_digest(data_dir, "2026-11-28-0900", {})
