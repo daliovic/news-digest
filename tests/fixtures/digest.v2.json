@@ -12,7 +12,8 @@
     "feeds": 6,
     "feed_errors": 1,
     "reddit": 1,
-    "articles_read": 2
+    "articles_read": 2,
+    "for_you_with_text": 2
   },
   "usage": {
     "input_tokens": 28100,

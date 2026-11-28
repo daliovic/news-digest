@@ -177,7 +177,7 @@ opened while the config loads; only their mode is checked (a warning when group 
 |---|---|---|
 | `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit skipped or stopped, brief trimmed), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
 | `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description`, times in `timezone`; header lines start with `#` (feed errors and warnings included). Lines are left out (whole lines, lowest ranked of the largest sources first) when the brief is over its budget: for each of the `shortlist` and `digest` tasks, its `max_input_tokens` minus the estimated size (4 bytes per token) of everything else it sends (system prompt, schema, profile, history, feedback summary, the largest retry error block, and for `digest` up to `for_you_max` shortlist picks and articles of 4,000 characters), the smaller of the two; the brief is counted as the JSON rows the task input holds; `raw.json` keeps every item |
-| `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
+| `articles.json` | read step | `aN` refs (in shortlist order): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
 | `digest.json` | pipeline | see 4.2 |
@@ -195,7 +195,7 @@ The model writes the content fields. The app adds the rest.
   "generated_at": "2026-11-28T08:03:12+01:00",
   "window_hours": 24,
   "method": {"kind": "claude_cli", "model": "sonnet"},
-  "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6},
+  "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6, "for_you_with_text": 5},
   "usage": {"input_tokens": 28100, "output_tokens": 4200, "cost_usd": 0.12},
   "warnings": ["TAP: feed failed (HTTPError 404)"],
 
@@ -234,7 +234,9 @@ Rules (checked by `validate.py`):
   Hacker News, Lobste.rs) and `reddit` = subreddits, both counted over the run's sources (`counts` keys, with or
   without items) by their `source_types` (Daly, 2026-11-28, like the old digest); a `raw.json` without
   `source_types` counts every source as a feed and `reddit` as 0; `feed_errors` = entries in `errors`;
-  `articles_read` = articles with status `ok`.
+  `articles_read` = articles with status `ok`; `for_you_with_text` = "For you" stories with a link to an `ok`
+  article or to the item it was read from (the share of stories written from article text is this over the
+  number of `for_you` stories).
 - Also checked: each section id at most once; slugs unique within `for_you`; a story has at least one link and two
   stories never share a ref; a `"thread": true` link needs an item with a discussion thread (never an `aN` ref).
 - The model's schema (`textgen/schemas/digest.json`) needs every field, with null when not used: section items
