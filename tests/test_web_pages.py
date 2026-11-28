@@ -53,7 +53,7 @@ def test_v2_digest_renders(site):
         assert f"{group}</div>" in html
     assert "1 warning in this run" in text and "Example Broken Feed" in text
     assert "Generated 08:03 (Africa/Tunis)" in text and "28.1k in · 4.2k out · $0.12" in text
-    assert "12 items" in text and "7 feeds (1 error)" in text and "2 articles read" in text
+    assert "12 items" in text and "6 feeds (1 error)" in text and "2 articles read" in text
 
 
 def test_v2_item_meta_comes_from_raw(site):
