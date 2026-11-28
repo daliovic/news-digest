@@ -12,7 +12,7 @@ The first release: the redesign of the personal news digest as an app you instal
 
 - Commands: `init`, `doctor`, `serve`, `import` and `install-service` (`run` and `radio` are not built yet).
 - `init` writes `config.toml` and copies an example profile and sources (generic, or the Tunisia examples). It
-  never overwrites a file.
+  never overwrites a file. The config gets the system time zone; the generic choice gets an English radio.
 - `doctor` checks Python, uv, ffmpeg for radio, the config, key files, the data folder, the free check of each text
   method and the TTS provider, Tailscale and the ports. It never calls a model and never prints a key.
 - `install-service` writes a systemd user unit for `serve` (`news-digest-app.service` by default). It prints the

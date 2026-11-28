@@ -6,13 +6,17 @@ Rules:
 - The profile and sources go into the data folder named by the config (the one just written, or the one that was
   already there). When that config does not load, nothing is copied and the errors are shown.
 - All example files are checked before anything is written, so a missing example writes nothing.
+- The config is the example config with a few keys changed for the chosen set (comments are kept): `timezone`
+  becomes the system time zone, and the generic set gets an English radio with the `plain` script rules instead
+  of the Tunisia values (Arabic, `msa-tunisia`).
 """
 
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from news_digest.config import ConfigError, ensure_data_dir, load_config_file
+from news_digest.config import ConfigError, ensure_data_dir, load_config_file, system_timezone
 
 CONFIG_EXAMPLE = "config.example.toml"
 # The two example sets of spec section 1: generic ones, and Daly's Tunisia profile and feeds.
@@ -20,6 +24,8 @@ EXAMPLE_SETS = {
     "generic": ("profile.example.md", "sources.example.json"),
     "tunisia": ("profile.tunisia.md", "sources.tunisia.json"),
 }
+# Keys of the example config changed per set, as (table, key) -> value. "" is the top level.
+GENERIC_RADIO = {("radio", "language"): "en", ("radio", "script_rules"): "plain"}
 FILE_MODE = 0o600
 DIR_MODE = 0o700
 
@@ -42,8 +48,11 @@ class InitReport:
         return out
 
 
-def init_files(config_path: Path, example_set: str, examples: Path) -> InitReport:
-    """Write the config at `config_path` and copy the chosen example set into the config's data folder."""
+def init_files(config_path: Path, example_set: str, examples: Path, timezone: str | None = None) -> InitReport:
+    """Write the config at `config_path` and copy the chosen example set into the config's data folder.
+
+    `timezone` is the IANA name written into the config (default: the system time zone).
+    """
     if example_set not in EXAMPLE_SETS:
         raise InitError([f"unknown example set {example_set!r} (choose: {', '.join(EXAMPLE_SETS)})"])
     profile_name, sources_name = EXAMPLE_SETS[example_set]
@@ -52,8 +61,13 @@ def init_files(config_path: Path, example_set: str, examples: Path) -> InitRepor
     if missing:
         raise InitError([f"example file not found: {p}" for p in missing])
 
+    changes = {("", "timezone"): timezone or system_timezone()}
+    if example_set == "generic":
+        changes.update(GENERIC_RADIO)
+    config_text = set_keys(sources[CONFIG_EXAMPLE].read_text(encoding="utf-8"), changes)
+
     report = InitReport()
-    _copy_new(sources[CONFIG_EXAMPLE], config_path, report)
+    _write_new(config_text.encode("utf-8"), config_path, report)
     try:
         cfg = load_config_file(config_path)
     except ConfigError as e:
@@ -62,17 +76,52 @@ def init_files(config_path: Path, example_set: str, examples: Path) -> InitRepor
             report.lines(),
         ) from None
     data_dir = ensure_data_dir(cfg)
-    _copy_new(sources[profile_name], data_dir / "profile.md", report)
-    _copy_new(sources[sources_name], data_dir / "sources.json", report)
+    _write_new(sources[profile_name].read_bytes(), data_dir / "profile.md", report)
+    _write_new(sources[sources_name].read_bytes(), data_dir / "sources.json", report)
     return report
 
 
-def _copy_new(source: Path, target: Path, report: InitReport) -> None:
-    """Copy `source` to `target` unless `target` exists (a file, a folder or a link, even a broken one)."""
+TABLE_LINE = re.compile(r"^\s*\[+\s*([A-Za-z0-9_.-]+)\s*\]+")
+
+
+def set_keys(text: str, changes: dict[tuple[str, str], str]) -> str:
+    """Set string values of `key = "..."` lines in their tables, keeping the rest of each line (its comment).
+
+    Only active lines are changed (a commented-out example line is not). Raises InitError when a key is not found,
+    so a changed example config cannot silently keep the old value.
+    """
+    lines = text.splitlines(keepends=True)
+    table = ""
+    found: set[tuple[str, str]] = set()
+    for i, line in enumerate(lines):
+        header = TABLE_LINE.match(line)
+        if header:
+            table = header.group(1)
+            continue
+        for (t, key), value in changes.items():
+            if t != table or (t, key) in found:
+                continue
+            m = re.match(rf'^(\s*{re.escape(key)}\s*=\s*)"[^"\\]*"', line)
+            if m:
+                lines[i] = m.group(1) + _toml_string(value) + line[m.end() :]
+                found.add((t, key))
+    missing = [f"{t + '.' if t else ''}{k}" for t, k in changes if (t, k) not in found]
+    if missing:
+        raise InitError([f"the example config has no {key} line to set" for key in missing])
+    return "".join(lines)
+
+
+def _toml_string(value: str) -> str:
+    if not re.fullmatch(r"[A-Za-z0-9_+/.-]+", value):
+        raise InitError([f"unexpected value {value!r} for the config"])
+    return f'"{value}"'
+
+
+def _write_new(data: bytes, target: Path, report: InitReport) -> None:
+    """Write `data` to `target` unless `target` exists (a file, a folder or a link, even a broken one)."""
     if target.exists() or target.is_symlink():
         report.kept.append(target)
         return
-    data = source.read_bytes()
     target.parent.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
     try:
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)

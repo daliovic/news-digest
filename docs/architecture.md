@@ -384,6 +384,9 @@ news-digest install-service                                # optional: systemd u
 - `init [--examples generic|tunisia]` (asked when not given): writes the config from `examples/config.example.toml`,
   then copies `profile.example.md` and `sources.example.json` (or the `*.tunisia.*` pair) into the data folder of
   that config as `profile.md` and `sources.json`. It never overwrites a file; existing ones are kept and listed.
+  In the written config only a few keys change (comments are kept): `timezone` becomes the system time zone, and
+  the generic choice sets `[radio] language = "en"` and `script_rules = "plain"` (the Tunisia choice keeps
+  Arabic and `msa-tunisia`).
 - `doctor` writes nothing and uses no quota: Python, uv, ffmpeg and numpy (when radio is on), the config and its
   warnings, key files (present and not empty; the value is never shown), the data folder, profile (names every
   area of `[digest] areas`) and sources, the free check of each text method (`claude auth status`, or the API
