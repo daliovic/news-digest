@@ -20,7 +20,7 @@
         {% else %}
         <button class="tile is-primary" type="button" disabled title="No radio episode for this digest yet"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</button>
         {% endif %}
-        <button class="tile" type="button" disabled title="Starting a run from the app comes with the run page"><span class="icon-tile">{{ icon("zap", "icon-lg") }}</span>Run now</button>
+        <a class="tile" href="/jobs"><span class="icon-tile">{{ icon("zap", "icon-lg") }}</span>Run now</a>
         <a class="tile" href="/runs"><span class="icon-tile">{{ icon("archive", "icon-lg") }}</span>Archive</a>
         <a class="tile" href="/stories"><span class="icon-tile">{{ icon("layers", "icon-lg") }}</span>Stories</a>
         <a class="tile" href="/settings"><span class="icon-tile">{{ icon("settings", "icon-lg") }}</span>Settings</a>
@@ -66,10 +66,14 @@
         <div class="section-head">
           <h2 id="runs-h">Recent runs</h2>
           <span class="spacer"></span>
-          <select class="select select-pill" aria-label="Time window" disabled>
-            {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
-          </select>
-          <button class="btn btn-primary btn-sm" type="button" disabled title="Starting a run from the app comes with the run page">{{ icon("zap", "icon-sm") }}Run now</button>
+          <form class="btn-row" action="/api/jobs" method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="kind" value="digest">
+            <select class="select select-pill" name="window" aria-label="Time window">
+              {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+            <button class="btn btn-primary btn-sm" type="submit">{{ icon("zap", "icon-sm") }}Run now</button>
+          </form>
         </div>
         <div class="card">
           {{ run_rows(runs) }}

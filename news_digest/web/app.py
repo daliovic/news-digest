@@ -1,13 +1,18 @@
 """Starlette app: pages, the security layer per listener, and `serve`.
 
 All pages are GET and server-rendered with Jinja2 (autoescape on). Pages read run folders and SQLite and never
-change them. Writes are POST routes (feedback, mute, settings, provider tests; jobs come in T4.1), and every one
-passes the checks of `security.py` (Host, Origin, token) before it reaches a handler here. JSON writes need
-`Content-Type: application/json`; settings forms are `application/x-www-form-urlencoded`.
+change them. Writes are POST routes (feedback, mute, settings, provider tests, starting and cancelling jobs),
+and every one passes the checks of `security.py` (Host, Origin, token) before it reaches a handler here. JSON
+writes need `Content-Type: application/json`; forms are `application/x-www-form-urlencoded` (the job forms of the
+run page work without JS).
+
+`serve` runs one uvicorn process with one worker (per listener, all in one event loop), so one `JobRunner` and
+one `Scheduler` exist and every listener shares them.
 """
 
 import asyncio
 import contextlib
+import datetime as dt
 import json
 import logging
 import signal
@@ -26,7 +31,7 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -34,6 +39,8 @@ from starlette.templating import Jinja2Templates
 from news_digest import __version__
 from news_digest.config import Config, ensure_data_dir
 from news_digest.pipeline.refs import REF
+from news_digest.jobs import EventReader, Job, JobError, JobRunner, event_text, read_events, stage_states
+from news_digest.scheduler import Scheduler
 from news_digest.store import db
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
@@ -49,6 +56,7 @@ from news_digest.web.security import (
     TailscaleInfo,
     build_listeners,
     check_feedback_id,
+    check_job_id,
     check_run_id,
     check_slug,
     detect_tailscale,
@@ -62,6 +70,9 @@ RECENT_RUNS = 5
 RECENT_FEEDBACK = 60
 MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {"prefs": "Preferences saved", "profile": "Profile saved", "sources": "Sources saved"}
+SSE_POLL_S = 0.4
+SSE_KEEPALIVE_S = 15.0
+SHUTDOWN_WAIT_S = 20.0  # a CLI adapter gets SIGINT, then SIGTERM after 10 s, then SIGKILL 5 s later
 
 log = logging.getLogger("news_digest.web")
 
@@ -87,9 +98,10 @@ NAV = (
 class App:
     """Page handlers with their shared state (config, token, run store, templates)."""
 
-    def __init__(self, cfg: Config, token: str):
+    def __init__(self, cfg: Config, token: str, runner: JobRunner | None = None):
         self.cfg = cfg
         self.token = token
+        self.runner = runner if runner is not None else JobRunner(cfg)
         self.store = RunStore(cfg.data_dir)
         self.views = views.Builder(cfg, self.store)
         self.checks = st.ProviderChecks(cfg)
@@ -121,8 +133,8 @@ class App:
             "mode": "tailscale" if self.cfg.server.remote_access == "tailscale" else "local",
             "lang": self.cfg.language,
             "timezone": self.cfg.timezone,
-            "window_choices": window_choices(self.cfg.digest.window),
-            "default_window": self.cfg.digest.window,
+            "window_choices": window_choices(self.runner.default_window()),
+            "default_window": self.runner.default_window(),
             "dir": "rtl" if self.cfg.language.split("-")[0] in RTL_LANGUAGES else "ltr",
             **ctx,
         }
@@ -419,6 +431,131 @@ class App:
     async def about(self, request: Request) -> Response:
         return self.render(request, "about.html", "about", "About")
 
+    # --- jobs (spec 5 and 6: run page, start, state, SSE log, cancel)
+
+    async def jobs_page(self, request: Request, error: str | None = None, status: int = 200) -> Response:
+        jobs = self.runner.recent()
+        running = self.runner.running()
+        shown: Job | None = None
+        wanted = request.query_params.get("job")
+        if wanted:
+            shown = self.runner.get(check_job_id(wanted))
+            if shown is None:
+                raise HTTPException(404, "No such job")
+        shown = shown or running or (jobs[0] if jobs else None)
+        current = self._job_view(shown) if shown else None
+        return self.render(
+            request,
+            "jobs.html",
+            "run",
+            "Run",
+            status=status,
+            error=error,
+            current=current,
+            running=running,
+            jobs=[self._job_row(j) for j in jobs],
+            models=self.cfg.text.models,
+            default_model=self.runner.default_model(),
+        )
+
+    async def start_job(self, request: Request) -> Response:
+        form = _is_form(request)
+        try:
+            body = await _job_body(request, form)
+            kind = body.get("kind")
+            if not isinstance(kind, str):
+                raise JobError("kind is required", 400)
+            window, model = body.get("window"), body.get("model")
+            if not all(v is None or isinstance(v, str) for v in (window, model)):
+                raise JobError("window and model must be strings", 400)
+            job = self.runner.start(kind, "manual", window=window or None, model=model or None)
+        except JobError as e:
+            if form:
+                return await self.jobs_page(request, error=str(e), status=e.status)
+            return JSONResponse({"error": str(e)}, status_code=e.status)
+        if form:
+            return RedirectResponse(f"/jobs?job={job.id}", status_code=303)
+        return JSONResponse(self._job_json(job), status_code=201)
+
+    async def job_state(self, request: Request) -> Response:
+        job = self._job_or_404(request)
+        return JSONResponse(self._job_json(job))
+
+    async def cancel_job(self, request: Request) -> Response:
+        job = self._job_or_404(request)
+        form = _is_form(request)
+        try:
+            job = self.runner.cancel(job.id)
+        except JobError as e:
+            if form:
+                return await self.jobs_page(request, error=str(e), status=e.status)
+            return JSONResponse({"error": str(e)}, status_code=e.status)
+        if form:
+            return RedirectResponse(f"/jobs?job={job.id}", status_code=303)
+        return JSONResponse(self._job_json(job), status_code=202)
+
+    async def job_events(self, request: Request) -> Response:
+        """SSE stream of the job's event file. Each message has `id` = its line number, so a reconnect
+        (`Last-Event-ID`) or `?after=N` (the lines the page already shows) goes on from there. The stream ends
+        with an `end` event that carries the job state."""
+        job = self._job_or_404(request)
+        after = _int_or_zero(request.headers.get("last-event-id") or request.query_params.get("after"))
+        reader = EventReader(self.runner.events_file(job), after=after)
+
+        async def stream():
+            quiet = 0.0
+            yield "retry: 2000\n\n"
+            while True:
+                state = self.runner.get(job.id) or job
+                lines = await asyncio.to_thread(reader.read_new)
+                for n, event in lines:
+                    yield _sse(json.dumps(_event_json(event), ensure_ascii=False), event_id=n)
+                if state.final:
+                    yield _sse(json.dumps(self._job_json(state)), event="end")
+                    return
+                if lines:
+                    quiet = 0.0
+                elif quiet >= SSE_KEEPALIVE_S:
+                    quiet = 0.0
+                    yield ": keep-alive\n\n"
+                await asyncio.sleep(SSE_POLL_S)
+                quiet += SSE_POLL_S
+
+        headers = {"cache-control": "no-store", "x-accel-buffering": "no"}
+        return StreamingResponse(stream(), media_type="text/event-stream", headers=headers)
+
+    def _job_or_404(self, request: Request) -> Job:
+        job = self.runner.get(check_job_id(request.path_params["job_id"]))
+        if job is None:
+            raise HTTPException(404, "No such job")
+        return job
+
+    def _job_json(self, job: Job) -> dict:
+        return {**job.as_dict(), "events_url": f"/api/jobs/{job.id}/events"}
+
+    def _job_row(self, job: Job) -> dict:
+        tz = self.views.tz
+        title = job.kind.capitalize() + (f" · {views.run_title(job.run_id, tz)}" if job.run_id else "")
+        meta = [TRIGGER_LABELS.get(job.trigger, job.trigger)]
+        took = _duration(job.started_at, job.ended_at)
+        if took:
+            meta.append(took)
+        return {"job": job, "title": title, "meta": meta}
+
+    def _job_view(self, job: Job) -> dict:
+        events = [e for _, e in read_events(self.cfg.data_dir, job)]
+        lines = [_event_json(e) for e in events]
+        has_digest = job.status == "ok" and job.run_id is not None and self.store.digest(job.run_id) is not None
+        return {
+            **self._job_row(job),
+            "stages": stage_states(job.kind, job.status, events),
+            "lines": lines,
+            "line_count": len(events),
+            "live": job.status == "running",
+            "can_cancel": self.runner.is_active(job.id),
+            "has_digest": has_digest,
+        }
+
     async def error(self, request: Request, exc: Exception) -> Response:
         status = exc.status_code if isinstance(exc, HTTPException) else 500
         detail = exc.detail if isinstance(exc, HTTPException) else "Something went wrong"
@@ -427,6 +564,60 @@ class App:
         if request.url.path.startswith("/api/"):
             return JSONResponse({"error": detail}, status_code=status)
         return self.render(request, "error.html", "", "Error", status=status, code=status, detail=detail)
+
+
+TRIGGER_LABELS = {"manual": "Started here", "schedule": "Scheduled", "cli": "news-digest run"}
+
+
+def _is_form(request: Request) -> bool:
+    ctype = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    return ctype == "application/x-www-form-urlencoded"
+
+
+async def _job_body(request: Request, form: bool) -> dict:
+    """The fields of a job request: a JSON object, or a form (the run page works without JS)."""
+    body = await request.body()
+    if len(body) > MAX_JSON_BODY:
+        raise JobError("request body too large", 413)
+    if form:
+        fields = parse_qs(body.decode("utf-8", "replace"), keep_blank_values=True)
+        return {k: v[0] for k, v in fields.items() if len(v) == 1 and k != "token"}
+    try:
+        data = json.loads(body or b"null")
+    except ValueError as e:
+        raise JobError("the body must be a JSON object", 400) from e
+    if not isinstance(data, dict):
+        raise JobError("the body must be a JSON object", 400)
+    return data
+
+
+def _event_json(event: dict) -> dict:
+    """What the page gets for one event: its kind, time, log text and (for a stage) the stage id."""
+    out = {"type": str(event.get("type", "")), "ts": str(event.get("ts", "")), "text": event_text(event)}
+    for key in ("stage", "status"):
+        if isinstance(event.get(key), str):
+            out[key] = event[key]
+    out["time"] = out["ts"][11:19]
+    return out
+
+
+def _sse(data: str, *, event: str | None = None, event_id: int | None = None) -> str:
+    head = (f"id: {event_id}\n" if event_id is not None else "") + (f"event: {event}\n" if event else "")
+    return head + "".join(f"data: {line}\n" for line in data.splitlines() or [""]) + "\n"
+
+
+def _int_or_zero(value: str | None) -> int:
+    return int(value) if value and value.isdigit() and len(value) < 10 else 0
+
+
+def _duration(start: str | None, end: str | None) -> str:
+    try:
+        seconds = int((dt.datetime.fromisoformat(end) - dt.datetime.fromisoformat(start)).total_seconds())
+    except (TypeError, ValueError):
+        return ""
+    if seconds < 0:
+        return ""
+    return f"{seconds // 60} min {seconds % 60} s" if seconds >= 60 else f"{seconds} s"
 
 
 RTL_LANGUAGES = frozenset({"ar", "fa", "he", "ur"})
@@ -554,9 +745,9 @@ def static_dir() -> Path:
     return Path(str(resources.files("news_digest.web") / "static"))
 
 
-def create_app(cfg: Config, token: str) -> Starlette:
+def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Starlette:
     """The page routes (without the security layer: wrap it with `SecurityMiddleware` per listener)."""
-    handlers = App(cfg, token)
+    handlers = App(cfg, token, runner)
     routes = [
         Route("/", handlers.home),
         Route("/runs", handlers.archive),
@@ -573,6 +764,11 @@ def create_app(cfg: Config, token: str) -> Starlette:
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),
         Route("/api/providers/test", handlers.provider_test, methods=["POST"]),
         Route("/about", handlers.about),
+        Route("/jobs", handlers.jobs_page),
+        Route("/api/jobs", handlers.start_job, methods=["POST"]),
+        Route("/api/jobs/{job_id}", handlers.job_state),
+        Route("/api/jobs/{job_id}/events", handlers.job_events),
+        Route("/api/jobs/{job_id}/cancel", handlers.cancel_job, methods=["POST"]),
         Mount("/static", app=StaticFiles(directory=static_dir()), name="static"),
     ]
     app = Starlette(routes=routes, exception_handlers={HTTPException: handlers.error, Exception: handlers.error})
@@ -581,10 +777,10 @@ def create_app(cfg: Config, token: str) -> Starlette:
 
 
 def listener_apps(
-    cfg: Config, token: str, tailscale: TailscaleInfo | None = None
+    cfg: Config, token: str, tailscale: TailscaleInfo | None = None, runner: JobRunner | None = None
 ) -> list[tuple[Listener, SecurityMiddleware]]:
     """One app wrapped in the security layer of each listener. Raises StartupError (tailscale mode, no login)."""
-    app = create_app(cfg, token)
+    app = create_app(cfg, token, runner)
     return [(lis, SecurityMiddleware(app, lis, token)) for lis in build_listeners(cfg.server, tailscale)]
 
 
@@ -614,8 +810,13 @@ async def _run_servers(servers: list[_ListenerServer]) -> None:
     await asyncio.gather(*(server.serve() for server in servers))
 
 
-def serve(cfg: Config, tailscale: TailscaleInfo | None = None) -> None:
-    """Prepare the data folder and database, then serve every listener on 127.0.0.1 until stopped."""
+def serve(cfg: Config, tailscale: TailscaleInfo | None = None, runner: JobRunner | None = None) -> None:
+    """Prepare the data folder and database, then serve every listener on 127.0.0.1 until stopped.
+
+    Before serving, jobs left `running` by an ended app become `failed` (`JobRunner.recover`), then the
+    scheduler starts (its first check is the catch-up). On stop, a running job is cancelled and waited for.
+    `runner` replaces the job runner (the FakeText demo script); the command line never passes one.
+    """
     if cfg.server.remote_access == "tailscale" and tailscale is None:
         tailscale = detect_tailscale(cfg.server.port)
         if not tailscale.serve_hosts:
@@ -625,9 +826,11 @@ def serve(cfg: Config, tailscale: TailscaleInfo | None = None) -> None:
                 cfg.server.port,
             )
     token = new_token()
-    apps = listener_apps(cfg, token, tailscale)  # raises StartupError before anything is written
+    runner = runner if runner is not None else JobRunner(cfg)
+    apps = listener_apps(cfg, token, tailscale, runner)  # raises StartupError before anything is written
     ensure_data_dir(cfg)
     db.connect(cfg.data_dir / db.DB_NAME).close()  # runs pending migrations
+    runner.recover()
     servers = []
     for lis, app in apps:
         config = uvicorn.Config(
@@ -643,4 +846,13 @@ def serve(cfg: Config, tailscale: TailscaleInfo | None = None) -> None:
         servers.append(_ListenerServer(config))
         where = "this machine only" if lis.name == "local" or not lis.require_login else "Tailscale logins"
         print(f"news-digest {lis.name} listener on http://{HOST}:{lis.port} ({where})", flush=True)
-    asyncio.run(_run_servers(servers))
+    scheduler = Scheduler(cfg, runner)
+    scheduler.start()
+    try:
+        asyncio.run(_run_servers(servers))
+    finally:
+        scheduler.stop()
+        job = runner.cancel_current()
+        if job is not None:
+            print(f"news-digest: cancelling job {job.id} before stopping", flush=True)
+            runner.wait(job.id, SHUTDOWN_WAIT_S)

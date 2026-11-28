@@ -1,0 +1,123 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{#- The run page (spec 6): start a digest, the current job with its stage list and live log, the last jobs.
+    Forms post with the page token and work without JS; app.js follows a running job through SSE. -#}
+{% macro job_pill(status) -%}
+{% if status == "ok" %}<span class="pill pill-ok pill-dot" data-job-pill>OK</span>
+{% elif status == "failed" %}<span class="pill pill-act pill-dot" data-job-pill>Failed</span>
+{% elif status == "running" %}<span class="pill pill-watch pill-dot" data-job-pill>Running</span>
+{% elif status == "cancelled" %}<span class="pill pill-dot" data-job-pill>Cancelled</span>
+{% else %}<span class="pill pill-dot" data-job-pill>{{ status|capitalize }}</span>
+{% endif %}
+{%- endmacro %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="run-h">
+        <div class="eyebrow">Run</div>
+        <h1 class="page-title" id="run-h">Run a digest</h1>
+        <p class="lede">Fetch the feeds, let the model judge them and write today's digest. One job runs at a time,
+          here or from <span class="mono">news-digest run</span>.</p>
+      </section>
+
+      {% if error %}
+      <div class="callout" role="alert">{{ icon("triangle-alert") }}<div>{{ error }}</div></div>
+      {% endif %}
+
+      <section aria-labelledby="start-h">
+        <div class="section-head"><h2 id="start-h">Start</h2></div>
+        <form class="card card-pad" action="/api/jobs" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="kind" value="digest">
+          <div class="form-grid">
+            <div class="field">
+              <label for="run-window">Time window</label>
+              <select class="select" id="run-window" name="window">
+                {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="run-model">Model</label>
+              <select class="select" id="run-model" name="model">
+                {% for m in models %}<option value="{{ m }}"{% if m == default_model %} selected{% endif %}>{{ m }}</option>{% endfor %}
+              </select>
+              <span class="help">From <span class="mono">[text] models</span>. Tasks with their own model in config keep it.</span>
+            </div>
+          </div>
+          <div class="form-foot btn-row">
+            <button class="btn btn-primary" type="submit" data-run-now{% if running %} disabled title="A job is running"{% endif %}>{{ icon("zap", "icon-sm") }}Run now</button>
+            <button class="btn btn-secondary" type="button" disabled title="Making an episode comes with the radio feature">{{ icon("radio", "icon-sm") }}Make radio</button>
+          </div>
+        </form>
+      </section>
+
+      {% if current %}
+      {% set job = current.job %}
+      <section aria-labelledby="job-h">
+        <div class="section-head">
+          <h2 id="job-h">{{ "Current job" if current.live else "Job " ~ job.id }}</h2>
+          <span class="spacer"></span>
+          {% if current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
+        </div>
+        <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ current.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
+          <div class="card-head pad">
+            {{ job_pill(job.status) }}
+            <div class="row-main">
+              <div class="row-title">{{ current.title }}</div>
+              <div class="row-meta">{% for m in current.meta %}<span>{{ m }}</span>{% endfor %}<span>Job {{ job.id }}</span></div>
+            </div>
+            {% if current.live %}
+            <form action="/api/jobs/{{ job.id }}/cancel" method="post" data-cancel-form>
+              <input type="hidden" name="token" value="{{ token }}">
+              <button class="btn btn-secondary btn-sm" type="submit"{% if not current.can_cancel %} disabled title="This job runs in another process (news-digest run); stop it there"{% endif %}>{{ icon("x", "icon-sm") }}Cancel</button>
+            </form>
+            {% endif %}
+          </div>
+          {% if current.stages %}
+          <ol class="stages" aria-label="Stages">
+            {% for sid, label, state in current.stages %}
+            <li class="stage is-{{ state }}" data-stage="{{ sid }}"><span class="stage-mark" aria-hidden="true">{{ icon("check", "icon-sm") }}</span><span class="stage-label">{{ label }}</span><span class="visually-hidden stage-state">{{ state }}</span></li>
+            {% endfor %}
+          </ol>
+          {% endif %}
+          <div class="job-error row-error"{% if not (job.error and job.status != "ok") %} hidden{% endif %}>{{ job.error or "" }}</div>
+          <div class="log-head">{{ icon("file-text", "icon-sm") }}Log<span class="spacer"></span><span class="log-live" data-live{% if not current.live %} hidden{% endif %}>{{ icon("loader", "icon-sm spin") }}Live</span></div>
+          <ol class="log" aria-live="polite" data-log>
+            {% for line in current.lines %}
+            <li class="log-{{ line.type }}"><time>{{ line.time }}</time><span>{{ line.text }}</span></li>
+            {% else %}
+            <li class="log-empty" data-log-empty><span>No events yet.</span></li>
+            {% endfor %}
+          </ol>
+        </div>
+      </section>
+      {% endif %}
+
+      <section aria-labelledby="jobs-h">
+        <div class="section-head">
+          <h2 id="jobs-h">Last jobs</h2>
+          <span class="count">{{ jobs|length }}</span>
+        </div>
+        <div class="card">
+          {% if jobs %}
+          <ul class="list">
+            {% for row in jobs %}
+            <li>
+              <div class="row-main">
+                <a class="row-title" href="/jobs?job={{ row.job.id }}">{{ row.title }}</a>
+                <div class="row-meta">{% for m in row.meta %}<span>{{ m }}</span>{% endfor %}</div>
+                {% if row.job.error and row.job.status != "ok" %}<div class="row-error">{{ row.job.error }}</div>{% endif %}
+              </div>
+              <div class="row-end">{{ job_pill(row.job.status) }}</div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No jobs yet. Start the first digest above.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span>Times in {{ timezone }}</span>
+        <span><a href="/runs">All runs</a></span>
+      </footer>
+{% endblock %}

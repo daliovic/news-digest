@@ -5,7 +5,10 @@
   sets <html data-theme>. "?theme=dark" or "?theme=light" in the URL forces one (for screenshots).
   Writes (T3.2): feedback buttons, "Mute this source", Undo in Recent feedback and the provider "Test"
   buttons send JSON with the page token in X-ND-Token (the browser adds Origin). The settings forms are plain
-  HTML forms and work without this script. The job log comes in T4.1. Pages work without this script for reading.
+  HTML forms and work without this script.
+  Run page (T4.1): a running job ([data-job]) is followed through SSE (/api/jobs/<id>/events): new log lines,
+  the stage list and, at the end, the status. Starting and cancelling are plain forms, so they work without
+  this script. Pages work without this script for reading.
 */
 (function () {
   "use strict";
@@ -194,5 +197,100 @@
     else if (el.hasAttribute("data-mute-source")) muteSource(el);
     else if (el.hasAttribute("data-undo")) undoFeedback(el);
     else testProvider(el);
+  });
+
+  // Run page: follow a running job (server-sent events). Log text comes from the server, set as text only.
+  var STATUS = {
+    ok: ["OK", "pill-ok"], failed: ["Failed", "pill-act"], cancelled: ["Cancelled", ""], running: ["Running", "pill-watch"]
+  };
+
+  function followJob(box) {
+    if (box.getAttribute("data-status") !== "running" || !window.EventSource) return;
+    var log = box.querySelector("[data-log]");
+    var url = box.getAttribute("data-events") + "?after=" + encodeURIComponent(box.getAttribute("data-after") || "0");
+    var source = new EventSource(url);
+
+    function addLine(ev) {
+      var empty = log.querySelector("[data-log-empty]");
+      if (empty) empty.remove();
+      var li = document.createElement("li");
+      li.className = "log-" + ev.type;
+      var time = document.createElement("time");
+      time.textContent = ev.time || "";
+      var text = document.createElement("span");
+      text.textContent = ev.text || "";
+      li.appendChild(time);
+      li.appendChild(text);
+      var atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 24;
+      log.appendChild(li);
+      if (atBottom) log.scrollTop = log.scrollHeight;
+    }
+
+    function setStage(id) {
+      var stages = box.querySelectorAll("[data-stage]");
+      var at = -1;
+      for (var i = 0; i < stages.length; i++) if (stages[i].getAttribute("data-stage") === id) at = i;
+      if (at < 0) return;
+      for (var j = 0; j < stages.length; j++) setState(stages[j], j < at ? "done" : (j === at ? "current" : "pending"));
+    }
+
+    function setState(li, state) {
+      li.className = "stage is-" + state;
+      var label = li.querySelector(".stage-state");
+      if (label) label.textContent = state;
+    }
+
+    function finish(job) {
+      source.close();
+      box.setAttribute("data-status", job.status);
+      var stages = box.querySelectorAll("[data-stage]");
+      for (var i = 0; i < stages.length; i++) {
+        var cls = stages[i].className;
+        if (job.status === "ok") setState(stages[i], "done");
+        else if (cls.indexOf("is-current") >= 0) setState(stages[i], "failed");
+      }
+      var pill = box.querySelector("[data-job-pill]");
+      var look = STATUS[job.status] || [job.status, ""];
+      if (pill) {
+        pill.textContent = look[0];
+        pill.className = "pill pill-dot" + (look[1] ? " " + look[1] : "");
+      }
+      var live = box.querySelector("[data-live]");
+      if (live) live.hidden = true;
+      var cancel = box.querySelector("[data-cancel-form]");
+      if (cancel) cancel.remove();
+      var err = box.querySelector(".job-error");
+      if (err && job.error && job.status !== "ok") { err.textContent = job.error; err.hidden = false; }
+      var run = document.querySelector("[data-run-now]");
+      if (run) { run.disabled = false; run.removeAttribute("title"); }
+      if (job.status === "ok" && job.run_id) {
+        var head = box.parentNode.querySelector(".section-head");
+        if (head && !head.querySelector("[data-open-digest]")) {
+          var a = document.createElement("a");
+          a.className = "btn btn-secondary btn-sm";
+          a.href = "/r/" + encodeURIComponent(job.run_id);
+          a.setAttribute("data-open-digest", "");
+          a.textContent = "Open digest";
+          head.appendChild(a);
+        }
+      }
+    }
+
+    source.onmessage = function (msg) {
+      var ev;
+      try { ev = JSON.parse(msg.data); } catch (e) { return; }
+      addLine(ev);
+      if (ev.type === "stage" && ev.stage) setStage(ev.stage);
+    };
+    source.addEventListener("end", function (msg) {
+      var job;
+      try { job = JSON.parse(msg.data); } catch (e) { source.close(); return; }
+      finish(job);
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var boxes = document.querySelectorAll("[data-job]");
+    for (var i = 0; i < boxes.length; i++) followJob(boxes[i]);
   });
 })();
