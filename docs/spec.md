@@ -272,7 +272,8 @@ WAL mode. Migrations are numbered SQL files run on start.
 
 `window`, `model` (one of `[text] models`), `muted_topics` (list), `muted_sources` (list), `schedule_enabled`,
 `schedule_time` (`HH:MM`), `radio_auto` (bool), `music` (one of the bundled tracks or the config path). Defaults come
-from config; a value in prefs wins over config.
+from config; a value in prefs wins over config. `schedule_enabled` and `schedule_time` have no config keys: their built-in defaults are off and
+`08:00`.
 
 ### 4.5 Profile and sources
 

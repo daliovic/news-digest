@@ -112,7 +112,11 @@ tests/
   `news-digest run`); the kernel drops it when the process ends, so a crash leaves no stale lock. A second start
   gets 409 (`JobError`). Whoever holds the lock knows nothing else runs, so "app restarted" recovery (jobs and runs
   left `running`) happens on app start when the lock is free, and again at every job start. A job that runs in
-  `news-digest run` is cancelled there (Ctrl-C), not from the app. Run ids have minute precision, so a second
+  `news-digest run` is cancelled there (Ctrl-C or SIGTERM, then a wait of at most 20 s), not from the app. A
+  `running` row whose process ended without finishing it (for example a killed `news-digest run`) is marked
+  failed as soon as the app sees it while no job runs here and the lock is free. Stopping the app refuses new
+  jobs, ends open live logs and cancels the running job before the listeners stop (uvicorn waits for open
+  responses). Run ids have minute precision, so a second
   run in the same minute is refused with 409. The event file ends with an `end` line (final status). The SSE
   stream sends each line with `id` = its line number (resume by `Last-Event-ID` or `?after=N`) and ends with an
   `end` event that carries the job state. Every run uses the saved prefs (`window`, `model`, `muted_sources`,
