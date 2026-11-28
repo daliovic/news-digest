@@ -173,7 +173,7 @@ def test_invalid_digest_is_retried_once_then_succeeds(cfg, db):
     events = []
     outcome = do_run(cfg, db, fake, events=events)
     assert len(fake.calls("digest")) == 2
-    assert "for_you[0].summary: must not contain a URL" in fake.calls("digest")[1].user
+    assert "for_you[0].summary: must not contain a web address" in fake.calls("digest")[1].user
     assert outcome.digest["for_you"] == model_digest()["for_you"]
     assert any(e["type"] == "warning" and e.get("task") == "digest" for e in events)
     assert run_row(db)["status"] == "ok"
@@ -328,9 +328,9 @@ def test_injection_cannot_produce_a_url_or_unknown_link(cfg, db, answer):
     assert not (folder / "digest.json").exists()
     errors = " | ".join(info.value.errors)
     if answer is obedient_digest:
-        assert "overview: must not contain a URL" in errors
-        assert "for_you[0].action: must not contain a URL" in errors
-        assert "for_you[0].summary: must not contain a URL" in errors
+        assert "overview: must not contain a web address" in errors
+        assert "for_you[0].action: must not contain a web address" in errors
+        assert "for_you[0].summary: must not contain a web address" in errors
         assert "unknown ref 'a9'" in errors and "unknown ref '999'" in errors
     else:
         assert "Additional properties are not allowed ('url' was unexpected)" in errors

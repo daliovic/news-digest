@@ -312,7 +312,17 @@ def test_previous_cannot_be_this_run(digest, ctx):
 )
 def test_url_in_text(digest, ctx, text):
     digest["for_you"][0]["summary"] = text
-    assert_one_error(errors_of(digest, ctx), "for_you[0].summary", "must not contain a URL")
+    assert_one_error(errors_of(digest, ctx), "for_you[0].summary", "must not contain a web address")
+
+
+def test_web_address_error_names_the_match(digest, ctx):
+    digest["for_you"][0]["summary"] = "Works with Node.js/Deno today."
+    assert_one_error(
+        errors_of(digest, ctx),
+        "for_you[0].summary: must not contain a web address ('Node.js/D'); write names without '/' between them",
+    )
+    assert v.has_web_address("See \uff57\uff57\uff57.example") == "www."
+    assert v.has_web_address("Plain text.") is None
 
 
 @pytest.mark.parametrize(
@@ -346,7 +356,7 @@ def test_normal_text_is_not_a_web_address(digest, ctx, text):
 )
 def test_url_in_every_text_field(digest, ctx, where, path):
     where(digest)[path.rsplit(".", 1)[-1]] = "Read www.example.org"
-    assert_one_error(errors_of(digest, ctx), path, "URL")
+    assert_one_error(errors_of(digest, ctx), path, "web address")
 
 
 def test_em_dash_in_text(digest, ctx):
@@ -441,7 +451,7 @@ def test_shortlist_reason_text_rules(ctx):
     data = {"for_you": [{"ref": "2", "reason": "See www.example.com \u2014 now" + "x" * 200}]}
     errors = check_shortlist(data, ctx)
     assert len(errors) == 3, errors
-    for part, error in zip(("characters long", "URL", "em dash"), errors, strict=True):
+    for part, error in zip(("characters long", "web address", "em dash"), errors, strict=True):
         assert part in error
 
 

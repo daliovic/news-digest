@@ -263,16 +263,22 @@ def text_errors(path: str, kind: str, value: Any) -> list[str]:
     limit = TEXT_LIMITS[kind]
     if len(value) > limit:
         errors.append(f"{path}: is {len(value)} characters long, the most allowed is {limit}")
-    if has_web_address(value):
-        errors.append(f"{path}: must not contain a URL or web address (links go in refs)")
+    match = has_web_address(value)
+    if match is not None:
+        errors.append(
+            f"{path}: must not contain a web address ({_q(match)}); write names without '/' between them and put "
+            "links in refs"
+        )
     if EM_DASH in value:
         errors.append(f"{path}: must not contain an em dash; use a comma, a colon or two sentences")
     return errors
 
 
-def has_web_address(text: str) -> bool:
+def has_web_address(text: str) -> str | None:
+    """The first web address pattern found in the text (after NFKC normalization), or None."""
     normal = unicodedata.normalize("NFKC", text)
-    return bool(URL_IN_TEXT.search(normal) or HOST_WITH_PATH.search(normal))
+    found = URL_IN_TEXT.search(normal) or HOST_WITH_PATH.search(normal)
+    return found[0] if found else None
 
 
 def _slug_errors(path: str, slug: Any) -> list[str]:
