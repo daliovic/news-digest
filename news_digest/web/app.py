@@ -125,15 +125,15 @@ class App:
             rows[run_id] = {
                 "run_id": run_id,
                 "status": "ok",
-                "method": method.get("kind"),
-                "model": method.get("model"),
-                "items": stats.get("items"),
-                "feed_errors": stats.get("feed_errors"),
+                "method": views.text(method.get("kind")) or None,
+                "model": views.text(method.get("model")) or None,
+                "items": views.count(stats.get("items")),
+                "feed_errors": views.count(stats.get("feed_errors")),
                 "cost_usd": usage.get("cost_usd"),
                 "error": None,
                 "has_radio": (self.store.run_dir(run_id) / "radio" / "episode.json").is_file(),
                 "has_digest": True,
-                "v1_stats": [] if v2 else [s for s in d.get("stats") or [] if isinstance(s, str)][:2],
+                "v1_stats": [] if v2 else views.texts(d.get("stats"))[:2],
             }
         for run_id, row in self.store.db_runs().items():
             base = rows.get(run_id, {"run_id": run_id, "has_digest": False, "v1_stats": [], "has_radio": False})

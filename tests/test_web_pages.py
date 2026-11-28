@@ -1,5 +1,8 @@
 """Pages render the v1 and v2 fixtures (spec section 6 and 9, Web)."""
 
+import copy
+import json
+import os
 import re
 import shutil
 import sqlite3
@@ -259,3 +262,41 @@ def test_configured_window_is_offered():
     assert web_app.window_choices("24h")[0] == ("24h", "Last 24 hours")
     assert web_app.window_choices("12h")[-1] == ("12h", "Last 12 hours")
     assert web_app.window_choices("3d")[-1] == ("3d", "Last 3 days")
+
+
+def _field_paths(node, path=()):
+    """Every key path in a JSON document (dict keys and list indexes)."""
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield (*path, key)
+            yield from _field_paths(value, (*path, key))
+    elif isinstance(node, list):
+        for index, value in enumerate(node):
+            yield (*path, index)
+            yield from _field_paths(value, (*path, index))
+
+
+def _set(doc, path, value):
+    for key in path[:-1]:
+        doc = doc[key]
+    doc[path[-1]] = value
+
+
+@pytest.mark.parametrize("run_id", [V2_RUN, "2026-11-23-0800"])
+@pytest.mark.parametrize("bad", [["x", ["y"]], {"a": {"b": 1}}, 7])
+def test_malformed_digest_fields_never_break_pages(data_dir, run_id, bad):
+    """Every field of the latest digest (v2) or a v1 digest set to a wrong type: pages still render."""
+    path = data_dir / "runs" / run_id / "digest.json"
+    original = json.loads(path.read_text(encoding="utf-8"))
+    pages = ["/", f"/r/{run_id}", "/runs", "/stories", "/search?q=bank", "/about"]
+    site = client_for(make_config(data_dir))
+    stamp = 10**18
+    for field in _field_paths(original):
+        doc = copy.deepcopy(original)
+        _set(doc, field, bad)
+        path.write_text(json.dumps(doc), encoding="utf-8")
+        stamp += 1
+        os.utime(path, ns=(stamp, stamp))  # a new mtime for every version, so the store reads it again
+        for page in pages:
+            r = site.get(page)
+            assert r.status_code == 200, (field, page, r.status_code)

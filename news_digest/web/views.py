@@ -240,7 +240,7 @@ class Builder:
 
     def _story(self, run_id: str, s: dict, refs: RefIndex, version: int, titles: dict) -> Story:
         slug = clean_slug(s.get("slug")) or clean_slug(s.get("headline")) or "story"
-        area = self.area(s.get("area"), titles.get(s.get("area")))
+        area = self.area(s.get("area"), titles.get(_text(s.get("area"))))
         links, resolved = [], []
         for link in _dicts(s.get("links")):
             built = _link(link, refs)
@@ -587,3 +587,14 @@ def _num(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     return value
+
+
+# Public names for the archive rows in app.py, which read the same untrusted files.
+text = _text
+texts = _texts
+
+
+def count(value: Any) -> int | None:
+    """A non-negative whole number from a file, or None."""
+    n = _num(value)
+    return int(n) if n is not None and n >= 0 else None
