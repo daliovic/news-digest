@@ -144,6 +144,8 @@ def test_unusable_audio_is_bad_audio_and_counts(common, conn, tmp_path, answer, 
     [
         (rec.bad_request(), RequestRejected, None),
         (rec.key_refused(), ConfigError, None),
+        (rec.key_invalid(), ConfigError, None),
+        (rec.quota_429_no_details(), QuotaExceeded, "unknown"),
         (rec.server_error(), ProviderError, None),
         (rec.timeout(), ProviderError, None),
         (rec.quota_429("minute"), QuotaExceeded, "minute"),
@@ -157,6 +159,7 @@ def test_no_retry_on_any_error(common, conn, tmp_path, answer, error, scope):
         tts.synthesize(request(), tmp_path / "out")
     assert [c.method for c in http.calls] == ["countTokens"] * 3 + ["generateContent"] * 2
     assert http.responses == []
+    assert KEY not in str(info.value)
     if scope:
         assert info.value.scope == scope
     rows = [r for r in usage_rows(conn) if r["kind"] == "request"]
@@ -215,3 +218,20 @@ def test_real_client_does_not_follow_redirects():
     from news_digest.tts.http import _NoRedirect
 
     assert _NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example/") is None
+
+
+def test_wrong_key_says_check_the_key(common, tmp_path):
+    tts, _ = make(common, [rec.key_invalid()])
+    with pytest.raises(ConfigError, match="check the key"):
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+
+
+def test_count_tokens_429_is_not_the_tts_daily_quota(common, conn, tmp_path):
+    """countTokens has its own limits: even a per-day 429 there does not mark the day or say it is used up."""
+    tts, http = make(common, [rec.quota_429("day")])
+    with pytest.raises(QuotaExceeded, match="no TTS request was sent") as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    assert info.value.scope == "unknown"
+    assert "Daily quota" not in str(info.value)
+    assert [c.method for c in http.calls] == ["countTokens"]
+    assert usage_rows(conn) == []

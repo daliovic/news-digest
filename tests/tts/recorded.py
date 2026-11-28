@@ -50,23 +50,18 @@ class RecordedHttp:
 
 
 class FakeClock:
-    """Wall time and monotonic time that only move when the code waits."""
+    """Wall time that only moves when the code waits (or a test moves it)."""
 
     def __init__(self, start: dt.datetime):
         self.current = start
-        self.mono = 1000.0
         self.waits: list[float] = []
 
     def now(self) -> dt.datetime:
         return self.current
 
-    def monotonic(self) -> float:
-        return self.mono
-
     def wait(self, seconds, cancel) -> None:
         if seconds > 0:
             self.waits.append(round(seconds, 3))
-            self.mono += seconds
             self.current += dt.timedelta(seconds=seconds)
 
 
@@ -170,6 +165,32 @@ def quota_429(per: str) -> HttpResponse:
 
 def bad_request() -> HttpResponse:
     return google_error(400, "INVALID_ARGUMENT", 'Invalid JSON payload received. Unknown name "speakr"')
+
+
+def key_invalid() -> HttpResponse:
+    """What Google sends for a wrong key: HTTP 400 with ErrorInfo reason API_KEY_INVALID."""
+    return google_error(
+        400,
+        "INVALID_ARGUMENT",
+        "API key not valid. Please pass a valid API key.",
+        [
+            {
+                "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                "reason": "API_KEY_INVALID",
+                "domain": "googleapis.com",
+                "metadata": {"service": "generativelanguage.googleapis.com"},
+            },
+            {
+                "@type": "type.googleapis.com/google.rpc.LocalizedMessage",
+                "locale": "en-US",
+                "message": "API key not valid.",
+            },
+        ],
+    )
+
+
+def quota_429_no_details() -> HttpResponse:
+    return google_error(429, "RESOURCE_EXHAUSTED", "Resource has been exhausted (e.g. check quota).")
 
 
 def key_refused() -> HttpResponse:

@@ -79,7 +79,7 @@ class GeminiTts(SectionTts):
         wrapped = {"generateContentRequest": {"model": f"models/{model}", **json.loads(prepared.body_json)}}
         r = self._post(model, "countTokens", json.dumps(wrapped, ensure_ascii=False).encode("utf-8"), COUNT_TIMEOUT_S)
         if r.status != 200:
-            raise _error("countTokens (nothing was sent)", r)
+            raise _error("countTokens (nothing was sent)", r, count_tokens=True)
         total = _json(r, "countTokens").get("totalTokens")
         if not isinstance(total, int) or isinstance(total, bool):
             raise ProviderError("Gemini countTokens: the answer has no totalTokens")
@@ -145,9 +145,11 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _error(what: str, r: HttpResponse) -> Exception:
+def _error(what: str, r: HttpResponse, *, count_tokens: bool = False) -> Exception:
     """Map an HTTP error from Google to a TtsError. Google errors look like
-    {"error": {"code": 429, "message": "...", "status": "RESOURCE_EXHAUSTED", "details": [...]}}."""
+    {"error": {"code": 429, "message": "...", "status": "RESOURCE_EXHAUSTED", "details": [...]}}.
+
+    countTokens has its own limits, so a 429 there never says anything about the TTS daily quota."""
     try:
         err = json.loads(r.body or b"{}").get("error") or {}
     except (ValueError, AttributeError):
@@ -157,20 +159,35 @@ def _error(what: str, r: HttpResponse) -> Exception:
     status = str(err.get("status") or "")
     message = str(err.get("message") or "")[:MESSAGE_LIMIT]
     text = f"Gemini {what}: HTTP {r.status}{' ' + status if status else ''}{': ' + message if message else ''}"
+    details = err.get("details") or []
+    if r.status == 429 and count_tokens:
+        return QuotaExceeded(
+            f"{text}. countTokens limit reached; no TTS request was sent, wait, then try again", scope="unknown"
+        )
     if r.status == 429:
-        scope = quota_scope(err.get("details") or [])
+        scope = quota_scope(details)
         if scope == "minute":
             return QuotaExceeded(f"{text}. Per-minute limit: try again in a minute", scope="minute")
         if scope == "day":
             return QuotaExceeded(f"{text}. Daily quota used up: no more TTS requests today", scope="day")
         return QuotaExceeded(text, scope="unknown")
-    if r.status in (401, 403):
+    if r.status in (401, 403) or (r.status == 400 and _key_invalid(details)):
         return ConfigError(f"{text} (check the key in tts.api_key_file)")
     if r.status == 404:
         return ConfigError(f"{text} (check tts.model)")
     if 400 <= r.status < 500:
         return RequestRejected(text)
     return ProviderError(text)
+
+
+def _key_invalid(details: Any) -> bool:
+    """Google answers a wrong key with HTTP 400 and a google.rpc.ErrorInfo whose reason is API_KEY_INVALID."""
+    return any(
+        isinstance(d, dict)
+        and str(d.get("@type", "")).endswith("google.rpc.ErrorInfo")
+        and d.get("reason") == "API_KEY_INVALID"
+        for d in (details if isinstance(details, list) else [])
+    )
 
 
 def quota_scope(details: Any) -> str:
