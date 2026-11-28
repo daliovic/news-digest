@@ -1,0 +1,38 @@
+{
+  "generated_at": "2026-11-22T07:00+00:00",
+  "window_hours": 24.0,
+  "since": "2026-11-21T07:00+00:00",
+  "sections": {
+    "security": "Security",
+    "stack": "My stack",
+    "tech": "Tech",
+    "life": "Daily life"
+  },
+  "reddit": {
+    "tech": [
+      "examplehomelab",
+      "exampleprogramming"
+    ],
+    "security": [
+      "examplesecurity"
+    ]
+  },
+  "counts": {
+    "Example Security Wire": 1,
+    "Sample Dev Blog": 0,
+    "Sampleton news (Google News)": 0,
+    "Hacker News": 0
+  },
+  "errors": [],
+  "items": [
+    {
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Fictional Bank of Examplia looks into reports of copied cards",
+      "url": "https://security.example.com/2026/11/examplia-bank-reports",
+      "published": "2026-11-21T16:00+00:00",
+      "desc": "The bank said it is checking a small number of reports.",
+      "id": 1
+    }
+  ]
+}

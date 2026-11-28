@@ -1,0 +1,83 @@
+{
+  "generated_at": "2026-11-23T07:00+00:00",
+  "window_hours": 24.0,
+  "since": "2026-11-22T07:00+00:00",
+  "sections": {
+    "security": "Security",
+    "stack": "My stack",
+    "tech": "Tech",
+    "life": "Daily life"
+  },
+  "reddit": {
+    "tech": [
+      "examplehomelab",
+      "exampleprogramming"
+    ],
+    "security": [
+      "examplesecurity"
+    ]
+  },
+  "counts": {
+    "Example Security Wire": 2,
+    "Sample Dev Blog": 1,
+    "Sampleton news (Google News)": 1,
+    "Hacker News": 1
+  },
+  "errors": [
+    "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
+  ],
+  "items": [
+    {
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Fictional Bank of Examplia warns customers about card skimming",
+      "url": "https://security.example.com/2026/11/examplia-bank-skimming?utm_source=rss",
+      "published": "2026-11-22T18:30+00:00",
+      "desc": "The fictional bank said skimmers were found on 12 cash machines.",
+      "id": 1
+    },
+    {
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Made-up router firmware patch fixes a remote login flaw",
+      "url": "https://security.example.com/2026/11/router-patch",
+      "published": "2026-11-22T12:05+00:00",
+      "desc": "Version 4.2 closes a flaw that let anyone log in from the internet.",
+      "discussion_url": "https://security.example.com/2026/11/router-patch#comments",
+      "also_in": [
+        "Hacker News"
+      ],
+      "id": 2
+    },
+    {
+      "section": "stack",
+      "source": "Sample Dev Blog",
+      "title": "Sample Runtime 9.1 released with faster startup",
+      "url": "https://blog.example.org/runtime-9-1",
+      "published": "2026-11-22T15:00+00:00",
+      "desc": "Startup is about twice as fast.",
+      "id": 3
+    },
+    {
+      "section": "life",
+      "source": "Sampleton news (Google News)",
+      "outlet": "Sampleton Times",
+      "title": "Sampleton city plans three new bus lines",
+      "url": "https://news.google.com/rss/articles/CBMiExampleOpaqueId0001?oc=5",
+      "published": "2026-11-22T17:45+00:00",
+      "via_google_news": true,
+      "id": 4
+    },
+    {
+      "section": "tech",
+      "source": "Hacker News",
+      "title": "Show HN: A tiny made-up text editor",
+      "url": "https://editor.example.net/",
+      "published": "2026-11-22T20:00+00:00",
+      "score": 412,
+      "comments": 128,
+      "discussion_url": "https://news.ycombinator.com/item?id=90000001",
+      "id": 5
+    }
+  ]
+}

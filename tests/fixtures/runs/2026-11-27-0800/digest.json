@@ -1,0 +1,69 @@
+{
+  "version": 2,
+  "run_id": "2026-11-27-0800",
+  "generated_at": "2026-11-27T08:02:40+01:00",
+  "window_hours": 24,
+  "method": {
+    "kind": "claude_cli",
+    "model": "sonnet"
+  },
+  "stats": {
+    "items": 1,
+    "feeds": 1,
+    "feed_errors": 0,
+    "reddit": 0,
+    "articles_read": 0
+  },
+  "usage": {
+    "input_tokens": 9000,
+    "output_tokens": 1200,
+    "cost_usd": 0.03
+  },
+  "warnings": [],
+  "overview": "A quiet day. A made-up bank is checking reports of copied cards.",
+  "for_you": [
+    {
+      "slug": "examplia-bank-skimming",
+      "area": "security",
+      "status": "watch",
+      "headline": "Fictional Bank of Examplia checks reports of copied cards",
+      "summary": "The bank said it is checking a small number of reports of copied cards.",
+      "impact": "Nothing to do yet if you bank there, but watch for news.",
+      "action": null,
+      "links": [
+        {
+          "label": "Example Security Wire",
+          "ref": "1"
+        }
+      ],
+      "basis": "Feed text only",
+      "previous": null
+    }
+  ],
+  "sections": [
+    {
+      "id": "money",
+      "items": []
+    },
+    {
+      "id": "security",
+      "items": []
+    },
+    {
+      "id": "work",
+      "items": []
+    },
+    {
+      "id": "life",
+      "items": []
+    },
+    {
+      "id": "forums",
+      "items": []
+    },
+    {
+      "id": "also",
+      "items": []
+    }
+  ]
+}

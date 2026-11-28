@@ -3,7 +3,8 @@
     "security": "Security",
     "stack": "My stack",
     "tech": "Tech",
-    "money": "Money"
+    "money": "Money",
+    "life": "Daily life"
   },
   "sources": [
     {
@@ -41,6 +42,13 @@
       "type": "lobsters",
       "limit": 10,
       "url": "https://lobste.rs/hottest.json"
+    },
+    {
+      "section": "life",
+      "name": "Sampleton news (Google News)",
+      "type": "rss",
+      "limit": 10,
+      "url": "https://news.google.com/rss/search?q=Sampleton+when:1d&hl=en-US&gl=US&ceid=US:en"
     },
     {
       "section": "tech",

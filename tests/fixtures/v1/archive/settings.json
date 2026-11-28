@@ -1,0 +1,10 @@
+{
+  "model": "sonnet",
+  "window": "24h",
+  "muted_sources": [
+    "Example Noisy Feed"
+  ],
+  "muted_topics": [
+    "celebrity gossip"
+  ]
+}

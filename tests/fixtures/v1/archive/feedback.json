@@ -1,0 +1,32 @@
+[
+  {
+    "id": "f0a1b2c3d4",
+    "ts": "2026-11-22T09:15:02+00:00",
+    "run": "2026-11-22-0800",
+    "key": "examplia-bank-skimming",
+    "kind": "up",
+    "headline": "Fictional Bank of Examplia checks reports of copied cards",
+    "source": "Example Security Wire",
+    "area": "security"
+  },
+  {
+    "id": "f0a1b2c3d5",
+    "ts": "2026-11-23T08:40:11+00:00",
+    "run": "2026-11-23-0800",
+    "key": "5",
+    "kind": "down",
+    "headline": "Show HN: A tiny made-up text editor",
+    "source": "Hacker News",
+    "area": "forums"
+  },
+  {
+    "id": "f0a1b2c3d6",
+    "ts": "2026-11-23T08:41:30+00:00",
+    "run": "2026-11-23-0800",
+    "key": "examplia-bank-skimming",
+    "kind": "done",
+    "headline": "Fictional Bank of Examplia finds card skimmers on 12 machines",
+    "source": "Example Security Wire",
+    "area": "security"
+  }
+]

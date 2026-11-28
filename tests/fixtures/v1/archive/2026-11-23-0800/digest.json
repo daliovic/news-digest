@@ -1,12 +1,12 @@
 {
-  "title": "News Digest 28 Nov 2026",
+  "title": "News Digest 23 Nov 2026",
   "eyebrow": "News digest · last 24 hours",
-  "heading": "Saturday, 28 November 2026",
+  "heading": "Monday, 23 November 2026",
   "stats": [
-    "11 items",
-    "6 feeds, 1 error",
-    "1 subreddit",
-    "2 articles read",
+    "5 items",
+    "4 feeds, 1 error",
+    "3 subreddits",
+    "1 article read",
     "generated 08:03 Tunis time"
   ],
   "overview": "One security story needs attention: a made-up bank found card skimmers. The rest is quiet.",
@@ -22,14 +22,18 @@
       "links": [
         {
           "label": "Example Security Wire",
-          "ref": 2
+          "ref": 1
+        },
+        {
+          "label": "HN thread",
+          "url": "https://news.ycombinator.com/item?id=90000004"
         }
       ],
       "basis": "Read: Example Security Wire article",
       "previous": {
-        "run": "2026-11-27-0800",
+        "run": "2026-11-22-0800",
         "slug": "examplia-bank-skimming",
-        "label": "27 Nov"
+        "label": "22 Nov"
       }
     }
   ],
@@ -45,7 +49,7 @@
       "items": [
         {
           "headline": "Router firmware 4.2 fixes a remote login flaw",
-          "ref": 3,
+          "ref": 2,
           "status": "watch",
           "note": "Update if you use this router.",
           "meta": "Example Security Wire"
@@ -58,7 +62,7 @@
       "items": [
         {
           "headline": "Sample Runtime 9.1 removes two old flags",
-          "ref": 4,
+          "ref": 3,
           "status": "know",
           "meta": "Sample Dev Blog"
         }
@@ -66,8 +70,15 @@
     },
     {
       "id": "life",
-      "title": "Daily life in Tunisia",
-      "items": []
+      "title": "Daily life",
+      "items": [
+        {
+          "headline": "Sampleton city plans three new bus lines",
+          "ref": 4,
+          "status": "know",
+          "meta": "Sampleton Times"
+        }
+      ]
     },
     {
       "id": "forums",
@@ -78,7 +89,7 @@
           "items": [
             {
               "headline": "Show HN: A tiny made-up text editor",
-              "ref": 6,
+              "ref": 5,
               "meta": "Hacker News · 412 pts · 128 comments",
               "discussion_label": "HN thread"
             }
@@ -101,20 +112,14 @@
     {
       "id": "also",
       "title": "Also happening",
-      "items": [
-        {
-          "headline": "Example payment app adds two-step login",
-          "ref": 1,
-          "meta": "Example Security Wire"
-        }
-      ]
+      "items": []
     }
   ],
   "warnings": [
     "Example Broken Feed: feed failed (HTTPError 404)"
   ],
   "footer": [
-    "Feeds checked 28 Nov 2026, 08:00 Tunis time.",
+    "Feeds checked 23 Nov 2026, 08:00 Tunis time.",
     "Ranked for the reader profile in profile.md."
   ]
 }

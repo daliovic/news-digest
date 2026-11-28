@@ -8,8 +8,8 @@
     "model": "sonnet"
   },
   "stats": {
-    "items": 11,
-    "feeds": 6,
+    "items": 12,
+    "feeds": 7,
     "feed_errors": 1,
     "reddit": 1,
     "articles_read": 2
@@ -39,7 +39,10 @@
         }
       ],
       "basis": "Read: Example Security Wire article",
-      "previous": null
+      "previous": {
+        "run": "2026-11-27-0800",
+        "slug": "examplia-bank-skimming"
+      }
     },
     {
       "slug": "sample-runtime-9-1",
@@ -60,6 +63,28 @@
         }
       ],
       "basis": "Read: Sample Dev Blog post",
+      "previous": null
+    },
+    {
+      "slug": "made-up-text-editor",
+      "area": "work",
+      "status": "know",
+      "headline": "A tiny made-up text editor gets wide interest on Hacker News",
+      "summary": "A small text editor shown on Hacker News reached 412 points and 128 comments.",
+      "impact": "It may be worth a look if you want a lighter editor.",
+      "action": null,
+      "links": [
+        {
+          "label": "Show HN post",
+          "ref": "6"
+        },
+        {
+          "label": "HN thread",
+          "ref": "6",
+          "thread": true
+        }
+      ],
+      "basis": "Feed text only: the article could not be read",
       "previous": null
     }
   ],
@@ -93,16 +118,19 @@
     },
     {
       "id": "life",
-      "items": []
+      "items": [
+        {
+          "headline": "Sampleton city plans three new bus lines",
+          "ref": "10",
+          "status": "know",
+          "note": "Feed text only.",
+          "slug": null
+        }
+      ]
     },
     {
       "id": "forums",
       "items": [
-        {
-          "headline": "Show HN: A tiny made-up text editor",
-          "ref": "6",
-          "note": null
-        },
         {
           "headline": "Ask HN: How do you back up a home server?",
           "ref": "7",

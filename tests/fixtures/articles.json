@@ -20,6 +20,20 @@
       "url": "https://blog.example.org/runtime-9-1",
       "status": "ok",
       "text": "Sample Runtime 9.1 starts about twice as fast as 9.0. The flags --old-mode and --legacy are removed. Upgrade notes are in the sample docs."
+    },
+    {
+      "ref": "a4",
+      "source_ref": "10",
+      "url": "https://news.google.com/rss/articles/CBMiExampleOpaqueId0001?oc=5",
+      "status": "feed_only",
+      "text": ""
+    },
+    {
+      "ref": "a5",
+      "source_ref": "6",
+      "url": "https://editor.example.net/",
+      "status": "failed",
+      "text": ""
     }
   ]
 }

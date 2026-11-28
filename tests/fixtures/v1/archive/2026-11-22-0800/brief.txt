@@ -1,0 +1,5 @@
+# brief generated 2026-11-22T07:00+00:00 UTC, window 24h, times are Tunis (UTC+1) 'DD HH:MM'
+# id | source[/outlet] | time | score/comments | title | desc
+
+## security
+1 | Example Security Wire | 21 17:00 | - | Fictional Bank of Examplia looks into reports of copied cards | The bank said it is checking a small number of reports.

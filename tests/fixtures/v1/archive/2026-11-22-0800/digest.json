@@ -1,0 +1,57 @@
+{
+  "title": "News Digest 22 Nov 2026",
+  "eyebrow": "News digest · last 24 hours",
+  "heading": "Sunday, 22 November 2026",
+  "stats": [
+    "1 item",
+    "4 feeds, 0 errors",
+    "3 subreddits",
+    "0 articles read",
+    "generated 08:02 Tunis time"
+  ],
+  "overview": "A quiet day. A made-up bank is checking reports of copied cards.",
+  "for_you": [
+    {
+      "slug": "examplia-bank-skimming",
+      "area": "security",
+      "status": "watch",
+      "headline": "Fictional Bank of Examplia checks reports of copied cards",
+      "summary": "The bank said it is checking a small number of reports of copied cards.",
+      "impact": "Nothing to do yet if you bank there.",
+      "links": [
+        {
+          "label": "Example Security Wire",
+          "ref": 1
+        }
+      ],
+      "basis": "Feed text only"
+    }
+  ],
+  "sections": [
+    {
+      "id": "money",
+      "title": "Money & banks",
+      "items": []
+    },
+    {
+      "id": "security",
+      "title": "Security & privacy",
+      "items": []
+    },
+    {
+      "id": "work",
+      "title": "Work & tech stack",
+      "items": []
+    },
+    {
+      "id": "life",
+      "title": "Daily life",
+      "items": []
+    }
+  ],
+  "warnings": [],
+  "footer": [
+    "Feeds checked 22 Nov 2026, 08:00 Tunis time.",
+    "Ranked for the reader profile in profile.md."
+  ]
+}

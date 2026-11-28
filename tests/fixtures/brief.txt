@@ -16,5 +16,10 @@
 7 | Hacker News | 27 17:40 | 233p/301c | Ask HN: How do you back up a home server?
 8 | Lobste.rs | 28 05:10 | 45p/12c | Writing a toy database in a weekend | databases, programming
 9 | Lobste.rs | 27 17:00 | 17p/3c | Notes on a made-up build tool | practices
+
+## life
+10 | Sampleton news (Google News)/Sampleton Times | 27 18:45 | - | Sampleton city plans three new bus lines
+
+## tech
 r1 | r/examplehomelab | 27 15:20 | 1520p/210c | My fictional homelab rack after one year | Three small machines, one switch and a lot of labels.
 r2 | r/examplehomelab | 27 20:05 | 640p/88c | Sample NAS vendor ends updates for older models
