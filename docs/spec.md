@@ -23,6 +23,7 @@ Made by Daly (2026-11-28):
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
+| UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
 | Reddit | Public JSON listing (`/r/<sub>/top.json`), with scores and comments. No MCP. |
 
@@ -299,9 +300,14 @@ page token (`X-ND-Token` header or `token` form field) and an `Origin` that is p
 Server-rendered with Jinja2. One CSS file based on today's `template.html` and `app.css`. Mobile first, single
 column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS uses logical properties.
 
+- **Home**: heading for the day, overview, quick action tiles, the radio player card for the latest episode, a
+  compact "For you" list (status pill, headline, area, "Developing" or "Feed text only" badge; each row links to
+  the story card in the digest), and the recent runs with "Run now". No full story cards on Home.
 - **Digest**: eyebrow, heading, stats, overview, "For you" cards (status pill, developing badge with a link to the
-  story, summary, impact, action, links, basis), area sections, forums, also happening, warnings, footer. Feedback
-  buttons on every item. A "Listen" button when an episode exists, or "Make radio episode" with the estimate.
+  story, summary, impact, action, links, basis, and for a developing story its earlier runs as a timeline,
+  collapsed by default), area sections, forums, also happening, warnings, footer. Feedback buttons on every item:
+  a More / Less / Done pill group on "For you" cards, icon-only buttons (up, down, done) on section items. A
+  "Listen" button when an episode exists, or "Make radio episode" with the estimate.
 - **Archive**: runs by date, failed runs shown with their error.
 - **Story**: all runs of one slug in order.
 - **Search**: results with run date and area.
@@ -320,14 +326,24 @@ JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages w
 Daly's direction (2026-11-28): the look should be similar to the ElevenLabs web app (a screenshot was shared). We
 copy the style, not the brand: our own name, icons and content, no ElevenLabs logo, wording or assets.
 
+**Approved design reference** (Daly, 2026-11-28): the static mockup in `docs/mockups/` (`index.html`,
+`digest.html`, `settings.html`, `mockup.css`, `mockup.js`) is the approved design. T3.1 follows it and reuses the
+`mockup.css` tokens (CSS custom properties for colors, spacing and radii, light and dark) and component classes in
+`static/app.css`. Where this section and the mockup differ, the mockup wins.
+
 - **Layout**: a fixed left sidebar (about 240 px) with the app name at the top, main links with an icon each
   (Home, Archive, Stories, Radio, Run, Settings), an "Areas" group below them (one link per configured area, like
   the "Pinned" group), and About at the bottom. A thin top bar over the content holds the page title on the left
   and a rounded search field in the middle ("Search digests..."). On a phone the sidebar becomes a drawer opened
   from a button in the top bar.
 - **Home**: a centered heading for the day (for example "Saturday, 28 November") with the overview under it, a row
-  of round-cornered icon tiles for quick actions (Listen, Run now, Archive, Stories, Settings), then the "For you"
-  cards and the area sections.
+  of round-cornered icon tiles for quick actions (Listen, Run now, Archive, Stories, Settings), the radio player
+  card, a compact "For you" list (one row per story, not full cards; Daly, 2026-11-28), and the recent runs.
+- **Feedback buttons** (Daly, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
+  Done; on section items the same three as icon-only buttons. A pressed button is a filled pill (black in light
+  mode); a story marked done fades. A separate icon button mutes the source.
+- **Developing stories** (Daly, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
+  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS).
 - **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
   16 px radius and no heavy shadows, plenty of white space. Primary buttons are black pills with white text;
   secondary buttons are white pills with a grey border. Active sidebar link: light grey rounded background.
