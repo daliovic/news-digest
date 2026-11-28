@@ -2,6 +2,7 @@
 
 import dataclasses
 import datetime as dt
+import json
 import os
 import threading
 
@@ -10,18 +11,21 @@ import pytest
 from news_digest.config import RedditConfig
 from news_digest.pipeline import brief, reddit
 from news_digest.pipeline.digest import (
+    RETRY_ERROR_CHARS,
     FeedbackSummary,
     HistoryEntry,
     brief_input_tokens,
     brief_token_budget,
     default_steps,
     run_digest,
+    task_inputs,
 )
-from news_digest.pipeline.validate import check_digest, load_context
+from news_digest.pipeline.validate import TEXT_LIMITS, check_digest, load_context
 from news_digest.store import db as store_db
 from news_digest.store import runs
-from news_digest.textgen.base import Usage
+from news_digest.textgen.base import MAX_ERRORS_SHOWN, Usage, retry_input
 from news_digest.textgen.fake import FakeText
+from news_digest.textgen.tasks import DIGEST
 from tests.digest_helpers import (
     FIXTURES,
     RUN_ID,
@@ -127,8 +131,23 @@ def test_budget_leaves_room_for_every_other_input(cfg):
     with_profile = brief_token_budget(cfg, big_profile, history, FEEDBACK)
     assert empty - with_profile >= 10_000
     # The digest task must also fit the largest articles block after the shortlist.
-    articles_room = cfg.digest.for_you_max * 4000 // brief.BYTES_PER_TOKEN
+    articles_room = cfg.digest.for_you_max * 4000 * 2 // brief.BYTES_PER_TOKEN  # Arabic: 2 bytes a character
     assert cfg.text.max_input_tokens - empty > articles_room
+
+
+def test_budget_covers_arabic_articles_and_reasons(cfg):
+    """The digest input with full Arabic picks and articles still fits when the brief uses its whole budget."""
+    profile, history = "p", fixture_history()
+    budget = brief_token_budget(cfg, profile, history, FEEDBACK)
+    n = cfg.digest.for_you_max
+    inputs = task_inputs(cfg, profile, "", history, FEEDBACK)
+    inputs["shortlist"] = [{"ref": "r9999", "reason": "ق" * TEXT_LIMITS["reason"]}] * n
+    inputs["articles"] = [{"ref": "a99", "source_ref": "r9999", "status": "ok", "text": "ع" * 4000}] * n
+    retry = retry_input("", ["خ" * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN)
+    used = sum(
+        brief.estimate_tokens(t) for t in (DIGEST.system(inputs), DIGEST.user(inputs), json.dumps(DIGEST.schema), retry)
+    )
+    assert used + budget <= cfg.text_for("digest").max_input_tokens
 
 
 def test_budget_uses_the_smaller_task_limit(cfg):

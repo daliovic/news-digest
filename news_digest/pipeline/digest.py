@@ -52,6 +52,9 @@ DIGEST_VERSION = 2
 # Room kept for inputs that are not known before the fetch (upper bounds, for the brief budget).
 ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4)
 RETRY_ERROR_CHARS = 300  # one error line of the retry input
+# The placeholder character of those reserves: 2 UTF-8 bytes, the worst case for Arabic text (an ASCII "x" is
+# 1 byte, so it would reserve about half the tokens an Arabic article needs).
+WIDE_CHAR = "\u0628"  # ARABIC LETTER BEH
 
 
 @dataclass(frozen=True)
@@ -298,12 +301,12 @@ def brief_token_budget(
     ARTICLE_TEXT_CHARS. The brief must fit the smaller of the two.
     """
     inputs = task_inputs(cfg, profile, "", history, feedback)
-    retry = retry_input("", ["x" * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN)
+    retry = retry_input("", [WIDE_CHAR * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN)
     n = cfg.digest.for_you_max
     digest_inputs = {
         **inputs,
-        "shortlist": [{"ref": "r9999", "reason": "x" * TEXT_LIMITS["reason"]}] * n,
-        "articles": [{"ref": "a99", "source_ref": "r9999", "status": "ok", "text": "x" * ARTICLE_TEXT_CHARS}] * n,
+        "shortlist": [{"ref": "r9999", "reason": WIDE_CHAR * TEXT_LIMITS["reason"]}] * n,
+        "articles": [{"ref": "a99", "source_ref": "r9999", "status": "ok", "text": WIDE_CHAR * ARTICLE_TEXT_CHARS}] * n,
     }
     budgets = []
     for task, task_in in ((SHORTLIST, inputs), (DIGEST, digest_inputs)):
