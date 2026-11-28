@@ -138,3 +138,19 @@ def test_schemas_use_only_the_common_subset(name):
 def untrusted_rows(text):
     body = text.split("<untrusted_data>\n", 1)[1].split("\n</untrusted_data>", 1)[0]
     return [json.loads(line) for line in body.splitlines()]
+
+
+@pytest.mark.parametrize("name", ["shortlist", "digest", "radio_script"])
+def test_provider_schemas_have_no_meta_keywords(name):
+    # claude -p (and some API providers) reject a "$schema" draft they do not know; local validation
+    # picks Draft 2020-12 in code (textgen/base.py), so the schema files carry only the shared subset.
+    def walk(node):
+        if isinstance(node, dict):
+            assert not {"$schema", "$id"} & node.keys()
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in node:
+                walk(value)
+
+    walk(load_schema(name))
