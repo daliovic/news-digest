@@ -19,9 +19,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from news_digest.config import Config
+from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
+from news_digest.textgen.base import MAX_ATTEMPTS
 
 MAX_PROFILE_CHARS = 100_000
 MAX_SOURCES_CHARS = 1_000_000
@@ -236,6 +237,21 @@ class ProviderChecks:
         except TtsError as e:
             return ProviderResult(False, str(e) or type(e).__name__)
         return ProviderResult(True, result.message)
+
+
+def worst_case(cfg: Config) -> str | None:
+    """API methods have no spend cap: the most tokens one run can use (architecture 3.5). None for CLI methods.
+
+    A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
+    task's `max_input_tokens` plus `max_output_tokens`.
+    """
+    if cfg.text.method not in API_TEXT_METHODS:
+        return None
+    tokens = 0
+    for task in ("shortlist", "digest"):
+        t = cfg.text_for(task)
+        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
+    return f"{2 * MAX_ATTEMPTS} calls, {tokens:,} tokens"
 
 
 def checked_at(tz: Any) -> str:

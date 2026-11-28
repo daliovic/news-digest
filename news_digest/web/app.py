@@ -299,6 +299,7 @@ class App:
             errors=errors,
             events=[self._event_row(e) for e in events],
             quota=quota,
+            worst_case=st.worst_case(self.cfg),
         )
 
     def _event_row(self, e: fb.Event) -> dict:

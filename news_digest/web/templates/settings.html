@@ -153,6 +153,7 @@
                 {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
                 {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}
                 {% if cfg.text.api_key_file %}<span>Key <b>{{ cfg.text.api_key_file }}</b></span>{% endif %}
+                {% if worst_case %}<span>Worst case <b>{{ worst_case }} per run</b></span>{% endif %}
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="text">Test</button>
