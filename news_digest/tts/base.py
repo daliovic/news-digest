@@ -179,13 +179,10 @@ class TtsProvider(Protocol):
 
 
 class Clock:
-    """Wall time (for the quota day), a monotonic time (for spacing) and a wait that a cancel can stop."""
+    """Wall time (for the quota day and the spacing) and a wait that a cancel can stop."""
 
     def now(self) -> dt.datetime:
         return dt.datetime.now(dt.UTC)
-
-    def monotonic(self) -> float:
-        return time.monotonic()
 
     def wait(self, seconds: float, cancel: threading.Event | None) -> None:
         if seconds <= 0:

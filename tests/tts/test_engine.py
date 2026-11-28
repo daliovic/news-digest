@@ -22,6 +22,21 @@ def test_requests_are_spaced_by_min_interval(common, clock, tmp_path):
     assert clock.waits == [30.0, 30.0]  # none before the first request
 
 
+def test_spacing_holds_across_jobs(common, clock, tmp_path):
+    """A "Try again" right after a job waits for min_interval_s from the last attempt in tts_usage."""
+    FakeTTS(**common).synthesize(req(SECTIONS[:1]), tmp_path / "a")
+    clock.current += dt.timedelta(seconds=10)
+    FakeTTS(**common).synthesize(req(SECTIONS[1:2]), tmp_path / "b")
+    assert clock.waits == [20.0]
+
+
+def test_no_wait_when_the_last_attempt_is_old(common, clock, tmp_path):
+    FakeTTS(**common).synthesize(req(SECTIONS[:1]), tmp_path / "a")
+    clock.current += dt.timedelta(minutes=5)
+    FakeTTS(**common).synthesize(req(SECTIONS[1:2]), tmp_path / "b")
+    assert clock.waits == []
+
+
 def test_retry_after_a_mid_job_failure_sends_only_the_missing_sections(common, conn, tmp_path):
     failing = FakeTTS(fail={1: ProviderError("HTTP 500")}, **common)
     with pytest.raises(ProviderError):

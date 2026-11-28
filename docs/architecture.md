@@ -216,11 +216,12 @@ the approved Arabic episode (0.053 s of audio and 0.55 input tokens per characte
 | Adapter | Endpoint | Validation | Notes |
 |---|---|---|---|
 | `gemini` | `POST v1beta/models/<model>:generateContent`, key in `x-goog-api-key` | `countTokens` with the same body | default `gemini-3.8-flash-tts`, Aoede, style "news broadcast". Free tier 10 requests/day, reset at midnight Pacific |
-| `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, voice from `GET .../audio/speech/models` when offered) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
+| `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, non-empty voice) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
 
 Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
 a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the
-job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s`; and the UI calls the number "local count" because
+job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s`, counted from the last attempt in `tts_usage`, so a
+"Try again" right after a job also waits; and the UI calls the number "local count" because
 other use of the same key is not seen), no automatic retry, a cost estimate before every job, prices in config with a "checked on" date.
 
 ## 4. Storage

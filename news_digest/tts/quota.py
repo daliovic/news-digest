@@ -86,6 +86,22 @@ class QuotaCounter:
             raise
         return int(cur.lastrowid)
 
+    def last_request_at(self) -> dt.datetime | None:
+        """When the latest attempt for this provider and model was written (any day), or None."""
+        row = self.conn.execute(
+            "SELECT created_at FROM tts_usage WHERE provider = ? AND model = ? AND kind = 'request' "
+            "ORDER BY id DESC LIMIT 1",
+            (self.provider, self.model),
+        ).fetchone()
+        return dt.datetime.fromisoformat(row[0]) if row else None
+
+    def seconds_until_next(self, min_interval_s: float) -> float:
+        """How long to wait so this request starts `min_interval_s` after the last one, also from an earlier job."""
+        last = self.last_request_at()
+        if last is None:
+            return 0.0
+        return max(0.0, (last + dt.timedelta(seconds=min_interval_s) - self.clock.now()).total_seconds())
+
     def finish(
         self,
         attempt_id: int,
@@ -121,7 +137,7 @@ class QuotaCounter:
         return self.clock.now().astimezone(self.zone)
 
     def _stamp(self) -> str:
-        return self.clock.now().astimezone(self.zone).isoformat(timespec="seconds")
+        return self.clock.now().astimezone(self.zone).isoformat(timespec="milliseconds")
 
 
 def _when(moment: dt.datetime) -> str:

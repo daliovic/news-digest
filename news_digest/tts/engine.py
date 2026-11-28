@@ -9,7 +9,8 @@ synthesize():
    anything is sent.
 3. Each of those sections is built once and checked (Gemini: countTokens on that exact body). A failed check stops
    the job before anything is sent.
-4. The sections are sent in order, spaced by `min_interval_s`. Each attempt is written to `tts_usage` before it is
+4. The sections are sent in order, spaced by `min_interval_s` from the last attempt in `tts_usage` (also one from an
+   earlier job). Each attempt is written to `tts_usage` before it is
    sent. The first failure stops the job; nothing is retried. Finished sections are already in the cache, so
    "Try again" only sends the missing ones.
 5. The dropped text check runs on the finished episode (check.py).
@@ -179,19 +180,17 @@ class SectionTts:
             input_tokens[i] = self._check(prepared[i], model)
 
         results: list[SectionResult] = []
-        last_start: float | None = None
         for i, text in enumerate(texts):
             dest = out_dir / names[i]
             if i in cached:
                 link_into(cached[i], dest)
                 results.append(self._result(i, dest, text, cached=True))
                 continue
-            if last_start is not None:
-                self.clock.wait(last_start + self.min_interval_s - self.clock.monotonic(), cancel)
+            # Spacing uses the last attempt in tts_usage, so "Try again" right after a job also waits.
+            self.clock.wait(quota.seconds_until_next(self.min_interval_s), cancel)
             if cancel is not None and cancel.is_set():
                 raise Cancelled(f"cancelled before section {i + 1} of {len(texts)}")
             attempt = quota.record_attempt(job_id)
-            last_start = self.clock.monotonic()
             try:
                 sent = self._send(prepared[i], model)
             except QuotaExceeded as e:
