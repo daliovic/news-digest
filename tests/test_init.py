@@ -222,12 +222,14 @@ def args_for(config: Path, examples: str | None) -> argparse.Namespace:
 def cli_paths(paths, monkeypatch):
     examples, config, data_dir = paths
     monkeypatch.setattr("news_digest.resources.examples_dir", lambda: examples)
+    # The example config uses port 8765 (the old app's port): no test may bind it, even for a moment.
+    monkeypatch.setattr("news_digest.ports.port_free", lambda port: pytest.fail(f"real port probe on {port}"))
     return config, data_dir
 
 
 def test_cli_with_flag(cli_paths, capsys):
     config, data_dir = cli_paths
-    assert cli.main(["--config", str(config), "init", "--examples", "tunisia"]) == 0
+    assert cli.cmd_init(args_for(config, "tunisia"), is_free=lambda port: True) == 0
     out = capsys.readouterr().out
     assert f"wrote {config}" in out
     assert "news-digest doctor" in out
@@ -237,7 +239,12 @@ def test_cli_with_flag(cli_paths, capsys):
 def test_cli_asks_when_interactive(cli_paths):
     config, data_dir = cli_paths
     asked = []
-    code = cli.cmd_init(args_for(config, None), ask=lambda prompt: asked.append(prompt) or "1", interactive=True)
+    code = cli.cmd_init(
+        args_for(config, None),
+        ask=lambda prompt: asked.append(prompt) or "1",
+        interactive=True,
+        is_free=lambda port: True,
+    )
     assert code == 0
     assert "tunisia" in asked[0]
     assert (data_dir / "profile.md").read_text() == "profile generic\n"
@@ -272,3 +279,28 @@ def test_packaged_examples_win(tmp_path, monkeypatch):
     shutil.copytree(EXAMPLES, package / "examples")
     monkeypatch.setattr("news_digest.resources.PACKAGE_DIR", package)
     assert examples_dir() == package / "examples"
+
+
+def test_cli_hints_a_free_port_when_the_port_is_busy(cli_paths, capsys):
+    config, _ = cli_paths
+    busy = {8765, 8766}
+    code = cli.cmd_init(args_for(config, "generic"), is_free=lambda port: port not in busy)
+    assert code == 0
+    out = capsys.readouterr().out
+    assert "Note: port 8765 ([server] port) is in use on 127.0.0.1; set [server] port = 8767" in out
+
+
+def test_cli_no_hint_when_the_port_is_free(cli_paths, capsys):
+    config, _ = cli_paths
+    assert cli.cmd_init(args_for(config, "generic"), is_free=lambda port: True) == 0
+    assert "Note:" not in capsys.readouterr().out
+
+
+def test_every_example_file_is_in_the_repo_and_packed_into_the_wheel():
+    import tomllib
+
+    for name in (CONFIG_EXAMPLE, *(n for pair in EXAMPLE_SETS.values() for n in pair)):
+        assert (EXAMPLES / name).is_file(), name
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    force = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    assert force["examples"] == "news_digest/examples"
