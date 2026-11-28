@@ -324,3 +324,21 @@ def test_v2_pages_never_link_a_written_url(data_dir):
 def test_v1_pages_keep_their_written_urls(site):
     html = site.get("/r/2026-11-23-0800").text
     assert 'href="https://news.ycombinator.com/item?id=90000004"' in html
+
+
+def test_renamed_story_links_and_lists_its_earlier_slug(data_dir):
+    """A story whose slug changed: the timeline links the old anchor, the story page lists both runs."""
+    earlier = data_dir / "runs" / V2_EARLIER / "digest.json"
+    doc = json.loads(earlier.read_text(encoding="utf-8"))
+    doc["for_you"][0]["slug"] = "examplia-copied-cards"
+    earlier.write_text(json.dumps(doc), encoding="utf-8")
+    latest = data_dir / "runs" / V2_RUN / "digest.json"
+    doc = json.loads(latest.read_text(encoding="utf-8"))
+    doc["for_you"][0]["previous"] = {"run": V2_EARLIER, "slug": "examplia-copied-cards"}
+    latest.write_text(json.dumps(doc), encoding="utf-8")
+    site = client_for(make_config(data_dir))
+    html = site.get(f"/r/{V2_RUN}").text
+    assert f'href="/r/{V2_EARLIER}#story-examplia-copied-cards"' in html
+    for slug in ("examplia-bank-skimming", "examplia-copied-cards"):
+        text = text_of(site.get(f"/story/{slug}").text)
+        assert "Fri 27 Nov" in text and "Sat 28 Nov" in text and "Mon 23 Nov" in text

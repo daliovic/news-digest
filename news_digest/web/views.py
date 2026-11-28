@@ -52,6 +52,7 @@ class Link:
 @dataclass(frozen=True)
 class TimelineEntry:
     run_id: str
+    slug: str  # the story's slug in that run (a story may change its slug over time)
     date: str  # "22 Nov"
     text: str
     now: bool = False
@@ -286,11 +287,13 @@ class Builder:
             found = _find_story(digest, prev_slug) if digest else None
             if found is None:
                 break
-            earlier.append(TimelineEntry(prev_run, short_date(prev_run, self.tz), _text(found.get("headline"))))
+            earlier.append(
+                TimelineEntry(prev_run, prev_slug, short_date(prev_run, self.tz), _text(found.get("headline")))
+            )
             target = _previous(found.get("previous"))
         if not earlier:
             return ()
-        now = TimelineEntry(run_id, short_date(run_id, self.tz), headline, now=True)
+        now = TimelineEntry(run_id, slug, short_date(run_id, self.tz), headline, now=True)
         return (*reversed(earlier), now)
 
     # --- sections
@@ -390,11 +393,29 @@ class Builder:
     # --- across runs
 
     def mentions(self, slug: str) -> list[Mention]:
-        """Every appearance of a slug, oldest run first."""
-        out = []
-        for run_id, d in reversed(self.store.digests()):
+        """Every appearance of a story, oldest run first.
+
+        A story can change its slug from one run to the next; `previous` links the two. So the story is every
+        slug linked to this one through `previous`, in either direction.
+        """
+        digests = list(reversed(self.store.digests()))
+        links: dict[str, set[str]] = {}
+        for _, d in digests:
             for entry in _entries(d):
-                if clean_slug(entry.data.get("slug")) == slug:
+                own, prev = clean_slug(entry.data.get("slug")), _previous(entry.data.get("previous"))
+                if own and prev and prev[1] != own:
+                    links.setdefault(own, set()).add(prev[1])
+                    links.setdefault(prev[1], set()).add(own)
+        story, todo = {slug}, [slug]
+        while todo:
+            for other in links.get(todo.pop(), ()):
+                if other not in story:
+                    story.add(other)
+                    todo.append(other)
+        out = []
+        for run_id, d in digests:
+            for entry in _entries(d):
+                if clean_slug(entry.data.get("slug")) in story:
                     out.append(self._mention(run_id, entry))
         return out
 

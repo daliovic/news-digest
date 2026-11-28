@@ -48,7 +48,7 @@
     <summary>{{ icon("clock", "icon-sm") }}Earlier in this story {{ icon("chevron-right", "icon-sm chev") }}</summary>
     <ol class="timeline">
       {% for t in s.timeline %}
-      <li{% if t.now %} class="now"{% endif %}><time>{{ t.date }}</time>{% if t.now %}{{ t.text }}{% else %}<a href="/r/{{ t.run_id }}#story-{{ s.slug }}">{{ t.text }}</a>{% endif %}</li>
+      <li{% if t.now %} class="now"{% endif %}><time>{{ t.date }}</time>{% if t.now %}{{ t.text }}{% else %}<a href="/r/{{ t.run_id }}#story-{{ t.slug }}">{{ t.text }}</a>{% endif %}</li>
       {% endfor %}
     </ol>
   </details>
