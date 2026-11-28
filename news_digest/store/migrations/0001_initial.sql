@@ -52,7 +52,9 @@ CREATE TABLE tts_usage (
     input_tokens  INTEGER,
     output_tokens INTEGER,
     cost_usd      REAL,
-    created_at    TEXT NOT NULL
+    created_at    TEXT NOT NULL,
+    kind          TEXT NOT NULL DEFAULT 'request'  -- request: one attempt sent (failures count)
+                  CHECK (kind IN ('request', 'day_exhausted'))  -- day_exhausted: a per-day 429, the day's count is the cap
 );
 CREATE INDEX tts_usage_day ON tts_usage (provider, model, day);
 
