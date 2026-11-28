@@ -137,6 +137,7 @@ music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an 
 section_break_s = 2.0
 target_minutes = 7
 max_sections = 7                     # one TTS request per section; keep under the free daily cap
+min_diacritics_ratio = 0.6           # msa-tunisia: at least this share of Arabic letters carry a diacritic
 keep_wav_days = 7                    # section WAVs and voice.wav are deleted after this (episode.mp3 is kept)
 cache_days = 14                      # cache/tts entries older than this are pruned
 
@@ -400,13 +401,17 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    If there are more than `max_sections` (default 7), the app merges the smallest neighbouring area sections until
    the count fits, as the prototype did (its 7: intro, act, Tunisia life, money, work + security + stack,
    life + world, outro). The M0.5 test uses exactly that 7-section plan.
+   The merge candidates are the neighbouring content sections (areas and `world`); `act` is merged only when no
+   other pair is left. A merged section has the id `<id>+<id>`. Forum posts are not part of the radio.
 2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + rules. Rules for
    `msa-tunisia` (from the approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names
    (ماي، أفريل), numbers written as words, facts only from the digest, attribute claims to sources, about
    `target_minutes` long. `plain` rules: same without the Arabic-specific parts.
 3. **Checks**: section ids and order match the plan; no digits (`0-9`, `٠-٩`); for Arabic, at least 60% of Arabic
-   letters carry a diacritic (threshold in config, tuned in M6); each section fits the provider limit (Gemini: 8,192
-   input tokens via countTokens; OpenAI-compatible: characters). One retry with the error list, like the digest.
+   letters carry a diacritic (threshold `[radio] min_diacritics_ratio`, tuned in M6; checked per section with
+   the `msa-tunisia` rules); each section fits the provider limit (Gemini: 8,192 input tokens via countTokens;
+   OpenAI-compatible: characters). The size check uses the TTS layer's `validate()` and runs only when the other
+   checks pass. One retry with the error list, like the digest.
 4. **Estimate and quota**: requests = number of sections not in the cache. Refuse to start if the daily cap would be
    passed. Show requests, minutes, cost and quota left ("local count"), and ask the user to confirm in the UI
    (scheduled runs skip the confirm but still respect the cap).

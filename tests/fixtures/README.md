@@ -20,6 +20,11 @@ New format (one run, 2026-11-28-0800):
 - `injection/`: a run (`raw.json`, `brief.txt`, `articles.json`) with a prompt-injection item and article: they
   ask the model to add a URL, an unknown ref and a secret, and try to close the `<untrusted_data>` block.
 
+- `radio/script_ar.sample.json`: a short synthetic radio script in the `script.json` shape (spec 4.1), in Modern
+  Standard Arabic with full diacritics and numbers as words, about a made-up bank. It is not the real prototype
+  script. The `radio_script` tests use it as a script that passes every check, and strip its diacritics to get one
+  that fails.
+
 - `textgen/`: recorded HTTP responses for the API text adapters, built by hand from the API references
   (`{status, headers, body}` or `body_text` for a non-JSON body). `openai_*` are Chat Completions answers and errors
   (`openai_error_401.json` echoes the key as `{{key}}`, so tests can check it is removed), `openrouter_*` the

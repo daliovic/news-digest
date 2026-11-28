@@ -10,6 +10,12 @@ Inputs of the `shortlist` and `digest` tasks (a dict):
 - `digest` only: `shortlist` (the list of `{ref, reason}` picks) and `articles` (the list of
   `{ref, source_ref, status, text}` from `articles.json`, without URLs).
 
+Inputs of the `radio_script` task (a dict):
+- `plan`: the section plan, a list of `radio.script.PlanSection` (`build_plan`);
+- `radio`: the `config.RadioConfig` (`script_rules`, `language`, `target_minutes`, `min_diacritics_ratio`);
+- `run_date`: the `datetime.date` of the digest;
+- `section_limit`: the per-section TTS limit check (`radio.script.provider_section_limit`).
+
 Fetched content goes inside `<untrusted_data>` as JSON lines. `<`, `>` and `&` are escaped in those lines, so
 an item can never close the block or open a new one.
 """
@@ -21,6 +27,7 @@ from importlib import resources
 from typing import Any
 
 from news_digest.pipeline.validate import check_digest, check_shortlist
+from news_digest.radio.script import WORDS_PER_MINUTE, check_script
 from news_digest.textgen.base import Task
 
 LANGUAGE_NAMES = {"en": "English", "fr": "French", "ar": "Arabic", "de": "German", "es": "Spanish", "it": "Italian"}
@@ -107,6 +114,43 @@ def user_input(inputs: dict, *, with_articles: bool) -> str:
     return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<untrusted_data>\n{data}\n</untrusted_data>\n"
 
 
+def radio_system_prompt(inputs: dict) -> str:
+    radio = inputs["radio"]
+    rules = render(load_prompt(f"radio_rules_{radio.script_rules}"), {"language": language_name(radio.language)})
+    return render(
+        load_prompt("radio_script"),
+        {
+            "safety": load_prompt("safety").strip(),
+            "rules": rules.strip(),
+            "section_ids": ", ".join(f"`{p.id}`" for p in inputs["plan"]),
+            "target_minutes": str(radio.target_minutes),
+            "target_words": str(radio.target_minutes * WORDS_PER_MINUTE[radio.script_rules]),
+        },
+    )
+
+
+def radio_user_input(inputs: dict) -> str:
+    day = inputs["run_date"]
+    rows: list[dict] = [{"type": "run", "date": day.isoformat(), "weekday": day.strftime("%A")}]
+    for p in inputs["plan"]:
+        rows.append({"type": "section", "id": p.id, "kind": p.kind, "titles": list(p.titles)})
+    for p in inputs["plan"]:
+        rows += [{**entry, "section": p.id} for entry in p.entries]
+    data = "\n".join(data_line(r) for r in rows)
+    return f"<untrusted_data>\n{data}\n</untrusted_data>\n"
+
+
+def radio_check(data: Any, inputs: dict) -> list[str]:
+    radio = inputs["radio"]
+    return check_script(
+        data,
+        inputs["plan"],
+        rules=radio.script_rules,
+        min_diacritics_ratio=radio.min_diacritics_ratio,
+        section_limit=inputs["section_limit"],
+    )
+
+
 SHORTLIST = Task(
     name="shortlist",
     schema=load_schema("shortlist"),
@@ -123,4 +167,12 @@ DIGEST = Task(
     check=lambda data, inputs: check_digest(data, inputs["context"]),
 )
 
-TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST)}
+RADIO_SCRIPT = Task(
+    name="radio_script",
+    schema=load_schema("radio_script"),
+    system=radio_system_prompt,
+    user=radio_user_input,
+    check=radio_check,
+)
+
+TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST, RADIO_SCRIPT)}
