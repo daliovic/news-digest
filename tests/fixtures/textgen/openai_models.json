@@ -1,0 +1,23 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "object": "list",
+    "data": [
+      {
+        "id": "gpt-test-mini",
+        "object": "model",
+        "created": 1795852800,
+        "owned_by": "system"
+      },
+      {
+        "id": "gpt-test",
+        "object": "model",
+        "created": 1795852800,
+        "owned_by": "system"
+      }
+    ]
+  }
+}

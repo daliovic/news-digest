@@ -1,0 +1,27 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "id": "chatcmpl-test0003",
+    "object": "chat.completion",
+    "created": 1795852800,
+    "model": "gpt-test-mini",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"for_you\": [{\"ref\": \"12\", \"rea"
+        },
+        "finish_reason": "length"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 1200,
+      "completion_tokens": 16,
+      "total_tokens": 1216
+    }
+  }
+}

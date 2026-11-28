@@ -96,6 +96,15 @@ def test_task_override_merges_with_text(tmp_path):
         cfg.text_for("nope")
 
 
+def test_token_param_default_and_task_override(tmp_path):
+    body = '[text]\ntoken_param = "max_completion_tokens"\n[text.tasks.shortlist]\ntoken_param = "max_tokens"\n'
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.token_param == "max_completion_tokens"
+    assert cfg.text_for("digest").token_param == "max_completion_tokens"
+    assert cfg.text_for("shortlist").token_param == "max_tokens"
+    assert load_config_file(write(tmp_path, "")).text.token_param == "max_tokens"
+
+
 def test_system_timezone_falls_back_to_utc(monkeypatch):
     def fail(*args, **kwargs):
         raise OSError("not here")
@@ -208,6 +217,8 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[digest]\nareas = [{ id = 'money' }]\n", "digest.areas[0].title", "is required"),
         ("[text]\nmethod = 'gpt'\n", "text.method", "one of"),
         ("[text]\nstructured = 'xml'\n", "text.structured", "one of"),
+        ("[text]\ntoken_param = 'max_output'\n", "text.token_param", "one of"),
+        ("[text.tasks.digest]\ntoken_param = 'tokens'\n", "text.tasks.digest.token_param", "one of"),
         ("[text]\nmodel = 'opus'\nmodels = ['haiku']\n", "text.model", "not in text.models"),
         ("[text]\nmodels = ['a', 'a']\nmodel = 'a'\n", "text.models", "repeat"),
         ("[text]\nmax_budget_usd = 0\n", "text.max_budget_usd", "more than 0"),

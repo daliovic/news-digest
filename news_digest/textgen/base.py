@@ -262,11 +262,19 @@ def get_task(name: str) -> Task:
 
 
 def adapter_for(cfg: TextConfig) -> Adapter:
-    """The adapter of `cfg.method`. The API adapters come in T2.3."""
+    """The adapter of `cfg.method`."""
     if cfg.method == "claude_cli":
         from news_digest.textgen.claude_cli import ClaudeCli
 
         return ClaudeCli()
+    if cfg.method == "openai_compat":
+        from news_digest.textgen.openai_compat import OpenAICompat
+
+        return OpenAICompat()
+    if cfg.method == "anthropic_compat":
+        from news_digest.textgen.anthropic_compat import AnthropicCompat
+
+        return AnthropicCompat()
     raise ConfigError(f"text method {cfg.method!r} is not available in this version yet")
 
 

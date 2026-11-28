@@ -185,10 +185,10 @@ def test_provider_error_keeps_retryable():
     assert ProviderError("x", retryable=False).retryable is False
 
 
-def test_api_adapters_are_not_built_yet(cfg):
-    api_cfg = dataclasses.replace(cfg, method="openai_compat")
-    with pytest.raises(ConfigError, match="openai_compat"):
-        generate("shortlist", {}, api_cfg, lambda e: None, threading.Event())
+def test_codex_cli_is_not_built_yet(cfg):
+    codex_cfg = dataclasses.replace(cfg, method="codex_cli")
+    with pytest.raises(ConfigError, match="codex_cli"):
+        generate("shortlist", {}, codex_cfg, lambda e: None, threading.Event())
 
 
 def test_unknown_task(cfg):

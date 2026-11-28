@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "data": {
+      "label": "sk-or-v1-abc...xyz",
+      "limit": 10,
+      "limit_remaining": 7.5,
+      "limit_reset": null,
+      "include_byok_in_limit": false,
+      "usage": 2.5,
+      "usage_daily": 0.1,
+      "usage_weekly": 0.6,
+      "usage_monthly": 2.5,
+      "is_free_tier": false
+    }
+  }
+}
