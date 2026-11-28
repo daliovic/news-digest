@@ -37,6 +37,7 @@ REMOTE_ACCESS_MODES = ("off", "tailscale")
 SCRIPT_RULES = ("msa-tunisia", "plain")
 TTS_PROVIDERS = ("gemini", "openai_compat")
 RESERVED_SECTION_IDS = ("forums", "also")
+RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
 # `_file` and `_env`.
@@ -782,6 +783,8 @@ def _check_area_id(value: str) -> str | None:
         return "must use only a to z and -, like daily-life"
     if value in RESERVED_SECTION_IDS:
         return "is reserved for a fixed digest section (forums, also)"
+    if value in RADIO_SECTION_IDS:
+        return f"is reserved for a radio section ({', '.join(RADIO_SECTION_IDS)})"
     return None
 
 

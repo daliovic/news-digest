@@ -55,7 +55,7 @@ DIACRITIC = re.compile(r"[\u064b-\u065f\u0670]")
 # words in 6:39 of voice (gemini-3.8-flash-tts, Aoede). plain: a usual news reading pace in English.
 WORDS_PER_MINUTE = {"msa-tunisia": 110, "plain": 150}
 
-SectionLimit = Callable[[str], None]  # raises RequestRejected when the section is over the provider limit
+SectionLimit = Callable[[str], None]  # raises tts.base.TooLong when the section is over the provider limit
 
 
 @dataclass(frozen=True)

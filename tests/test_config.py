@@ -188,6 +188,12 @@ def test_unknown_key_names_file_and_key(tmp_path, body, key):
     assert error.startswith(f"{tmp_path / 'config.toml'}: {key}: ")
 
 
+def test_radio_section_ids_are_reserved():
+    from news_digest.radio.script import FIXED_IDS
+
+    assert set(config.RADIO_SECTION_IDS) == set(FIXED_IDS)
+
+
 def test_all_errors_are_reported_together(tmp_path):
     errors = errors_of(tmp_path, "colour = 1\n[server]\nport = 'x'\n[radio]\nenabled = 'yes'\n")
     assert len(errors) == 3
@@ -219,6 +225,8 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[digest]\nareas = []\n", "digest.areas", "non-empty list"),
         ("[digest]\nareas = [{ id = 'Money', title = 'M' }]\n", "digest.areas[0].id", "a to z"),
         ("[digest]\nareas = [{ id = 'forums', title = 'F' }]\n", "digest.areas[0].id", "reserved"),
+        ("[digest]\nareas = [{ id = 'world', title = 'W' }]\n", "digest.areas[0].id", "reserved for a radio section"),
+        ("[digest]\nareas = [{ id = 'act', title = 'A' }]\n", "digest.areas[0].id", "reserved for a radio section"),
         (
             "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
             "digest.areas[1].id",
