@@ -234,6 +234,17 @@
       for (var j = 0; j < stages.length; j++) setState(stages[j], j < at ? "done" : (j === at ? "current" : "pending"));
     }
 
+    function icon(name) {
+      var NS = "http://www.w3.org/2000/svg";
+      var svg = document.createElementNS(NS, "svg");
+      svg.setAttribute("class", "icon icon-sm");
+      svg.setAttribute("aria-hidden", "true");
+      var use = document.createElementNS(NS, "use");
+      use.setAttribute("href", "#i-" + name);
+      svg.appendChild(use);
+      return svg;
+    }
+
     function setState(li, state) {
       li.className = "stage is-" + state;
       var label = li.querySelector(".stage-state");
@@ -249,11 +260,11 @@
         if (job.status === "ok") setState(stages[i], "done");
         else if (cls.indexOf("is-current") >= 0) setState(stages[i], "failed");
       }
-      var pill = box.querySelector("[data-job-pill]");
       var look = STATUS[job.status] || [job.status, ""];
-      if (pill) {
-        pill.textContent = look[0];
-        pill.className = "pill pill-dot" + (look[1] ? " " + look[1] : "");
+      var pills = document.querySelectorAll('[data-job-pill="' + job.id + '"]');
+      for (var p = 0; p < pills.length; p++) {
+        pills[p].textContent = look[0];
+        pills[p].className = "pill pill-dot" + (look[1] ? " " + look[1] : "");
       }
       var live = box.querySelector("[data-live]");
       if (live) live.hidden = true;
@@ -270,7 +281,8 @@
           a.className = "btn btn-secondary btn-sm";
           a.href = "/r/" + encodeURIComponent(job.run_id);
           a.setAttribute("data-open-digest", "");
-          a.textContent = "Open digest";
+          a.textContent = "Open digest ";
+          a.appendChild(icon("chevron-right"));
           head.appendChild(a);
         }
       }

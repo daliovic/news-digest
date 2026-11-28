@@ -13,6 +13,15 @@ uv run news-digest --help
 uv run ruff check
 uv run pytest
 uv run news-digest --config <config.toml> serve   # web app on 127.0.0.1:<port> from [server]
+uv run news-digest --config <config.toml> run     # one digest now (for cron); --window 2d, --model <name>
+```
+
+The run page with a fake model (test only: `FakeText` never calls a model, and only this script can use it; the
+installed command has no setting that selects it). It serves a copy of the synthetic fixtures until Ctrl-C:
+
+```sh
+uv run python scripts/fake_run.py serve                                    # open the printed address, then Run
+uv run --with playwright python scripts/fake_run.py screenshots <folder>   # run page during and after a run
 ```
 
 Screenshots of Home, a digest and the archive on the synthetic fixtures (Playwright stays in the uv cache, it is

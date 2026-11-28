@@ -2,12 +2,13 @@
 {% from "_macros.html" import icon %}
 {#- The run page (spec 6): start a digest, the current job with its stage list and live log, the last jobs.
     Forms post with the page token and work without JS; app.js follows a running job through SSE. -#}
-{% macro job_pill(status) -%}
-{% if status == "ok" %}<span class="pill pill-ok pill-dot" data-job-pill>OK</span>
-{% elif status == "failed" %}<span class="pill pill-act pill-dot" data-job-pill>Failed</span>
-{% elif status == "running" %}<span class="pill pill-watch pill-dot" data-job-pill>Running</span>
-{% elif status == "cancelled" %}<span class="pill pill-dot" data-job-pill>Cancelled</span>
-{% else %}<span class="pill pill-dot" data-job-pill>{{ status|capitalize }}</span>
+{% macro job_pill(job) -%}
+{% set attrs %} data-job-pill="{{ job.id }}"{% endset %}
+{% if job.status == "ok" %}<span class="pill pill-ok pill-dot"{{ attrs }}>OK</span>
+{% elif job.status == "failed" %}<span class="pill pill-act pill-dot"{{ attrs }}>Failed</span>
+{% elif job.status == "running" %}<span class="pill pill-watch pill-dot"{{ attrs }}>Running</span>
+{% elif job.status == "cancelled" %}<span class="pill pill-dot"{{ attrs }}>Cancelled</span>
+{% else %}<span class="pill pill-dot"{{ attrs }}>{{ job.status|capitalize }}</span>
 {% endif %}
 {%- endmacro %}
 {% block content %}
@@ -55,11 +56,11 @@
         <div class="section-head">
           <h2 id="job-h">{{ "Current job" if current.live else "Job " ~ job.id }}</h2>
           <span class="spacer"></span>
-          {% if current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
+          {% if current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
         </div>
         <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ current.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
           <div class="card-head pad">
-            {{ job_pill(job.status) }}
+            {{ job_pill(job) }}
             <div class="row-main">
               <div class="row-title">{{ current.title }}</div>
               <div class="row-meta">{% for m in current.meta %}<span>{{ m }}</span>{% endfor %}<span>Job {{ job.id }}</span></div>
@@ -106,7 +107,7 @@
                 <div class="row-meta">{% for m in row.meta %}<span>{{ m }}</span>{% endfor %}</div>
                 {% if row.job.error and row.job.status != "ok" %}<div class="row-error">{{ row.job.error }}</div>{% endif %}
               </div>
-              <div class="row-end">{{ job_pill(row.job.status) }}</div>
+              <div class="row-end">{{ job_pill(row.job) }}</div>
             </li>
             {% endfor %}
           </ul>

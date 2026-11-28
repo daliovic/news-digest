@@ -223,7 +223,7 @@ def test_run_page_shows_a_finished_job_with_stages_and_log(data_dir, clock):
     html = site.client.get("/jobs").text
     assert html.count('class="stage is-done"') == 6
     assert "Fetch feeds" in html and "Job finished" in html
-    assert 'href="/r/2026-11-28-0900">Open digest' in html
+    assert 'href="/r/2026-11-28-0900" data-open-digest>Open digest' in html
     assert 'data-status="ok"' in html and "data-cancel-form" not in html
 
 
@@ -248,7 +248,7 @@ def test_a_failed_job_shows_its_error(data_dir, clock):
     site.wait(job["id"])
     html = site.client.get(f"/jobs?job={job['id']}").text
     assert 'class="stage is-failed" data-stage="shortlist"' in html
-    assert "Job failed" in html and 'class="pill pill-act pill-dot" data-job-pill>Failed' in html
+    assert "Job failed" in html and f'class="pill pill-act pill-dot" data-job-pill="{job["id"]}">Failed' in html
 
 
 def test_run_link_and_run_now_are_enabled(data_dir, clock):

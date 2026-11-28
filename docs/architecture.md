@@ -108,6 +108,17 @@ tests/
   10 seconds, then SIGKILL after 5 more seconds. After the leader ends, what is left of the group gets SIGKILL. API calls use a read timeout and check the flag between steps.
 - `news-digest run` (for cron or a systemd timer) uses the same code and a lock file in the data folder, so it never
   runs at the same time as an app job.
+- As built in T4.1: the lock is `<data_dir>/.lock` with `fcntl.flock`, held by whoever runs a job (the app or
+  `news-digest run`); the kernel drops it when the process ends, so a crash leaves no stale lock. A second start
+  gets 409 (`JobError`). Whoever holds the lock knows nothing else runs, so "app restarted" recovery (jobs and runs
+  left `running`) happens on app start when the lock is free, and again at every job start. A job that runs in
+  `news-digest run` is cancelled there (Ctrl-C), not from the app. Run ids have minute precision, so a second
+  run in the same minute is refused with 409. The event file ends with an `end` line (final status). The SSE
+  stream sends each line with `id` = its line number (resume by `Last-Event-ID` or `?after=N`) and ends with an
+  `end` event that carries the job state. Every run uses the saved prefs (`window`, `model`, `muted_sources`,
+  `muted_topics`); a window or model chosen on the run page or with `--window`/`--model` wins for that run only.
+  The schedule prefs default to off (`schedule_enabled`) at 08:00 (`schedule_time`), so a new install never
+  spends quota on its own. The `radio` kind exists in the table and the runner, which refuses it until M7.
 - `scheduler.py`: one scheduled attempt per day (in `timezone`), whatever its result. A failed scheduled run is not
   retried automatically, so a broken config cannot loop or spend quota on every restart. At the configured time,
   start a digest run if there is no job with `trigger = schedule` today (in `timezone`). A manual run earlier that

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import shutil
 import sqlite3
 import threading
 
@@ -20,7 +21,11 @@ from news_digest.jobs import (
     stage_states,
 )
 from news_digest.store import db, prefs
+from news_digest.store.prefs import muted_sources
+from news_digest.textgen import base as textgen_base
+from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
+from tests.digest_helpers import EARLIER_RUN, FIXTURES, model_digest, model_shortlist
 from tests.job_helpers import START, WAIT_S, Clock, FakeDigest, job_config
 
 STAGES = ["fetch", "context", "shortlist", "read", "digest", "save"]
@@ -395,3 +400,43 @@ def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch):
     assert (crashed.status, crashed.error) == ("failed", RESTARTED)
     assert newest.trigger == "schedule"
     assert runner.wait(newest.id, WAIT_S)
+
+
+def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
+    """Acceptance: the real digest job takes window, model, muted sources and muted topics from prefs."""
+    shutil.copytree(FIXTURES / "runs" / EARLIER_RUN, cfg.data_dir / "runs" / EARLIER_RUN)  # for `previous`
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    prefs.set_pref(conn, "window", "48h")
+    prefs.set_pref(conn, "model", "opus")
+    prefs.set_pref(conn, "muted_sources", ["Example Feed"])
+    prefs.set_pref(conn, "muted_topics", ["celebrity gossip"])
+    conn.close()
+    seen = {}
+
+    def fake_fetch_into(cfg_, conn_, run_dir, window_hours, cancel, **kw):  # no network
+        seen["window_hours"], seen["muted"] = window_hours, muted_sources(conn_)
+        for name in ("raw.json", "brief.txt"):
+            shutil.copy(FIXTURES / name, run_dir / name)
+        return []
+
+    def fake_read(run_dir, refs, cancel):
+        shutil.copy(FIXTURES / "articles.json", run_dir / "articles.json")
+        return []
+
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    monkeypatch.setattr(jobs.digest_pipeline, "fetch_into", fake_fetch_into)
+    monkeypatch.setattr(jobs, "_articles_not_read", fake_read)
+    monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake)  # never a real model
+    runner = JobRunner(cfg, now=clock)  # the default digest job, as in the app and `news-digest run`
+    done = finish(runner, runner.start("digest", "manual"))
+    assert done.status == "ok", done.error
+    assert seen == {"window_hours": 48, "muted": {"example feed"}}
+    assert {r.cfg.model for r in fake.requests} == {"opus"}
+    assert all("celebrity gossip" in r.user for r in fake.requests)
+    # a model chosen on the run page wins for that run only
+    clock.advance(minutes=1)
+    fake2 = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake2)
+    assert finish(runner, runner.start("digest", "manual", model="haiku")).status == "ok"
+    assert {r.cfg.model for r in fake2.requests} == {"haiku"}
+    assert runner.default_model() == "opus"
