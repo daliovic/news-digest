@@ -36,7 +36,8 @@ Taken by the coordinator from research recommendations (Daly can change them in 
 | Remote access | Tailscale HTTP serve with a login allowlist on the main port; a second local-only port for the same machine. Host allowlist always on. | Today a missing header counts as local, which a TCP forward would open to the whole tailnet. |
 | Scheduler | Built-in daily scheduler with catch-up, plus `news-digest run` for cron or timers. | Same on Linux, macOS and WSL. |
 | Schema checks | `jsonschema` package. | The app has dependencies anyway. |
-| Claude subscription users | No `--bare` (it ignores subscription logins). Use `--safe-mode` (or `--setting-sources ""`) so CLAUDE.md, hooks and plugins are not loaded, in an empty temp folder with `--system-prompt-file` and no tools. T2.2 confirms the flags. | Works with Pro/Max logins. |
+| Claude subscription users | No `--bare` (it ignores subscription logins). Use `--setting-sources ""` (confirmed in T2.2) so CLAUDE.md, memory and hooks are not loaded, with `--safe-mode` as the fallback, in an empty temp folder with `--system-prompt-file` and no tools. | Works with Pro/Max logins. |
+| Claude login for `claude_cli` (Daly, 2026-11-28) | `claude_cli` always uses the Claude subscription login: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment. The `apiKeySource` of the init event is logged, with a warning when it is not "none". | Billing through an Anthropic API key belongs to the `anthropic_compat` method. |
 | TTS | Gemini via `generateContent` (countTokens dry run), default `gemini-3.8-flash-tts`, never auto-retry. OpenAI-compatible adapter targets OpenRouter. No OpenAI Realtime adapter. | Proven in the prototype; OpenAI `/v1/audio/speech` models end on 6 Jan 2027. |
 | Distribution | Git URL only, no PyPI at first. | Small audience. |
 

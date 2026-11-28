@@ -88,7 +88,7 @@ tests/
 - The UI follows a job through SSE that reads its event file. A restart of the app does not lose the history: on
   start, any job left `running` becomes `failed` with "app restarted".
 - Cancel: a flag per job. CLI subprocesses start in their own process group and get SIGINT, then SIGTERM after
-  10 seconds. API calls use a read timeout and check the flag between steps.
+  10 seconds, then SIGKILL after 5 more seconds. After the leader ends, what is left of the group gets SIGKILL. API calls use a read timeout and check the flag between steps.
 - `news-digest run` (for cron or a systemd timer) uses the same code and a lock file in the data folder, so it never
   runs at the same time as an app job.
 - `scheduler.py`: one scheduled attempt per day (in `timezone`), whatever its result. A failed scheduled run is not
@@ -158,7 +158,7 @@ user input, JSON schema) into text plus usage:
 
 | Adapter | How it calls the model | Isolation |
 |---|---|---|
-| `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt> --max-turns 3 --setting-sources ""`, input on stdin. `--setting-sources ""` keeps the user's CLAUDE.md, memory and hooks out while a subscription login still works; `--safe-mode` is the fallback (confirmed in the T2.2 pre-check with Claude Code 2.1.331). The answer is the `structured_output` field of the `result` event; when it is missing, the result text goes to `generate()`, which retries once and then raises `InvalidOutput`. The call stops (`ConfigError`) when the `init` event lists any tool except `StructuredOutput` | empty temp folder as cwd (the system prompt file sits outside it), own process group, no tools, no MCP, no user settings |
+| `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt> --max-turns 3 --setting-sources ""`, input on stdin. `--setting-sources ""` keeps the user's CLAUDE.md, memory and hooks out while a subscription login still works; `--safe-mode` is the fallback (confirmed in the T2.2 pre-check with Claude Code 2.1.331). The answer is the `structured_output` field of the `result` event; when it is missing, the result text goes to `generate()`, which retries once and then raises `InvalidOutput`. The call stops (`ConfigError`) when the `init` event lists any tool except `StructuredOutput`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment, so it always uses the subscription login (Daly, 2026-11-28); an `apiKeySource` other than "none" in the `init` event gives a warning | empty temp folder as cwd (the system prompt file sits outside it), own process group, no tools, no MCP, no user settings |
 | `openai_compat` | `POST {base_url}/chat/completions` with `response_format` json_schema (or json_object, or none) | no `tools` field |
 | `anthropic_compat` | `POST {base_url}/v1/messages` with `output_config.format` when supported | no `tools` field |
 | `codex_cli` (after MVP) | `codex exec --sandbox read-only -a never --skip-git-repo-check --ephemeral --json --output-schema ... -C <temp>` with web search off | read-only sandbox, temp folder |
