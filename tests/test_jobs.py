@@ -1,0 +1,397 @@
+"""The job runner (architecture 3.3): one job at a time, job rows, event files, cancel, restart recovery, lock."""
+
+import asyncio
+import json
+import sqlite3
+import threading
+
+import pytest
+
+from news_digest import cli, jobs
+from news_digest.jobs import (
+    LOCK_NAME,
+    RESTARTED,
+    EventReader,
+    JobError,
+    JobLock,
+    JobRunner,
+    event_text,
+    read_events,
+    stage_states,
+)
+from news_digest.store import db, prefs
+from news_digest.web import app as web_app
+from tests.job_helpers import START, WAIT_S, Clock, FakeDigest, job_config
+
+STAGES = ["fetch", "context", "shortlist", "read", "digest", "save"]
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return job_config(tmp_path)
+
+
+@pytest.fixture
+def clock():
+    return Clock(START)
+
+
+def runner_for(cfg, clock, **kw):
+    return JobRunner(cfg, digest_job=kw.pop("digest_job", None) or FakeDigest(), now=clock, **kw)
+
+
+def rows(cfg, sql, args=()):
+    conn = sqlite3.connect(cfg.data_dir / db.DB_NAME)
+    conn.row_factory = sqlite3.Row
+    try:
+        return [dict(r) for r in conn.execute(sql, args)]
+    finally:
+        conn.close()
+
+
+def finish(runner, job):
+    assert runner.wait(job.id, WAIT_S), "the job did not end in time"
+    return runner.get(job.id)
+
+
+def test_a_digest_job_runs_and_records_its_row_run_and_events(cfg, clock):
+    fake = FakeDigest()
+    runner = runner_for(cfg, clock, digest_job=fake)
+    job = runner.start("digest", "manual")
+    assert (job.status, job.kind, job.trigger, job.run_id) == ("running", "digest", "manual", "2026-11-28-0800")
+    done = finish(runner, job)
+    assert done.status == "ok" and done.error is None
+    assert done.started_at == "2026-11-28T08:00:00+01:00" and done.ended_at
+    [run] = rows(cfg, "SELECT * FROM runs")
+    assert (run["id"], run["status"]) == ("2026-11-28-0800", "ok")
+    assert (cfg.data_dir / "runs" / job.run_id / "digest.json").is_file()
+    path = cfg.data_dir / "runs" / job.run_id / "jobs" / f"{job.id}.jsonl"
+    events = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [e["stage"] for e in events if e["type"] == "stage" and e["stage"] in STAGES] == STAGES
+    assert events[-2]["type"] == "done" and events[-1] == {**events[-1], "type": "end", "status": "ok"}
+    assert all(e["ts"].startswith("2026-11-28T08:00:00") for e in events)
+    assert fake.calls == [("2026-11-28-0800", 24, None)]
+
+
+def test_a_second_job_is_refused_with_409_while_one_runs(cfg, clock):
+    gate = threading.Event()
+    runner = runner_for(cfg, clock, digest_job=FakeDigest(gate))
+    job = runner.start("digest", "manual")
+    clock.advance(minutes=5)
+    with pytest.raises(JobError) as exc:
+        runner.start("digest", "manual")
+    assert exc.value.status == 409 and f"job {job.id} is running" in str(exc.value)
+    gate.set()
+    assert finish(runner, job).status == "ok"
+    assert len(rows(cfg, "SELECT * FROM jobs")) == 1
+    assert runner.start("digest", "manual").run_id == "2026-11-28-0805"
+
+
+def test_cancel_stops_the_job(cfg, clock):
+    gate = threading.Event()
+    fake = FakeDigest(gate)
+    runner = runner_for(cfg, clock, digest_job=fake)
+    job = runner.start("digest", "manual")
+    assert fake.fetching.wait(WAIT_S)
+    assert runner.cancel(job.id).id == job.id
+    done = finish(runner, job)
+    assert done.status == "cancelled"
+    assert rows(cfg, "SELECT status FROM runs") == [{"status": "cancelled"}]
+    events = [e for _, e in read_events(cfg.data_dir, done)]
+    assert any(e["type"] == "detail" and e["detail"] == "cancel requested" for e in events)
+    assert events[-1]["type"] == "end" and events[-1]["status"] == "cancelled"
+    assert not (cfg.data_dir / "runs" / job.run_id / "digest.json").exists()
+
+
+def test_cancel_of_an_ended_or_unknown_job_is_refused(cfg, clock):
+    runner = runner_for(cfg, clock)
+    job = runner.start("digest", "manual")
+    finish(runner, job)
+    with pytest.raises(JobError) as exc:
+        runner.cancel(job.id)
+    assert exc.value.status == 409 and "not running" in str(exc.value)
+    with pytest.raises(JobError) as exc:
+        runner.cancel(999)
+    assert exc.value.status == 404
+
+
+def test_a_job_of_another_process_cannot_be_cancelled_here(cfg, clock):
+    runner = runner_for(cfg, clock)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    conn.execute("INSERT INTO jobs (kind, status, trigger, started_at) VALUES ('digest', 'running', 'cli', 'x')")
+    conn.close()
+    with pytest.raises(JobError) as exc:
+        runner.cancel(1)
+    assert exc.value.status == 409 and "another process" in str(exc.value)
+
+
+def test_a_failed_run_records_the_error(cfg, clock):
+    fake = FakeDigest(answers={"shortlist": ["not json", "still not json"]})
+    runner = runner_for(cfg, clock, digest_job=fake)
+    done = finish(runner, runner.start("digest", "manual"))
+    assert done.status == "failed" and "shortlist" in done.error
+    events = [e for _, e in read_events(cfg.data_dir, done)]
+    assert [e["type"] for e in events[-2:]] == ["error", "end"]
+    assert events[-1]["status"] == "failed"
+
+
+def test_a_job_that_fails_before_its_run_folder_exists_still_ends(cfg, clock):
+    def broken(*args, **kwargs):
+        raise RuntimeError("could not start")
+
+    runner = runner_for(cfg, clock, digest_job=broken)
+    done = finish(runner, runner.start("digest", "manual"))
+    assert (done.status, done.error) == ("failed", "could not start")
+    assert read_events(cfg.data_dir, done) == []
+    clock.advance(minutes=1)
+    runner.digest_job = FakeDigest()
+    assert finish(runner, runner.start("digest", "manual")).status == "ok"  # the lock was released
+
+
+def test_one_run_per_minute(cfg, clock):
+    runner = runner_for(cfg, clock)
+    finish(runner, runner.start("digest", "manual"))
+    with pytest.raises(JobError) as exc:
+        runner.start("digest", "manual")
+    assert exc.value.status == 409 and "2026-11-28-0800 exists already" in str(exc.value)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"kind": "radio"}, "radio jobs are not available"),
+        ({"kind": "podcast"}, "unknown job kind"),
+        ({"kind": "digest", "window": "forever"}, "window 'forever'"),
+        ({"kind": "digest", "window": "999d"}, "at most"),
+        ({"kind": "digest", "model": "gpt-9"}, "not one of [text] models"),
+    ],
+)
+def test_bad_requests_are_refused_with_400_and_write_nothing(cfg, clock, kwargs, message):
+    runner = runner_for(cfg, clock)
+    kind = kwargs.pop("kind")
+    with pytest.raises(JobError) as exc:
+        runner.start(kind, "manual", **kwargs)
+    assert exc.value.status == 400 and message in str(exc.value)
+    assert runner.recent() == []
+
+
+def test_window_and_model_come_from_the_request_then_prefs_then_config(cfg, clock):
+    fake = FakeDigest()
+    runner = runner_for(cfg, clock, digest_job=fake)
+    finish(runner, runner.start("digest", "manual", window="2d", model="opus"))
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    prefs.set_pref(conn, "window", "48h")
+    prefs.set_pref(conn, "model", "sonnet")
+    conn.close()
+    clock.advance(minutes=1)
+    finish(runner, runner.start("digest", "manual"))
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    prefs.set_pref(conn, "window", "nonsense")
+    prefs.set_pref(conn, "model", "not-offered")
+    conn.close()
+    clock.advance(minutes=1)
+    finish(runner, runner.start("digest", "manual"))
+    assert [c[1:] for c in fake.calls] == [(48, "opus"), (48, "sonnet"), (24, None)]
+    assert runner.default_model() == cfg.text.model and runner.default_window() == cfg.digest.window
+
+
+# --- restart recovery ---------------------------------------------------------------------------------
+
+
+def crashed_job(cfg):
+    """Rows as an app that died during a job leaves them."""
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    conn.execute(
+        "INSERT INTO runs (id, created_at, status) VALUES ('2026-11-27-0800', '2026-11-27T08:00:00+01:00', 'running')"
+    )
+    conn.execute(
+        "INSERT INTO jobs (kind, run_id, status, trigger, started_at) "
+        "VALUES ('digest', '2026-11-27-0800', 'running', 'manual', '2026-11-27T08:00:00+01:00')"
+    )
+    conn.close()
+
+
+def test_restart_marks_running_jobs_and_runs_failed(cfg, clock):
+    crashed_job(cfg)
+    runner = runner_for(cfg, clock)
+    assert runner.recover() == 1
+    [job] = runner.recent()
+    assert (job.status, job.error) == ("failed", RESTARTED) and job.ended_at
+    assert rows(cfg, "SELECT status, error FROM runs") == [{"status": "failed", "error": RESTARTED}]
+    assert runner.recover() == 0
+
+
+def test_recovery_leaves_a_job_alone_while_another_process_holds_the_lock(cfg, clock):
+    crashed_job(cfg)  # here: the row of a `news-digest run` that is still running
+    other = JobLock(cfg.data_dir / LOCK_NAME)
+    assert other.acquire()
+    runner = runner_for(cfg, clock)
+    try:
+        assert runner.recover() == 0
+        assert runner.running().status == "running"
+    finally:
+        other.release()
+    # once the other process is gone, the next start cleans up under the lock
+    job = runner.start("digest", "manual")
+    assert rows(cfg, "SELECT status FROM jobs WHERE id = 1") == [{"status": "failed"}]
+    assert finish(runner, job).status == "ok"
+
+
+# --- lock between `news-digest run` and the app ----------------------------------------------------
+
+
+def test_the_app_refuses_a_job_while_the_lock_is_held_elsewhere(cfg, clock):
+    other = JobLock(cfg.data_dir / LOCK_NAME)
+    assert other.acquire()
+    try:
+        with pytest.raises(JobError) as exc:
+            runner_for(cfg, clock).start("digest", "manual")
+        assert exc.value.status == 409 and "news-digest run" in str(exc.value)
+    finally:
+        other.release()
+    assert runner_for(cfg, clock).recent() == []
+
+
+def write_config(cfg, tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(f'data_dir = "{cfg.data_dir}"\ntimezone = "Africa/Tunis"\n', encoding="utf-8")
+    return path
+
+
+def test_cli_run_refuses_while_the_app_runs_a_job(cfg, clock, tmp_path, capsys):
+    gate = threading.Event()
+    app_runner = runner_for(cfg, clock, digest_job=FakeDigest(gate))
+    job = app_runner.start("digest", "manual")
+    try:
+        assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run"]) == 1
+        assert "another job is running" in capsys.readouterr().err
+    finally:
+        gate.set()
+    assert finish(app_runner, job).status == "ok"
+    assert len(rows(cfg, "SELECT * FROM jobs")) == 1
+
+
+def test_cli_run_holds_the_lock_so_the_app_refuses(cfg, tmp_path, capsys, monkeypatch):
+    app_runner = JobRunner(cfg, digest_job=FakeDigest())
+    seen = {}
+
+    def digest_job(*args, **kwargs):
+        with pytest.raises(JobError) as exc:
+            app_runner.start("digest", "manual")
+        seen["refused"] = str(exc.value)
+        FakeDigest()(*args, **kwargs)
+
+    monkeypatch.setattr(jobs, "run_digest_job", digest_job)
+    assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run", "--window", "2d"]) == 0
+    assert "news-digest run" in seen["refused"]
+    err = capsys.readouterr().err
+    assert "Fetch feeds" in err and "Job finished" in err
+    [job] = rows(cfg, "SELECT * FROM jobs")
+    assert (job["trigger"], job["status"]) == ("cli", "ok")
+
+
+def test_cli_run_reports_a_failed_run(cfg, tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(jobs, "run_digest_job", FakeDigest(answers={"shortlist": ["x", "y"]}))
+    assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run"]) == 1
+    assert "Job failed" in capsys.readouterr().err
+
+
+def test_cli_run_refuses_a_bad_model(cfg, tmp_path, capsys):
+    assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run", "--model", "gpt-9"]) == 1
+    assert "not one of [text] models" in capsys.readouterr().err
+
+
+def test_the_lock_is_released_after_each_job(cfg, clock):
+    runner = runner_for(cfg, clock)
+    finish(runner, runner.start("digest", "manual"))
+    other = JobLock(cfg.data_dir / LOCK_NAME)
+    assert other.acquire()
+    other.release()
+
+
+# --- events --------------------------------------------------------------------------------------------
+
+
+def test_event_reader_reads_only_complete_new_lines(tmp_path):
+    path = tmp_path / "1.jsonl"
+    path.write_text('{"type": "stage", "stage": "fetch"}\n{"type": "det', encoding="utf-8")
+    reader = EventReader(path)
+    assert reader.read_new() == [(1, {"type": "stage", "stage": "fetch"})]
+    with path.open("a", encoding="utf-8") as f:
+        f.write('ail", "detail": "x"}\nnot json\n{"type": "end", "status": "ok"}\n')
+    assert reader.read_new() == [(2, {"type": "detail", "detail": "x"}), (4, {"type": "end", "status": "ok"})]
+    assert reader.read_new() == []
+    assert [n for n, _ in EventReader(path, after=2).read_new()] == [4]
+    assert EventReader(tmp_path / "missing.jsonl").read_new() == []
+
+
+def test_event_text():
+    assert event_text({"type": "stage", "stage": "shortlist"}) == "Shortlist stories"
+    assert event_text({"type": "stage", "stage": "validate", "task": "digest", "attempt": 2}) == (
+        "digest: checking the answer (attempt 2)"
+    )
+    assert (
+        event_text({"type": "detail", "task": "digest", "detail": "calling the model"}) == "digest: calling the model"
+    )
+    assert event_text({"type": "warning", "message": "TAP: feed failed"}) == "Warning: TAP: feed failed"
+    assert event_text({"type": "done", "input_tokens": 10, "output_tokens": 2, "cost_usd": 0.5}) == (
+        "Digest saved: 10 tokens in, 2 out, $0.50"
+    )
+    assert event_text({"type": "end", "status": "failed", "error": "boom"}) == "Job failed: boom"
+    assert event_text({"type": "end", "status": "ok", "error": None}) == "Job finished"
+
+
+def test_stage_states():
+    events = [{"type": "stage", "stage": "fetch"}, {"type": "stage", "stage": "context"}]
+    states = [s for _, _, s in stage_states("digest", "running", events)]
+    assert states == ["done", "current", "pending", "pending", "pending", "pending"]
+    assert [s for _, _, s in stage_states("digest", "failed", events)][:3] == ["done", "failed", "pending"]
+    assert {s for _, _, s in stage_states("digest", "ok", events)} == {"done"}
+    assert {s for _, _, s in stage_states("digest", "running", [])} == {"pending"}
+
+
+# --- wiring ----------------------------------------------------------------------------------------------
+
+
+def test_the_real_digest_job_uses_the_default_steps(cfg, monkeypatch):
+    seen = {}
+
+    def fake_run_digest(cfg_, run_id, steps, conn, on_event, cancel, **kw):
+        seen.update(run_id=run_id, kw=kw, steps=steps)
+
+    monkeypatch.setattr(jobs.digest_pipeline, "run_digest", fake_run_digest)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    try:
+        jobs.run_digest_job(cfg, "2026-11-28-0800", conn, print, threading.Event(), window_hours=48, model="opus")
+    finally:
+        conn.close()
+    assert seen["run_id"] == "2026-11-28-0800" and seen["kw"] == {"window_hours": 48, "model": "opus"}
+    folder = cfg.data_dir / "runs" / "x"
+    folder.mkdir(parents=True)
+    warnings = seen["steps"].read_articles(folder, ["1"], threading.Event())
+    assert json.loads((folder / "articles.json").read_text()) == {"articles": []}
+    assert warnings and "not read" in warnings[0]
+
+
+def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch):
+    crashed_job(cfg)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    prefs.set_pref(conn, "schedule_enabled", True)
+    prefs.set_pref(conn, "schedule_time", "07:30")
+    conn.close()
+    seen = {}
+    runner = runner_for(cfg, clock)
+
+    async def no_servers(servers):
+        for _ in range(200):  # the scheduler's first check (the catch-up) runs in its thread
+            if len(runner.recent()) == 2:
+                break
+            await asyncio.sleep(0.02)
+        seen["jobs"] = runner.recent()
+
+    monkeypatch.setattr(web_app, "_run_servers", no_servers)
+    web_app.serve(cfg, runner=runner)
+    newest, crashed = seen["jobs"]
+    assert (crashed.status, crashed.error) == ("failed", RESTARTED)
+    assert newest.trigger == "schedule"
+    assert runner.wait(newest.id, WAIT_S)

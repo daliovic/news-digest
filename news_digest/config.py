@@ -396,8 +396,7 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
     p = "digest."
     c.unknown_keys(t, DIGEST_KEYS, p)
     window = c.get(t, "window", p, "str", "24h", check=check_window)
-    m = WINDOW.match(window)
-    hours = int(m[1]) * (24 if m[2] == "d" else 1) if m else 24
+    hours = window_hours(window) if check_window(window) is None else 24
     for_you_max = c.get(t, "for_you_max", p, "int", 8, check=_int_range(0, 20))
     history_runs = c.get(t, "history_runs", p, "int", 5, check=_int_range(0, 100))
     areas = DEFAULT_AREAS
@@ -771,11 +770,20 @@ def _is_host_entry(value: str) -> bool:
 
 def check_window(value: str) -> str | None:
     """None when `value` is a valid window (like 24h or 2d), else the problem."""
-    m = WINDOW.match(value)
+    m = WINDOW.match(value) if isinstance(value, str) else None
     if not m:
         return "must be a number of hours or days, like 24h or 2d"
     hours = int(m[1]) * (24 if m[2] == "d" else 1)
     return None if hours <= MAX_WINDOW_HOURS else f"must be at most {MAX_WINDOW_HOURS}h"
+
+
+def window_hours(value: str) -> int:
+    """The hours of a window like 24h or 2d. Raises ValueError when `check_window` refuses it."""
+    problem = check_window(value)
+    if problem:
+        raise ValueError(f"window {value!r} {problem}")
+    m = WINDOW.match(value)
+    return int(m[1]) * (24 if m[2] == "d" else 1)
 
 
 def _check_area_id(value: str) -> str | None:
@@ -851,4 +859,5 @@ __all__ = [
     "parse_config",
     "resolve_config_path",
     "system_timezone",
+    "window_hours",
 ]

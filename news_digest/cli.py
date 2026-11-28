@@ -1,6 +1,6 @@
 """Command line entry point: `news-digest <command>`.
 
-`serve` and `import` work. The other commands are stubs that later tasks fill in (see docs/plan.md).
+`serve`, `run` and `import` work. The other commands are stubs that later tasks fill in (see docs/plan.md).
 """
 
 import argparse
@@ -31,7 +31,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     commands.add_parser("init", help="write config.toml and copy the example profile and sources")
     commands.add_parser("serve", help="start the web app")
-    commands.add_parser("run", help="run one digest now (for cron or a systemd timer)")
+    run = commands.add_parser("run", help="run one digest now (for cron or a systemd timer)")
+    run.add_argument("--window", metavar="WINDOW", help="time window like 24h or 2d (default: prefs, then config)")
+    run.add_argument("--model", metavar="MODEL", help="one of [text] models (default: prefs, then [text] model)")
     radio = commands.add_parser("radio", help="make the radio episode of a run")
     radio.add_argument("run_id", help="run id, for example 2026-11-28-0800")
     commands.add_parser("doctor", help="check Python, ffmpeg, logins, keys and Tailscale")
@@ -96,7 +98,46 @@ def cmd_import(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"serve": cmd_serve, "import": cmd_import}
+def cmd_run(args: argparse.Namespace) -> int:
+    """One digest job in this process, with the same job rows, event file and lock as the app.
+
+    Exit codes: 0 ok, 1 failed (or refused, for example while another job runs), 130 cancelled (Ctrl-C).
+    """
+    from news_digest.jobs import JobError, JobRunner, event_text
+
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print("\n".join(e.errors), file=sys.stderr)
+        return 1
+    for warning in cfg.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+
+    def show(event: dict) -> None:
+        print(f"{str(event.get('ts', ''))[11:19]}  {event_text(event)}", file=sys.stderr, flush=True)
+
+    runner = JobRunner(cfg)
+    try:
+        job = runner.start("digest", "cli", window=args.window, model=args.model, on_event=show)
+    except JobError as e:
+        print(f"news-digest run: {e}", file=sys.stderr)
+        return 1
+    print(f"job {job.id}, run {job.run_id}", file=sys.stderr, flush=True)
+    try:
+        while not runner.wait(job.id, timeout=0.5):
+            pass
+    except KeyboardInterrupt:
+        runner.cancel(job.id)
+        runner.wait(job.id)
+    final = runner.get(job.id)
+    status = final.status if final else "failed"
+    if status == "ok":
+        print(f"digest saved in {cfg.data_dir / 'runs' / job.run_id}")
+        return 0
+    return 130 if status == "cancelled" else 1
+
+
+COMMANDS = {"serve": cmd_serve, "run": cmd_run, "import": cmd_import}
 
 
 if __name__ == "__main__":

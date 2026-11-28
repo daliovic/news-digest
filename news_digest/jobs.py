@@ -1,1 +1,612 @@
-"""Job runner: one job at a time, events and cancel (task T4.1)."""
+"""Job runner (architecture 3.3): one job at a time, job rows, one event file per job, cancel, restart recovery.
+
+- A job is a row of the `jobs` table (spec 4.3). `start()` writes it with status `running` and runs the job in a
+  background thread of this process (the app is one uvicorn process with one worker, so one runner exists).
+- Each job writes its events to `runs/<run_id>/jobs/<job_id>.jsonl`, one JSON object per line: `stage`,
+  `detail`, `warning`, `error` and `done` from the pipeline, then one `end` line from the runner with the final
+  status. The run page follows that file through SSE.
+- One job at a time, across processes: a job holds the lock file `<data_dir>/.lock` (`fcntl.flock`) while it
+  runs, in the app and in `news-digest run` alike. A second start gets `JobError` with status 409.
+- Cancel sets the job's cancel flag; the pipeline and the text adapters check it (CLI adapters stop their
+  process group).
+- Recovery: whoever holds the lock knows no job runs anywhere, so any row still `running` (jobs and runs) is
+  left from a process that ended: it becomes `failed` with "app restarted". `recover()` does it when the app
+  starts (if the lock is free) and every `start()` does it again under the lock.
+
+Job kinds: `digest` runs `pipeline.digest.run_digest`. `radio` is the hook for plan M7: the kind exists in the
+table and in `JOB_KINDS`, and `start()` refuses it until the radio job is built.
+"""
+
+import datetime as dt
+import fcntl
+import json
+import logging
+import os
+import sqlite3
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+from news_digest.config import Config, check_window, ensure_data_dir, window_hours
+from news_digest.pipeline import digest as digest_pipeline
+from news_digest.store import db, prefs, runs
+from news_digest.textgen.base import Cancelled, OnEvent, TextGenError
+
+JOB_KINDS = ("digest", "radio")
+TRIGGERS = ("manual", "schedule", "cli")
+FINAL_STATUSES = ("ok", "failed", "cancelled")
+LOCK_NAME = ".lock"
+RESTARTED = "app restarted"
+RECENT_JOBS = 20
+
+# The stages that `run_digest` sends, in order, with the label the run page shows.
+DIGEST_STAGES = (
+    ("fetch", "Fetch feeds"),
+    ("context", "Profile, history and feedback"),
+    ("shortlist", "Shortlist stories"),
+    ("read", "Read articles"),
+    ("digest", "Write the digest"),
+    ("save", "Save"),
+)
+STAGES = {"digest": DIGEST_STAGES, "radio": ()}
+
+log = logging.getLogger("news_digest.jobs")
+
+
+class JobError(Exception):
+    """A job cannot be started or changed. `status` is the HTTP status the API answers with."""
+
+    def __init__(self, message: str, status: int = 409):
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Job:
+    id: int
+    kind: str
+    run_id: str | None
+    status: str
+    trigger: str
+    started_at: str | None
+    ended_at: str | None
+    error: str | None
+
+    @property
+    def final(self) -> bool:
+        return self.status in FINAL_STATUSES
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "kind": self.kind,
+            "run_id": self.run_id,
+            "status": self.status,
+            "trigger": self.trigger,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "error": self.error,
+        }
+
+    @classmethod
+    def from_row(cls, row: sqlite3.Row) -> "Job":
+        return cls(*(row[k] for k in ("id", "kind", "run_id", "status", "trigger", "started_at", "ended_at", "error")))
+
+
+class DigestJob(Protocol):
+    """What a digest job runs. Tests and the FakeText demo script give their own."""
+
+    def __call__(
+        self,
+        cfg: Config,
+        run_id: str,
+        conn: sqlite3.Connection,
+        on_event: OnEvent,
+        cancel: threading.Event,
+        *,
+        window_hours: int,
+        model: str | None,
+    ) -> None: ...
+
+
+def run_digest_job(
+    cfg: Config,
+    run_id: str,
+    conn: sqlite3.Connection,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    *,
+    window_hours: int,
+    model: str | None,
+) -> None:
+    """A real digest run: the configured text method and the data steps of `default_steps`."""
+    steps = digest_pipeline.default_steps(cfg, conn, read_articles=_articles_not_read, model=model)
+    digest_pipeline.run_digest(cfg, run_id, steps, conn, on_event, cancel, window_hours=window_hours, model=model)
+
+
+def _articles_not_read(run_dir: Path, refs: list[str], cancel: threading.Event) -> list[str]:
+    """The read step until T1.2 (article reading) is merged: it reads nothing and says so.
+
+    With T1.2, `default_steps` builds the real read step and this function goes away.
+    """
+    (run_dir / "articles.json").write_text('{"articles": []}\n', encoding="utf-8")
+    return ["articles are not read in this version yet: the digest is written from feed text"]
+
+
+# --- lock file -------------------------------------------------------------------------------------------
+
+
+class JobLock:
+    """The lock file shared by the app and `news-digest run` (`fcntl.flock`, never blocks).
+
+    The kernel drops the lock when its process ends, so a crash never leaves a stale lock.
+    """
+
+    def __init__(self, path: Path):
+        self.path = path
+        self._fd: int | None = None
+
+    def acquire(self) -> bool:
+        if self._fd is not None:
+            raise RuntimeError("the job lock is already held by this runner")
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            os.close(fd)
+            return False
+        except BaseException:
+            os.close(fd)
+            raise
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        self._fd = fd
+        return True
+
+    def release(self) -> None:
+        fd, self._fd = self._fd, None
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+            os.close(fd)
+
+
+# --- event files -----------------------------------------------------------------------------------------
+
+
+def events_path(data_dir: Path, job: Job) -> Path | None:
+    """`runs/<run_id>/jobs/<job_id>.jsonl`, or None for a job without a run."""
+    if not isinstance(job.run_id, str) or not runs.RUN_ID.match(job.run_id):
+        return None
+    return runs.run_dir(data_dir, job.run_id) / "jobs" / f"{job.id}.jsonl"
+
+
+class EventLog:
+    """Appends the events of one job to its file. Events sent before the run folder exists (the pipeline
+    makes it) are kept and written once it does."""
+
+    def __init__(self, path: Path | None, now: Callable[[], str], also: OnEvent | None = None):
+        self.path = path
+        self.now = now
+        self.also = also
+        self._pending: list[str] = []
+        self._lock = threading.Lock()
+
+    def __call__(self, event: dict) -> None:
+        event = {"ts": self.now(), **event}
+        line = json.dumps(event, ensure_ascii=False, default=str) + "\n"
+        with self._lock:
+            self._pending.append(line)
+            self._flush()
+        if self.also is not None:
+            try:
+                self.also(event)
+            except Exception:  # a broken listener (the CLI's printer) must not stop the job
+                log.exception("job event listener failed")
+
+    def _flush(self) -> None:
+        if self.path is None or not self.path.parent.parent.is_dir():
+            return
+        self.path.parent.mkdir(mode=0o700, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as f:
+            f.write("".join(self._pending))
+        self._pending.clear()
+
+
+class EventReader:
+    """Reads the complete lines of an event file from where it last stopped. Line numbers start at 1."""
+
+    def __init__(self, path: Path | None, after: int = 0):
+        self.path = path
+        self.count = 0  # lines read so far (skipped ones included)
+        self._skip = max(after, 0)
+        self._pos = 0
+
+    def read_new(self) -> list[tuple[int, dict]]:
+        if self.path is None:
+            return []
+        try:
+            with self.path.open("rb") as f:
+                f.seek(self._pos)
+                data = f.read()
+        except OSError:
+            return []
+        end = data.rfind(b"\n") + 1  # a line still being written is left for the next read
+        self._pos += end
+        out = []
+        for raw in data[:end].splitlines():
+            self.count += 1
+            if self.count <= self._skip:
+                continue
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(event, dict):
+                out.append((self.count, event))
+        return out
+
+
+def read_events(data_dir: Path, job: Job) -> list[tuple[int, dict]]:
+    return EventReader(events_path(data_dir, job)).read_new()
+
+
+def event_text(event: dict) -> str:
+    """One line of the run page log for an event."""
+    kind = event.get("type")
+    if kind == "stage":
+        stage = str(event.get("stage", ""))
+        if stage == "validate":  # a step inside a model task (textgen.generate)
+            return f"{event.get('task', 'model')}: checking the answer (attempt {event.get('attempt', 1)})"
+        return dict(DIGEST_STAGES).get(stage, stage.capitalize())
+    if kind == "detail":
+        detail, task = str(event.get("detail") or event.get("event") or ""), event.get("task")
+        return f"{task}: {detail}" if task else detail
+    if kind == "warning":
+        return f"Warning: {event.get('message', '')}"
+    if kind == "error":
+        return f"Error: {event.get('message', '')}"
+    if kind == "done":
+        parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
+        if isinstance(event.get("cost_usd"), int | float):
+            parts.append(f"${event['cost_usd']:.2f}")
+        return "Digest saved: " + ", ".join(parts)
+    if kind == "end":
+        status = event.get("status")
+        text = {"ok": "Job finished", "failed": "Job failed", "cancelled": "Job cancelled"}.get(status, "Job ended")
+        return f"{text}: {event['error']}" if event.get("error") and status != "ok" else text
+    return str(event.get("message") or kind or "")
+
+
+def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, str, str]]:
+    """(stage id, label, state) for the stage list: done, current, failed or pending."""
+    stages = STAGES.get(kind, ())
+    seen = [e.get("stage") for e in events if e.get("type") == "stage"]
+    reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
+    out = []
+    for i, (sid, label) in enumerate(stages):
+        if status == "ok" or i < reached:
+            state = "done"
+        elif i == reached:
+            state = "current" if status == "running" else "failed"
+        else:
+            state = "pending"
+        out.append((sid, label, state))
+    return out
+
+
+# --- runner ----------------------------------------------------------------------------------------------
+
+
+@dataclass
+class _Active:
+    job: Job
+    cancel: threading.Event
+    finished: threading.Event
+    emit: EventLog
+
+
+class JobRunner:
+    """Starts, cancels and lists jobs. One instance per process."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        *,
+        digest_job: DigestJob | None = None,
+        now: Callable[[], dt.datetime] | None = None,
+    ):
+        self.cfg = cfg
+        self.tz = ZoneInfo(cfg.timezone)
+        self.db_path = cfg.data_dir / db.DB_NAME
+        self.lock = JobLock(cfg.data_dir / LOCK_NAME)
+        self.digest_job = digest_job or run_digest_job
+        self._now = now or (lambda: dt.datetime.now(dt.UTC))
+        self._mutex = threading.Lock()
+        self._active: _Active | None = None
+
+    # --- start and stop
+
+    def start(
+        self,
+        kind: str,
+        trigger: str,
+        *,
+        window: str | None = None,
+        model: str | None = None,
+        on_event: OnEvent | None = None,
+    ) -> Job:
+        """Start a job in a background thread. Raises JobError: 409 when a job runs (here or in another
+        process) or a run already has this minute's id, 400 for a bad kind, window or model."""
+        if trigger not in TRIGGERS:
+            raise ValueError(f"unknown trigger: {trigger!r}")
+        if kind == "radio":
+            # Hook for plan M7: the radio job (script, TTS per section, join, mix) starts here.
+            raise JobError("radio jobs are not available in this version yet", 400)
+        if kind not in JOB_KINDS:
+            raise JobError(f"unknown job kind: {kind!r}", 400)
+        hours, chosen_model = self._digest_options(window, model)
+        with self._mutex:
+            if self._active is not None:
+                raise JobError(f"job {self._active.job.id} is running; wait for it or cancel it")
+            ensure_data_dir(self.cfg)
+            if not self.lock.acquire():
+                raise JobError("another job is running (news-digest run); wait for it to finish")
+            try:
+                job = self._insert(kind, trigger)
+            except BaseException:
+                self.lock.release()
+                raise
+            emit = EventLog(self._events(job), self._stamp, also=on_event)
+            active = _Active(job, threading.Event(), threading.Event(), emit)
+            self._active = active
+            thread = threading.Thread(
+                target=self._run, args=(active, hours, chosen_model), name=f"news-digest-job-{job.id}", daemon=True
+            )
+            try:
+                thread.start()
+            except BaseException:
+                self._active = None
+                self.lock.release()
+                raise
+        return job
+
+    def cancel(self, job_id: int) -> Job:
+        """Ask the running job to stop. Raises JobError (404 unknown job, 409 not running here)."""
+        with self._mutex:
+            active = self._active
+            if active is not None and active.job.id == job_id:
+                if not active.cancel.is_set():
+                    active.cancel.set()
+                    active.emit({"type": "detail", "detail": "cancel requested"})
+                return active.job
+        job = self.get(job_id)
+        if job is None:
+            raise JobError("no such job", 404)
+        if job.final:
+            raise JobError(f"job {job_id} is not running (it is {job.status})")
+        raise JobError(f"job {job_id} runs in another process (news-digest run); stop it there")
+
+    def cancel_current(self) -> Job | None:
+        """Cancel the job of this runner, if one runs (the app stops)."""
+        with self._mutex:
+            active = self._active
+        if active is None:
+            return None
+        try:
+            return self.cancel(active.job.id)
+        except JobError:  # it ended in the meantime
+            return None
+
+    def wait(self, job_id: int, timeout: float | None = None) -> bool:
+        """Wait until a job of this runner has ended. True when it has (or is not running here)."""
+        with self._mutex:
+            active = self._active
+        if active is None or active.job.id != job_id:
+            return True
+        return active.finished.wait(timeout)
+
+    def recover(self) -> int:
+        """Mark jobs and runs left `running` by an ended process as failed. Only when the lock is free."""
+        with self._mutex:
+            if self._active is not None:
+                return 0
+            ensure_data_dir(self.cfg)
+            if not self.lock.acquire():
+                return 0
+            try:
+                conn = db.connect(self.db_path)
+                try:
+                    return self._fail_stale(conn)
+                finally:
+                    conn.close()
+            finally:
+                self.lock.release()
+
+    # --- reading
+
+    def get(self, job_id: int) -> Job | None:
+        rows = self._query("SELECT * FROM jobs WHERE id = ?", (job_id,))
+        return Job.from_row(rows[0]) if rows else None
+
+    def recent(self, limit: int = RECENT_JOBS) -> list[Job]:
+        return [Job.from_row(r) for r in self._query("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))]
+
+    def running(self) -> Job | None:
+        """The job that runs now, in this process or in `news-digest run`."""
+        rows = self._query("SELECT * FROM jobs WHERE status = 'running' ORDER BY id DESC LIMIT 1", ())
+        return Job.from_row(rows[0]) if rows else None
+
+    def is_active(self, job_id: int) -> bool:
+        with self._mutex:
+            return self._active is not None and self._active.job.id == job_id
+
+    def scheduled_on(self, day: dt.date) -> bool:
+        """Is there a job with trigger `schedule` that started on `day` (in the configured time zone)?"""
+        rows = self._query("SELECT started_at FROM jobs WHERE trigger = 'schedule' ORDER BY id DESC LIMIT 50", ())
+        for row in rows:
+            started = _parse_time(row["started_at"])
+            if started is not None and started.astimezone(self.tz).date() == day:
+                return True
+        return False
+
+    def events_file(self, job: Job) -> Path | None:
+        return self._events(job)
+
+    def default_window(self) -> str:
+        return self._pref_window() or self.cfg.digest.window
+
+    def default_model(self) -> str:
+        return self._pref_model() or self.cfg.text.model
+
+    # --- inside
+
+    def _run(self, active: _Active, hours: int, model: str | None) -> None:
+        job = active.job
+        status, error = "ok", None
+        try:
+            conn = db.connect(self.db_path)
+            try:
+                self.digest_job(self.cfg, job.run_id, conn, active.emit, active.cancel, window_hours=hours, model=model)
+            finally:
+                conn.close()
+        except Cancelled as e:
+            status, error = "cancelled", str(e) or "cancelled"
+        except Exception as e:
+            status, error = ("cancelled" if active.cancel.is_set() else "failed"), str(e) or type(e).__name__
+            if not _expected(e):
+                log.exception("job %d failed", job.id)
+        finally:
+            try:
+                active.emit({"type": "end", "status": status, "error": error})
+                self._finish(job.id, status, error)
+            finally:
+                with self._mutex:
+                    self._active = None
+                    self.lock.release()
+                active.finished.set()
+
+    def _insert(self, kind: str, trigger: str) -> Job:
+        conn = db.connect(self.db_path)
+        try:
+            self._fail_stale(conn)
+            now = self._now()
+            run_id = runs.new_run_id(now, self.cfg.timezone)
+            taken = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+            if taken or runs.run_dir(self.cfg.data_dir, run_id).exists():
+                raise JobError(f"a run with id {run_id} exists already (one run per minute); start again in a minute")
+            started = _iso(now, self.tz)
+            cur = conn.execute(
+                "INSERT INTO jobs (kind, run_id, status, trigger, started_at) VALUES (?, ?, 'running', ?, ?)",
+                (kind, run_id, trigger, started),
+            )
+            return Job(int(cur.lastrowid), kind, run_id, "running", trigger, started, None, None)
+        finally:
+            conn.close()
+
+    def _finish(self, job_id: int, status: str, error: str | None) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute(
+                "UPDATE jobs SET status = ?, ended_at = ?, error = ? WHERE id = ?",
+                (status, self._stamp(), error, job_id),
+            )
+        finally:
+            conn.close()
+
+    def _fail_stale(self, conn: sqlite3.Connection) -> int:
+        """Rows left `running` or `queued` while nothing runs (the caller holds the lock)."""
+        now = self._stamp()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            jobs = conn.execute(
+                "UPDATE jobs SET status = 'failed', ended_at = ?, error = ? WHERE status IN ('running', 'queued')",
+                (now, RESTARTED),
+            ).rowcount
+            conn.execute("UPDATE runs SET status = 'failed', error = ? WHERE status = 'running'", (RESTARTED,))
+            conn.execute("COMMIT")
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        if jobs:
+            log.warning("%d job(s) were left running by an ended process: marked failed (%s)", jobs, RESTARTED)
+        return jobs
+
+    def _digest_options(self, window: str | None, model: str | None) -> tuple[int, str | None]:
+        if window is None:
+            window = self.default_window()
+        elif check_window(window) is not None:
+            raise JobError(f"window {window!r} {check_window(window)}", 400)
+        if model is None:
+            model = self._pref_model()
+        elif model not in self.cfg.text.models:
+            raise JobError(f"model {model!r} is not one of [text] models", 400)
+        return window_hours(window), model
+
+    def _pref_window(self) -> str | None:
+        value = self._pref("window")
+        return value if isinstance(value, str) and check_window(value) is None else None
+
+    def _pref_model(self) -> str | None:
+        value = self._pref("model")
+        return value if isinstance(value, str) and value in self.cfg.text.models else None
+
+    def _pref(self, key: str) -> Any:
+        conn = self._read_only()
+        if conn is None:
+            return None
+        try:
+            return prefs.get_pref(conn, key)
+        except sqlite3.Error:
+            return None
+        finally:
+            conn.close()
+
+    def _query(self, sql: str, args: tuple) -> list[sqlite3.Row]:
+        conn = self._read_only()
+        if conn is None:
+            return []
+        try:
+            return conn.execute(sql, args).fetchall()
+        except sqlite3.Error:
+            return []
+        finally:
+            conn.close()
+
+    def _read_only(self) -> sqlite3.Connection | None:
+        """A read-only connection, or None when the database does not exist yet (reading never creates it)."""
+        if not self.db_path.is_file():
+            return None
+        try:
+            conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True, timeout=5)
+        except sqlite3.Error:
+            return None
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _events(self, job: Job) -> Path | None:
+        return events_path(self.cfg.data_dir, job)
+
+    def _stamp(self) -> str:
+        return _iso(self._now(), self.tz)
+
+
+def _expected(e: Exception) -> bool:
+    """Errors that the event log and the job row explain well enough, without a traceback in the app log."""
+    return isinstance(e, TextGenError | ValueError | OSError | JobError)
+
+
+def _iso(moment: dt.datetime, tz: ZoneInfo) -> str:
+    return moment.astimezone(tz).isoformat(timespec="seconds")
+
+
+def _parse_time(value: Any) -> dt.datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else None
