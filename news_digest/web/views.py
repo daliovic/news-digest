@@ -481,7 +481,6 @@ def _entries(d: dict) -> Iterator[_Entry]:
                 yield _Entry(item, area_id, title, False)
 
 
-
 def _story_of(digests: list[tuple[str, dict]]) -> dict[str, str]:
     """Map each slug to one key per story. Slugs linked by `previous` (in either direction) share a key.
 
@@ -508,6 +507,7 @@ def _story_of(digests: list[tuple[str, dict]]) -> dict[str, str]:
         for member in group:
             key[member] = root
     return key
+
 
 def _find_story(d: dict, slug: str) -> dict | None:
     for entry in _entries(d):
