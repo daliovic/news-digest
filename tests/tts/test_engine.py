@@ -30,6 +30,13 @@ def test_spacing_holds_across_jobs(common, clock, tmp_path):
     assert clock.waits == [20.0]
 
 
+def test_wait_is_capped_when_the_clock_moves_back(common, clock, tmp_path):
+    FakeTTS(**common).synthesize(req(SECTIONS[:1]), tmp_path / "a")
+    clock.current -= dt.timedelta(hours=2)
+    FakeTTS(**common).synthesize(req(SECTIONS[1:2]), tmp_path / "b")
+    assert clock.waits == [30.0]
+
+
 def test_no_wait_when_the_last_attempt_is_old(common, clock, tmp_path):
     FakeTTS(**common).synthesize(req(SECTIONS[:1]), tmp_path / "a")
     clock.current += dt.timedelta(minutes=5)

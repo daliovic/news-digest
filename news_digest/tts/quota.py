@@ -96,11 +96,16 @@ class QuotaCounter:
         return dt.datetime.fromisoformat(row[0]) if row else None
 
     def seconds_until_next(self, min_interval_s: float) -> float:
-        """How long to wait so this request starts `min_interval_s` after the last one, also from an earlier job."""
+        """How long to wait so this request starts `min_interval_s` after the last one, also from an earlier job.
+
+        Never more than `min_interval_s`, so a wall clock that moved back (or a stored time in the future) cannot
+        make the job sleep for that whole gap.
+        """
         last = self.last_request_at()
         if last is None:
             return 0.0
-        return max(0.0, (last + dt.timedelta(seconds=min_interval_s) - self.clock.now()).total_seconds())
+        gap = (last + dt.timedelta(seconds=min_interval_s) - self.clock.now()).total_seconds()
+        return min(min_interval_s, max(0.0, gap))
 
     def finish(
         self,
