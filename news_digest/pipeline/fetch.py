@@ -10,6 +10,7 @@ import html
 import json
 import re
 import threading
+import time
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -26,6 +27,7 @@ from news_digest import __version__
 USER_AGENT = f"news-digest/{__version__} (personal RSS reader)"
 TIMEOUT_S = 15
 MAX_BYTES = 5 * 1024 * 1024
+READ_CHUNK = 64 * 1024
 TITLE_CHARS = 300
 DESC_CHARS = 220
 ATOM_CONTENT_CHARS = 3000
@@ -50,8 +52,11 @@ def clean(text: str | None, limit: int | None = None) -> str:
     """Strip HTML tags, decode entities, drop control and bidi characters, fold whitespace, cap the length."""
     if not text:
         return ""
-    text = re.sub(r"<[^>]+>", " ", text)
-    text = html.unescape(text)
+    return fold(html.unescape(re.sub(r"<[^>]+>", " ", text)), limit)
+
+
+def fold(text: str, limit: int | None = None) -> str:
+    """Drop control and bidi characters, fold whitespace, cap the length (for text that has no HTML left)."""
     text = CONTROL_CHARS.sub("", text)
     text = " ".join(text.split())
     if limit and len(text) > limit:
@@ -136,16 +141,53 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
+def build_transport(
+    *handlers: urllib.request.BaseHandler,
+    timeout_s: float = TIMEOUT_S,
+    max_bytes: int = MAX_BYTES,
+    deadline_s: float | None = None,
+) -> Transport:
+    """A urllib transport: TLS verified, a timeout for each socket operation, a size cap on the body and, with
+    `deadline_s`, a cap on the time spent reading the body. `handlers` replace or add urllib handlers (the
+    article reader passes its guarded HTTP and HTTPS handlers)."""
+
+    def transport(req: Request) -> Response:
+        headers = {"User-Agent": USER_AGENT, **req.headers}
+        r = urllib.request.Request(req.url, data=req.data, headers=headers, method=req.method)
+        opener = urllib.request.build_opener(*handlers, *([] if req.follow_redirects else [_NoRedirect()]))
+        with opener.open(r, timeout=timeout_s) as resp:
+            body = _read_capped(resp, max_bytes, deadline_s)
+            return Response(resp.status, {k.lower(): v for k, v in resp.headers.items()}, body)
+
+    return transport
+
+
+def _read_capped(resp: Any, max_bytes: int, deadline_s: float | None) -> bytes:
+    """The body, in chunks, so a size cap or a deadline stops a large or slow answer early."""
+    end = None if deadline_s is None else time.monotonic() + deadline_s
+    chunks: list[bytes] = []
+    size = 0
+    while chunk := resp.read(min(READ_CHUNK, max_bytes + 1 - size)):
+        chunks.append(chunk)
+        size += len(chunk)
+        if size > max_bytes:
+            raise TooLarge(f"response larger than {_size_text(max_bytes)}")
+        if end is not None and time.monotonic() > end:
+            raise TimeoutError(f"response not read within {deadline_s:g} s")
+    return b"".join(chunks)
+
+
+def _size_text(n: int) -> str:
+    mb = n / (1024 * 1024)
+    return f"{mb:g} MB" if mb >= 1 else f"{n} bytes"
+
+
+_DEFAULT_TRANSPORT = build_transport()
+
+
 def urllib_transport(req: Request) -> Response:
-    """The real transport: urllib, TLS verified, a timeout and a 5 MB cap."""
-    headers = {"User-Agent": USER_AGENT, **req.headers}
-    r = urllib.request.Request(req.url, data=req.data, headers=headers, method=req.method)
-    opener = urllib.request.build_opener(*([] if req.follow_redirects else [_NoRedirect()]))
-    with opener.open(r, timeout=TIMEOUT_S) as resp:
-        body = resp.read(MAX_BYTES + 1)
-        if len(body) > MAX_BYTES:
-            raise TooLarge(f"response larger than {MAX_BYTES // (1024 * 1024)} MB")
-        return Response(resp.status, {k.lower(): v for k, v in resp.headers.items()}, body)
+    """The real transport of feeds: urllib, TLS verified, a timeout and a 5 MB cap."""
+    return _DEFAULT_TRANSPORT(req)
 
 
 # --- sources.json ------------------------------------------------------------------------------------------

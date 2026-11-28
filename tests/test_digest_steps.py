@@ -1,4 +1,4 @@
-"""The real fetch step in a digest run: default_steps, the brief budget and the run folder mode."""
+"""The real fetch and read steps in a digest run: default_steps, the brief budget and the run folder mode."""
 
 import dataclasses
 import datetime as dt
@@ -21,6 +21,7 @@ from news_digest.pipeline.digest import (
     run_digest,
     task_inputs,
 )
+from news_digest.pipeline.fetch import Response
 from news_digest.pipeline.validate import TEXT_LIMITS, check_digest, load_context
 from news_digest.store import db as store_db
 from news_digest.store import runs
@@ -37,7 +38,7 @@ from tests.digest_helpers import (
     model_digest,
     model_shortlist,
 )
-from tests.fake_http import FakeTransport
+from tests.fake_http import FakeTransport, http_error
 
 NOW = dt.datetime(2026, 11, 28, 7, 0, tzinfo=dt.UTC)
 FEEDBACK = FeedbackSummary(muted_topics=("celebrity",), more_like=("Router patch",), less_like=())
@@ -70,26 +71,52 @@ def db(cfg):
     conn.close()
 
 
-def real_steps(cfg, db, transport=None, model=None):
-    fixed = fixture_steps()  # read_articles, history and feedback come from fixtures (T1.2 and T1.3 build them)
+# The article pages of the fixture run, for the real read step. With the picks of ARTICLE_PICKS they give
+# exactly tests/fixtures/articles.json: an ok article behind a redirect, a paywall, an ok article, a Google News
+# item (never fetched) and a page that fails (404).
+FIXTURE_ARTICLES = {a["source_ref"]: a for a in load(FIXTURES / "articles.json")["articles"]}
+ARTICLE_PICKS = [a["source_ref"] for a in load(FIXTURES / "articles.json")["articles"]]
+
+
+def html_page(body: str) -> Response:
+    return Response(200, {"content-type": "text/html; charset=utf-8"}, body.encode("utf-8"))
+
+
+def article_routes() -> dict:
+    a1, a2, a3 = FIXTURE_ARTICLES["2"], FIXTURE_ARTICLES["3"], FIXTURE_ARTICLES["4"]
+    raw_a1 = a1["url"] + "?utm_source=rss&utm_medium=feed"  # the feed URL of item 2
+    return {
+        raw_a1: http_error(raw_a1, 301, {"Location": a1["url"]}),
+        a1["url"]: html_page(f"<nav>Menu</nav><article><p>{a1['text']}</p></article><footer>(c)</footer>"),
+        a2["url"]: html_page('<script type="application/ld+json">{"isAccessibleForFree": false}</script><p>Teaser</p>'),
+        a3["url"]: html_page(f"<main><h1>Runtime</h1></main><article><p>{a3['text']}</p></article>"),
+    }
+
+
+def article_shortlist() -> dict:
+    return {"for_you": [{"ref": ref, "reason": "A pick for the read step."} for ref in ARTICLE_PICKS]}
+
+
+def real_steps(cfg, db, transport=None, model=None, article_transport=None):
+    fixed = fixture_steps()  # history and feedback come from fixtures (T1.3 builds them)
     return default_steps(
         cfg,
         db,
-        read_articles=fixed.read_articles,
         history=fixed.history,
         feedback=fixed.feedback,
         model=model,
         transport=transport or FakeTransport(),
+        article_transport=article_transport or FakeTransport(article_routes()),
         now=lambda: NOW,
     )
 
 
-def test_run_with_the_real_fetch_step_writes_a_valid_digest(cfg, db):
+def test_run_with_the_real_fetch_and_read_steps_writes_a_valid_digest(cfg, db):
     transport = FakeTransport()
-    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
-    outcome = run_digest(
-        cfg, RUN_ID, real_steps(cfg, db, transport), db, [].append, Cancel(), adapter=fake, now=lambda: NOW
-    )
+    pages = FakeTransport(article_routes())
+    fake = FakeText({"shortlist": [article_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
+    steps = real_steps(cfg, db, transport, article_transport=pages)
+    outcome = run_digest(cfg, RUN_ID, steps, db, [].append, Cancel(), adapter=fake, now=lambda: NOW)
     folder = cfg.data_dir / "runs" / RUN_ID
     raw = load(folder / "raw.json")
     assert raw == load(FIXTURES / "raw.json")  # the fetch over the fixture feeds, nothing copied
@@ -106,6 +133,13 @@ def test_run_with_the_real_fetch_step_writes_a_valid_digest(cfg, db):
     )
     assert check_digest({k: digest[k] for k in ("overview", "for_you", "sections")}, context) == []
     assert digest["stats"]["items"] == len(raw["items"]) and digest["stats"]["reddit"] == 1
+    # The read step fetched the picks (never the Google News item) and wrote the fixture's articles.json.
+    assert load(folder / "articles.json") == load(FIXTURES / "articles.json")
+    assert not pages.urls("https://news.google.com")
+    assert all(not r.follow_redirects for r in pages.requests)  # redirects are followed by the guarded loop
+    assert digest["stats"]["articles_read"] == 2
+    assert digest["stats"]["for_you_with_text"] == 2  # both stories link an ok article (a1 and a3)
+    assert any("article a5" in w and "HTTP 404" in w for w in digest["warnings"])
 
 
 def test_the_real_fetch_step_trims_the_brief_to_the_budget(cfg, db):
@@ -194,10 +228,10 @@ def test_default_history_and_feedback_read_the_data_folder_and_database(cfg, db)
         (earlier, "x", "up", "security", "Liked story", "Wire", "2026-11-27T09:00:00+01:00"),
     )
     steps = default_steps(
-        cfg, db, read_articles=fixture_steps().read_articles, transport=FakeTransport(), now=lambda: NOW
+        cfg, db, transport=FakeTransport(), article_transport=FakeTransport(article_routes()), now=lambda: NOW
     )
     assert steps.history(cfg.digest.history_runs) == fixture_history()
     assert steps.feedback().more_like == ("[security] Liked story (Wire)",)
-    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
+    fake = FakeText({"shortlist": [article_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
     outcome = run_digest(cfg, RUN_ID, steps, db, [].append, Cancel(), adapter=fake, now=lambda: NOW)
     assert outcome.digest["for_you"][0]["previous"]["run"] == earlier  # `previous` checked against that history

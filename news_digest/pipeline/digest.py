@@ -9,8 +9,9 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 - `feedback()` returns the reader's feedback summary.
 
 `default_steps()` builds the real fetch step (`pipeline.brief.fetch_into`) with the brief budget of
-`brief_token_budget()`: the tokens that the other model inputs leave free in both tasks. Its history and feedback
-steps are `pipeline.history` and `pipeline.feedback` unless the caller gives others.
+`brief_token_budget()` (the tokens that the other model inputs leave free in both tasks), and the real read step
+(`pipeline.articles.read_into`, with the SSRF guard). Its history and feedback steps are `pipeline.history` and
+`pipeline.feedback` unless the caller gives others.
 
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
@@ -33,6 +34,8 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, TextConfig
+from news_digest.pipeline import articles as article_step
+from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS
 from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into
 from news_digest.pipeline.context import FeedbackSummary, HistoryEntry
 from news_digest.pipeline.feedback import feedback_step
@@ -54,7 +57,6 @@ from news_digest.textgen.tasks import DIGEST, SHORTLIST, brief_lines, data_line
 
 DIGEST_VERSION = 2
 # Room kept for inputs that are not known before the fetch (upper bounds, for the brief budget).
-ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4)
 RETRY_ERROR_CHARS = 300  # one error line of the retry input
 # The placeholder character of those reserves: 2 UTF-8 bytes, the worst case for Arabic text (an ASCII "x" is
 # 1 byte, so it would reserve about half the tokens an Arabic article needs).
@@ -207,6 +209,7 @@ class _Run:
                 **source_stats(raw),
                 "feed_errors": self.feed_errors,
                 "articles_read": sum(1 for a in articles if a.get("status") == "ok"),
+                "for_you_with_text": for_you_with_text(written.data.get("for_you", []), articles),
             },
             "usage": self.usage.as_dict(),
             "warnings": self.warnings,
@@ -308,17 +311,18 @@ def default_steps(
     cfg: Config,
     conn: sqlite3.Connection,
     *,
-    read_articles: ReadStep,
     history: Callable[[int], list[HistoryEntry]] | None = None,
     feedback: Callable[[], FeedbackSummary] | None = None,
     model: str | None = None,
     transport: Transport = urllib_transport,
+    article_transport: Transport | None = None,
     now: Callable[[], dt.datetime] | None = None,
 ) -> DigestSteps:
     """The steps of a real run. The fetch step is `fetch_into` with the brief budget, which it computes from
-    the profile, history and feedback just before it fetches. `history` and `feedback` default to the run
-    folders (`pipeline.history`) and the database (`pipeline.feedback`); tests may give their own.
-    `read_articles` is given by the caller until its own task (T1.2) builds it."""
+    the profile, history and feedback just before it fetches. The read step is `articles.read_into`, whose
+    requests go through the SSRF guard (`article_transport` replaces its guarded transport in tests).
+    `history` and `feedback` default to the run folders (`pipeline.history`) and the database
+    (`pipeline.feedback`); tests may give their own."""
     if history is None:
         history = history_step(cfg.data_dir)
     if feedback is None:
@@ -342,7 +346,18 @@ def default_steps(
             now=now() if now else None,
         )
 
+    def read_articles(run_dir: Path, refs: list[str], cancel: threading.Event) -> list[str]:
+        return article_step.read_into(run_dir, refs, cancel, transport=article_transport)
+
     return DigestSteps(fetch=fetch, read_articles=read_articles, history=history, feedback=feedback)
+
+
+def for_you_with_text(for_you: list[dict], articles: list[dict]) -> int:
+    """How many "For you" stories have article text: a link to an `ok` article, or to the item it was read
+    from. With the number of `for_you` stories, it gives the share of stories written from article text."""
+    read = {str(a.get("ref")) for a in articles if a.get("status") == "ok"}
+    read |= {str(a.get("source_ref")) for a in articles if a.get("status") == "ok"}
+    return sum(1 for story in for_you if any(link.get("ref") in read for link in story.get("links", [])))
 
 
 def source_stats(raw: dict) -> dict[str, int]:

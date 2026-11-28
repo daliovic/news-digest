@@ -126,14 +126,26 @@ The app does all data work in code. The model only judges and writes JSON, with 
 2. **Context**: feedback summary (from SQLite), history of the last 5 runs (slugs and headlines), the profile.
 3. **Shortlist** (model call 1, task `shortlist`): returns 0 to `for_you_max` refs for "For you", with one-line
    reasons (a quiet day may have 1 or 2; with 0 the digest has an empty "For you" and says so in the overview).
-4. **Read** (`articles.py`): the app fetches those articles. HTML is stripped, each article is capped at about
-   4,000 characters, and gets an `aN` ref. Google News links are opaque IDs that do not redirect to the publisher,
-   so they are not resolved (Daly's decision): the examples use direct publisher feeds where they exist, and the
-   remaining Google News stories are written from feed text and marked "feed text only". `stats.articles_read` and
-   the share of "For you" stories with article text are recorded.
+4. **Read** (`articles.py`, `read_into(run_dir, refs, cancel)`): the app fetches those articles (6 at a time).
+   HTML is stripped (scripts, styles, navigation, header, footer, aside and forms left out; the text of
+   `<article>`, else `<main>`, else the page), each article is capped at 4,000 characters (`ARTICLE_TEXT_CHARS`,
+   which the brief budget reserves room for), and gets an `aN` ref in the order of the shortlist. Status: `ok`;
+   `paywall` (HTTP 402, a page marked `isAccessibleForFree: false`, or a short page that asks to subscribe);
+   `failed` (network or HTTP error, blocked by the guard, not HTML or plain text, too large, too slow, or under 80
+   characters of text), with one warning each; `feed_only` for Google News items. Only `ok` articles keep text.
+   Google News links are opaque IDs that do not redirect to the publisher, so they are not resolved (Daly's
+   decision): the examples use direct publisher feeds where they exist, and the remaining Google News stories are
+   written from feed text and marked "feed text only". `stats.articles_read` and `stats.for_you_with_text` (the
+   "For you" stories that link an `ok` article or the item it was read from; with the number of stories, the
+   share written from article text) are recorded.
    SSRF guard (feed URLs are untrusted): only http and https on ports 80 and 443; the host is resolved and
-   loopback, private, link-local and CGNAT/tailnet (100.64.0.0/10) addresses are refused; checked again on every
-   redirect hop; at most 5 redirects; size and time caps.
+   loopback, private, link-local, CGNAT/tailnet (100.64.0.0/10), multicast and reserved addresses are refused (one
+   such address is enough to refuse the host; IPv4-mapped IPv6 counts as IPv4). The check runs inside the HTTP and
+   HTTPS connections, on the addresses they then connect to, so a second DNS answer cannot swap in a private
+   address. Redirects are followed by the read step, not by urllib: every hop is checked again; at most 5
+   redirects. Proxies from the environment are not used for articles. Caps: 2 MB per page, 10 s per socket
+   operation, 20 s to read a body. The guard is a value (`Guard`): tests pass one that also allows their
+   127.0.0.1 test server, and the production rule (`PUBLIC_WEB`) has no switch to weaken it.
 5. **Digest** (model call 2, task `digest`): returns digest JSON that uses refs only (no URLs, no times).
 6. **Validate** (`validate.py`): JSON schema, then app rules (refs exist, enums, slug format, `previous` points to a
    real story, no URLs in text, no em dashes, length caps). On failure, one retry with the error list. Then the run
@@ -143,7 +155,8 @@ The app does all data work in code. The model only judges and writes JSON, with 
 `pipeline/digest.py` (`run_digest`) runs these steps and sends `stage`, `detail`, `warning`, `error` and `done`
 events. It gets the data steps as functions (`DigestSteps`): `fetch(run_dir, window_hours, cancel)` writes
 `raw.json` and `brief.txt`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `history(limit)` and
-`feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`). The
+`feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`).
+`default_steps()` builds the real fetch and read steps. The
 model only sees refs of `brief.txt` lines (an item trimmed from the brief is an unknown ref) and `aN` refs whose
 source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
 their own in `[text.tasks.<task>]`; a task with another method or model keeps its own.

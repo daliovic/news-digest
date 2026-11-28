@@ -107,3 +107,10 @@ Notes for T1.2:
   (`https://www.leaders.com.tn/rss`, slow, use `min_hours: 72`), Al Chourouk AR (`https://www.alchourouk.com/rss`,
   dates look off by 1 to 2 hours).
 - Recheck La Presse and TAP before shipping the example. Both were unreachable on 2026-11-28.
+
+## Outcome (T1.2)
+
+`examples/sources.tunisia.json` now uses the snippet above, with two changes: ilboursa is left out (the feed
+parser is strict `xml.etree.ElementTree` and has no lenient mode, so its raw `&` fails every fetch), and the Reddit
+entries are in the new format (`"type": "reddit"`, `limit` 8 as in the old skill). Reuters, Anthropic and TAP stay
+as Google News sources, "feed text only".

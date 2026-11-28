@@ -213,8 +213,8 @@ def write_run_files(run_dir: Path, raw: dict, max_tokens: int, cost: BriefCost |
     brief, trim_warning = build_brief(raw, max_tokens, cost)
     if trim_warning:
         raw = {**raw, "warnings": [*raw["warnings"], trim_warning]}
-    _write_atomic(run_dir / "raw.json", json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
-    _write_atomic(run_dir / "brief.txt", brief)
+    write_atomic(run_dir / "raw.json", json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
+    write_atomic(run_dir / "brief.txt", brief)
     return raw, brief
 
 
@@ -259,7 +259,8 @@ def fetch_into(
     return list(raw["warnings"])
 
 
-def _write_atomic(path: Path, text: str) -> None:
+def write_atomic(path: Path, text: str) -> None:
+    """Write a text file through a temp file in the same folder, so readers never see half a file."""
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
