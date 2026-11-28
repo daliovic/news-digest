@@ -1,0 +1,25 @@
+{
+  "version": 2,
+  "generated_at": "2026-11-27T07:00+00:00",
+  "timezone": "Africa/Tunis",
+  "window_hours": 24,
+  "since": "2026-11-26T07:00+00:00",
+  "sections": {
+    "security": "Security"
+  },
+  "counts": {
+    "Example Security Wire": 1
+  },
+  "errors": [],
+  "items": [
+    {
+      "ref": "1",
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Fictional Bank of Examplia looks into reports of copied cards",
+      "url": "https://security.example.com/2026/11/examplia-bank-reports",
+      "published": "2026-11-26T16:00+00:00",
+      "desc": "The bank said it is checking a small number of reports."
+    }
+  ]
+}

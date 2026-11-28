@@ -1,0 +1,497 @@
+import os
+import textwrap
+from pathlib import Path
+
+import pytest
+
+from news_digest import config
+from news_digest.config import ConfigError, load_config, load_config_file
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "config.example.toml"
+
+
+@pytest.fixture(autouse=True)
+def fake_home(tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    monkeypatch.delenv(config.ENV_CONFIG, raising=False)
+    return home
+
+
+def write(tmp_path: Path, body: str, name: str = "config.toml") -> Path:
+    path = tmp_path / name
+    path.write_text(textwrap.dedent(body), encoding="utf-8")
+    return path
+
+
+def errors_of(tmp_path: Path, body: str) -> list[str]:
+    path = write(tmp_path, body)
+    with pytest.raises(ConfigError) as exc:
+        load_config_file(path)
+    return exc.value.errors
+
+
+def one_error(tmp_path: Path, body: str) -> str:
+    errors = errors_of(tmp_path, body)
+    assert len(errors) == 1, errors
+    return errors[0]
+
+
+# --- example and defaults ------------------------------------------------------------------------------
+
+
+def test_example_config_loads(fake_home):
+    cfg = load_config_file(EXAMPLE)
+    assert cfg.data_dir == fake_home / ".local/share/news-digest"
+    assert cfg.timezone == "Africa/Tunis"
+    assert cfg.server.port == 8765 and cfg.server.local_port == 8766
+    assert [a.id for a in cfg.digest.areas] == ["money", "security", "work", "life"]
+    assert cfg.digest.window_hours == 24
+    assert cfg.text.method == "claude_cli" and cfg.text.models == ("haiku", "sonnet", "opus")
+    assert cfg.radio.language == "ar" and cfg.radio.script_rules == "msa-tunisia"
+    assert cfg.radio.music == "music/nastelbom-breaking-news-news-629327.mp3"
+    assert cfg.tts.api_key_file == fake_home / ".config/gemini/api-key"
+    assert cfg.tts.prices is not None and cfg.tts.prices.output == 9.0
+    assert cfg.warnings == ()
+
+
+def test_empty_config_uses_defaults(tmp_path, fake_home):
+    cfg = load_config_file(write(tmp_path, ""))
+    assert cfg.data_dir == fake_home / ".local/share/news-digest"
+    assert cfg.timezone == "Europe/Paris"  # system time zone (from TZ here)
+    assert cfg.language == "en"
+    assert cfg.server == config.ServerConfig()
+    assert cfg.digest.areas == config.DEFAULT_AREAS
+    assert cfg.text.models == ("haiku",)
+    assert cfg.radio.enabled is False
+    assert cfg.radio.language == "en"
+    assert cfg.tts.prices is None
+    assert cfg.tts.quota_reset == "America/Los_Angeles"
+
+
+def test_local_port_defaults_to_port_plus_one(tmp_path):
+    cfg = load_config_file(write(tmp_path, "[server]\nport = 9000\n"))
+    assert cfg.server.local_port == 9001
+
+
+def test_radio_language_defaults_to_digest_language(tmp_path):
+    cfg = load_config_file(write(tmp_path, 'language = "fr"\n'))
+    assert cfg.radio.language == "fr"
+
+
+def test_window_in_days(tmp_path):
+    cfg = load_config_file(write(tmp_path, '[digest]\nwindow = "2d"\n'))
+    assert cfg.digest.window_hours == 48
+
+
+def test_task_override_merges_with_text(tmp_path):
+    cfg = load_config_file(EXAMPLE)
+    radio = cfg.text_for("radio_script")
+    assert radio.model == "opus" and radio.max_output_tokens == 16000
+    assert radio.method == "claude_cli" and radio.timeout_s == 600
+    assert cfg.text_for("digest") is cfg.text
+    with pytest.raises(ValueError):
+        cfg.text_for("nope")
+
+
+def test_system_timezone_falls_back_to_utc(monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("not here")
+
+    monkeypatch.setenv("TZ", "Not/AZone")
+    monkeypatch.setattr(config.Path, "read_text", fail)
+    monkeypatch.setattr(config.os, "readlink", fail)
+    assert config.system_timezone() == "UTC"
+
+
+def test_system_timezone_reads_the_localtime_link(monkeypatch):
+    def fail(*args, **kwargs):
+        raise OSError("not here")
+
+    monkeypatch.delenv("TZ")
+    monkeypatch.setattr(config.Path, "read_text", fail)
+    monkeypatch.setattr(config.os, "readlink", lambda path: "/usr/share/zoneinfo/Africa/Tunis")
+    assert config.system_timezone() == "Africa/Tunis"
+
+
+# --- path of the config file ---------------------------------------------------------------------------
+
+
+def test_config_path_order(tmp_path, fake_home):
+    assert config.resolve_config_path(None, {}) == fake_home / ".config/news-digest/config.toml"
+    assert config.resolve_config_path(None, {config.ENV_CONFIG: "~/env.toml"}) == fake_home / "env.toml"
+    assert config.resolve_config_path("~/cli.toml", {config.ENV_CONFIG: "~/env.toml"}) == fake_home / "cli.toml"
+
+
+def test_load_config_uses_env(tmp_path, monkeypatch):
+    path = write(tmp_path, 'language = "de"\n', name="from-env.toml")
+    monkeypatch.setenv(config.ENV_CONFIG, str(path))
+    assert load_config().language == "de"
+    assert load_config(str(EXAMPLE)).path == EXAMPLE
+
+
+def test_missing_config_file(tmp_path):
+    with pytest.raises(ConfigError, match="config file not found") as exc:
+        load_config_file(tmp_path / "nope.toml")
+    assert str(tmp_path / "nope.toml") in str(exc.value)
+
+
+def test_invalid_toml_names_the_file(tmp_path):
+    path = write(tmp_path, "[server\n")
+    with pytest.raises(ConfigError, match="invalid TOML") as exc:
+        load_config_file(path)
+    assert str(path) in str(exc.value)
+
+
+# --- unknown keys --------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ("colour = 1\n", "colour"),
+        ("[server]\nbind = '0.0.0.0'\n", "server.bind"),
+        ("[digest]\nwindows = '24h'\n", "digest.windows"),
+        ("[digest]\nareas = [{ id = 'money', title = 'Money', icon = 'x' }]\n", "digest.areas[0].icon"),
+        ("[text]\ntemperature = 0.2\n", "text.temperature"),
+        ("[text.tasks.digest]\ntasks = 1\n", "text.tasks.digest.tasks"),
+        ("[text.tasks.summary]\nmodel = 'opus'\n", "text.tasks.summary"),
+        ("[radio]\nvolume = 3\n", "radio.volume"),
+        ("[tts]\nspeed = 1.2\n", "tts.speed"),
+        ("[tts.prices]\nchecked = '2026-11-28'\ninput = 1\noutput = 2\ncurrency = 'USD'\n", "tts.prices.currency"),
+        ("[whisper]\nmodel = 'small'\n", "whisper"),
+    ],
+)
+def test_unknown_key_names_file_and_key(tmp_path, body, key):
+    error = one_error(tmp_path, body)
+    assert error.startswith(f"{tmp_path / 'config.toml'}: {key}: ")
+
+
+def test_all_errors_are_reported_together(tmp_path):
+    errors = errors_of(tmp_path, "colour = 1\n[server]\nport = 'x'\n[radio]\nenabled = 'yes'\n")
+    assert len(errors) == 3
+    assert any(": colour: unknown key" in e for e in errors)
+    assert any(": server.port: must be an integer" in e for e in errors)
+    assert any(": radio.enabled: must be true or false" in e for e in errors)
+
+
+# --- types and values ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "message"),
+    [
+        ("[server]\nport = true\n", "server.port", "must be an integer"),
+        ("[server]\nport = 70000\n", "server.port", "between 1 and 65535"),
+        ("[server]\nport = 9000\nlocal_port = 9000\n", "server.local_port", "must differ"),
+        ("[server]\nremote_access = 'funnel'\n", "server.remote_access", "one of: off, tailscale"),
+        ("[server]\nhosts = ['bad host']\n", "server.hosts[0]", "host entry"),
+        ("[server]\nhosts = ['ok', 'box:99999']\n", "server.hosts[1]", "host entry"),
+        ("[server]\nallowed_logins = ['']\n", "server.allowed_logins", "empty"),
+        ("[server]\nallowed_logins = 'me'\n", "server.allowed_logins", "list of strings"),
+        ("timezone = 'Mars/Olympus'\n", "timezone", "IANA"),
+        ("timezone = '../etc/passwd'\n", "timezone", "IANA"),
+        ("language = 'English'\n", "language", "language code"),
+        ("[digest]\nwindow = '24'\n", "digest.window", "24h or 2d"),
+        ("[digest]\nwindow = '90d'\n", "digest.window", "at most"),
+        ("[digest]\nfor_you_max = -1\n", "digest.for_you_max", "between"),
+        ("[digest]\nareas = []\n", "digest.areas", "non-empty list"),
+        ("[digest]\nareas = [{ id = 'Money', title = 'M' }]\n", "digest.areas[0].id", "a to z"),
+        ("[digest]\nareas = [{ id = 'forums', title = 'F' }]\n", "digest.areas[0].id", "reserved"),
+        (
+            "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
+            "digest.areas[1].id",
+            "repeats the id",
+        ),
+        ("[digest]\nareas = [{ id = 'money' }]\n", "digest.areas[0].title", "is required"),
+        ("[text]\nmethod = 'gpt'\n", "text.method", "one of"),
+        ("[text]\nstructured = 'xml'\n", "text.structured", "one of"),
+        ("[text]\nmodel = 'opus'\nmodels = ['haiku']\n", "text.model", "not in text.models"),
+        ("[text]\nmodels = ['a', 'a']\nmodel = 'a'\n", "text.models", "repeat"),
+        ("[text]\nmax_budget_usd = 0\n", "text.max_budget_usd", "more than 0"),
+        ("[text]\nmethod = 'openai_compat'\n", "text.base_url", "is required"),
+        (
+            "[text]\nmethod = 'anthropic_compat'\nbase_url = 'https://api.anthropic.com/v1'\n",
+            "text.base_url",
+            "must not end with /v1",
+        ),
+        (
+            "[text]\nmethod = 'openai_compat'\nbase_url = 'https://user:pass@example.com/v1'\n",
+            "text.base_url",
+            "without user name",
+        ),
+        (
+            "[text]\nmethod = 'openai_compat'\nbase_url = 'https://example.com/v1?x=1'\n",
+            "text.base_url",
+            "without user name",
+        ),
+        ("[text]\napi_key_env = 'MY-KEY'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = 'openrouter_api_key'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = '_KEY'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = 'A" + "B" * 64 + "'\n", "text.api_key_env", "environment variable name"),
+        (
+            "[text.tasks.radio_script]\nmax_output_tokens = 'lots'\n",
+            "text.tasks.radio_script.max_output_tokens",
+            "must be an integer",
+        ),
+        ("[text.tasks.digest]\nmethod = 'openai_compat'\n", "text.tasks.digest.base_url", "is required"),
+        ("[text]\ntasks = 3\n", "text.tasks", "must be a table"),
+        ("server = 3\n", "server", "must be a table"),
+        ("[radio]\nscript_rules = 'fancy'\n", "radio.script_rules", "one of"),
+        ("[radio]\nmax_sections = 50\n", "radio.max_sections", "between"),
+        ("[radio]\nsection_break_s = -1\n", "radio.section_break_s", "between"),
+        ("[tts]\nprovider = 'local'\n", "tts.provider", "one of"),
+        ("[tts]\nprovider = 'openai_compat'\n", "tts.base_url", "is required"),
+        ("[tts]\nquota_reset = 'Pacific'\n", "tts.quota_reset", "IANA"),
+        ("[tts]\ndaily_request_cap = 0\n", "tts.daily_request_cap", "between"),
+        ("[tts.prices]\ninput = 1\noutput = 2\n", "tts.prices.checked", "is required"),
+        ("[tts.prices]\nchecked = 'yesterday'\ninput = 1\noutput = 2\n", "tts.prices.checked", "YYYY-MM-DD"),
+        ("[tts.prices]\nchecked = 2026-11-28\ninput = -1\noutput = 2\n", "tts.prices.input", "between"),
+    ],
+)
+def test_bad_values(tmp_path, body, key, message):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error
+    assert message in error
+
+
+def test_toml_date_for_prices_checked(tmp_path):
+    cfg = load_config_file(write(tmp_path, "[tts.prices]\nchecked = 2026-11-28\ninput = 1\noutput = 2\n"))
+    assert cfg.tts.prices is not None and cfg.tts.prices.checked.isoformat() == "2026-11-28"
+
+
+def test_api_method_with_base_url(tmp_path):
+    cfg = load_config_file(
+        write(
+            tmp_path,
+            """
+        [text]
+        method = "openai_compat"
+        base_url = "https://openrouter.ai/api/v1/"
+        model = "google/gemini-3-flash"
+        api_key_env = "OPENROUTER_API_KEY"
+    """,
+        )
+    )
+    assert cfg.text.base_url == "https://openrouter.ai/api/v1"
+    assert cfg.text.api_key_env == "OPENROUTER_API_KEY"
+    assert cfg.text.models == ("google/gemini-3-flash",)
+
+
+# --- secrets -------------------------------------------------------------------------------------------
+
+FAKE_KEYS = [
+    "sk-test0000000000000000000000",
+    "sk-ant-api03-test000000000000000",
+    "AIzaSyTest000000000000000000000000000",
+    "ghp_test0000000000000000000000000000",
+    "Bearer sk-test0000000000000000",
+    "gsk_test000000000000000000000000",
+    "xai-test000000000000000000000000",
+    "hf_test0000000000000000000000000",
+    "pplx-test00000000000000000000000",
+]
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ("[text]\napi_key = 'whatever'\n", "text.api_key"),
+        ("[text]\napikey = 'whatever'\n", "text.apikey"),
+        ("[tts]\nkey = 'whatever'\n", "tts.key"),
+        ("[server]\ntoken = 'whatever'\n", "server.token"),
+        ("[text.tasks.digest]\nsecret = 'whatever'\n", "text.tasks.digest.secret"),
+        ("[tts]\ngemini_api_key = 'whatever'\n", "tts.gemini_api_key"),
+        ("[tts]\npassword = 'whatever'\n", "tts.password"),
+        ("api_token = 12345\n", "api_token"),
+    ],
+)
+def test_secret_key_names_are_refused(tmp_path, body, key):
+    error = one_error(tmp_path, body)
+    assert f": {key}: key values are not allowed in config" in error
+    assert "whatever" not in error
+    assert "12345" not in error
+
+
+@pytest.mark.parametrize("value", FAKE_KEYS)
+def test_values_that_look_like_keys_are_refused(tmp_path, value):
+    for body, key in [
+        (f"[text]\napi_key_file = '{value}'\n", "text.api_key_file"),
+        (f"[tts]\nstyle = '{value}'\n", "tts.style"),
+        (f"[server]\nallowed_logins = ['me@example.com', '{value}']\n", "server.allowed_logins[1]"),
+        (f"[digest]\nareas = [{{ id = 'money', title = '{value}' }}]\n", "digest.areas[0].title"),
+    ]:
+        error = one_error(tmp_path, body)
+        assert f": {key}: key values are not allowed" in error
+        assert value not in error
+        assert value.split()[-1][:8] not in error
+
+
+def test_secret_check_runs_before_other_checks(tmp_path):
+    errors = errors_of(tmp_path, "colour = 1\n[text]\napi_key = 'sk-x'\n")
+    assert len(errors) == 1 and ": text.api_key: " in errors[0]
+
+
+def test_key_file_and_env_settings_are_allowed(tmp_path):
+    cfg = load_config_file(
+        write(
+            tmp_path,
+            """
+        [text]
+        api_key_file = "~/.config/openrouter/api-key"
+        api_key_env = "OPENROUTER_API_KEY"
+        max_input_tokens = 50000
+    """,
+        )
+    )
+    assert cfg.text.api_key_file is not None
+
+
+# --- paths ---------------------------------------------------------------------------------------------
+
+
+def test_tilde_is_expanded(tmp_path, fake_home):
+    cfg = load_config_file(
+        write(
+            tmp_path,
+            """
+        data_dir = "~/nd-data"
+        [text]
+        api_key_file = "~/keys/text"
+        [text.tasks.shortlist]
+        api_key_file = "~/keys/shortlist"
+        [radio]
+        music = "~/music/mine.mp3"
+        [tts]
+        api_key_file = "~/keys/tts"
+    """,
+        )
+    )
+    assert cfg.data_dir == fake_home / "nd-data"
+    assert cfg.text.api_key_file == fake_home / "keys/text"
+    assert cfg.text_for("shortlist").api_key_file == fake_home / "keys/shortlist"
+    assert cfg.radio.music == str(fake_home / "music/mine.mp3")
+    assert cfg.tts.api_key_file == fake_home / "keys/tts"
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ("data_dir = 'relative/data'\n", "data_dir"),
+        ("data_dir = ''\n", "data_dir"),
+        ("[text]\napi_key_file = 'api-key'\n", "text.api_key_file"),
+        ("[tts]\napi_key_file = './key'\n", "tts.api_key_file"),
+        ("[radio]\nmusic = 'songs/mine.mp3'\n", "radio.music"),
+        ("[radio]\nmusic = 'music/../../etc/passwd'\n", "radio.music"),
+        ("[radio]\nmusic = ''\n", "radio.music"),
+    ],
+)
+def test_bad_paths(tmp_path, body, key):
+    assert f": {key}: " in one_error(tmp_path, body)
+
+
+def test_absolute_music_path_is_kept(tmp_path):
+    cfg = load_config_file(write(tmp_path, "[radio]\nmusic = '/srv/music/a.mp3'\n"))
+    assert cfg.radio.music == "/srv/music/a.mp3"
+
+
+# --- key file mode -------------------------------------------------------------------------------------
+
+
+def key_file(tmp_path: Path, mode: int) -> Path:
+    path = tmp_path / f"api-key-{mode:o}"
+    path.write_text("sk-this-must-never-be-printed\n", encoding="utf-8")
+    os.chmod(path, mode)
+    return path
+
+
+@pytest.mark.parametrize("mode", [0o644, 0o640, 0o604, 0o044])
+def test_key_file_readable_by_others_warns(tmp_path, mode):
+    path = key_file(tmp_path, mode)
+    cfg = load_config_file(write(tmp_path, f"[tts]\napi_key_file = '{path}'\n"))
+    assert len(cfg.warnings) == 1
+    warning = cfg.warnings[0]
+    assert ": tts.api_key_file: " in warning and "chmod 600" in warning and f"{mode:03o}" in warning
+    assert "sk-this" not in warning
+
+
+def test_private_key_file_does_not_warn(tmp_path):
+    path = key_file(tmp_path, 0o600)
+    cfg = load_config_file(write(tmp_path, f"[text]\napi_key_file = '{path}'\n"))
+    assert cfg.warnings == ()
+
+
+def test_missing_key_file_does_not_warn_or_fail(tmp_path):
+    cfg = load_config_file(write(tmp_path, f"[text]\napi_key_file = '{tmp_path / 'none'}'\n"))
+    assert cfg.warnings == ()
+
+
+def test_key_file_is_never_opened(tmp_path, monkeypatch):
+    path = key_file(tmp_path, 0o644)
+    cfg_path = write(tmp_path, f"[text]\napi_key_file = '{path}'\n[tts]\napi_key_file = '{path}'\n")
+    opened: list[Path] = []
+    real_open, real_read_bytes, real_read_text = open, Path.read_bytes, Path.read_text
+
+    def spy_open(file, *args, **kwargs):
+        opened.append(Path(file))
+        return real_open(file, *args, **kwargs)
+
+    def spy_read_bytes(self):
+        opened.append(self)
+        return real_read_bytes(self)
+
+    def spy_read_text(self, *args, **kwargs):
+        opened.append(self)
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", spy_open)
+    monkeypatch.setattr(Path, "read_bytes", spy_read_bytes)
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+    cfg = load_config_file(cfg_path)
+    assert cfg_path in opened
+    assert path not in opened
+    assert len(cfg.warnings) == 1  # the same file named twice gives one warning
+
+
+# --- data dir ------------------------------------------------------------------------------------------
+
+
+def test_ensure_data_dir_creates_private_folders(tmp_path):
+    cfg = load_config_file(write(tmp_path, f"data_dir = '{tmp_path / 'data'}'\n"))
+    root = config.ensure_data_dir(cfg)
+    assert root == tmp_path / "data"
+    for sub in (root, root / "runs", root / "cache" / "tts"):
+        assert sub.is_dir()
+        assert sub.stat().st_mode & 0o077 == 0
+    config.ensure_data_dir(cfg)  # a second call is fine
+
+
+# --- error messages never echo values from the file -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "value"),
+    [
+        ("[server]\nhosts = ['ok', 'a b c-unique-value']\n", "server.hosts[1]", "unique-value"),
+        ("[text]\nmodel = 'unique-model'\nmodels = ['haiku']\n", "text.model", "unique-model"),
+        (
+            "[digest]\nareas = [{ id = 'uniq', title = 'A' }, { id = 'uniq', title = 'B' }]\n",
+            "digest.areas[1].id",
+            "uniq",
+        ),
+        ("[digest]\nareas = [{ id = 'also', title = 'A' }]\n", "digest.areas[0].id", "'also'"),
+        ("[text]\napi_key_env = 'abc-unique-1234'\n", "text.api_key_env", "unique"),
+    ],
+)
+def test_errors_name_the_key_not_the_value(tmp_path, body, key, value):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error
+    assert value not in error
+
+
+def test_pasted_key_in_api_key_env_is_refused(tmp_path):
+    error = one_error(tmp_path, "[text]\napi_key_env = 'gsk_abcdefghijklmnop1234'\n")
+    assert ": text.api_key_env: key values are not allowed" in error
+    assert "gsk_abcdef" not in error

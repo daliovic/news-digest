@@ -1,0 +1,16 @@
+# brief generated 2026-11-23T07:00+00:00 UTC, window 24h, times are Tunis (UTC+1) 'DD HH:MM'
+# id | source[/outlet] | time | score/comments | title | desc
+# feed errors: Example Broken Feed: HTTPError: HTTP Error 404: Not Found
+
+## security
+1 | Example Security Wire | 22 19:30 | - | Fictional Bank of Examplia warns customers about card skimming | The fictional bank said skimmers were found on 12 cash machines.
+2 | Example Security Wire+Hacker News | 22 13:05 | - | Made-up router firmware patch fixes a remote login flaw | Version 4.2 closes a flaw that let anyone log in from the internet.
+
+## stack
+3 | Sample Dev Blog | 22 16:00 | - | Sample Runtime 9.1 released with faster startup | Startup is about twice as fast.
+
+## life
+4 | Sampleton news (Google News)/Sampleton Times | 22 18:45 | - | Sampleton city plans three new bus lines
+
+## tech
+5 | Hacker News | 22 21:00 | 412p/128c | Show HN: A tiny made-up text editor

@@ -1,9 +1,27 @@
+# Python and tools
 __pycache__/
 *.pyc
 .venv/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Secrets: never commit keys
 .env
 *.key
 api-key
+
+# Local config copies and data (examples are kept)
 config.toml
 !examples/*.toml
 data/
+*.db
+*.db-wal
+*.db-shm
+
+# Audio output and caches
+*.wav
+episode.mp3
+cache/

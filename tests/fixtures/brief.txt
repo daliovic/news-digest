@@ -1,0 +1,25 @@
+# brief generated 2026-11-28T07:00+00:00 UTC, window 24h, times are Africa/Tunis 'DD HH:MM'
+# ref | source[/outlet][+also_in] | time | points/comments | title | description
+# feed errors: Example Broken Feed: HTTPError: HTTP Error 404: Not Found
+
+## security
+1 | Example Security Wire | 28 06:10 | - | Example payment app adds two-step login for all users | The change starts next week, the company said.
+2 | Example Security Wire | 27 19:30 | - | Fictional Bank of Examplia warns customers about card skimming | The fictional bank said skimmers were found on 12 cash machines. Customers should check their statements.
+3 | Example Security Wire+Hacker News | 27 13:05 | - | Made-up router firmware patch fixes a remote login flaw | Version 4.2 of the sample firmware closes a flaw that let anyone log in from the internet.
+
+## stack
+4 | Sample Dev Blog | 27 16:00 | - | Sample Runtime 9.1 released with faster startup | Startup is about twice as fast, and two old flags are removed.
+5 | Sample Dev Blog | 27 10:45 | - | Deprecation notice for the old sample CLI flags | The flags --old-mode and --legacy stop working in version 10.
+
+## tech
+6 | Hacker News | 27 21:00 | 412p/128c | Show HN: A tiny made-up text editor
+7 | Hacker News | 27 17:40 | 233p/301c | Ask HN: How do you back up a home server?
+8 | Lobste.rs | 28 05:10 | 45p/12c | Writing a toy database in a weekend | databases, programming
+9 | Lobste.rs | 27 17:00 | 17p/3c | Notes on a made-up build tool | practices
+
+## life
+10 | Sampleton news (Google News)/Sampleton Times | 27 18:45 | - | Sampleton city plans three new bus lines
+
+## tech
+r1 | r/examplehomelab | 27 15:20 | 1520p/210c | My fictional homelab rack after one year | Three small machines, one switch and a lot of labels.
+r2 | r/examplehomelab | 27 20:05 | 640p/88c | Sample NAS vendor ends updates for older models

@@ -1,0 +1,29 @@
+# Test fixtures
+
+Every name, story, number and URL here is made up. There is no real news, no real feed data and no real
+feedback or profile text.
+
+New format (one run, 2026-11-28-0800):
+
+- `feeds/`: one saved response per source type: `rss.xml`, `atom.xml`, `gnews.xml` (a Google News search feed
+  with a `<source>` outlet), `hn.json` (Algolia search), `lobsters.json`, `reddit.json` (a Reddit JSON listing).
+- `sources.json`: the sources those feeds come from, in the new format (spec 4.5, Reddit as `"type": "reddit"`).
+- `raw.json` (`"version": 2`, string refs), `brief.txt`: what a fetch over these feeds writes (spec 4.1). Item
+  `10` is a Google News item with an `outlet`.
+- `articles.json`: articles read for the run (spec 4.1), one per status: `ok`, `paywall`, `failed`, `feed_only`.
+- `digest.v2.json`: a digest in the new format (spec 4.2), with refs from `raw.json` and `articles.json`, a
+  `"thread": true` link and a `previous` that points to the earlier run below.
+- `runs/2026-11-27-0800/`: a small earlier run in the new format (history for `previous`).
+
+Old format (today's `~/news-digests` archive, for the v1 renderer and `news-digest import`):
+
+- `v1/archive/<run_id>/`: `raw.json` (int `id`, no `ref`, `outlet`, `via_google_news`, a top-level `reddit` map),
+  `brief.txt` and a version 1 `digest.json` (int refs, `meta`, Reddit items with `url`). Two runs, the second
+  with a `previous` that points to the first.
+- `v1/archive/feedback.json`: feedback events (`id`, `ts`, `run`, `key`, `kind`, `headline`, `source`, `area`).
+  `key` has the three shapes the old app writes (render.py `fb_attrs`): the story slug when there is one,
+  `ref-<N>` for an item with a brief ref and no slug, and a slug of the headline for an item with only a URL
+  (a Reddit post). `news-digest import` turns `ref-<N>` into the ref `N` and keeps the other two as they are.
+- `v1/archive/settings.json`: `model`, `window`, `muted_sources`, `muted_topics`.
+- `v1/sources.json`: old sources format with a separate `"reddit": {section: [subreddits]}` map.
+- `v1/profile.md`: a synthetic reader profile.

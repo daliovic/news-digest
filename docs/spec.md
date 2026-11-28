@@ -165,7 +165,7 @@ expand `~`. Validation errors name the file and the key.
 |---|---|---|
 | `raw.json` | fetch | every item with ref, source, URL, time, score, comments, discussion URL |
 | `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description` |
-| `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`) |
+| `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
 | `digest.json` | pipeline | see 4.2 |
@@ -209,7 +209,7 @@ Rules (checked by `validate.py`):
   Reddit items (`rN`) have score and comments from the JSON listing; any item may lack score, comments or
   description, and the app shows only what exists.
 - `area` and section ids come from `[digest] areas`, plus `forums` and `also`. Status is `act`, `watch` or `know`.
-- `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections. Up to 8 items per area section,
+- `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
   6 per forum source, 8 in `also`.
 - `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
 - No URLs (`http`, `www.`) and no em dashes in text fields. Length caps per field (headline 140, summary 900, etc.).

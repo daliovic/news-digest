@@ -1,0 +1,49 @@
+{
+  "_comment": "Synthetic sources.json in the old format. Reddit is a separate map of section to subreddits.",
+  "sections": {
+    "security": "Security",
+    "stack": "My stack",
+    "tech": "Tech",
+    "life": "Daily life"
+  },
+  "sources": [
+    {
+      "section": "security",
+      "name": "Example Security Wire",
+      "type": "rss",
+      "limit": 15,
+      "url": "https://security.example.com/feed.xml"
+    },
+    {
+      "section": "stack",
+      "name": "Sample Dev Blog",
+      "type": "rss",
+      "limit": 3,
+      "min_hours": 72,
+      "url": "https://blog.example.org/atom.xml"
+    },
+    {
+      "section": "life",
+      "name": "Sampleton news (Google News)",
+      "type": "rss",
+      "limit": 10,
+      "url": "https://news.google.com/rss/search?q=Sampleton+when:1d&hl=en-US&gl=US&ceid=US:en"
+    },
+    {
+      "section": "tech",
+      "name": "Hacker News",
+      "type": "hn",
+      "limit": 15,
+      "url": "https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i>{since},points>50"
+    }
+  ],
+  "reddit": {
+    "tech": [
+      "examplehomelab",
+      "exampleprogramming"
+    ],
+    "security": [
+      "examplesecurity"
+    ]
+  }
+}

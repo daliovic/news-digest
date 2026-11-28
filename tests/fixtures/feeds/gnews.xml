@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic Google News search feed. Every name, story and URL is made up. -->
+<rss version="2.0">
+  <channel>
+    <title>"Sampleton" - Google News</title>
+    <link>https://news.google.com/search?q=Sampleton</link>
+    <description>Google News</description>
+    <item>
+      <title>Sampleton city plans three new bus lines - Sampleton Times</title>
+      <link>https://news.google.com/rss/articles/CBMiExampleOpaqueId0001?oc=5</link>
+      <guid isPermaLink="false">CBMiExampleOpaqueId0001</guid>
+      <pubDate>Fri, 27 Nov 2026 17:45:00 GMT</pubDate>
+      <description>&lt;a href="https://news.google.com/rss/articles/CBMiExampleOpaqueId0001"&gt;Sampleton city plans three new bus lines&lt;/a&gt;&amp;nbsp;&amp;nbsp;&lt;font color="#6f6f6f"&gt;Sampleton Times&lt;/font&gt;</description>
+      <source url="https://times.example.com">Sampleton Times</source>
+    </item>
+  </channel>
+</rss>
