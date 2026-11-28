@@ -12,7 +12,8 @@
   Redirects are followed here, not by urllib, at most MAX_REDIRECTS, and each hop is a new guarded request.
   Proxies from the environment are not used: the guard must see the real target.
 - Pages are capped in size (MAX_ARTICLE_BYTES) and in time: one deadline per article (ARTICLE_DEADLINE_S) for
-  all its hops and its body, and at most TIMEOUT_S (or the time left) per socket operation. The name lookup
+  all its hops, enforced on the sockets (a timer shuts them down at the deadline, so no read can block past
+  it), and at most TIMEOUT_S (or the time left) per socket operation. The name lookup
   (getaddrinfo) has no timeout of its own.
 
 Tests inject a guard (for example one that allows a loopback test server) or a resolver; the production rule
@@ -20,6 +21,7 @@ Tests inject a guard (for example one that allows a loopback test server) or a r
 """
 
 import codecs
+import contextlib
 import dataclasses
 import http.client
 import ipaddress
@@ -135,12 +137,19 @@ class Guard:
                 raise Blocked(f"{host} resolves to a non-public address ({address})")
         return found
 
-    def connect(self, host: str, port: int, timeout: float | None) -> socket.socket:
-        """A TCP connection to the first checked address of `host` that answers."""
+    def connect(self, host: str, port: int, timeout: float | None, deadline: float | None = None) -> socket.socket:
+        """A TCP connection to the first checked address of `host` that answers. With a `deadline` (a
+        time.monotonic() value), each try waits at most the time left, and no address is tried after it."""
         last: OSError | None = None
         for address in self.addresses(host, port):
+            wait = timeout
+            if deadline is not None:
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise TimeoutError(f"cannot connect to {host} before the request deadline")
+                wait = left if wait is None else min(wait, left)
             try:
-                return socket.create_connection((address, port), timeout)
+                return socket.create_connection((address, port), wait)
             except OSError as e:
                 last = e
         raise last or OSError(f"cannot connect to {host}")
@@ -149,52 +158,120 @@ class Guard:
 PUBLIC_WEB = Guard()
 
 
-class _GuardedConnect(http.client.HTTPConnection):
-    """Connects through the guard (no proxy tunnel: articles never use a proxy). `guard` is set by `_guarded`."""
+class _Watchdog:
+    """Enforces a request deadline on its sockets: at the deadline, a timer shuts down every socket the request
+    opened, which wakes any read that is blocked on it (the TLS handshake, the status line, the headers or the
+    body). The transport cancels the timer when the request is done, on every path."""
+
+    def __init__(self, deadline: float):
+        self.fired = False
+        self._lock = threading.Lock()
+        self._socks: list[socket.socket] = []
+        self._timer = threading.Timer(max(0.0, deadline - time.monotonic()), self._fire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def watch(self, sock: socket.socket) -> None:
+        with self._lock:
+            self._socks.append(sock)
+            fired = self.fired
+        if fired:
+            _shutdown(sock)
+
+    def cancel(self) -> None:
+        self._timer.cancel()
+
+    def _fire(self) -> None:
+        with self._lock:
+            self.fired = True
+            socks = list(self._socks)
+        for sock in socks:
+            _shutdown(sock)
+
+
+def _shutdown(sock: socket.socket) -> None:
+    with contextlib.suppress(OSError):  # already closed: nothing is waiting on it
+        sock.shutdown(socket.SHUT_RDWR)
+
+
+@dataclass(frozen=True)
+class _RequestLimits:
+    """What a guarded connection gets from its request: the guard, the deadline and its watchdog."""
 
     guard: Guard
+    deadline: float | None = None
+    watchdog: _Watchdog | None = None
+
+    def connect(self, host: str, port: int, timeout: float | None) -> socket.socket:
+        sock = self.guard.connect(host, port, timeout, self.deadline)
+        if self.watchdog is not None:
+            self.watchdog.watch(sock)
+        return sock
+
+
+class _GuardedHTTPConnection(http.client.HTTPConnection):
+    """Connects through the guard (no proxy tunnel: articles never use a proxy). `limits` is set by `_guarded`."""
+
+    limits: _RequestLimits
 
     def connect(self) -> None:
-        self.sock = self.guard.connect(self.host, self.port, self.timeout)
+        self.sock = self.limits.connect(self.host, self.port, self.timeout)
 
 
-class _GuardedHTTPConnection(_GuardedConnect):
-    pass
+class _GuardedHTTPSConnection(http.client.HTTPSConnection):
+    """Connects through the guard, then does TLS for the host name (certificate and name checked). The TLS
+    socket is given to the watchdog before its handshake, so the deadline also stops a stalled handshake."""
+
+    limits: _RequestLimits
+    tls: ssl.SSLContext
+
+    def connect(self) -> None:
+        raw = self.limits.connect(self.host, self.port, self.timeout)
+        try:
+            sock = self.tls.wrap_socket(raw, server_hostname=self.host, do_handshake_on_connect=False)
+        except BaseException:
+            raw.close()
+            raise
+        if self.limits.watchdog is not None:
+            self.limits.watchdog.watch(sock)
+        try:
+            sock.do_handshake()
+        except BaseException:
+            sock.close()
+            raise
+        self.sock = sock
 
 
-class _GuardedHTTPSConnection(http.client.HTTPSConnection, _GuardedConnect):
-    """HTTPSConnection.connect calls super().connect(), which is the guarded connect, then wraps the socket in
-    TLS for the host name (certificate and name checked)."""
-
-
-def _guarded(cls: type[_GuardedConnect], guard: Guard) -> Callable[..., _GuardedConnect]:
+def _guarded(cls: type[http.client.HTTPConnection], limits: _RequestLimits, tls: ssl.SSLContext | None = None):
     """A connection factory for urllib's `do_open`, which calls it as `factory(host, timeout=..., ...)`."""
 
-    def make(host: str, **kwargs) -> _GuardedConnect:
+    def make(host: str, **kwargs) -> http.client.HTTPConnection:
         conn = cls(host, **kwargs)
-        conn.guard = guard
+        conn.limits = limits
+        if tls is not None:
+            conn.tls = tls
         return conn
 
     return make
 
 
 class _GuardedHTTPHandler(urllib.request.HTTPHandler):
-    def __init__(self, guard: Guard):
+    def __init__(self, limits: _RequestLimits):
         super().__init__()
-        self.guard = guard
+        self.limits = limits
 
     def http_open(self, req):
-        return self.do_open(_guarded(_GuardedHTTPConnection, self.guard), req)
+        return self.do_open(_guarded(_GuardedHTTPConnection, self.limits), req)
 
 
 class _GuardedHTTPSHandler(urllib.request.HTTPSHandler):
-    def __init__(self, guard: Guard):
-        self.context = ssl.create_default_context()
-        super().__init__(context=self.context)
-        self.guard = guard
+    def __init__(self, limits: _RequestLimits, tls: ssl.SSLContext):
+        super().__init__(context=tls)
+        self.limits = limits
+        self.tls = tls
 
     def https_open(self, req):
-        return self.do_open(_guarded(_GuardedHTTPSConnection, self.guard), req, context=self.context)
+        return self.do_open(_guarded(_GuardedHTTPSConnection, self.limits, self.tls), req, context=self.tls)
 
 
 def guarded_transport(
@@ -205,10 +282,31 @@ def guarded_transport(
 ) -> Transport:
     """The transport of article requests: every connection goes through `guard`, no proxy, and the page caps.
     It never follows a redirect itself (a 3xx raises HTTPError), so `get_page` checks every hop's URL and urllib
-    never reaches its file or ftp handlers."""
-    handlers = (urllib.request.ProxyHandler({}), _GuardedHTTPHandler(guard), _GuardedHTTPSHandler(guard))
-    send = build_transport(*handlers, timeout_s=timeout_s, max_bytes=max_bytes)
-    return lambda req: send(dataclasses.replace(req, follow_redirects=False))
+    never reaches its file or ftp handlers. A request with a `deadline` is stopped at the deadline by a
+    watchdog on its sockets, wherever it waits (TimeoutError)."""
+    tls = ssl.create_default_context()
+
+    def send(req: Request) -> Response:
+        req = dataclasses.replace(req, follow_redirects=False)
+        watchdog = _Watchdog(req.deadline) if req.deadline is not None else None
+        limits = _RequestLimits(guard, req.deadline, watchdog)
+        handlers = (urllib.request.ProxyHandler({}), _GuardedHTTPHandler(limits), _GuardedHTTPSHandler(limits, tls))
+        try:
+            resp = build_transport(*handlers, timeout_s=timeout_s, max_bytes=max_bytes)(req)
+            if watchdog is not None and watchdog.fired:  # the shutdown can end a read as a short, quiet EOF
+                raise TimeoutError("request deadline passed")
+            return resp
+        except (urllib.error.HTTPError, TimeoutError):
+            raise  # a full answer (a redirect or an error status) in time, or already a timeout
+        except Exception as e:
+            if watchdog is not None and watchdog.fired:
+                raise TimeoutError("request deadline passed") from e
+            raise
+        finally:
+            if watchdog is not None:
+                watchdog.cancel()
+
+    return send
 
 
 # --- one page ----------------------------------------------------------------------------------------------

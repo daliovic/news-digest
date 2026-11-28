@@ -175,7 +175,9 @@ def _time_left(deadline: float) -> float:
 def _read_capped(resp: Any, max_bytes: int, deadline: float | None) -> bytes:
     """The body, so a size cap or a deadline stops a large or slow answer early. `read1` returns what one
     socket read gives, so a body that arrives a byte at a time is checked against the deadline after every
-    byte (a single wait is still capped by the socket timeout, which is at most the time left at the start)."""
+    byte, and a body cut short at the deadline is a TimeoutError. This loop alone does not bound a single wait
+    (only the socket timeout does) and does not cover the status line and headers: the article transport also
+    shuts the socket down at the deadline (`articles._Watchdog`)."""
     chunks: list[bytes] = []
     size = 0
     while chunk := resp.read1(min(READ_CHUNK, max_bytes + 1 - size)):
@@ -185,6 +187,8 @@ def _read_capped(resp: Any, max_bytes: int, deadline: float | None) -> bytes:
             raise TooLarge(f"response larger than {_size_text(max_bytes)}")
         if deadline is not None and time.monotonic() > deadline:
             raise TimeoutError("response not read before the request deadline")
+    if deadline is not None and time.monotonic() > deadline:  # an end of the body forced by the deadline
+        raise TimeoutError("response not read before the request deadline")
     return b"".join(chunks)
 
 

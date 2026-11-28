@@ -26,9 +26,11 @@ def names(table: dict[str, list[str]]):
     return resolve
 
 
-def loopback_guard(server: ThreadingHTTPServer, resolve=None) -> Guard:
+def loopback_guard(server: ThreadingHTTPServer | int, resolve=None) -> Guard:
+    """The guard for a test server (or a port) on 127.0.0.1."""
+    port = server if isinstance(server, int) else server.server_address[1]
     return Guard(
-        ports=frozenset({server.server_address[1]}),
+        ports=frozenset({port}),
         allow=lambda ip: ip == LOOPBACK or is_public_address(ip),
         resolve=resolve or names({}),
     )

@@ -7,6 +7,7 @@ injected resolver, so no test resolves a real name or opens a connection outside
 
 import ipaddress
 import json
+import socket
 import threading
 import time
 import urllib.error
@@ -96,6 +97,17 @@ class Pages(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", HOPS[self.path])
             self.end_headers()
+            return
+        if self.path == "/drip-headers":
+            try:
+                self.wfile.write(b"HTTP/1.1 200 OK\r\nX-Slow: ")
+                for _ in range(DRIP_BYTES):  # the headers never end: one byte every 0.2 s
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            self.close_connection = True
             return
         if self.path == "/drip":
             self.send_response(200)
@@ -315,6 +327,42 @@ def test_a_dripping_body_stops_at_the_deadline(server):
     with pytest.raises(TimeoutError, match="deadline"):
         get_page(base(server) + "/drip", transport_for(guard), guard, deadline_s=1.0)
     assert time.monotonic() - started < 2.0  # the deadline plus about one second (the drip alone takes 4 s)
+
+
+def test_dripping_headers_stop_at_the_deadline(server):
+    """The status line and headers are read before the body: the deadline stops them too."""
+    guard = loopback_guard(server)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="deadline"):
+        get_page(base(server) + "/drip-headers", transport_for(guard), guard, deadline_s=1.0)
+    assert time.monotonic() - started < 2.0  # the deadline plus about one second (the drip alone takes 4 s)
+
+
+def test_a_stalled_tls_handshake_stops_at_the_deadline():
+    """A server that accepts the connection and never answers the TLS hello: the deadline stops the
+    handshake, long before the 5 s socket timeout."""
+    listener = socket.create_server(("127.0.0.1", 0))
+    accepted = []
+    thread = threading.Thread(target=lambda: accepted.append(listener.accept()), daemon=True)
+    thread.start()
+    try:
+        port = listener.getsockname()[1]
+        guard = loopback_guard(port)
+        started = time.monotonic()
+        with pytest.raises(TimeoutError, match="deadline"):
+            get_page(f"https://127.0.0.1:{port}/", transport_for(guard, timeout_s=5.0), guard, deadline_s=1.0)
+        assert time.monotonic() - started < 2.0
+    finally:
+        thread.join(timeout=1)
+        for conn, _ in accepted:
+            conn.close()
+        listener.close()
+
+
+def test_guard_connect_tries_no_address_after_the_deadline():
+    """With the deadline passed, no address is tried (a connection to 8.8.8.8 would fail the conftest guard)."""
+    with pytest.raises(TimeoutError, match="deadline"):
+        PUBLIC_WEB.connect("8.8.8.8", 443, 10.0, deadline=time.monotonic() - 1)
 
 
 def test_one_deadline_covers_every_redirect_hop(server):
