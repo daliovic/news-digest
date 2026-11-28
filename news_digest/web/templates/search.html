@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_pill %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="search-h">
+        <div class="eyebrow">Search</div>
+        <h1 class="page-title" id="search-h">{% if q %}Results for “{{ q }}”{% else %}Search digests{% endif %}</h1>
+        {% if searched %}<div class="stats"><span>{{ hits|length }} result{{ "s" if hits|length != 1 }}</span></div>{% endif %}
+      </section>
+      <div class="card">
+        {% if hits %}
+        <ul class="list">
+          {% for h in hits %}
+          <li>
+            {{ status_pill(h.status) }}
+            <div class="row-main">
+              <a class="row-title" href="{{ h.href }}">{{ h.headline }}</a>
+              <div class="row-meta"><span>{{ h.date }}</span><span>{{ h.area.title }}</span>{% if h.slug %}<a href="/story/{{ h.slug }}">Timeline</a>{% endif %}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% elif searched %}
+        <p class="empty">No headline or summary has all of these words.</p>
+        {% else %}
+        <p class="empty">Type words in the search field. Results have all of them, in headlines, summaries and notes.</p>
+        {% endif %}
+      </div>
+{% endblock %}

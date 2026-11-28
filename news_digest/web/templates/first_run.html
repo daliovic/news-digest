@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+      <section class="page-head" aria-labelledby="welcome-h">
+        <div class="eyebrow">News Digest</div>
+        <h1 class="page-title" id="welcome-h">No digest yet</h1>
+        <p class="lede">The first digest shows up here when a run is done.</p>
+      </section>
+      <div class="card card-pad prose">
+        <p>Next steps:</p>
+        <ul>
+          <li>Check your setup with <span class="mono">news-digest doctor</span>.</li>
+          <li>Edit your profile and sources in the data folder, or on the <a href="/settings">settings</a> page.</li>
+          <li>Run the first digest with <span class="mono">news-digest run</span>.</li>
+        </ul>
+      </div>
+{% endblock %}

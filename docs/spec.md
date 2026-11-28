@@ -296,7 +296,7 @@ the app (textarea with validation) or by hand.
 ## 5. Backend API
 
 All pages are GET. Every request must have an allowed `Host` (architecture section 7). All writes are POST with the
-page token (`X-ND-Token` header or `token` form field) and an `Origin` that is present and allowed. JSON responses use `{"error": "..."}` with a 4xx code on failure.
+page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-urlencoded` form) and an `Origin` that is present and equal to the request's allowed `Host`. The same Origin and token rules apply to every method other than GET and HEAD. JSON responses use `{"error": "..."}` with a 4xx code on failure.
 
 | Method and path | Purpose |
 |---|---|
@@ -306,6 +306,7 @@ page token (`X-ND-Token` header or `token` form field) and an `Origin` that is p
 | `GET /r/{run_id}/radio` | radio player page |
 | `GET /media/{run_id}/episode.mp3` | episode audio (HTTP Range supported) |
 | `GET /story/{slug}` | timeline of a developing story across runs |
+| `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
 | `GET /jobs` | run page: start, current job, last jobs |
@@ -331,11 +332,19 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   the story card in the digest), and the recent runs with "Run now". No full story cards on Home.
 - **Digest**: eyebrow, heading, stats, overview, "For you" cards (status pill, developing badge with a link to the
   story, summary, impact, action, links, basis, and for a developing story its earlier runs as a timeline,
-  collapsed by default), area sections, forums, also happening, warnings, footer. Feedback buttons on every item:
-  a More / Less / Done pill group on "For you" cards, icon-only buttons (up, down, done) on section items. A
-  "Listen" button when an episode exists, or "Make radio episode" with the estimate.
+  collapsed by default), area sections, forums, also happening, warnings, footer. Feedback buttons as in the
+  mockup: a More / Less / Done pill group on "For you" cards, icon-only buttons (up, down, done) on area section
+  items; forum and "Also happening" items have none. A "Listen" button when an episode exists, or "Make radio
+  episode" with the estimate.
+  **Feed text only** badge (one rule for "For you" cards and section items): shown when none of the item's refs
+  has article text (`articles.json` status `ok`) and the read step tried at least one of them (status `paywall`,
+  `failed` or `feed_only`) or could not try it (a Google News item). Items the read step never tried (most
+  section items) get no badge.
+  Version 2 pages link only refs the app fetched; a `url` written in a version 2 digest is ignored (only
+  version 1 digests carry written URLs).
 - **Archive**: runs by date, failed runs shown with their error.
-- **Story**: all runs of one slug in order.
+- **Story**: all runs of one story in order. A story can change its slug from one run to the next; the page
+  follows `previous`, so every slug linked to it counts as the same story. The Stories page groups them the same way.
 - **Search**: results with run date and area.
 - **Run page**: "Run now" (window), "Make radio" (for a run), current job with stage list and live log, cancel,
   the last 20 jobs.
@@ -366,17 +375,19 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
   of round-cornered icon tiles for quick actions (Listen, Run now, Archive, Stories, Settings), the radio player
   card, a compact "For you" list (one row per story, not full cards; Daly, 2026-11-28), and the recent runs.
 - **Feedback buttons** (Daly, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
-  Done; on section items the same three as icon-only buttons. A pressed button is a filled pill (black in light
-  mode); a story marked done fades. A separate icon button mutes the source.
+  Done; on area section items the same three as icon-only buttons (forum and "Also happening" items have none,
+  as in the mockup). A pressed button is a filled pill (black in light mode); a story marked done fades. A separate icon button mutes the source.
 - **Developing stories** (Daly, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
-  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS).
+  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS). The
+  story page follows `previous`, so a story whose slug changed still lists all its runs.
 - **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
   16 px radius and no heavy shadows, plenty of white space. Primary buttons are black pills with white text;
   secondary buttons are white pills with a grey border. Active sidebar link: light grey rounded background.
   One sans-serif font stack (system UI, with an Arabic-capable fallback such as Noto Sans Arabic for RTL text).
   Status pills (act, watch, know) are the only strong colors, kept soft.
 - **Dark mode**: same layout with a near-black background, following the system setting.
-- **Icons**: a small set of inline SVG icons from Lucide (ISC license), vendored in `static/`, with the license in
+- **Icons**: a small set of inline SVG icons from Lucide (ISC license), vendored as an SVG sprite in
+  `templates/_icons.html` (a Jinja partial included in every page), with the license in
   `THIRD_PARTY.md`.
 - **Radio player**: a wide card with a large round play button, a waveform-like progress bar, and chapter chips
   under it.

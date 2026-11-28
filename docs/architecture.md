@@ -349,8 +349,9 @@ Model: one install per friend, single user, no accounts, no passwords.
   are refused; the docs say so. With `remote_access = "off"` (default) there is one local listener, and any request
   that carries Tailscale headers is refused. In tailscale mode the app is opened through the HTTPS MagicDNS name,
   not a Tailscale IP with a TCP forward.
-- **Writes**: per-start token in pages, checked on every POST; `Origin` must be present on every POST and match the
-  Host allowlist (today a missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
+- **Writes**: per-start token in pages, checked on every write (every method other than GET and HEAD); `Origin`
+  must be present on every write and equal to the request's `Host`, which is itself in the allowlist (today a
+  missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
   inline scripts), and `Referrer-Policy: same-origin` (kept from today).
 - **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
   today), so `/media/{run_id}` cannot read outside the data folder.
