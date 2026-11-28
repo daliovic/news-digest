@@ -52,5 +52,12 @@ user_agent_user = "your_reddit_name"                      # optional: Reddit ask
   the token are never written to disk, logs or warnings.
 - It reads `https://oauth.reddit.com/r/<sub>/top?t=day` for each reddit source, one request a second, and follows
   Reddit's `X-Ratelimit-*` headers.
-- A refused token (401) gets one new token, once per run. A 403, a 429 or any other error stops Reddit for that run:
-  the digest is made without Reddit posts and shows one warning.
+- Requests to Reddit never follow redirects, so the secret and the token go to Reddit only.
+- A problem with one subreddit is shown as an error for that source, like a failed feed, and the other subreddits
+  are still read: 403 (a private or quarantined subreddit), 404 (no such subreddit, or a banned one), a redirect
+  (often a wrong name sent to the search page), or an answer that is not a listing. Check the `subreddit` names in
+  `sources.json` when you see one.
+- A refused token (401) gets one new token, once per run. A problem with Reddit itself stops Reddit for that run:
+  a refused login (check `client_id` and the secret), a second 401, a 429 (rate limited), a rate limit that resets
+  in more than a minute, a Reddit server error (5xx) or a network error. The posts already read are kept, the other
+  subreddits are skipped, and the digest shows one warning.

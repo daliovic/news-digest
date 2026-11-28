@@ -108,13 +108,20 @@ The app does all data work in code. The model only judges and writes JSON, with 
    app gets a token with the client credentials grant (kept in memory only, for its lifetime) and reads
    `oauth.reddit.com/r/<sub>/top?t=day` with a User-Agent in Reddit's form
    (`<platform>:news-digest:<version> (by /u/<user>)`). Requests are spaced (1 s) and follow the
-   `X-Ratelimit-Remaining` and `X-Ratelimit-Reset` headers (wait for a reset that comes within 60 s, else stop). A
-   401 gets one new token, once per run. A 403, a 429 or any other error stops Reddit: the run goes on with no Reddit
-   posts at all and records one warning. No `[reddit]` table or no secret: reddit sources are skipped with one
+   `X-Ratelimit-Remaining` and `X-Ratelimit-Reset` headers (wait for a reset that comes within 60 s, else stop).
+   Reddit requests never follow redirects (urllib would copy the Authorization header to the new host). Errors of
+   one subreddit (403 private or quarantined, 404 banned, another 4xx, a 3xx such as a redirect to the search page,
+   an answer that is not a listing) are per-source errors like a failed feed, and the other subreddits go on. A 401
+   gets one new token, once per run. Errors of Reddit itself (a refused or broken token, a second 401, a 429, a far
+   rate limit reset, a 5xx, a network error) stop Reddit: the posts already read are kept, the other subreddits are
+   not asked, and one warning is recorded. No `[reddit]` table or no secret: reddit sources are skipped with one
    warning. Pinned and NSFW posts are dropped; Reddit posts are deduped among themselves only, so each keeps its own
    thread. Muted sources (and Google News outlets) are skipped. Feed items get refs `"1"`, `"2"`, ..., Reddit posts
    `"r1"`, `"r2"`, ... Text is cleaned as today (HTML, control and bidi characters stripped, length caps). Output:
-   `raw.json` and `brief.txt` (one line per item, times in `timezone`).
+   `raw.json` and `brief.txt` (one line per item, times in `timezone`). The step is
+   `fetch_into(cfg, conn, run_dir, window_hours, cancel, *, brief_tokens)`: it writes into the run folder that the
+   pipeline made (it never makes run folders or run ids) and returns `raw["warnings"]`. A cancel skips the feeds
+   not started yet and stops Reddit; the files are still written and the pipeline stops at its next stage.
 2. **Context**: feedback summary (from SQLite), history of the last 5 runs (slugs and headlines), the profile.
 3. **Shortlist** (model call 1, task `shortlist`): returns 0 to `for_you_max` refs for "For you", with one-line
    reasons (a quiet day may have 1 or 2; with 0 the digest has an empty "For you" and says so in the overview).
@@ -142,7 +149,9 @@ their own in `[text.tasks.<task>]`; a task with another method or model keeps it
 
 Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
-source group (lowest scores first, never inside a line) and records a warning.
+source group (lowest scores first, never inside a line) and records a warning. The brief's budget is
+`max_input_tokens` minus the estimated size of the other inputs (prompt, profile, history, feedback summary),
+computed by the pipeline with `brief_budget()` and passed to the fetch step.
 
 ### 3.5 Text generation interface
 
