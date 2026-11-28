@@ -172,14 +172,20 @@ other OpenAI-compatible servers, `GET {base_url}/models` checks the server only,
 
 The API adapters (`textgen/openai_compat.py`, `textgen/anthropic_compat.py`, shared code in `textgen/http_api.py`)
 use the standard library (`http.client`), no HTTP package. A request runs in a helper thread, so cancel and the
-total `timeout_s` stop the wait at once (the socket is then shut down). The body has only `model`, the messages,
-`max_tokens` (the task's `max_output_tokens`) and the structured setting: `response_format` for `openai_compat`,
+total `timeout_s` stop the wait at once (the socket is then shut down). The helper connects first and sends the
+request only if the caller is still waiting, so a cancel during connect spends no quota. The body has only
+`model`, the messages, the output token limit (the task's `max_output_tokens`) and the structured setting. The
+limit goes under `[text] token_param` for `openai_compat`: `max_tokens` (default) or `max_completion_tokens`
+(OpenAI reasoning models refuse `max_tokens`); `anthropic_compat` always sends `max_tokens`. The structured setting is `response_format` for `openai_compat`,
 `output_config.format` for `anthropic_compat` (`structured = "none"` drops it; `json_object` is refused for
 `anthropic_compat`). The key comes from the variable in `api_key_env` when it is set, else from `api_key_file`; with
-neither, no key header is sent (local servers). Errors: 401 and 403 give `AuthError`; 408, 409, 425, 429, 5xx and
-529 give a retryable `ProviderError`; other 4xx a `ProviderError` that is not retryable; network errors are
-retryable. The key is removed from every provider message. A `length` or `max_tokens` stop gives a warning event and
-the text goes on to validation. OpenRouter's `usage.cost` is kept as `cost_usd`; other providers give `None`. The
+neither, no key header is sent (local servers). A key must be printable ASCII without spaces, else a
+`ConfigError` names the variable or file (never the value). Errors: 401 and 403 give `AuthError`; 408, 409, 425,
+429 and every status from 500 up give a retryable `ProviderError`; other 4xx a `ProviderError` that is not
+retryable; network errors are retryable, a request that `http.client` refuses is not. The key (also in its escaped
+forms) is removed from every provider and network message. A `length` or `max_tokens` stop gives a warning event and
+the text goes on to validation; an empty answer at that limit is a `ProviderError` that says to raise
+`max_output_tokens`. OpenRouter's `usage.cost` is kept as `cost_usd`; other providers give `None`. The
 "Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
 
 API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 calls plus 1 retry each, times

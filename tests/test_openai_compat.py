@@ -48,12 +48,15 @@ def test_json_object_and_none_modes():
     assert "response_format" not in sent.json()
 
 
+@pytest.mark.parametrize("token_param", ["max_tokens", "max_completion_tokens"])
 @pytest.mark.parametrize("structured", ["json_schema", "json_object", "none"])
-def test_body_never_has_tools_and_always_max_tokens(structured):
-    cfg = text_cfg("openai_compat", structured=structured, max_output_tokens=1234)
+def test_body_never_has_tools_and_always_the_token_limit(structured, token_param):
+    cfg = text_cfg("openai_compat", structured=structured, max_output_tokens=1234, token_param=token_param)
     body = request_body(adapter_request(cfg))
-    assert "max_tokens" in body and body["max_tokens"] == 1234
-    assert set(body) <= {"model", "messages", "max_tokens", "response_format"}
+    assert body[token_param] == 1234
+    other = {"max_tokens", "max_completion_tokens"} - {token_param}
+    assert not other & set(body)
+    assert set(body) <= {"model", "messages", token_param, "response_format"}
     assert "tools" not in json.dumps(body)
 
 
@@ -75,6 +78,29 @@ def test_length_stop_gives_a_warning_and_keeps_the_text():
     assert result.text.startswith('{"for_you"')
     warnings = [e for e in events if e["type"] == "warning"]
     assert len(warnings) == 1 and "max_tokens (8000)" in warnings[0]["message"]
+
+
+def test_empty_answer_at_the_limit_says_to_raise_max_output_tokens():
+    cfg = text_cfg("openai_compat", token_param="max_completion_tokens")
+    with pytest.raises(ProviderError) as info:
+        call([recorded("openai_chat_length_empty.json")], cfg)
+    assert str(info.value) == (
+        "shortlist: api.example.test: the model used all max_completion_tokens (8000) before writing an answer; "
+        "raise max_output_tokens"
+    )
+    assert info.value.retryable is False
+
+
+def test_length_warning_names_the_configured_field():
+    cfg = text_cfg("openai_compat", token_param="max_completion_tokens")
+    _, sent, events = call([recorded("openai_chat_length.json")], cfg)
+    assert sent.json()["max_completion_tokens"] == 8000
+    assert any("max_completion_tokens (8000)" in e.get("message", "") for e in events)
+
+
+def test_unknown_token_param_is_a_config_error():
+    with pytest.raises(ConfigError, match="token_param"):
+        request_body(adapter_request(text_cfg("openai_compat", token_param="tokens")))
 
 
 def test_refusal_text_is_returned_as_the_answer():

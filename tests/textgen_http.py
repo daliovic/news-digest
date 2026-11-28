@@ -44,7 +44,7 @@ class FakeTransport:
     responses: list = field(default_factory=list)  # HttpResponse, or an exception to raise
     sent: list[Sent] = field(default_factory=list)
 
-    def request(self, method, url, headers, body, timeout_s, cancel: threading.Event) -> HttpResponse:
+    def request(self, method, url, headers, body, timeout_s, cancel: threading.Event, redact) -> HttpResponse:
         self.sent.append(Sent(method, url, dict(headers), body, timeout_s))
         item = self.responses.pop(0)
         if isinstance(item, BaseException):

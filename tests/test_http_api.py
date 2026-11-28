@@ -3,6 +3,7 @@
 The transport tests use a small HTTP server on 127.0.0.1 (an ephemeral port), never the network.
 """
 
+import http.client
 import json
 import logging
 import socket
@@ -17,8 +18,17 @@ import pytest
 from news_digest.config import parse_config
 from news_digest.textgen.anthropic_compat import AnthropicCompat
 from news_digest.textgen.anthropic_compat import check_connection as anthropic_check
-from news_digest.textgen.base import Cancelled, ConfigError, ProviderError, Task, TextGenError, Timeout, generate
-from news_digest.textgen.http_api import HttpTransport, Redactor, load_key
+from news_digest.textgen.base import (
+    AuthError,
+    Cancelled,
+    ConfigError,
+    ProviderError,
+    Task,
+    TextGenError,
+    Timeout,
+    generate,
+)
+from news_digest.textgen.http_api import HttpResponse, HttpTransport, Redactor, load_key, raise_for_status
 from news_digest.textgen.openai_compat import OpenAICompat
 from news_digest.textgen.openai_compat import check_connection as openai_check
 from tests.textgen_http import FAKE_KEY, RECORDED, SCHEMA, FakeTransport, adapter_request, recorded, text_cfg
@@ -137,11 +147,6 @@ def test_key_never_in_events_exceptions_or_logs(method, key_source, tmp_path, ca
             seen.append(repr(CHECKS[method](cfg, FakeTransport([recorded(name)]), env)))
         except TextGenError as e:
             seen.append(_exception_text(e))
-    for error in (Timeout("api.example.test: no answer"), ProviderError("network error", retryable=True)):
-        try:
-            ADAPTERS[method](FakeTransport([error]), env).complete(adapter_request(cfg), seen.append, threading.Event())
-        except TextGenError as e:
-            seen.append(_exception_text(e))
     seen.append(caplog.text)
     # The provider echoed the key in the 401 fixture; it must be gone everywhere.
     assert all(FAKE_KEY not in text for text in seen)
@@ -151,8 +156,6 @@ def test_key_never_in_events_exceptions_or_logs(method, key_source, tmp_path, ca
 def test_key_never_in_run_files(tmp_path):
     task = Task("shortlist", SCHEMA, lambda i: "system", lambda i: "user", lambda d, i: [])
     answer = {"choices": [{"message": {"content": '{"for_you": ["12"]}'}, "finish_reason": "stop"}]}
-    from news_digest.textgen.http_api import HttpResponse
-
     transport = FakeTransport([HttpResponse(200, json.dumps(answer).encode(), {})])
     events: list[dict] = []
     result = generate(
@@ -224,6 +227,7 @@ def test_transport_sends_and_reads(server):
         b'{"a":1}',
         5,
         threading.Event(),
+        Redactor(None),
     )
     assert response.status == 201
     assert json.loads(response.body) == {"ok": True}
@@ -237,7 +241,7 @@ def test_transport_sends_and_reads(server):
 def test_transport_total_timeout(server):
     start = time.monotonic()
     with pytest.raises(Timeout, match=r"no answer after 0\.5 s"):
-        HttpTransport().request("GET", f"{server}/slow", {}, None, 0.5, threading.Event())
+        HttpTransport().request("GET", f"{server}/slow", {}, None, 0.5, threading.Event(), Redactor(None))
     assert time.monotonic() - start < 3
 
 
@@ -246,7 +250,7 @@ def test_transport_cancel_stops_waiting(server):
     threading.Timer(0.3, cancel.set).start()
     start = time.monotonic()
     with pytest.raises(Cancelled):
-        HttpTransport().request("GET", f"{server}/slow", {}, None, 60, cancel)
+        HttpTransport().request("GET", f"{server}/slow", {}, None, 60, cancel, Redactor(None))
     assert time.monotonic() - start < 3
 
 
@@ -254,7 +258,7 @@ def test_transport_cancel_before_start_sends_nothing(server):
     cancel = threading.Event()
     cancel.set()
     with pytest.raises(Cancelled):
-        HttpTransport().request("GET", f"{server}/ok", {}, None, 5, cancel)
+        HttpTransport().request("GET", f"{server}/ok", {}, None, 5, cancel, Redactor(None))
     assert _Handler.seen == []
 
 
@@ -263,7 +267,7 @@ def test_transport_connection_refused_is_retryable():
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
     with pytest.raises(ProviderError, match="network error") as info:
-        HttpTransport().request("GET", f"http://127.0.0.1:{port}/", {}, None, 5, threading.Event())
+        HttpTransport().request("GET", f"http://127.0.0.1:{port}/", {}, None, 5, threading.Event(), Redactor(None))
     assert info.value.retryable is True
 
 
@@ -287,3 +291,91 @@ def test_adapter_for_unknown_method_is_still_a_config_error():
 
     with pytest.raises(ConfigError):
         adapter_for(text_cfg("codex_cli"))
+
+
+# keys through the real transport (local test server)
+
+BROKEN_KEY = FAKE_KEY[:10] + "\r\n" + FAKE_KEY[10:]
+
+
+@pytest.mark.parametrize("method", list(ADAPTERS))
+@pytest.mark.parametrize("bad_key", [BROKEN_KEY, FAKE_KEY[:10] + " " + FAKE_KEY[10:], FAKE_KEY + "\u00e9"])
+def test_bad_env_key_is_a_config_error_before_any_request(method, bad_key, server, caplog):
+    caplog.set_level(logging.DEBUG)
+    cfg = text_cfg(method, base_url=f"{server}/v1" if method == "openai_compat" else server)
+    events: list[dict] = []
+    with pytest.raises(ConfigError, match="TEST_API_KEY") as info:
+        ADAPTERS[method](HttpTransport(), {"TEST_API_KEY": bad_key}).complete(
+            adapter_request(cfg), events.append, threading.Event()
+        )
+    seen = _exception_text(info.value) + json.dumps(events) + caplog.text
+    for part in (FAKE_KEY[:10], FAKE_KEY[10:]):
+        assert part not in seen
+    assert _Handler.seen == []
+
+
+def test_transport_refused_header_is_redacted_and_not_retryable(server, caplog):
+    caplog.set_level(logging.DEBUG)
+    headers = {"Authorization": f"Bearer {BROKEN_KEY}"}
+    with pytest.raises(ProviderError, match="not valid") as info:
+        HttpTransport().request("GET", f"{server}/ok", headers, None, 5, threading.Event(), Redactor(BROKEN_KEY))
+    assert info.value.retryable is False
+    seen = _exception_text(info.value) + caplog.text
+    assert BROKEN_KEY not in seen and repr(BROKEN_KEY.encode())[2:-1] not in seen
+    assert _Handler.seen == []
+
+
+@pytest.mark.parametrize("method", list(ADAPTERS))
+def test_key_never_in_events_or_errors_with_the_real_transport(method, server, caplog):
+    caplog.set_level(logging.DEBUG)
+    cfg = text_cfg(method, base_url=f"{server}/v1" if method == "openai_compat" else server, timeout_s=1)
+    events: list[dict] = []
+    # The local server answers {"ok": true}, which is not a model answer: the adapter gives a ProviderError.
+    with pytest.raises(ProviderError) as info:
+        ADAPTERS[method](HttpTransport(), {"TEST_API_KEY": FAKE_KEY}).complete(
+            adapter_request(cfg), events.append, threading.Event()
+        )
+    sent = _Handler.seen[0]["headers"]
+    assert FAKE_KEY in (sent.get("Authorization", "") + sent.get("x-api-key", ""))
+    assert FAKE_KEY not in _exception_text(info.value) + json.dumps(events) + caplog.text
+
+
+def test_cancel_during_connect_sends_nothing(server, monkeypatch):
+    connecting = threading.Event()
+    release = threading.Event()
+    original = http.client.HTTPConnection.connect
+
+    def slow_connect(self):
+        connecting.set()
+        release.wait(5)
+        original(self)
+
+    monkeypatch.setattr(http.client.HTTPConnection, "connect", slow_connect)
+    cancel = threading.Event()
+    threading.Thread(target=lambda: connecting.wait(5) and cancel.set(), daemon=True).start()
+    with pytest.raises(Cancelled):
+        HttpTransport().request("POST", f"{server}/ok", {}, b"{}", 30, cancel, Redactor(None))
+    release.set()
+    time.sleep(0.5)  # the helper thread connects now; it must not send the request
+    assert _Handler.seen == []
+
+
+# status mapping
+
+
+@pytest.mark.parametrize(
+    ("status", "error", "retryable"),
+    [
+        (403, AuthError, None),
+        (408, ProviderError, True),
+        (503, ProviderError, True),
+        (524, ProviderError, True),
+        (529, ProviderError, True),
+        (422, ProviderError, False),
+    ],
+)
+def test_status_mapping(status, error, retryable):
+    with pytest.raises(error) as info:
+        raise_for_status(HttpResponse(status, b'{"error": {"message": "x"}}', {}), "t", Redactor(None))
+    if retryable is not None:
+        assert info.value.retryable is retryable

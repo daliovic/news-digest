@@ -16,7 +16,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from news_digest.config import TextConfig
+from news_digest.config import TOKEN_PARAMS, TextConfig
 from news_digest.textgen.base import AdapterRequest, AdapterResponse, ConfigError, OnEvent, ProviderError, Usage
 from news_digest.textgen.http_api import (
     CHECK_TIMEOUT_S,
@@ -29,6 +29,7 @@ from news_digest.textgen.http_api import (
     int_or_zero,
     json_body,
     load_key,
+    no_room_message,
     parse_json,
     raise_for_status,
     require_base_url,
@@ -42,13 +43,15 @@ HINT_400 = "if this server does not support json_schema, set structured to json_
 def request_body(request: AdapterRequest) -> dict[str, Any]:
     """The Chat Completions body. Only these keys are ever sent: no tools, no files, no other settings."""
     cfg = request.cfg
+    if cfg.token_param not in TOKEN_PARAMS:
+        raise ConfigError(f"unknown token_param {cfg.token_param!r} for openai_compat")
     body: dict[str, Any] = {
         "model": cfg.model,
         "messages": [
             {"role": "system", "content": request.system},
             {"role": "user", "content": request.user},
         ],
-        "max_tokens": cfg.max_output_tokens,
+        cfg.token_param: cfg.max_output_tokens,
     }
     if cfg.structured == "json_schema":
         body["response_format"] = {
@@ -88,17 +91,17 @@ class OpenAICompat:
                 "type": "detail",
                 "task": request.task,
                 "detail": f"POST {host_of(base)} chat/completions (model {cfg.model}, "
-                f"structured {cfg.structured}, max_tokens {cfg.max_output_tokens})",
+                f"structured {cfg.structured}, {cfg.token_param} {cfg.max_output_tokens})",
             }
         )
         response = self.transport.request(
-            "POST", f"{base}/chat/completions", _headers(key), json_body(body), cfg.timeout_s, cancel
+            "POST", f"{base}/chat/completions", _headers(key), json_body(body), cfg.timeout_s, cancel, redact
         )
         raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
         data = parse_json(response, where, redact)
-        text, finish = _answer_text(data, where, redact)
+        text, finish = _answer_text(data, where, redact, cfg)
         usage = _usage(data)
-        warning = stop_warning(request.task, finish, cfg.max_output_tokens, "length", ("stop", None))
+        warning = stop_warning(request.task, finish, cfg.max_output_tokens, "length", ("stop", None), cfg.token_param)
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
         on_event(
@@ -111,7 +114,7 @@ class OpenAICompat:
         return AdapterResponse(text, usage)
 
 
-def _answer_text(data: Any, where: str, redact: Redactor) -> tuple[str, str | None]:
+def _answer_text(data: Any, where: str, redact: Redactor, cfg: TextConfig) -> tuple[str, str | None]:
     choices = data.get("choices") if isinstance(data, dict) else None
     if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
         raise ProviderError(f"{where}: the answer has no choices", retryable=False)
@@ -129,6 +132,8 @@ def _answer_text(data: Any, where: str, redact: Redactor) -> tuple[str, str | No
     if isinstance(refusal, str) and refusal:
         # Kept as the raw output, so validation fails, the retry runs and the run folder shows the refusal.
         return refusal, "refusal"
+    if finish == "length":
+        raise ProviderError(no_room_message(where, cfg.token_param, cfg.max_output_tokens), retryable=False)
     raise ProviderError(f"{where}: the answer has no text (finish_reason {redact(str(finish))})", retryable=False)
 
 
@@ -154,7 +159,7 @@ def check_connection(
     if host == OPENROUTER_HOST:
         if not key:
             raise ConfigError("OpenRouter needs an API key (set api_key_file or api_key_env)")
-        response = transport.request("GET", f"{base}/key", _headers(key), None, timeout, threading.Event())
+        response = transport.request("GET", f"{base}/key", _headers(key), None, timeout, threading.Event(), redact)
         raise_for_status(response, f"test: {host}", redact)
         data = parse_json(response, f"test: {host}", redact)
         info = data.get("data") if isinstance(data, dict) else None
@@ -163,7 +168,7 @@ def check_connection(
         if isinstance(left, int | float) and not isinstance(left, bool):
             message += f" (credit left: {left:g} USD)"
         return CheckResult(message, key_checked=True)
-    response = transport.request("GET", f"{base}/models", _headers(key), None, timeout, threading.Event())
+    response = transport.request("GET", f"{base}/models", _headers(key), None, timeout, threading.Event(), redact)
     raise_for_status(response, f"test: {host}", redact)
     data = parse_json(response, f"test: {host}", redact)
     models = data.get("data") if isinstance(data, dict) else None

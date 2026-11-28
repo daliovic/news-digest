@@ -29,6 +29,7 @@ from news_digest.textgen.http_api import (
     int_or_zero,
     json_body,
     load_key,
+    no_room_message,
     parse_json,
     raise_for_status,
     require_base_url,
@@ -90,11 +91,11 @@ class AnthropicCompat:
             }
         )
         response = self.transport.request(
-            "POST", f"{base}/v1/messages", _headers(key, with_body=True), json_body(body), cfg.timeout_s, cancel
+            "POST", f"{base}/v1/messages", _headers(key, with_body=True), json_body(body), cfg.timeout_s, cancel, redact
         )
         raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
         data = parse_json(response, where, redact)
-        text, stop = _answer_text(data, where)
+        text, stop = _answer_text(data, where, cfg.max_output_tokens)
         usage = _usage(data)
         warning = stop_warning(request.task, stop, cfg.max_output_tokens, "max_tokens", ("end_turn", None))
         if warning:
@@ -109,13 +110,15 @@ class AnthropicCompat:
         return AdapterResponse(text, usage)
 
 
-def _answer_text(data: Any, where: str) -> tuple[str, str | None]:
+def _answer_text(data: Any, where: str, max_tokens: int) -> tuple[str, str | None]:
     if not isinstance(data, dict) or not isinstance(data.get("content"), list):
         raise ProviderError(f"{where}: the answer has no content", retryable=False)
     texts = [b["text"] for b in data["content"] if isinstance(b, dict) and b.get("type") == "text"]
     text = "".join(t for t in texts if isinstance(t, str))
     stop = data.get("stop_reason")
     stop = stop if isinstance(stop, str) else None
+    if not text and stop == "max_tokens":
+        raise ProviderError(no_room_message(where, "max_tokens", max_tokens), retryable=False)
     if not text:
         raise ProviderError(f"{where}: the answer has no text (stop_reason {stop})", retryable=False)
     return text, stop
@@ -143,7 +146,7 @@ def check_connection(
     transport = transport or HttpTransport()
     timeout = min(cfg.timeout_s, CHECK_TIMEOUT_S)
     response = transport.request(
-        "GET", f"{base}/v1/models", _headers(key, with_body=False), None, timeout, threading.Event()
+        "GET", f"{base}/v1/models", _headers(key, with_body=False), None, timeout, threading.Event(), redact
     )
     raise_for_status(response, f"test: {host}", redact)
     data = parse_json(response, f"test: {host}", redact)

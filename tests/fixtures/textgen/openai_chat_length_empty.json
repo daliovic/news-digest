@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "id": "chatcmpl-test0005",
+    "object": "chat.completion",
+    "created": 1795852800,
+    "model": "o-test-mini",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "",
+          "refusal": null
+        },
+        "finish_reason": "length"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 1200,
+      "completion_tokens": 8000,
+      "total_tokens": 9200,
+      "completion_tokens_details": {
+        "reasoning_tokens": 8000
+      }
+    }
+  }
+}

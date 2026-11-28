@@ -30,6 +30,7 @@ DEFAULT_MUSIC = "music/nastelbom-breaking-news-news-629327.mp3"
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
+TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
 TEXT_TASKS = ("shortlist", "digest", "radio_script")
 REMOTE_ACCESS_MODES = ("off", "tailscale")
 SCRIPT_RULES = ("msa-tunisia", "plain")
@@ -98,6 +99,7 @@ class TextConfig:
     structured: str = "json_schema"
     api_key_file: Path | None = None
     api_key_env: str | None = None
+    token_param: str = "max_tokens"  # body field of the output limit (openai_compat)
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,7 @@ TEXT_KEYS = {
     "structured",
     "api_key_file",
     "api_key_env",
+    "token_param",
     "tasks",
 }
 TASK_KEYS = TEXT_KEYS - {"tasks"}
@@ -421,6 +424,7 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
     structured = c.get(t, "structured", p, "str", base.structured, check=_enum(STRUCTURED_MODES))
     key_file = c.path(t, "api_key_file", p, base.api_key_file)
     key_env = c.get(t, "api_key_env", p, "str", base.api_key_env, check=_check_env_name)
+    token_param = c.get(t, "token_param", p, "str", base.token_param, check=_enum(TOKEN_PARAMS))
     if base_url is not None:
         base_url = base_url.rstrip("/")
     if method in API_TEXT_METHODS and not base_url and "base_url" not in t:
@@ -439,6 +443,7 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         structured,
         key_file,
         key_env,
+        token_param,
     )
 
 

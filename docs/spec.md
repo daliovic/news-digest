@@ -18,6 +18,7 @@ Made by Daly (2026-11-28):
 | Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
+| Output token limit field | `[text] token_param` (also per task): `max_tokens` (default) or `max_completion_tokens`, which OpenAI reasoning models need. Only `openai_compat` reads it; `anthropic_compat` always sends `max_tokens`. (Daly, 2026-11-28) |
 | Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (Daly listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
 | TTS default model | `gemini-3.8-flash-tts` stays the default (Daly, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
@@ -117,6 +118,7 @@ max_budget_usd = 1.0                 # claude_cli only
 # base_url = "https://openrouter.ai/api/v1"
 # model = "google/gemini-3-flash"
 # structured = "json_schema"         # json_schema | json_object | none
+# token_param = "max_tokens"         # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 # api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")

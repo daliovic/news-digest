@@ -83,6 +83,17 @@ def test_max_tokens_stop_gives_a_warning():
     ]
 
 
+def test_empty_answer_at_the_limit_says_to_raise_max_output_tokens():
+    with pytest.raises(ProviderError) as info:
+        call([recorded("anthropic_messages_max_tokens_empty.json")])
+    assert "used all max_tokens (8000) before writing an answer; raise max_output_tokens" in str(info.value)
+
+
+def test_token_param_is_ignored_and_max_tokens_always_sent():
+    body = request_body(adapter_request(text_cfg("anthropic_compat", token_param="max_completion_tokens")))
+    assert body["max_tokens"] == 8000 and "max_completion_tokens" not in body
+
+
 def test_refusal_without_text_is_a_provider_error():
     with pytest.raises(ProviderError, match="stop_reason refusal") as info:
         call([recorded("anthropic_messages_refusal.json")])
