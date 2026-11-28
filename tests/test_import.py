@@ -163,13 +163,26 @@ def test_settings_become_prefs(cfg, conn, old):
     assert sorted(report.prefs) == ["model", "muted_sources", "muted_topics", "window"]
 
 
-def test_existing_prefs_are_kept_and_mutes_merged(cfg, conn, old):
+def test_existing_prefs_are_kept_and_mutes_not_merged(cfg, conn, old):
     set_pref(conn, "model", "opus")
-    set_pref(conn, "muted_topics", ["Celebrity Gossip", "sports"])
+    set_pref(conn, "muted_topics", ["sports"])  # "celebrity gossip" was un-muted in the new app
+    set_pref(conn, "muted_sources", [])  # every source was un-muted
     report = run_import(cfg, conn, old)
     assert get_pref(conn, "model") == "opus"
-    assert get_pref(conn, "muted_topics") == ["Celebrity Gossip", "sports"]  # same topic in other case
-    assert report.prefs_kept == ["model"]
+    assert get_pref(conn, "muted_topics") == ["sports"]
+    assert get_pref(conn, "muted_sources") == []
+    assert report.prefs_kept == ["model", "muted_sources", "muted_topics"]
+    assert report.prefs == ["window"]
+
+
+def test_muted_lists_lose_repeats(cfg, conn, tmp_path):
+    old = tmp_path / "old2"
+    shutil.copytree(V1, old)
+    settings = {"muted_topics": ["Sports", " sports ", "", 3, "celebrity gossip"]}
+    (old / "archive" / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    run_import(cfg, conn, old)
+    assert get_pref(conn, "muted_topics") == ["Sports", "celebrity gossip"]
+    assert get_pref(conn, "muted_sources") is None  # not in settings.json: no pref is made
 
 
 def test_a_model_outside_text_models_is_not_imported(cfg, conn, tmp_path):

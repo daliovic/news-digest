@@ -18,8 +18,9 @@ What is imported:
   `"type": "reddit"` source in that section, named `r/<subreddit>`, with the old limit of 8 posts.
 
 Nothing already in the data folder is replaced: a run that exists (folder or row) is skipped, a pref that is
-set is kept (muted lists are merged), and an existing `profile.md` or `sources.json` is kept. So the import
-can run again, and a second run adds only what is new. Everything is read and checked before the first write.
+set is kept (the muted lists too, so a topic un-muted in the new app stays un-muted), and an existing
+`profile.md` or `sources.json` is kept. So the import can run again, and a second run adds only what is new.
+Everything is read and checked before the first write.
 """
 
 import datetime as dt
@@ -325,15 +326,14 @@ def _plan_prefs(cfg: Config, conn: sqlite3.Connection, settings: Any, report: Im
         else:
             report.notes.append(f"settings.json window {window!r} is not valid: not imported")
     for key in ("muted_sources", "muted_topics"):
-        value = settings.get(key, [])
+        if key not in settings:
+            continue
+        value = settings[key]
         if not isinstance(value, list):
             report.notes.append(f"settings.json {key} is not a list: not imported")
             continue
-        current = prefs.get_pref(conn, key, [])
-        current = [v for v in current if isinstance(v, str)] if isinstance(current, list) else []
-        merged = _merge(current, [v.strip() for v in value if isinstance(v, str) and v.strip()])
-        if merged != current:
-            out[key] = merged
+        names = _unique([v.strip() for v in value if isinstance(v, str) and v.strip()])
+        _set_unless_present(conn, key, names, out, report)
     return out
 
 
@@ -344,10 +344,11 @@ def _set_unless_present(conn: sqlite3.Connection, key: str, value: Any, out: dic
         report.prefs_kept.append(key)
 
 
-def _merge(current: list[str], extra: list[str]) -> list[str]:
-    seen = {v.lower() for v in current}
-    out = list(current)
-    for v in extra:
+def _unique(values: list[str]) -> list[str]:
+    """The values without repeats (case does not count), in their first order."""
+    seen: set[str] = set()
+    out = []
+    for v in values:
         if v.lower() not in seen:
             seen.add(v.lower())
             out.append(v)

@@ -406,6 +406,7 @@ What `import` does (`importer.py`):
 - `profile.md` is copied; in `sources.json` each subreddit of the old `"reddit"` map becomes
   `{"section", "name": "r/<sub>", "type": "reddit", "subreddit", "limit": 8}` (8 posts, as the old digest read),
   with no `min_hours`.
-- It never replaces what the data folder already has: an existing run (folder or row) is skipped, a set `model`
-  or `window` is kept, muted lists are merged, and an existing `profile.md` or `sources.json` is kept. So it can
+- It never replaces what the data folder already has: an existing run (folder or row) is skipped, a pref that is
+  already set (`model`, `window`, `muted_sources`, `muted_topics`) is kept, so a topic or source un-muted in the
+  new app stays un-muted, and an existing `profile.md` or `sources.json` is kept. So it can
   run again and adds only what is new. It prints what it imported and skipped.
