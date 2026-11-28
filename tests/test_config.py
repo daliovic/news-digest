@@ -500,6 +500,17 @@ def test_ensure_data_dir_creates_private_folders(tmp_path):
     config.ensure_data_dir(cfg)  # a second call is fine
 
 
+def test_ensure_data_dir_every_folder_is_700_under_a_loose_umask(tmp_path):
+    cfg = load_config_file(write(tmp_path, f"data_dir = '{tmp_path / 'data'}'\n"))
+    old = os.umask(0o002)
+    try:
+        root = config.ensure_data_dir(cfg)
+    finally:
+        os.umask(old)
+    for sub in (root, root / "runs", root / "cache", root / "cache" / "tts"):
+        assert sub.stat().st_mode & 0o777 == 0o700, sub
+
+
 # --- error messages never echo values from the file -------------------------------------------------------
 
 

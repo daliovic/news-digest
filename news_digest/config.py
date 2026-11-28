@@ -367,9 +367,13 @@ def system_timezone() -> str:
 
 
 def ensure_data_dir(cfg: Config) -> Path:
-    """Create the data folder and its fixed sub-folders (mode 700 for new folders)."""
-    for sub in (cfg.data_dir, cfg.data_dir / "runs", cfg.data_dir / "cache" / "tts"):
-        sub.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """Create the data folder and its fixed sub-folders (mode 700 for new folders).
+
+    `mkdir(parents=True)` gives the mode only to the last folder, so each sub-folder is made on its own.
+    """
+    cfg.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for sub in ("runs", "cache", "cache/tts"):
+        (cfg.data_dir / sub).mkdir(mode=0o700, exist_ok=True)
     return cfg.data_dir
 
 
