@@ -32,6 +32,7 @@
   "errors": [
     "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
   ],
+  "warnings": [],
   "items": [
     {
       "ref": "1",

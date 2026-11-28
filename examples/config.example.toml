@@ -68,3 +68,9 @@ quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
 checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
+
+# [reddit]                           # optional; without it, reddit sources are skipped with a warning
+# client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
+# client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
+# client_secret_env = "REDDIT_CLIENT_SECRET"             # optional override
+# user_agent_user = "your_reddit_name"                   # optional, for the User-Agent "(by /u/<name>)"

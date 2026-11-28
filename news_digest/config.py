@@ -26,6 +26,7 @@ ENV_CONFIG = "NEWS_DIGEST_CONFIG"
 DEFAULT_CONFIG_PATH = "~/.config/news-digest/config.toml"
 DEFAULT_DATA_DIR = "~/.local/share/news-digest"
 DEFAULT_MUSIC = "music/nastelbom-breaking-news-news-629327.mp3"
+DEFAULT_REDDIT_SECRET_FILE = "~/.config/reddit/client-secret"
 
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
@@ -48,6 +49,8 @@ AREA_ID = re.compile(r"^[a-z]+(-[a-z]+)*$")
 WINDOW = re.compile(r"^([1-9][0-9]*)([hd])$")
 LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 HOST_ENTRY = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$")
+REDDIT_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+REDDIT_USER = re.compile(r"^[A-Za-z0-9_-]{3,20}$")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 URL = re.compile(r"^https?://[^/\s?#@]+(/[^\s?#]*)?$")
 MAX_WINDOW_HOURS = 30 * 24
@@ -137,6 +140,16 @@ class TtsConfig:
 
 
 @dataclass(frozen=True)
+class RedditConfig:
+    """Reddit's OAuth API, app-only (client credentials). The secret is read only when Reddit is fetched."""
+
+    client_id: str
+    client_secret_file: Path
+    client_secret_env: str | None = None
+    user_agent_user: str | None = None
+
+
+@dataclass(frozen=True)
 class Config:
     path: Path
     data_dir: Path
@@ -147,6 +160,7 @@ class Config:
     text: TextConfig
     radio: RadioConfig
     tts: TtsConfig
+    reddit: RedditConfig | None = None  # None: no [reddit] table, so reddit sources are skipped
     text_tasks: Mapping[str, TextConfig] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
 
@@ -164,7 +178,7 @@ DEFAULT_AREAS = (
     Area("life", "Daily life"),
 )
 
-TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts"}
+TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts", "reddit"}
 SERVER_KEYS = {"port", "local_port", "remote_access", "allowed_logins", "hosts"}
 DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
 AREA_KEYS = {"id", "title"}
@@ -209,6 +223,7 @@ TTS_KEYS = {
     "prices",
 }
 PRICE_KEYS = {"checked", "input", "output"}
+REDDIT_KEYS = {"client_id", "client_secret_file", "client_secret_env", "user_agent_user"}
 
 _MISSING = object()
 
@@ -279,11 +294,17 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         tasks[task] = _parse_text(c, override, key + ".", text, top=False)
     radio = _parse_radio(c, c.table(data, "radio", ""), language)
     tts = _parse_tts(c, c.table(data, "tts", ""))
+    reddit = None
+    if "reddit" in data:
+        reddit_table = c.table(data, "reddit", "")
+        reddit = _parse_reddit(c, reddit_table) if isinstance(data["reddit"], dict) else None
 
     if c.errors:
         raise ConfigError(c.errors)
     key_files = [("text.api_key_file", text.api_key_file), ("tts.api_key_file", tts.api_key_file)]
     key_files += [(f"text.tasks.{t}.api_key_file", tc.api_key_file) for t, tc in tasks.items()]
+    if reddit is not None:
+        key_files.append(("reddit.client_secret_file", reddit.client_secret_file))
     warnings = _key_file_warnings(path, key_files)
     return Config(
         path=path,
@@ -295,6 +316,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         text=text,
         radio=radio,
         tts=tts,
+        reddit=reddit,
         text_tasks=tasks,
         warnings=tuple(warnings),
     )
@@ -491,6 +513,20 @@ def _parse_tts(c: "_Checker", t: dict) -> TtsConfig:
     )
 
 
+def _parse_reddit(c: "_Checker", t: dict) -> RedditConfig | None:
+    p = "reddit."
+    c.unknown_keys(t, REDDIT_KEYS, p)
+    client_id = c.get(t, "client_id", p, "str", _MISSING, check=_check_reddit_client_id)
+    secret_file = c.path(t, "client_secret_file", p, None) or _expand_default(
+        DEFAULT_REDDIT_SECRET_FILE, c, p + "client_secret_file"
+    )
+    secret_env = c.get(t, "client_secret_env", p, "str", None, check=_check_env_name)
+    user = c.get(t, "user_agent_user", p, "str", None, check=_check_reddit_user)
+    if client_id is _MISSING:
+        return None
+    return RedditConfig(client_id, secret_file, secret_env, user)
+
+
 def _parse_prices(c: "_Checker", t: dict) -> TtsPrices | None:
     p = "tts.prices."
     c.unknown_keys(t, PRICE_KEYS, p)
@@ -514,11 +550,11 @@ def _parse_prices(c: "_Checker", t: dict) -> TtsPrices | None:
     return TtsPrices(day, float(price_in), float(price_out))
 
 
-def _expand_default(raw: str, c: "_Checker") -> Path:
+def _expand_default(raw: str, c: "_Checker", key: str = "data_dir") -> Path:
     try:
         return Path(raw).expanduser()
     except RuntimeError:
-        c.error("data_dir", "cannot expand the default ~/.local/share/news-digest (no home directory)")
+        c.error(key, f"cannot expand the default {raw} (no home directory)")
         return Path(raw)
 
 
@@ -760,6 +796,18 @@ def _check_url(value: str) -> str | None:
     return None
 
 
+def _check_reddit_client_id(value: str) -> str | None:
+    if REDDIT_CLIENT_ID.match(value):
+        return None
+    return "must be the client id of your Reddit app (8 to 64 letters, digits, _ or -)"
+
+
+def _check_reddit_user(value: str) -> str | None:
+    if REDDIT_USER.match(value):
+        return None
+    return "must be a Reddit user name without u/ (3 to 20 letters, digits, _ or -)"
+
+
 def _check_env_name(value: str) -> str | None:
     if ENV_NAME.match(value):
         return None
@@ -772,6 +820,7 @@ __all__ = [
     "ConfigError",
     "DigestConfig",
     "RadioConfig",
+    "RedditConfig",
     "ServerConfig",
     "TextConfig",
     "TtsConfig",
