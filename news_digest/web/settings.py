@@ -1,0 +1,258 @@
+"""Settings: the preferences form, the profile and sources editors, and the provider "Test" checks.
+
+Profile and sources are files in the data folder (spec 4.5). They are saved only when they pass the checks:
+sources go through `parse_sources` of `pipeline/fetch.py` (the same rules as a run), and the profile must be
+non-empty UTF-8 text. A profile whose decision area ids differ from `[digest] areas` is saved with a warning
+(the same rule `doctor` warns about).
+
+The "Test" checks never call a model and never use quota (architecture 3.5): `claude auth status` for
+`claude_cli`, `check_connection()` of the API adapters, and `tts.connection.check_connection()` (one GET).
+"""
+
+import datetime as dt
+import json
+import os
+import re
+import tempfile
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from news_digest.config import API_TEXT_METHODS, Config
+from news_digest.pipeline.fetch import SourcesError, parse_sources
+from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
+from news_digest.textgen.base import MAX_ATTEMPTS
+
+MAX_PROFILE_CHARS = 100_000
+MAX_SOURCES_CHARS = 1_000_000
+AREA_LINE = re.compile(r"^\s*[-*]\s*`?([a-z]+(?:-[a-z]+)*)`?\s*:", re.MULTILINE)
+AREA_HEADING = re.compile(r"^#{1,6}\s.*\barea", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class FormResult:
+    """A checked form: `errors` stop the save; `notes` are shown after a save (warnings or a summary)."""
+
+    errors: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+# --- preferences -------------------------------------------------------------------------------------------
+
+
+def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, ...]) -> tuple[Prefs | None, list[str]]:
+    """The preferences from the form fields, or None and the errors."""
+    errors = []
+    window = _one(form, "window")
+    if window not in windows:
+        errors.append("Time window: choose one of the listed windows")
+    model = _one(form, "model")
+    if model not in cfg.text.models:
+        errors.append("Model: choose one of the models in [text] models")
+    time = _one(form, "schedule_time") or ""
+    if not SCHEDULE_TIME.match(time):
+        errors.append("Daily run: the time must be HH:MM (24 hours)")
+    lists = {}
+    for field, title in (("muted_sources", "Muted sources"), ("muted_topics", "Muted topics")):
+        values, bad = _lines(_one(form, field) or "")
+        if bad:
+            errors.append(f"{title}: line {bad} is longer than 120 characters")
+        if len(values) > MAX_MUTED:
+            errors.append(f"{title}: at most {MAX_MUTED} entries")
+        lists[field] = tuple(values)
+    if errors:
+        return None, errors
+    prefs = Prefs(
+        window=window or cfg.digest.window,
+        model=model or cfg.text.model,
+        schedule_enabled=_one(form, "schedule_enabled") == "on",
+        schedule_time=time,
+        radio_auto=_one(form, "radio_auto") == "on",
+        muted_sources=lists["muted_sources"],
+        muted_topics=lists["muted_topics"],
+    )
+    return prefs, []
+
+
+def _lines(text: str) -> tuple[list[str], int | None]:
+    """One entry per line, cleaned, without repeats (case-insensitive). Also the first line that is too long."""
+    out, seen, bad = [], set(), None
+    for n, line in enumerate(text.splitlines(), 1):
+        if not line.strip():
+            continue
+        value = clean_entry(line)
+        if value is None:
+            bad = bad or n
+            continue
+        if value.lower() not in seen:
+            seen.add(value.lower())
+            out.append(value)
+    return out, bad
+
+
+def _one(form: Mapping[str, list[str]], name: str) -> str | None:
+    values = form.get(name) or []
+    return values[0] if len(values) == 1 else None
+
+
+# --- profile and sources -----------------------------------------------------------------------------------
+
+
+def check_profile(text: str, cfg: Config) -> FormResult:
+    if not text.strip():
+        return FormResult(errors=("The profile is empty",))
+    if len(text) > MAX_PROFILE_CHARS:
+        return FormResult(errors=(f"The profile is longer than {MAX_PROFILE_CHARS:,} characters",))
+    return FormResult(notes=(area_note(text, cfg),))
+
+
+def profile_area_ids(text: str) -> list[str]:
+    """Area ids listed as "- id: ..." under a heading that names areas ("Decision areas")."""
+    ids, inside = [], False
+    for line in text.splitlines():
+        if line.lstrip().startswith("#"):
+            inside = bool(AREA_HEADING.match(line.strip()))
+            continue
+        m = AREA_LINE.match(line) if inside else None
+        if m and m[1] not in ids:
+            ids.append(m[1])
+    return ids
+
+
+def area_note(text: str, cfg: Config) -> str:
+    """One line on how the profile's area ids match `[digest] areas` (a warning, never an error)."""
+    want = [a.id for a in cfg.digest.areas]
+    found = profile_area_ids(text)
+    if not found:
+        return "No decision areas found in the profile (a heading with 'areas' and lines like '- money: ...')"
+    missing = [a for a in want if a not in found]
+    extra = [a for a in found if a not in want]
+    if not missing and not extra:
+        return f"All {len(want)} areas match the config"
+    parts = []
+    if missing:
+        parts.append("missing in the profile: " + ", ".join(missing))
+    if extra:
+        parts.append("not in [digest] areas: " + ", ".join(extra))
+    return "Area ids differ from the config (" + "; ".join(parts) + ")"
+
+
+def check_sources(text: str) -> FormResult:
+    """Valid JSON that passes `parse_sources`, the rules a run uses."""
+    if len(text) > MAX_SOURCES_CHARS:
+        return FormResult(errors=(f"sources.json is longer than {MAX_SOURCES_CHARS:,} characters",))
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        return FormResult(errors=(f"sources.json: invalid JSON at line {e.lineno}, column {e.colno}: {e.msg}",))
+    try:
+        sources = parse_sources(data, "sources.json")
+    except SourcesError as e:
+        return FormResult(errors=tuple(e.errors))
+    return FormResult(notes=(sources_summary(sources),))
+
+
+def sources_summary(sources: Any) -> str:
+    reddit = sum(1 for s in sources.sources if s.type == "reddit")
+    feeds = len(sources.sources) - reddit
+    parts = [f"{feeds} feed" + ("" if feeds == 1 else "s")]
+    if reddit:
+        parts.append(f"{reddit} subreddit" + ("" if reddit == 1 else "s"))
+    return "Valid JSON, " + ", ".join(parts)
+
+
+def write_text(path: Path, text: str) -> None:
+    """Replace a file at once (a temp file in the same folder, then rename), so a reader never sees half of it."""
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+# --- provider "Test" checks --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class ProviderResult:
+    ok: bool
+    message: str
+
+
+class ProviderChecks:
+    """The "Test" buttons. Each check can be replaced (tests pass fakes); none calls a model or uses quota."""
+
+    def __init__(
+        self,
+        cfg: Config,
+        *,
+        claude: Any = None,
+        text_transport: Any = None,
+        tts_http: Any = None,
+        environ: Mapping[str, str] | None = None,
+    ):
+        self.cfg = cfg
+        self.claude = claude
+        self.text_transport = text_transport
+        self.tts_http = tts_http
+        self.environ = environ
+
+    def run(self, kind: str) -> ProviderResult:
+        check: Callable[[], ProviderResult] = self.text if kind == "text" else self.tts
+        return check()
+
+    def text(self) -> ProviderResult:
+        from news_digest.textgen.base import TextGenError
+
+        cfg = self.cfg.text
+        try:
+            if cfg.method == "claude_cli":
+                from news_digest.textgen.claude_cli import ClaudeCli
+
+                status = (self.claude or ClaudeCli()).auth_status()
+                plan = f", {status.subscription_type} plan" if status.ok and status.subscription_type else ""
+                return ProviderResult(status.ok, status.detail + plan)
+            if cfg.method == "openai_compat":
+                from news_digest.textgen.openai_compat import check_connection
+            elif cfg.method == "anthropic_compat":
+                from news_digest.textgen.anthropic_compat import check_connection
+            else:
+                return ProviderResult(False, f"No test for text method {cfg.method} in this version")
+            result = check_connection(cfg, self.text_transport, self.environ)
+            return ProviderResult(True, result.message)
+        except TextGenError as e:
+            return ProviderResult(False, str(e) or type(e).__name__)
+
+    def tts(self) -> ProviderResult:
+        from news_digest.tts.base import TtsError
+        from news_digest.tts.connection import check_connection
+
+        try:
+            result = check_connection(self.cfg.tts, self.tts_http, self.environ)
+        except TtsError as e:
+            return ProviderResult(False, str(e) or type(e).__name__)
+        return ProviderResult(True, result.message)
+
+
+def worst_case(cfg: Config) -> str | None:
+    """API methods have no spend cap: the most tokens one run can use (architecture 3.5). None for CLI methods.
+
+    A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
+    task's `max_input_tokens` plus `max_output_tokens`.
+    """
+    if cfg.text.method not in API_TEXT_METHODS:
+        return None
+    tokens = 0
+    for task in ("shortlist", "digest"):
+        t = cfg.text_for(task)
+        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
+    return f"{2 * MAX_ATTEMPTS} calls, {tokens:,} tokens"
+
+
+def checked_at(tz: Any) -> str:
+    return dt.datetime.now(tz).strftime("%H:%M")

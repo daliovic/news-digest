@@ -59,3 +59,15 @@ def test_env_overrides_the_key_file(tmp_path):
     empty.write_text("\n")
     with pytest.raises(ConfigError, match="empty"):
         read_api_key(empty, None, {})
+
+
+@pytest.mark.parametrize("bad", ["abc\nSECRET", "abc SECRET", "abc\x00SECRET", "abcSECRÉT"])
+def test_key_with_space_or_control_character_is_refused_without_the_value(tmp_path, bad):
+    p = tmp_path / "api-key"
+    p.write_text(bad, encoding="utf-8")
+    with pytest.raises(ConfigError) as caught:
+        read_api_key(p, None, {})
+    assert str(p) in str(caught.value) and "SECRET" not in str(caught.value)
+    with pytest.raises(ConfigError) as caught:
+        read_api_key(None, "GEMINI_KEY", {"GEMINI_KEY": bad})
+    assert "GEMINI_KEY" in str(caught.value) and "SECRET" not in str(caught.value)

@@ -11,8 +11,8 @@ Every request goes through `SecurityMiddleware`, one instance per listener:
   allowed `Host`, and the per-start token (`X-ND-Token` header or `token` form field).
 - Every response gets the security headers (CSP without inline scripts or styles, no framing, same-origin
   referrer, no MIME sniffing).
-- Path parameters are checked against strict patterns (`check_run_id`, `check_slug`, `check_job_id`) before any
-  file access.
+- Path parameters are checked against strict patterns (`check_run_id`, `check_slug`, `check_job_id`,
+  `check_feedback_id`) before any file or database access.
 """
 
 import json
@@ -73,6 +73,11 @@ def check_slug(value: str) -> str:
 
 
 def check_job_id(value: str) -> int:
+    return int(_check(JOB_ID, value))
+
+
+def check_feedback_id(value: str) -> int:
+    """A feedback event id (a positive integer, same pattern as a job id)."""
     return int(_check(JOB_ID, value))
 
 

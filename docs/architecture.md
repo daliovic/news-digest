@@ -55,17 +55,20 @@ news_digest/
   cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
   config.py         # load and check config.toml, paths, secrets
   importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
-  store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table)
+  store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table),
+                    # feedback.py (feedback events: toggle, undo, recent)
   pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, brief.py, history.py, feedback.py,
                     # context.py (history and feedback types), digest.py (orchestrates a run), validate.py, refs.py
   textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
                     # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
   tts/              # base.py (interface, errors), engine.py (shared rules), gemini.py, openai_compat.py,
-                    # quota.py, cache.py, check.py (dropped text), audio.py (WAV), http.py, fake.py
+                    # quota.py, cache.py, check.py (dropped text), audio.py (WAV), http.py, fake.py,
+                    # connection.py (the no-quota "Test" check)
   radio/            # script.py (radio_script task + checks), assemble.py (join sections), mix.py (music)
   jobs.py           # job runner, cancel, events
   scheduler.py      # daily run with catch-up
-  web/              # app.py (routes), security.py, templates/*.html, static/app.js, static/app.css
+  web/              # app.py (routes), security.py, views.py (display data), settings.py (forms, "Test"),
+                    # templates/*.html, static/app.js, static/app.css
 music/              # the two Pixabay tracks + README.md (license notice)
 examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (Daly's)
 tests/
@@ -79,6 +82,19 @@ tests/
 - Pages read from SQLite and run folders, and render digests on request from `digest.json` (no static HTML files).
 - Security layer (kept from today's `app/server.py`, see section 7): per-start token on every write, same-origin
   check, security headers, Tailscale login allowlist.
+- Writes: `app.js` sends JSON (`Content-Type: application/json`, at most 16 KB) with the token in `X-ND-Token` for
+  feedback, undo, mute and the provider tests. The settings forms are plain HTML forms
+  (`application/x-www-form-urlencoded` with the `token` field), so they work without JS; a refused form comes back
+  with status 400, its errors and the submitted text, and a saved one redirects (303) to `/settings`. Pages never
+  create `app.db` (they open it read-only when it exists); the first write creates and migrates it.
+- Feedback (`store/feedback.py`): one `feedback` row per press. Pressing an active kind undoes it; `up` and `down`
+  replace each other; `done` is separate. Undo sets `undone_at` and never deletes a row. The area, headline and
+  source of a row come from the run's `digest.json`, not from the request. Only "For you" stories and area section
+  items take feedback (forum and "Also happening" items have no buttons and are refused).
+- Settings: sources are saved only when they pass `parse_sources` (the rules a run uses), as written (formatting
+  kept), by a temp file and rename. The profile must be non-empty; area ids that differ from `[digest] areas` give
+  a warning, not an error. The model list is `[text] models`; a saved model or window that is no longer valid
+  falls back to the config.
 
 ### 3.3 Jobs and scheduler
 
@@ -271,6 +287,14 @@ the approved Arabic episode (0.053 s of audio and 0.55 input tokens per characte
 |---|---|---|---|
 | `gemini` | `POST v1beta/models/<model>:generateContent`, key in `x-goog-api-key` | `countTokens` with the same body | default `gemini-3.8-flash-tts`, Aoede, style "news broadcast". Free tier 10 requests/day, reset at midnight Pacific |
 | `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, non-empty voice) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
+
+The "Test" check is `tts/connection.py` `check_connection(cfg.tts)`: one GET with the key in a header, never
+countTokens or generateContent, and it never writes to `tts_usage` or touches the quota counter. Gemini: `GET
+{base_url}/models/<model>` (checks the key and the model name). `openai_compat`: OpenRouter `GET {base_url}/key`;
+other servers `GET {base_url}/models` ("key not checked"). The key is removed from every message, and a network
+error is not chained into the raised error. A TTS key must be printable ASCII without spaces (else a `ConfigError` names the file
+or variable, never the value), and a header or URL that `http.client` refuses becomes a `TransportError` without
+the value.
 
 Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
 a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the

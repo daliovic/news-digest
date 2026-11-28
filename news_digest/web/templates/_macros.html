@@ -12,17 +12,18 @@
 <span class="pill">{{ icon("file-text", "icon-sm") }}Feed text only</span>
 {%- endmacro %}
 
-{#- Feedback buttons (T3.2 wires them; here they are rendered in place and inert). -#}
-{% macro feedback(run_id, key, compact=false) -%}
+{#- Feedback buttons: More / Less / Done. `pressed` is the set of kinds active for the item (store/feedback.py);
+    static/app.js sends a press to POST /api/feedback and sets aria-pressed from the answer. -#}
+{% macro feedback(run_id, key, compact=false, pressed=()) -%}
 <div class="fb{{ ' compact' if compact }}" role="group" aria-label="Feedback" data-run="{{ run_id }}" data-key="{{ key }}">
-  <button type="button" data-kind="up" aria-pressed="false" aria-label="More like this">{{ icon("thumbs-up", "icon-sm") }}{% if not compact %}<span class="label">More</span>{% endif %}</button>
-  <button type="button" data-kind="down" aria-pressed="false" aria-label="Less like this">{{ icon("thumbs-down", "icon-sm") }}{% if not compact %}<span class="label">Less</span>{% endif %}</button>
-  <button type="button" data-kind="done" aria-pressed="false" aria-label="Mark as done">{{ icon("check", "icon-sm") }}{% if not compact %}<span class="label">Done</span>{% endif %}</button>
+  <button type="button" data-kind="up" aria-pressed="{{ 'true' if 'up' in pressed else 'false' }}" aria-label="More like this" title="More like this">{{ icon("thumbs-up", "icon-sm") }}{% if not compact %}<span class="label">More</span>{% endif %}</button>
+  <button type="button" data-kind="down" aria-pressed="{{ 'true' if 'down' in pressed else 'false' }}" aria-label="Less like this" title="Less like this">{{ icon("thumbs-down", "icon-sm") }}{% if not compact %}<span class="label">Less</span>{% endif %}</button>
+  <button type="button" data-kind="done" aria-pressed="{{ 'true' if 'done' in pressed else 'false' }}" aria-label="Mark as done" title="Mark as done">{{ icon("check", "icon-sm") }}{% if not compact %}<span class="label">Done</span>{% endif %}</button>
 </div>
 {%- endmacro %}
 
-{% macro story_card(s) -%}
-<article class="card story" id="{{ s.anchor }}">
+{% macro story_card(s, pressed=(), muted=false) -%}
+<article class="card story{{ ' is-done' if 'done' in pressed }}" id="{{ s.anchor }}" data-feedback-item>
   <div class="story-meta">
     {{ status_pill(s.status) }}
     {% if s.developing %}<a class="pill pill-dev" href="/story/{{ s.slug }}">{{ icon("trending-up", "icon-sm") }}Developing{% if s.timeline %} · {{ s.timeline|length }} runs{% endif %}</a>{% endif %}
@@ -62,15 +63,19 @@
   {% endif %}
   {% if s.basis %}<p class="basis">{{ icon("file-text" if s.feed_text_only else "book-open", "icon-sm") }}{{ s.basis }}</p>{% endif %}
   <div class="story-foot">
-    {{ feedback(s.run_id, s.feedback_key) }}
+    {{ feedback(s.run_id, s.feedback_key, pressed=pressed) }}
     <span class="spacer"></span>
-    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-label="Mute this source"{% if not s.source %} disabled{% endif %}>{{ icon("volume-x", "icon-sm") }}</button>
+    {% if muted %}
+    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-pressed="true" aria-label="{{ s.source }} is muted" title="{{ s.source }} is muted (change in Settings)" disabled>{{ icon("volume-x", "icon-sm") }}</button>
+    {% else %}
+    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-pressed="false" aria-label="Mute this source{{ ': ' ~ s.source if s.source }}" title="Mute {{ s.source or 'this source' }}"{% if not s.source %} disabled{% endif %}>{{ icon("volume-x", "icon-sm") }}</button>
+    {% endif %}
   </div>
 </article>
 {%- endmacro %}
 
-{% macro item_row(run_id, it, with_feedback, with_dot, hide_source=false) -%}
-<li>
+{% macro item_row(run_id, it, with_feedback, with_dot, hide_source=false, pressed=()) -%}
+<li{% if with_feedback %} data-feedback-item{% if 'done' in pressed %} class="is-done"{% endif %}{% endif %}>
   {% if with_dot and it.status %}<span class="dot dot-{{ it.status }}" title="{{ {'act': 'Act', 'watch': 'Watch', 'know': 'Know'}[it.status] }}"></span>{% endif %}
   <div class="item-main">
     {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.headline }}</a>{% else %}<span class="item-title">{{ it.headline }}</span>{% endif %}
@@ -87,7 +92,7 @@
     </div>
   </div>
   {% if with_feedback %}
-  <div class="item-side">{{ feedback(run_id, it.feedback_key, compact=true) }}</div>
+  <div class="item-side">{{ feedback(run_id, it.feedback_key, compact=true, pressed=pressed) }}</div>
   {% endif %}
 </li>
 {%- endmacro %}

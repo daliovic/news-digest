@@ -546,3 +546,36 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
 .prose a { text-decoration: underline; text-underline-offset: 3px; }
 .mention-text { margin-top: 4px; font-size: 14px; color: var(--text-2); }
 .error-code { font-size: 13px; color: var(--text-3); font-weight: 500; }
+
+/* --- feedback, mute and settings (T3.2) --------------------------------------------------------------- */
+.story.is-done, .items > li.is-done { opacity: 0.6; transition: opacity 0.15s; }
+.icon-btn[aria-pressed="true"] { background: var(--primary); color: var(--primary-text); opacity: 1; }
+.fb button[aria-busy="true"], .btn[aria-busy="true"] { cursor: progress; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.fb-kind { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none;
+  border-radius: var(--radius-pill); background: var(--surface-2); color: var(--text-2); }
+.warn { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--watch-fg); }
+.bad { color: var(--act-fg); }
+.notice { margin-bottom: var(--space-4); }
+.form-errors { margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border-radius: var(--radius);
+  background: var(--act-bg); color: var(--act-fg); font-size: 14px; }
+.form-errors p { display: flex; align-items: center; gap: 6px; font-weight: 500; }
+.form-errors ul { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); overflow-wrap: anywhere; }
+.textarea-sm { min-height: 96px; }
+.progress > span.p-0 { width: 0; }
+.progress > span.p-10 { width: 10%; }
+.progress > span.p-20 { width: 20%; }
+.progress > span.p-30 { width: 30%; }
+.progress > span.p-40 { width: 40%; }
+.progress > span.p-50 { width: 50%; }
+.progress > span.p-60 { width: 60%; }
+.progress > span.p-70 { width: 70%; }
+.progress > span.p-80 { width: 80%; }
+.progress > span.p-90 { width: 90%; }
+.progress > span.p-100 { width: 100%; }
+.toast { position: fixed; inset-block-end: var(--space-5); inset-inline-start: 50%; transform: translateX(-50%);
+  z-index: 60; max-width: min(92vw, 520px); padding: 10px 16px; border-radius: var(--radius-pill);
+  background: var(--primary); color: var(--primary-text); font-size: 14px; box-shadow: 0 4px 16px rgb(0 0 0 / 0.18); }
+.toast[hidden] { display: none; }
+.toast.bad { background: var(--act-fg); color: #fff; }

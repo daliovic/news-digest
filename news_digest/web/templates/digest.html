@@ -28,7 +28,7 @@
         {% if digest.for_you %}
         <div class="stories">
           {% for s in digest.for_you %}
-          {{ story_card(s) }}
+          {{ story_card(s, fb_state.get(s.feedback_key, ()), s.source and s.source.lower() in muted_sources) }}
           {% endfor %}
         </div>
         {% else %}
@@ -47,7 +47,7 @@
           {% if sec.items %}
           <ul class="items">
             {% for it in sec.items %}
-            {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also") }}
+            {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", pressed=fb_state.get(it.feedback_key, ())) }}
             {% endfor %}
           </ul>
           {% endif %}
@@ -56,7 +56,7 @@
             <div class="group-label">{{ icon("message-square", "icon-sm") }}{{ g.title }}</div>
             <ul class="items">
               {% for it in g.items %}
-              {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", hide_source=true) }}
+              {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", hide_source=true, pressed=fb_state.get(it.feedback_key, ())) }}
               {% endfor %}
             </ul>
           </div>
