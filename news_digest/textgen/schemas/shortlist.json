@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "shortlist",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["for_you"],
+  "properties": {
+    "for_you": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ref", "reason"],
+        "properties": {
+          "ref": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

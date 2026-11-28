@@ -10,6 +10,9 @@
   "counts": {
     "Example Security Wire": 1
   },
+  "source_types": {
+    "Example Security Wire": "rss"
+  },
   "errors": [],
   "items": [
     {
