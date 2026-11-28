@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from news_digest.pipeline.digest import DigestSteps, run_digest
+from news_digest.pipeline.digest import DigestSteps, run_digest, source_stats
 from news_digest.pipeline.validate import check_digest, has_web_address, load_context
 from news_digest.store import db as store_db
 from news_digest.store.runs import new_run_id, run_dir
@@ -75,7 +75,7 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     assert saved["generated_at"] == "2026-11-28T08:03:12+01:00"  # config time zone (Africa/Tunis)
     assert saved["window_hours"] == 24
     assert saved["method"] == {"kind": "claude_cli", "model": "haiku"}
-    assert saved["stats"] == {"items": 12, "feeds": 7, "feed_errors": 1, "reddit": 1, "articles_read": 2}
+    assert saved["stats"] == {"items": 12, "feeds": 6, "feed_errors": 1, "reddit": 1, "articles_read": 2}
     assert saved["usage"] == {"input_tokens": 2000, "output_tokens": 400, "cost_usd": pytest.approx(0.02)}
     assert saved["warnings"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found", "trimmed 0 lines"]
     warning_events = [e["message"] for e in events if e["type"] == "warning"]
@@ -258,6 +258,19 @@ def test_run_folder_must_be_new(cfg, db):
     (cfg.data_dir / "runs" / RUN_ID).mkdir(parents=True)
     with pytest.raises(FileExistsError):
         do_run(cfg, db, FakeText({}))
+
+
+def test_source_stats_count_subreddits_apart_from_feeds():
+    raw = {
+        "counts": {"Blog": 3, "Hacker News": 2, "r/quiet": 0, "r/busy": 4},
+        "source_types": {"Blog": "rss", "Hacker News": "hn", "r/quiet": "reddit", "r/busy": "reddit"},
+    }
+    assert source_stats(raw) == {"feeds": 2, "reddit": 2}  # a subreddit with 0 items still counts
+
+
+def test_source_stats_without_source_types():
+    assert source_stats({"counts": {"Blog": 3, "r/busy": 4}}) == {"feeds": 2, "reddit": 0}
+    assert source_stats({}) == {"feeds": 0, "reddit": 0}
 
 
 def test_run_ids():

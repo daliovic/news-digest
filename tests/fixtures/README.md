@@ -8,7 +8,7 @@ New format (one run, 2026-11-28-0800):
 - `feeds/`: one saved response per source type: `rss.xml`, `atom.xml`, `gnews.xml` (a Google News search feed
   with a `<source>` outlet), `hn.json` (Algolia search), `lobsters.json`, `reddit.json` (a Reddit JSON listing).
 - `sources.json`: the sources those feeds come from, in the new format (spec 4.5, Reddit as `"type": "reddit"`).
-- `raw.json` (`"version": 2`, string refs), `brief.txt`: what a fetch over these feeds writes (spec 4.1). Item
+- `raw.json` (`"version": 2`, string refs, `source_types` per source), `brief.txt`: what a fetch over these feeds writes (spec 4.1). Item
   `10` is a Google News item with an `outlet`.
 - `articles.json`: articles read for the run (spec 4.1), one per status: `ok`, `paywall`, `failed`, `feed_only`.
 - `digest.v2.json`: a digest in the new format (spec 4.2), with refs from `raw.json` and `articles.json`, a

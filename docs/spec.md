@@ -163,7 +163,7 @@ expand `~`. Validation errors name the file and the key.
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | every item with ref, source, URL, time, score, comments, discussion URL |
+| `raw.json` | fetch | every item with ref, source, URL, time, score, comments, discussion URL; `counts` (items kept per source name) and `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every key of `counts`) |
 | `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description` |
 | `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
@@ -218,6 +218,11 @@ Rules (checked by `validate.py`):
   then `/`). Text like `Node.js`, `9.1`, `9.1/10`, `v4.2.1` or `TCP/IP` is allowed. Length caps
   per field: overview 600, headline 140, summary 900, impact 400, action 300, basis 200, note 300, link label 60
   (shortlist reason 200).
+- `stats` (written by the app): `items` = items in `raw.json`; `feeds` = sources that are not Reddit (RSS/Atom,
+  Hacker News, Lobste.rs) and `reddit` = subreddits, both counted over the run's sources (`counts` keys, with or
+  without items) by their `source_types` (Daly, 2026-11-28, like the old digest); a `raw.json` without
+  `source_types` counts every source as a feed and `reddit` as 0; `feed_errors` = entries in `errors`;
+  `articles_read` = articles with status `ok`.
 - Also checked: each section id at most once; slugs unique within `for_you`; a story has at least one link and two
   stories never share a ref; a `"thread": true` link needs an item with a discussion thread (never an `aN` ref).
 - The model's schema (`textgen/schemas/digest.json`) needs every field, with null when not used: section items

@@ -208,9 +208,8 @@ class _Run:
             "method": {"kind": digest_cfg.method, "model": digest_cfg.model},
             "stats": {
                 "items": self.items,
-                "feeds": len(raw.get("counts", {})),
+                **source_stats(raw),
                 "feed_errors": self.feed_errors,
-                "reddit": len({i["subreddit"] for i in raw.get("items", []) if i.get("subreddit")}),
                 "articles_read": sum(1 for a in articles if a.get("status") == "ok"),
             },
             "usage": self.usage.as_dict(),
@@ -252,6 +251,18 @@ class _Run:
     def _check_cancel(self) -> None:
         if self.cancel.is_set():
             raise Cancelled("digest run cancelled")
+
+
+def source_stats(raw: dict) -> dict[str, int]:
+    """`feeds`: sources that are not Reddit (RSS/Atom, Hacker News, Lobste.rs); `reddit`: subreddits (spec 4.2).
+
+    Both count the sources of the run (`counts` keys), with or without items. A raw.json without
+    `source_types` (older files) has no known types: every source counts as a feed and `reddit` is 0.
+    """
+    counts = raw.get("counts", {})
+    types = raw.get("source_types", {})
+    reddit = sum(1 for name in counts if types.get(name) == "reddit")
+    return {"feeds": len(counts) - reddit, "reddit": reddit}
 
 
 def _task_cfg(cfg: Config, task: str, model: str | None) -> TextConfig:
