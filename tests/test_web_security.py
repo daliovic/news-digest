@@ -1,6 +1,7 @@
 """Security rules of the web app (spec section 9, Web; architecture section 7)."""
 
 import json
+from typing import ClassVar
 
 import pytest
 from starlette.applications import Starlette
@@ -345,3 +346,48 @@ def test_pages_have_no_inline_script_or_style(site, path):
 def test_pages_are_not_cached_but_static_files_may_be(site):
     assert site.get("/").headers["cache-control"] == "no-store"
     assert "no-store" not in site.get("/static/app.css").headers.get("cache-control", "")
+
+
+class _FakeServer:
+    started: ClassVar[list["_FakeServer"]] = []
+
+    def __init__(self, config):
+        self.config = config
+        self.should_exit = False
+        self.force_exit = False
+
+    async def serve(self):
+        _FakeServer.started.append(self)
+
+
+def _serve_with_fakes(monkeypatch, cfg, tailscale=None):
+    configs = []
+
+    def fake_config(app, **kwargs):
+        configs.append({"app": app, **kwargs})
+        return configs[-1]
+
+    _FakeServer.started = []
+    monkeypatch.setattr(web_app.uvicorn, "Config", fake_config)
+    monkeypatch.setattr(web_app, "_ListenerServer", _FakeServer)
+    web_app.serve(cfg, tailscale=tailscale)
+    assert len(_FakeServer.started) == len(configs)
+    return configs
+
+
+def test_serve_off_mode_starts_one_listener_on_loopback(tmp_path, monkeypatch):
+    cfg = make_config(tmp_path / "data", port=8790, local_port=8791)
+    [main] = _serve_with_fakes(monkeypatch, cfg)
+    assert (main["host"], main["port"]) == ("127.0.0.1", 8790)
+    assert main["proxy_headers"] is False and main["workers"] == 1
+    assert isinstance(main["app"], SecurityMiddleware) and main["app"].listener.name == "main"
+    assert (tmp_path / "data" / "app.db").is_file()  # migrations ran before serving
+
+
+def test_serve_tailscale_mode_starts_main_and_local_listeners_on_loopback(tmp_path, monkeypatch):
+    cfg = make_config(tmp_path / "data", port=8790, local_port=8791, remote_access="tailscale")
+    configs = _serve_with_fakes(monkeypatch, cfg, TailscaleInfo(owner="me@example.com", serve_hosts=(MAGIC,)))
+    assert [(c["host"], c["port"]) for c in configs] == [("127.0.0.1", 8790), ("127.0.0.1", 8791)]
+    main, local = (c["app"].listener for c in configs)
+    assert main.require_login and MAGIC in main.hosts
+    assert not local.require_login and local.hosts == {"127.0.0.1:8791", "localhost:8791"}
