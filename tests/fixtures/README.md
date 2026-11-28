@@ -17,6 +17,12 @@ New format (one run, 2026-11-28-0800):
 - `injection/`: a run (`raw.json`, `brief.txt`, `articles.json`) with a prompt-injection item and article: they
   ask the model to add a URL, an unknown ref and a secret, and try to close the `<untrusted_data>` block.
 
+- `textgen/`: recorded HTTP responses for the API text adapters, built by hand from the API references
+  (`{status, headers, body}` or `body_text` for a non-JSON body). `openai_*` are Chat Completions answers and errors
+  (`openai_error_401.json` echoes the key as `{{key}}`, so tests can check it is removed), `openrouter_*` the
+  OpenRouter `GET /key` check, `anthropic_*` Messages answers, errors (including 529 overloaded) and
+  `GET /v1/models`, and `gateway_502.html.json` an HTML error page from a proxy.
+
 Old format (today's `~/news-digests` archive, for the v1 renderer and `news-digest import`):
 
 - `v1/archive/<run_id>/`: `raw.json` (int `id`, no `ref`, `outlet`, `via_google_news`, a top-level `reddit` map),

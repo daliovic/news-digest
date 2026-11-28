@@ -170,6 +170,18 @@ A "Test" button per method never calls a model and never uses quota: `claude aut
 OpenRouter `GET /api/v1/key`, Anthropic `GET /v1/models` (needs the key), Gemini `GET v1beta/models/<model>`. For
 other OpenAI-compatible servers, `GET {base_url}/models` checks the server only, and the page says "key not checked".
 
+The API adapters (`textgen/openai_compat.py`, `textgen/anthropic_compat.py`, shared code in `textgen/http_api.py`)
+use the standard library (`http.client`), no HTTP package. A request runs in a helper thread, so cancel and the
+total `timeout_s` stop the wait at once (the socket is then shut down). The body has only `model`, the messages,
+`max_tokens` (the task's `max_output_tokens`) and the structured setting: `response_format` for `openai_compat`,
+`output_config.format` for `anthropic_compat` (`structured = "none"` drops it; `json_object` is refused for
+`anthropic_compat`). The key comes from the variable in `api_key_env` when it is set, else from `api_key_file`; with
+neither, no key header is sent (local servers). Errors: 401 and 403 give `AuthError`; 408, 409, 425, 429, 5xx and
+529 give a retryable `ProviderError`; other 4xx a `ProviderError` that is not retryable; network errors are
+retryable. The key is removed from every provider message. A `length` or `max_tokens` stop gives a warning event and
+the text goes on to validation. OpenRouter's `usage.cost` is kept as `cost_usd`; other providers give `None`. The
+"Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
+
 API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 calls plus 1 retry each, times
 `max_input_tokens` and `max_output_tokens`; the settings page shows that number.
 
