@@ -9,6 +9,7 @@ Reddit lives in `reddit.py`; `brief.py` joins both and writes `raw.json` and `br
 import html
 import json
 import re
+import threading
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -107,6 +108,9 @@ class Request:
     method: str = "GET"
     headers: Mapping[str, str] = field(default_factory=dict)
     data: bytes | None = None
+    # False for requests with credentials: urllib copies every header (Authorization too) to the redirect
+    # target, so a 3xx raises urllib.error.HTTPError instead of being followed.
+    follow_redirects: bool = True
 
 
 @dataclass(frozen=True)
@@ -125,11 +129,19 @@ class TooLarge(ValueError):
     pass
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: urllib then raises HTTPError with the 3xx status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def urllib_transport(req: Request) -> Response:
     """The real transport: urllib, TLS verified, a timeout and a 5 MB cap."""
     headers = {"User-Agent": USER_AGENT, **req.headers}
     r = urllib.request.Request(req.url, data=req.data, headers=headers, method=req.method)
-    with urllib.request.urlopen(r, timeout=TIMEOUT_S) as resp:
+    opener = urllib.request.build_opener(*([] if req.follow_redirects else [_NoRedirect()]))
+    with opener.open(r, timeout=TIMEOUT_S) as resp:
         body = resp.read(MAX_BYTES + 1)
         if len(body) > MAX_BYTES:
             raise TooLarge(f"response larger than {MAX_BYTES // (1024 * 1024)} MB")
@@ -229,6 +241,8 @@ def parse_sources(data: Any, where: str = "sources.json") -> Sources:
             err(f"{k}.min_hours", "must be a number of hours between 0 and 720")
         url, sub = s.get("url"), s.get("subreddit")
         if kind == "reddit":
+            if "min_hours" in s:
+                err(f"{k}.min_hours", "is not used by reddit sources (they always read the top posts of the day)")
             if url is not None:
                 err(f"{k}.url", "is not used by reddit sources (set subreddit)")
             if not isinstance(sub, str) or not SUBREDDIT.match(sub):
@@ -392,8 +406,13 @@ def error_text(source_name: str, e: BaseException) -> str:
     return clean(f"{source_name}: {type(e).__name__}: {str(e)[:120]}")
 
 
-def fetch_feed(source: Source, since: datetime, now: datetime, transport: Transport) -> tuple[list[dict], str | None]:
-    """One rss, hn or lobsters source: (items, error). Every failure is reported, never hidden."""
+def fetch_feed(
+    source: Source, since: datetime, now: datetime, transport: Transport, cancel: threading.Event | None = None
+) -> tuple[list[dict], str | None]:
+    """One rss, hn or lobsters source: (items, error). Every failure is reported, never hidden.
+    After a cancel, sources not started yet are skipped (no items, no error)."""
+    if cancel is not None and cancel.is_set():
+        return [], None
     if source.min_hours:
         since = min(since, now - timedelta(hours=source.min_hours))
     url = (source.url or "").replace("{since}", str(int(since.timestamp())))
@@ -405,9 +424,13 @@ def fetch_feed(source: Source, since: datetime, now: datetime, transport: Transp
 
 
 def fetch_feeds(
-    sources: list[Source], since: datetime, now: datetime, transport: Transport
+    sources: list[Source],
+    since: datetime,
+    now: datetime,
+    transport: Transport,
+    cancel: threading.Event | None = None,
 ) -> list[tuple[Source, list[dict], str | None]]:
     """Fetch every feed source in parallel, results in the order of `sources`."""
     with ThreadPoolExecutor(max_workers=FEED_WORKERS) as pool:
-        results = list(pool.map(lambda s: fetch_feed(s, since, now, transport), sources))
+        results = list(pool.map(lambda s: fetch_feed(s, since, now, transport, cancel), sources))
     return [(s, items, error) for s, (items, error) in zip(sources, results, strict=True)]

@@ -3,6 +3,7 @@
 import base64
 import json
 import os
+import threading
 import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
@@ -77,7 +78,7 @@ def routes(**overrides):
 
 
 def no_secret_anywhere(result, *extra):
-    text = json.dumps([[s.name, items] for s, items in result.results]) + "\n".join(result.warnings)
+    text = json.dumps([[s.name, items, error] for s, items, error in result.results]) + "\n".join(result.warnings)
     text += "\n".join(str(e) for e in extra)
     assert SECRET not in text and TOKEN not in text
     assert base64.b64encode(f"abcdefgh1234:{SECRET}".encode()).decode() not in text
@@ -109,10 +110,18 @@ def test_token_then_listing_requests(cfg):
     no_secret_anywhere(result)
 
 
+def items_of(result):
+    return [items for _, items, _ in result.results]
+
+
+def errors_of(result):
+    return [error for _, _, error in result.results]
+
+
 def test_listing_items_keep_scores_and_comments(cfg):
-    [(_, items)] = run(cfg, FakeTransport(routes())).results
-    assert [(i["score"], i["comments"]) for i in items] == [(1520, 210), (640, 88)]
-    first, second = items
+    [items] = items_of(run(cfg, FakeTransport(routes())))
+    assert [(i["score"], i["comments"]) for i in items] == [(1520, 210), (640, 88), (0, 0)]
+    first, second, _ = items
     assert first["source"] == "r/examplehomelab" and first["subreddit"] == "examplehomelab"
     assert first["discussion_url"] == (
         "https://www.reddit.com/r/examplehomelab/comments/aa0002/my_fictional_homelab_rack_after_one_year/"
@@ -127,16 +136,23 @@ def test_pinned_nsfw_and_old_posts_are_dropped(cfg):
     children = listing["data"]["children"]
     children[0]["data"]["stickied"] = False  # aa0001 is now only too old
     children[2]["data"]["over_18"] = True
+    del children[3]
     transport = FakeTransport(
         routes(**{"https://oauth.reddit.com/r/": Response(200, {}, json.dumps(listing).encode())})
     )
-    [(_, items)] = run(cfg, transport).results
+    [items] = items_of(run(cfg, transport))
     assert [i["title"] for i in items] == ["My fictional homelab rack after one year"]
 
 
 def test_limit_caps_the_posts(cfg):
-    [(_, items)] = run(cfg, FakeTransport(routes()), [sub(limit=1)]).results
+    [items] = items_of(run(cfg, FakeTransport(routes()), [sub(limit=1)]))
     assert len(items) == 1 and items[0]["score"] == 1520
+
+
+def test_requests_never_follow_redirects(cfg):
+    transport = FakeTransport(routes())
+    run(cfg, transport)
+    assert transport.requests and all(not r.follow_redirects for r in transport.requests)
 
 
 def test_no_reddit_sources_sends_nothing(cfg):
@@ -181,45 +197,63 @@ def test_401_gets_one_new_token_once(cfg):
     transport = FakeTransport(routes(**{LISTING: [http_error(LISTING, 401), listing_reply()]}))
     result = run(cfg, transport)
     assert len(transport.urls(TOKEN_URL)) == 2 and len(transport.urls(LISTING)) == 2
-    assert result.warnings == [] and result.results[0][1]
+    assert result.warnings == [] and items_of(result)[0]
 
 
 def test_second_401_stops_reddit(cfg):
     transport = FakeTransport(routes(**{LISTING: http_error(LISTING, 401)}))
     result = run(cfg, transport, [sub("one_sub"), sub("two_sub")])
     assert len(transport.urls(TOKEN_URL)) == 2 and len(transport.urls(LISTING)) == 2
-    assert result.warnings == ["Reddit: r/one_sub: HTTP 401 (the token was refused); this run has no Reddit posts"]
-    assert all(items == [] for _, items in result.results)
+    assert result.warnings == ["Reddit stopped: r/one_sub: HTTP 401 (the token was refused); 2 subreddit(s) not read"]
+    assert items_of(result) == [[], []] and errors_of(result) == [None, None]
 
 
 @pytest.mark.parametrize(
     ("error", "text"),
     [
-        (http_error(LISTING, 403), "HTTP 403 (access refused)"),
-        (http_error(LISTING, 429), "HTTP 429 (rate limited)"),
-        (http_error(LISTING, 500), "HTTP 500"),
-        (urllib.error.URLError("timed out"), "URLError"),
-        (TimeoutError("read timed out"), "TimeoutError"),
+        (http_error(LISTING, 403), "HTTP 403 (private or quarantined subreddit)"),
+        (http_error(LISTING, 404), "HTTP 404 (no such subreddit, or banned)"),
+        (
+            http_error(LISTING, 302, {"Location": "https://www.reddit.com/subreddits/search?q=x"}),
+            "HTTP 302 (redirected)",
+        ),
+        (http_error(LISTING, 451), "HTTP 451"),
         (Response(200, {}, b"<html>blocked</html>"), "bad answer"),
         (Response(200, {}, b'{"kind": "t3"}'), "not a Reddit listing"),
     ],
 )
-def test_errors_stop_reddit_with_one_warning_and_no_retry(cfg, error, text):
-    transport = FakeTransport(routes(**{LISTING: error}))
-    result = run(cfg, transport, [sub("one_sub"), sub("two_sub")])
-    [warning] = result.warnings
-    assert warning.startswith("Reddit: r/one_sub: ") and text in warning
-    assert warning.endswith("this run has no Reddit posts")
-    assert len(transport.urls(LISTING)) == 1  # no retry, and the second subreddit is not asked
-    assert [items for _, items in result.results] == [[], []]
+def test_subreddit_errors_are_per_source_and_the_others_go_on(cfg, error, text):
+    transport = FakeTransport(routes(**{LISTING + "bad_sub/": error}))
+    result = run(cfg, transport, [sub("good_one"), sub("bad_sub"), sub("good_two")])
+    assert result.warnings == []
+    [first, bad, last] = errors_of(result)
+    assert first is None and last is None
+    assert bad.startswith("r/bad_sub: ") and text in bad
+    assert [len(items) for items in items_of(result)] == [3, 0, 3]
+    assert len(transport.urls(LISTING + "bad_sub/")) == 1  # no retry
     no_secret_anywhere(result)
 
 
-def test_error_on_a_later_subreddit_drops_every_post(cfg):
-    transport = FakeTransport(routes(**{LISTING: [listing_reply(), http_error(LISTING, 429)]}))
-    result = run(cfg, transport, [sub("one_sub"), sub("two_sub")])
-    assert [items for _, items in result.results] == [[], []]
-    assert result.warnings[0].startswith("Reddit: r/two_sub: HTTP 429")
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (http_error(LISTING, 429), "HTTP 429 (rate limited)"),
+        (http_error(LISTING, 500), "HTTP 500 (Reddit server error)"),
+        (http_error(LISTING, 503), "HTTP 503 (Reddit server error)"),
+        (urllib.error.URLError("timed out"), "URLError"),
+        (TimeoutError("read timed out"), "TimeoutError"),
+    ],
+)
+def test_reddit_errors_stop_reddit_and_keep_posts_already_read(cfg, error, text):
+    transport = FakeTransport(routes(**{LISTING + "two_sub/": error}))
+    result = run(cfg, transport, [sub("one_sub"), sub("two_sub"), sub("three_sub")])
+    [warning] = result.warnings
+    assert warning.startswith("Reddit stopped: r/two_sub: ") and text in warning
+    assert warning.endswith("; 2 subreddit(s) not read")
+    assert [len(items) for items in items_of(result)] == [3, 0, 0]  # posts read before the stop are kept
+    assert errors_of(result) == [None, None, None]
+    assert transport.urls(LISTING + "three_sub/") == [] and len(transport.urls(LISTING + "two_sub/")) == 1
+    no_secret_anywhere(result)
 
 
 @pytest.mark.parametrize("code", [400, 401, 403])
@@ -227,11 +261,19 @@ def test_refused_login_stops_reddit(cfg, code):
     transport = FakeTransport(routes(**{TOKEN_URL: http_error(TOKEN_URL, code)}))
     result = run(cfg, transport)
     assert result.warnings == [
-        f"Reddit: login failed (HTTP {code}); check reddit.client_id and the client secret "
-        "(see docs/reddit-setup.md); this run has no Reddit posts"
+        f"Reddit stopped: login failed (HTTP {code}); check reddit.client_id and the client secret "
+        "(see docs/reddit-setup.md); 1 subreddit(s) not read"
     ]
     assert transport.urls(LISTING) == []
     no_secret_anywhere(result)
+
+
+def test_redirected_token_request_stops_reddit(cfg):
+    error = http_error(TOKEN_URL, 302, {"Location": "http://other.example.net/"})
+    transport = FakeTransport(routes(**{TOKEN_URL: error}))
+    result = run(cfg, transport)
+    assert result.warnings == ["Reddit stopped: the token request failed (HTTP 302); 1 subreddit(s) not read"]
+    assert [r.url for r in transport.requests] == [TOKEN_URL]
 
 
 @pytest.mark.parametrize(
@@ -245,12 +287,38 @@ def test_refused_login_stops_reddit(cfg, code):
 )
 def test_bad_token_answer_stops_reddit(cfg, reply):
     result = run(cfg, FakeTransport(routes(**{TOKEN_URL: reply})))
-    assert result.warnings == ["Reddit: the token answer has no bearer access token; this run has no Reddit posts"]
+    assert result.warnings == ["Reddit stopped: the token answer has no bearer access token; 1 subreddit(s) not read"]
 
 
 def test_token_network_error_stops_reddit(cfg):
     result = run(cfg, FakeTransport(routes(**{TOKEN_URL: urllib.error.URLError("no route")})))
     assert "the token request failed (URLError" in result.warnings[0]
+
+
+def test_cancel_stops_between_subreddits(cfg):
+    cancel = threading.Event()
+
+    def cancel_after_first(req):
+        if req.url.startswith(LISTING):
+            cancel.set()
+        return listing_reply() if req.url.startswith(LISTING) else token_reply()
+
+    transport = FakeTransport({"https://": cancel_after_first})
+    clock = Clock()
+    result = reddit.fetch_reddit(
+        [sub("one_sub"), sub("two_sub")],
+        SINCE,
+        cfg,
+        transport,
+        environ={},
+        sleep=clock.sleep,
+        clock=clock,
+        tokens=reddit.TokenCache(),
+        cancel=cancel,
+    )
+    assert [len(i) for i in items_of(result)] == [3, 0]
+    assert result.warnings == ["Reddit stopped: cancelled; 1 subreddit(s) not read"]
+    assert len(transport.urls(LISTING)) == 1
 
 
 # --- rate limits -------------------------------------------------------------------------------------------
@@ -276,9 +344,9 @@ def test_used_up_rate_limit_with_a_far_reset_stops_reddit(cfg):
     headers = {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "400"}
     transport = FakeTransport(routes(**{LISTING: listing_reply(headers)}))
     result = run(cfg, transport, [sub("one_sub"), sub("two_sub")], clock=clock)
-    assert result.warnings == ["Reddit: the API rate limit is used up for 400 s; this run has no Reddit posts"]
+    assert result.warnings == ["Reddit stopped: the API rate limit is used up for 400 s; 1 subreddit(s) not read"]
     assert len(transport.urls(LISTING)) == 1
-    assert all(items == [] for _, items in result.results)
+    assert [len(i) for i in items_of(result)] == [3, 0]
 
 
 def test_rate_limit_headers_on_an_error_are_read(cfg):
@@ -296,7 +364,7 @@ def test_no_reddit_table_skips_with_one_warning():
     transport = FakeTransport(routes())
     result = run(None, transport, [sub("one_sub"), sub("two_sub")])
     assert result.warnings == ["Reddit: 2 subreddit(s) skipped: no [reddit] table in config (see docs/reddit-setup.md)"]
-    assert transport.requests == [] and [i for _, i in result.results] == [[], []]
+    assert transport.requests == [] and items_of(result) == [[], []]
 
 
 def test_missing_or_empty_secret_skips_with_one_warning(cfg, tmp_path):

@@ -33,8 +33,9 @@ def http_error(url: str, code: int, headers: dict[str, str] | None = None) -> ur
 
 
 class FakeTransport:
-    """Answers by URL prefix. `routes` values: a fixture file name, a Response, an exception, or a list of
-    those (one per call, the last one repeats). Unknown URLs get a 404. Every request is recorded."""
+    """Answers by URL prefix (the longest matching one). `routes` values: a fixture file name, a Response, an
+    exception, or a list of those (one per call, the last one repeats). Unknown URLs get a 404. Every request
+    is recorded."""
 
     def __init__(self, routes: dict[str, object] | None = None):
         self.routes = dict(FIXTURE_ROUTES if routes is None else routes)
@@ -43,7 +44,7 @@ class FakeTransport:
 
     def __call__(self, req: Request) -> Response:
         self.requests.append(req)
-        for prefix, reply in self.routes.items():
+        for prefix, reply in sorted(self.routes.items(), key=lambda kv: -len(kv[0])):  # the longest prefix wins
             if req.url.startswith(prefix):
                 if isinstance(reply, list):
                     n = self._calls.get(prefix, 0)

@@ -8,8 +8,14 @@ Rules:
 - The client secret is read only here, when Reddit is fetched, and the token is kept in memory only (for its
   lifetime). Neither one is written to disk, to a log, to a warning or to an exception message.
 - Requests are spaced by MIN_INTERVAL_S and follow the X-Ratelimit-Remaining and X-Ratelimit-Reset headers.
-- A 401 gets one new token, once per run. A 403, a 429 or any other error stops Reddit: the run goes on
-  without Reddit posts (none at all, also from subreddits read before the error) and records one warning.
+- Requests never follow redirects, so the Basic or bearer Authorization header goes to Reddit only.
+- Errors of one subreddit (a 403 for a private or quarantined one, a 404 for a banned one, another 4xx, a 3xx
+  such as a redirect to the search page, or an answer that is not a listing) are per-source errors, like a
+  failed feed. The other subreddits go on.
+- A 401 gets one new token, once per run. Errors of Reddit itself stop Reddit: a refused or broken token, a
+  second 401, a 429, a used-up rate limit with a far reset, a 5xx or a network error. The posts already read
+  are kept, the other subreddits are not asked, and one warning is recorded.
+- A cancel stops Reddit between requests the same way (the waits end at once with `sleep=cancel.wait`).
 - No [reddit] table or no secret: reddit sources are skipped with one warning.
 """
 
@@ -38,6 +44,8 @@ MAX_RESET_WAIT_S = 60.0  # when the rate limit is used up, wait for its reset on
 TOKEN_MARGIN_S = 60.0  # get a new token this long before the old one expires
 EXTRA_POSTS = 5  # ask for a few more posts than `limit`, since pinned and NSFW posts are dropped
 SETUP_HINT = "see docs/reddit-setup.md"
+# Listing errors that belong to one subreddit (the other subreddits go on). Any 3xx is one too ("redirected").
+SOURCE_REASONS = {403: "private or quarantined subreddit", 404: "no such subreddit, or banned"}
 
 
 def user_agent(cfg: RedditConfig) -> str:
@@ -93,12 +101,18 @@ TOKENS = TokenCache()
 
 
 class RedditStop(Exception):
-    """Reddit cannot be read in this run. The message never holds the secret or the token."""
+    """Reddit cannot be read any more in this run. The message never holds the secret or the token."""
+
+
+class SourceError(Exception):
+    """One subreddit cannot be read; the others go on. The message never holds the secret or the token."""
 
 
 @dataclass
 class RedditResult:
-    results: list[tuple[Source, list[dict]]] = field(default_factory=list)
+    """One entry per source, in order: (source, items, error or None)."""
+
+    results: list[tuple[Source, list[dict], str | None]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -112,25 +126,34 @@ def fetch_reddit(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     tokens: TokenCache | None = None,
+    cancel: threading.Event | None = None,
 ) -> RedditResult:
-    """Read every reddit source in order. All or nothing: on a stop, no source has posts."""
+    """Read every reddit source in order. A stop keeps the posts already read and skips the rest."""
     if not sources:
         return RedditResult()
-    empty = [(s, []) for s in sources]
     skipped = f"Reddit: {len(sources)} subreddit(s) skipped"
+    none_read = [(s, [], None) for s in sources]
     if cfg is None:
-        return RedditResult(empty, [f"{skipped}: no [reddit] table in config ({SETUP_HINT})"])
+        return RedditResult(none_read, [f"{skipped}: no [reddit] table in config ({SETUP_HINT})"])
     secret, why = read_secret(cfg, environ)
     if secret is None:
-        return RedditResult(empty, [f"{skipped}: {why} ({SETUP_HINT})"])
-    client = _Client(cfg, secret, transport, sleep, clock, tokens if tokens is not None else TOKENS)
-    results = []
-    try:
-        for source in sources:
-            results.append((source, keep_fresh(client.top(source), since, source.limit)))
-    except RedditStop as e:
-        return RedditResult(empty, [f"Reddit: {e}; this run has no Reddit posts"])
-    return RedditResult(results)
+        return RedditResult(none_read, [f"{skipped}: {why} ({SETUP_HINT})"])
+    client = _Client(cfg, secret, transport, sleep, clock, tokens if tokens is not None else TOKENS, cancel)
+    result = RedditResult()
+    for n, source in enumerate(sources):
+        try:
+            if cancel is not None and cancel.is_set():
+                raise RedditStop("cancelled")
+            items = keep_fresh(client.top(source), since, source.limit)
+            result.results.append((source, items, None))
+        except SourceError as e:
+            result.results.append((source, [], f"{source.name}: {e}"))
+        except RedditStop as e:
+            rest = sources[n:]
+            result.results += [(s, [], None) for s in rest]
+            result.warnings.append(f"Reddit stopped: {e}; {len(rest)} subreddit(s) not read")
+            break
+    return result
 
 
 def parse_listing(source: Source, data: bytes) -> list[dict]:
@@ -172,6 +195,7 @@ class _Client:
         sleep: Callable[[float], None],
         clock: Callable[[], float],
         tokens: TokenCache,
+        cancel: threading.Event | None = None,
     ):
         self.cfg = cfg
         self._basic = base64.b64encode(f"{cfg.client_id}:{secret}".encode()).decode("ascii")
@@ -179,6 +203,7 @@ class _Client:
         self.sleep = sleep
         self.clock = clock
         self.tokens = tokens
+        self.cancel = cancel
         self.user_agent = user_agent(cfg)
         self.last_request: float | None = None
         self.remaining: float | None = None
@@ -197,6 +222,8 @@ class _Client:
             self.remaining = None
         elif self.last_request is not None and now - self.last_request < MIN_INTERVAL_S:
             self.sleep(MIN_INTERVAL_S - (now - self.last_request))
+        if self.cancel is not None and self.cancel.is_set():
+            raise RedditStop("cancelled")
 
     def _send(self, req: Request) -> Response:
         self._wait()
@@ -233,6 +260,7 @@ class _Client:
                 "Content-Type": "application/x-www-form-urlencoded",
             },
             data=urllib.parse.urlencode({"grant_type": "client_credentials"}).encode("ascii"),
+            follow_redirects=False,
         )
         try:
             resp = self._send(req)
@@ -266,12 +294,16 @@ class _Client:
         try:
             items = parse_listing(source, resp.body)
         except (ValueError, AttributeError, TypeError) as e:
-            raise RedditStop(f"r/{sub}: bad answer ({_short_error(e)})") from None
+            raise SourceError(f"bad answer ({_short_error(e)})") from None
         return items
 
     def _listing(self, url: str, sub: str) -> Response:
         while True:
-            req = Request(url, headers={"User-Agent": self.user_agent, "Authorization": f"bearer {self._token()}"})
+            req = Request(
+                url,
+                headers={"User-Agent": self.user_agent, "Authorization": f"bearer {self._token()}"},
+                follow_redirects=False,
+            )
             try:
                 return self._send(req)
             except urllib.error.HTTPError as e:
@@ -279,8 +311,14 @@ class _Client:
                     self.renewed = True
                     self.tokens.drop(self.cfg.client_id)
                     continue
-                reason = {401: "the token was refused", 403: "access refused", 429: "rate limited"}.get(e.code, "")
-                raise RedditStop(f"r/{sub}: HTTP {e.code}" + (f" ({reason})" if reason else "")) from None
+                if e.code == 401:
+                    raise RedditStop(f"r/{sub}: HTTP 401 (the token was refused)") from None
+                if e.code == 429:
+                    raise RedditStop(f"r/{sub}: HTTP 429 (rate limited)") from None
+                if e.code >= 500:
+                    raise RedditStop(f"r/{sub}: HTTP {e.code} (Reddit server error)") from None
+                reason = SOURCE_REASONS.get(e.code, "redirected" if 300 <= e.code < 400 else "")
+                raise SourceError(f"HTTP {e.code}" + (f" ({reason})" if reason else "")) from None
             except RedditStop:
                 raise
             except Exception as e:

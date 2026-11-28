@@ -1,10 +1,16 @@
 """Feed parsers, cleaning, sources.json and the fetch step end to end on the recorded fixtures."""
 
+import dataclasses
+import email.message
+import io
 import json
 import os
 import textwrap
+import threading
+import urllib.error
+import urllib.request
+import urllib.response
 from datetime import UTC, datetime
-from typing import ClassVar
 
 import pytest
 
@@ -220,6 +226,7 @@ def test_fixture_sources_load(fixtures):
         ({"name": ""}, "sources[0].name"),
         ({"subreddit": "x"}, "sources[0].subreddit"),
         ({"type": "reddit", "url": None, "subreddit": "r/homelab"}, "sources[0].subreddit"),
+        ({"type": "reddit", "url": None, "subreddit": "homelab", "min_hours": 48}, "sources[0].min_hours"),
     ],
 )
 def test_bad_sources(change, key):
@@ -261,7 +268,7 @@ def test_fetch_writes_the_fixture_raw_and_brief(fixtures, secret_file, tmp_path)
 def test_refs_are_strings_feed_then_reddit(fixtures, secret_file):
     raw = collect(fixtures, FakeTransport(), secret_file)
     refs = [i["ref"] for i in raw["items"]]
-    assert refs == [str(n) for n in range(1, 11)] + ["r1", "r2"]
+    assert refs == [str(n) for n in range(1, 11)] + ["r1", "r2", "r3"]
     assert all(isinstance(r, str) for r in refs)
 
 
@@ -303,7 +310,14 @@ def test_times_follow_the_configured_time_zone(fixtures, secret_file):
     assert "1 | Example Security Wire | 28 14:10 |" in text  # 05:10 UTC is 14:10 in Tokyo
 
 
-# --- run_fetch: config, prefs and the run folder -----------------------------------------------------------
+# --- fetch_into: config, prefs, the given run folder, budget and cancel ----------------------------------
+
+
+class Cancel(threading.Event):
+    """A cancel flag whose waits end at once, so tests never sleep."""
+
+    def wait(self, timeout=None):
+        return self.is_set()
 
 
 def make_config(tmp_path, fixtures, secret_file, extra=""):
@@ -322,75 +336,163 @@ def make_config(tmp_path, fixtures, secret_file, extra=""):
     return load_config_file(path)
 
 
-def test_run_fetch_creates_the_run_folder(tmp_path, fixtures, secret_file, monkeypatch):
+def test_fetch_into_writes_into_the_given_folder(tmp_path, fixtures, secret_file, monkeypatch):
     monkeypatch.setattr(reddit, "TOKENS", reddit.TokenCache())
     cfg = make_config(tmp_path, fixtures, secret_file)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     set_pref(conn, "muted_sources", ["Lobste.rs"])
-    out = brief.run_fetch(cfg, conn, now=NOW, transport=FakeTransport(), sleep=lambda s: None)
-    assert out.run_id == "2026-11-28-0800"  # 07:00 UTC in Africa/Tunis
-    assert out.run_dir == cfg.data_dir / "runs" / "2026-11-28-0800"
-    assert out.run_dir.stat().st_mode & 0o077 == 0
-    raw = load(out.run_dir / "raw.json")
+    run_dir = tmp_path / "some-run"
+    run_dir.mkdir()
+    warnings = brief.fetch_into(cfg, conn, run_dir, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    assert sorted(p.name for p in run_dir.iterdir()) == ["brief.txt", "raw.json"]
+    assert not (cfg.data_dir / "runs").exists()  # fetch never makes run folders
+    raw = load(run_dir / "raw.json")
+    assert warnings == raw["warnings"] == []
     assert raw["version"] == 2 and raw["timezone"] == "Africa/Tunis" and raw["window_hours"] == 24
     assert not any(i["source"] == "Lobste.rs" for i in raw["items"])
-    assert (out.run_dir / "brief.txt").read_text(encoding="utf-8") == out.brief
-    with pytest.raises(FileExistsError):
-        brief.run_fetch(cfg, conn, now=NOW, transport=FakeTransport(), sleep=lambda s: None)
     conn.close()
 
 
-def test_run_fetch_trims_to_max_input_tokens(tmp_path, fixtures, secret_file):
+def test_fetch_into_needs_an_existing_folder(tmp_path, fixtures, secret_file):
+    cfg = make_config(tmp_path, fixtures, secret_file)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    with pytest.raises(FileNotFoundError):
+        brief.fetch_into(cfg, conn, tmp_path / "missing", 24, Cancel(), transport=FakeTransport(), now=NOW)
+    conn.close()
+
+
+def test_fetch_into_returns_warnings_not_feed_errors(tmp_path, fixtures, secret_file):
+    cfg = make_config(tmp_path, fixtures, secret_file)
+    cfg = dataclasses.replace(cfg, reddit=None)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    warnings = brief.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    assert warnings == ["Reddit: 1 subreddit(s) skipped: no [reddit] table in config (see docs/reddit-setup.md)"]
+    assert load(tmp_path / "raw.json")["errors"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found"]
+    conn.close()
+
+
+def test_fetch_into_trims_to_the_brief_budget(tmp_path, fixtures, secret_file):
     cfg = make_config(tmp_path, fixtures, secret_file, "[text]\nmax_input_tokens = 1000\n")
     conn = db.connect(cfg.data_dir / db.DB_NAME)
-    full = collect(fixtures, FakeTransport(), secret_file)
-    assert brief.estimate_tokens(brief.build_brief(full, 10**9)[0]) > 400
-    out = brief.run_fetch(cfg, conn, now=NOW, window_hours=24, transport=FakeTransport(), sleep=lambda s: None)
-    assert brief.estimate_tokens(out.brief) <= 1000
+    run = tmp_path / "run"
+    run.mkdir()
+    # No budget given: the whole max_input_tokens of the shortlist task.
+    brief.fetch_into(cfg, conn, run, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    assert brief.estimate_tokens((run / "brief.txt").read_text(encoding="utf-8")) <= 1000
+    budget = brief.brief_budget(1000, "x" * 2400)  # other inputs of about 600 tokens
+    assert budget == 400
+    warnings = brief.fetch_into(cfg, conn, run, 24, Cancel(), brief_tokens=budget, transport=FakeTransport(), now=NOW)
+    assert brief.estimate_tokens((run / "brief.txt").read_text(encoding="utf-8")) <= 400
+    assert any(w.startswith("brief trimmed to fit max_input_tokens (400, estimated)") for w in warnings)
     conn.close()
 
 
-def test_urllib_transport_is_the_default_and_sends_the_user_agent(monkeypatch):
-    seen = {}
+def test_brief_budget_never_goes_below_zero():
+    assert brief.brief_budget(100, "x" * 4000) == 0
+    assert brief.brief_budget(100) == 100
 
-    class FakeResp:
-        status = 200
-        headers: ClassVar[dict[str, str]] = {"Content-Type": "text/xml"}
 
-        def read(self, n):
-            return b"x" * 10
+def test_source_types_name_every_active_source(fixtures, secret_file):
+    raw = collect(fixtures, FakeTransport(), secret_file, muted={"lobste.rs"})
+    assert raw["source_types"] == {
+        "Example Security Wire": "rss",
+        "Sample Dev Blog": "rss",
+        "Example Broken Feed": "rss",  # 0 items, still listed
+        "Hacker News": "hn",
+        "Sampleton news (Google News)": "rss",
+        "r/examplehomelab": "reddit",
+    }
+    assert set(raw["source_types"]) == set(raw["counts"])
 
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *a):
-            return False
+def test_zero_score_and_comments_are_kept(fixtures, secret_file):
+    raw = collect(fixtures, FakeTransport(), secret_file)
+    r3 = next(i for i in raw["items"] if i["ref"] == "r3")
+    assert (r3["score"], r3["comments"]) == (0, 0)
+    text, _ = brief.build_brief(raw, 100_000)
+    assert "r3 | r/examplehomelab | 28 00:00 | 0p/0c |" in text
+    assert brief._tidy({"ref": "1", "source": "S", "score": 0, "x": False, "y": None, "z": "", "w": []}) == {
+        "ref": "1",
+        "source": "S",
+        "score": 0,
+    }
 
-    def fake_urlopen(req, timeout):
-        seen["ua"] = req.get_header("User-agent")
-        seen["timeout"] = timeout
-        return FakeResp()
 
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", fake_urlopen)
+def test_cancel_skips_feeds_and_reddit_but_writes_the_files(tmp_path, fixtures, secret_file):
+    cfg = make_config(tmp_path, fixtures, secret_file)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    cancel = Cancel()
+    cancel.set()
+    transport = FakeTransport()
+    warnings = brief.fetch_into(cfg, conn, tmp_path, 24, cancel, transport=transport, now=NOW)
+    assert transport.requests == []
+    assert load(tmp_path / "raw.json")["items"] == []
+    assert warnings == ["Reddit stopped: cancelled; 1 subreddit(s) not read"]
+    conn.close()
+
+
+# --- urllib transport (a fake HTTPS handler, no sockets) ----------------------------------------------------
+
+
+class FakeHttps(urllib.request.HTTPSHandler):
+    """Answers https requests from `pages` (url -> (status, headers, body)) and records them."""
+
+    def __init__(self, pages):
+        super().__init__()
+        self.pages = pages
+        self.seen: list[tuple[str, dict[str, str]]] = []
+
+    def https_open(self, req):
+        self.seen.append((req.full_url, dict(req.header_items())))
+        code, headers, body = self.pages.get(req.full_url, (404, {}, b""))
+        msg = email.message.Message()
+        for k, v in headers.items():
+            msg[k] = v
+        resp = urllib.response.addinfourl(io.BytesIO(body), msg, req.full_url, code)
+        resp.msg = "Found" if code == 302 else "OK"
+        return resp
+
+
+@pytest.fixture
+def fake_https(monkeypatch):
+    def install(pages):
+        handler = FakeHttps(pages)
+        real = urllib.request.build_opener
+        monkeypatch.setattr(fetch.urllib.request, "build_opener", lambda *h: real(handler, *h))
+        return handler
+
+    return install
+
+
+REDIRECT = {
+    "https://api.example.com/start": (302, {"Location": "https://other.example.net/steal"}, b""),
+    "https://other.example.net/steal": (200, {"Content-Type": "text/plain"}, b"moved"),
+}
+
+
+def test_urllib_transport_sends_the_user_agent_and_lowercases_headers(fake_https):
+    handler = fake_https({"https://example.com/feed": (200, {"Content-Type": "text/xml"}, b"x" * 10)})
     resp = fetch.urllib_transport(Request("https://example.com/feed"))
-    assert resp.body == b"x" * 10 and resp.headers == {"content-type": "text/xml"}
-    assert seen == {"ua": fetch.USER_AGENT, "timeout": fetch.TIMEOUT_S}
+    assert resp.status == 200 and resp.body == b"x" * 10 and resp.headers == {"content-type": "text/xml"}
+    assert handler.seen[0][1]["User-agent"] == fetch.USER_AGENT
 
 
-def test_urllib_transport_caps_the_size(monkeypatch):
-    class Big:
-        status = 200
-        headers: ClassVar[dict[str, str]] = {}
-
-        def read(self, n):
-            return b"x" * n
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *a):
-            return False
-
-    monkeypatch.setattr(fetch.urllib.request, "urlopen", lambda req, timeout: Big())
+def test_urllib_transport_caps_the_size(fake_https):
+    fake_https({"https://example.com/big": (200, {}, b"x" * (fetch.MAX_BYTES + 1))})
     with pytest.raises(fetch.TooLarge):
-        fetch.urllib_transport(Request("https://example.com/feed"))
+        fetch.urllib_transport(Request("https://example.com/big"))
+
+
+def test_feed_requests_follow_redirects(fake_https):
+    handler = fake_https(REDIRECT)
+    assert fetch.urllib_transport(Request("https://api.example.com/start")).body == b"moved"
+    assert [url for url, _ in handler.seen] == ["https://api.example.com/start", "https://other.example.net/steal"]
+
+
+def test_requests_with_credentials_never_follow_a_redirect(fake_https):
+    handler = fake_https(REDIRECT)
+    req = Request("https://api.example.com/start", headers={"Authorization": "bearer x"}, follow_redirects=False)
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        fetch.urllib_transport(req)
+    assert exc.value.code == 302
+    assert [url for url, _ in handler.seen] == ["https://api.example.com/start"]  # nothing sent to the target
