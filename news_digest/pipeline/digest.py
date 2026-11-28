@@ -35,7 +35,7 @@ from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, TextConfig
 from news_digest.pipeline import articles as article_step
-from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS
+from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS, PUBLIC_WEB, Guard
 from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into
 from news_digest.pipeline.context import FeedbackSummary, HistoryEntry
 from news_digest.pipeline.feedback import feedback_step
@@ -315,12 +315,12 @@ def default_steps(
     feedback: Callable[[], FeedbackSummary] | None = None,
     model: str | None = None,
     transport: Transport = urllib_transport,
-    article_transport: Transport | None = None,
+    article_guard: Guard = PUBLIC_WEB,
     now: Callable[[], dt.datetime] | None = None,
 ) -> DigestSteps:
     """The steps of a real run. The fetch step is `fetch_into` with the brief budget, which it computes from
     the profile, history and feedback just before it fetches. The read step is `articles.read_into`, whose
-    requests go through the SSRF guard (`article_transport` replaces its guarded transport in tests).
+    requests go through the SSRF guard `article_guard` (tests pass one that also allows a 127.0.0.1 server).
     `history` and `feedback` default to the run folders (`pipeline.history`) and the database
     (`pipeline.feedback`); tests may give their own."""
     if history is None:
@@ -347,7 +347,7 @@ def default_steps(
         )
 
     def read_articles(run_dir: Path, refs: list[str], cancel: threading.Event) -> list[str]:
-        return article_step.read_into(run_dir, refs, cancel, transport=article_transport)
+        return article_step.read_into(run_dir, refs, cancel, guard=article_guard)
 
     return DigestSteps(fetch=fetch, read_articles=read_articles, history=history, feedback=feedback)
 

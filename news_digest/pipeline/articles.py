@@ -11,8 +11,9 @@
   connects to, so a name cannot resolve to a public address for the check and a private one for the connect.
   Redirects are followed here, not by urllib, at most MAX_REDIRECTS, and each hop is a new guarded request.
   Proxies from the environment are not used: the guard must see the real target.
-- Pages are capped in size (MAX_ARTICLE_BYTES), in time per socket operation (TIMEOUT_S) and in reading time
-  (DEADLINE_S).
+- Pages are capped in size (MAX_ARTICLE_BYTES) and in time: one deadline per article (ARTICLE_DEADLINE_S) for
+  all its hops and its body, and at most TIMEOUT_S (or the time left) per socket operation. The name lookup
+  (getaddrinfo) has no timeout of its own.
 
 Tests inject a guard (for example one that allows a loopback test server) or a resolver; the production rule
 (`PUBLIC_WEB`, `is_public_address`) has no switch to weaken it.
@@ -27,6 +28,7 @@ import re
 import socket
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -42,13 +44,15 @@ from news_digest.pipeline.fetch import Request, Response, Transport, build_trans
 ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4); the brief budget reserves room for it
 MAX_ARTICLE_BYTES = 2 * 1024 * 1024
 TIMEOUT_S = 10.0  # each connect or read on the socket
-DEADLINE_S = 20.0  # reading one page's body
+ARTICLE_DEADLINE_S = 30.0  # one article: every redirect hop and the body
 MAX_REDIRECTS = 5
 ARTICLE_WORKERS = 6
 MIN_TEXT_CHARS = 80  # less text than this is not an article (an empty shell page, a consent wall)
 PAYWALL_TEXT_CHARS = 600  # a page this short with a paywall phrase is a paywall teaser
 ALLOWED_PORTS = frozenset({80, 443})
 CGNAT = ipaddress.ip_network("100.64.0.0/10")  # carrier-grade NAT, also Tailscale's tailnet addresses
+IPV4_COMPATIBLE = ipaddress.ip_network("::/96")  # deprecated IPv4-compatible IPv6 (::a.b.c.d), never public
+NAT64 = ipaddress.ip_network("64:ff9b::/96")  # the well-known NAT64 prefix: the last 32 bits are an IPv4 address
 HTML_TYPES = ("text/html", "application/xhtml+xml")
 ACCEPT = "text/html,application/xhtml+xml;q=0.9,text/plain;q=0.8"
 
@@ -68,9 +72,16 @@ Resolver = Callable[[str, int], list[str]]
 
 def is_public_address(ip: IPAddress) -> bool:
     """True for a public unicast address: not loopback, private, link-local, CGNAT or tailnet (100.64.0.0/10),
-    multicast, reserved or unspecified. An IPv4 address mapped in IPv6 (::ffff:a.b.c.d) is checked as IPv4."""
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    multicast, reserved or unspecified. IPv6 site-local (fec0::/10) and IPv4-compatible (::/96) addresses are
+    refused; an IPv4 address mapped in IPv6 (::ffff:a.b.c.d) or behind the NAT64 prefix (64:ff9b::a.b.c.d) is
+    checked as IPv4."""
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip in IPV4_COMPATIBLE or ip.is_site_local:
+            return False
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif ip in NAT64:
+            ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
     if isinstance(ip, ipaddress.IPv4Address) and ip in CGNAT:
         return False
     return ip.is_global and not (ip.is_multicast or ip.is_reserved or ip.is_unspecified)
@@ -190,14 +201,13 @@ def guarded_transport(
     guard: Guard = PUBLIC_WEB,
     *,
     timeout_s: float = TIMEOUT_S,
-    deadline_s: float = DEADLINE_S,
     max_bytes: int = MAX_ARTICLE_BYTES,
 ) -> Transport:
     """The transport of article requests: every connection goes through `guard`, no proxy, and the page caps.
     It never follows a redirect itself (a 3xx raises HTTPError), so `get_page` checks every hop's URL and urllib
     never reaches its file or ftp handlers."""
     handlers = (urllib.request.ProxyHandler({}), _GuardedHTTPHandler(guard), _GuardedHTTPSHandler(guard))
-    send = build_transport(*handlers, timeout_s=timeout_s, max_bytes=max_bytes, deadline_s=deadline_s)
+    send = build_transport(*handlers, timeout_s=timeout_s, max_bytes=max_bytes)
     return lambda req: send(dataclasses.replace(req, follow_redirects=False))
 
 
@@ -214,14 +224,18 @@ class Page:
     response: Response
 
 
-def get_page(url: str, transport: Transport, guard: Guard = PUBLIC_WEB) -> Page:
+def get_page(
+    url: str, transport: Transport, guard: Guard = PUBLIC_WEB, *, deadline_s: float = ARTICLE_DEADLINE_S
+) -> Page:
     """GET a page and follow at most MAX_REDIRECTS redirects, checking every hop's URL with the guard (the
-    guarded transport also checks every hop's addresses). Raises Blocked, Paywall (HTTP 402), HTTPError or a
-    network error."""
+    guarded transport also checks every hop's addresses). All hops and the body share one deadline,
+    `deadline_s` from now. Raises Blocked, Paywall (HTTP 402), HTTPError, TimeoutError or a network error."""
+    deadline = time.monotonic() + deadline_s
     for _ in range(MAX_REDIRECTS + 1):
         guard.check_url(url)
+        req = Request(url, headers={"Accept": ACCEPT}, follow_redirects=False, deadline=deadline)
         try:
-            return Page(url, transport(Request(url, headers={"Accept": ACCEPT}, follow_redirects=False)))
+            return Page(url, transport(req))
         except urllib.error.HTTPError as e:
             location = e.headers.get("Location") if e.headers else None
             e.close()
@@ -290,8 +304,8 @@ class _TextParser(HTMLParser):
     The text inside <article> wins when it has enough of it, then <main>, then the whole page."""
 
     SKIP = frozenset(
-        {"script", "style", "noscript", "template", "svg", "iframe", "nav", "header", "footer", "aside", "form",
-         "button", "select", "head", "title"}
+        {"script", "style", "noscript", "template", "svg", "iframe", "nav", "header", "footer", "aside",
+         "button", "select", "title"}
     )  # fmt: skip
     BLOCK = frozenset(
         {"p", "div", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "article", "section", "main",
@@ -368,10 +382,12 @@ def is_google_news(item: dict) -> bool:
     )
 
 
-def read_article(article: Article, transport: Transport, guard: Guard = PUBLIC_WEB) -> Article:
+def read_article(
+    article: Article, transport: Transport, guard: Guard = PUBLIC_WEB, *, deadline_s: float = ARTICLE_DEADLINE_S
+) -> Article:
     """Fetch one article and set its final URL, status and text. Never raises for a page problem."""
     try:
-        page = get_page(article.url, transport, guard)
+        page = get_page(article.url, transport, guard, deadline_s=deadline_s)
         article.url = page.url
         text, paywall = page_text(page.response)
     except Paywall:
@@ -423,26 +439,26 @@ def read_into(
     refs: list[str],
     cancel: threading.Event,
     *,
-    transport: Transport | None = None,
     guard: Guard = PUBLIC_WEB,
+    deadline_s: float = ARTICLE_DEADLINE_S,
 ) -> list[str]:
     """The read step of a run: fetch the articles of `refs` (items of `raw.json`) and write `articles.json`.
 
     Returns the warnings: one per article that failed and one per unknown ref. After a cancel, articles not
-    started yet are left out of `articles.json` (the pipeline then stops at its next stage). `transport`
-    defaults to `guarded_transport(guard)`; a test that passes another transport skips the address check.
+    started yet are left out of `articles.json` (the pipeline then stops at its next stage). Every request
+    goes through `guarded_transport(guard)`; tests pass a guard that also allows their 127.0.0.1 server.
     """
     raw = json.loads((run_dir / "raw.json").read_text(encoding="utf-8"))
     items = {str(i.get("ref")): i for i in raw.get("items", [])}
     articles, warnings = plan_articles(items, refs)
-    send = transport or guarded_transport(guard)
+    send = guarded_transport(guard)
 
     def work(article: Article) -> Article | None:
         if article.status == "feed_only":
             return article
         if cancel.is_set():
             return None
-        return read_article(article, send, guard)
+        return read_article(article, send, guard, deadline_s=deadline_s)
 
     with ThreadPoolExecutor(max_workers=ARTICLE_WORKERS) as pool:
         done = [a for a in pool.map(work, articles) if a is not None]

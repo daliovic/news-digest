@@ -10,7 +10,7 @@ import json
 import threading
 import time
 import urllib.error
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -30,7 +30,7 @@ from news_digest.pipeline.articles import (
     read_into,
 )
 from news_digest.pipeline.fetch import Request, Response, TooLarge, is_google_news, load_sources
-from tests.fake_http import FakeTransport
+from tests.local_http import base_url, loopback_guard, names, serve
 
 STORY = (
     "The Fictional Water Board of Sampleton said on Monday that tap water will be cut in three districts on "
@@ -50,6 +50,8 @@ NOT_FREE_HTML = (
     f"</script></head><body><article><p>{STORY * 3}</p></article></body></html>"
 )
 GNEWS_URL = "https://news.google.com/rss/articles/CBMiOpaqueId?oc=5"
+DRIP_BYTES = 20
+HOPS = {"/hop1": "/hop2", "/hop2": "/hop3", "/hop3": "/ok"}  # each hop waits 0.4 s before it redirects
 HUGE_BYTES = articles.MAX_ARTICLE_BYTES + 1024
 
 
@@ -89,6 +91,25 @@ class Pages(BaseHTTPRequestHandler):
             return
         if self.path == "/slow":
             time.sleep(1.5)
+        if self.path in HOPS:
+            time.sleep(0.4)
+            self.send_response(302)
+            self.send_header("Location", HOPS[self.path])
+            self.end_headers()
+            return
+        if self.path == "/drip":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.send_header("Content-Length", str(DRIP_BYTES))
+            self.end_headers()
+            try:
+                for _ in range(DRIP_BYTES):  # one byte every 0.2 s: each gap is under the socket timeout
+                    self.wfile.write(b"x")
+                    self.wfile.flush()
+                    time.sleep(0.2)
+            except (BrokenPipeError, ConnectionResetError):
+                pass  # the client gave up at its deadline
+            return
         if self.path == "/huge":
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
@@ -112,43 +133,20 @@ class Pages(BaseHTTPRequestHandler):
 
 @pytest.fixture
 def server():
-    srv = ThreadingHTTPServer(("127.0.0.1", 0), Pages)
-    srv.daemon_threads = True
-    srv.seen = []
-    thread = threading.Thread(target=srv.serve_forever, daemon=True)
-    thread.start()
-    yield srv
-    srv.shutdown()
-    srv.server_close()
-
-
-def names(table: dict[str, list[str]]):
-    """An injected resolver: host name to addresses. Unknown names do not resolve."""
-
-    def resolve(host: str, port: int) -> list[str]:
-        if host not in table:
-            raise OSError(f"unknown name {host}")
-        return table[host]
-
-    return resolve
-
-
-def loopback_guard(srv, resolve=None) -> Guard:
-    """The production rule plus this test server: 127.0.0.1 on the server's port. Nothing else is opened."""
-    loopback = ipaddress.ip_address("127.0.0.1")
-    return Guard(
-        ports=frozenset({srv.server_address[1]}),
-        allow=lambda ip: ip == loopback or is_public_address(ip),
-        resolve=resolve or names({}),
-    )
+    with serve(Pages) as srv:
+        yield srv
 
 
 def base(srv) -> str:
-    return f"http://127.0.0.1:{srv.server_address[1]}"
+    return base_url(srv)
 
 
 def transport_for(guard: Guard, **caps):
-    return guarded_transport(guard, **{"timeout_s": 0.5, "deadline_s": 2.0, **caps})
+    return guarded_transport(guard, **{"timeout_s": 0.5, **caps})
+
+
+# A guard that refuses every address: for read steps that must not open any connection.
+REFUSE_ALL = Guard(allow=lambda ip: False, resolve=names({}))
 
 
 # --- the production rule -----------------------------------------------------------------------------------
@@ -176,6 +174,11 @@ def transport_for(guard: Guard, **caps):
         "fe80::1",  # link-local
         "ff02::1",  # multicast
         "fd7a:115c:a1e0::1",  # Tailscale's IPv6 range (unique local)
+        "::7f00:1",  # IPv4-compatible loopback (::/96)
+        "::808:808",  # IPv4-compatible, even with a public IPv4 inside
+        "64:ff9b::a00:1",  # NAT64 with 10.0.0.1 inside
+        "64:ff9b::7f00:1",  # NAT64 with 127.0.0.1 inside
+        "fec0::1",  # site-local (deprecated)
     ],
 )
 def test_production_guard_refuses_non_public_addresses(address):
@@ -184,7 +187,7 @@ def test_production_guard_refuses_non_public_addresses(address):
         PUBLIC_WEB.addresses(address, 443)
 
 
-@pytest.mark.parametrize("address", ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111"])
+@pytest.mark.parametrize("address", ["8.8.8.8", "1.1.1.1", "2606:4700:4700::1111", "64:ff9b::808:808"])
 def test_production_guard_allows_public_addresses(address):
     assert PUBLIC_WEB.addresses(address, 443) == [address]
 
@@ -305,6 +308,25 @@ def test_redirects_are_capped(server):
     assert len(server.seen) == MAX_REDIRECTS + 1
 
 
+def test_a_dripping_body_stops_at_the_deadline(server):
+    """A body that sends a byte every 0.2 s never trips the 0.5 s socket timeout; the deadline stops it."""
+    guard = loopback_guard(server)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError, match="deadline"):
+        get_page(base(server) + "/drip", transport_for(guard), guard, deadline_s=1.0)
+    assert time.monotonic() - started < 2.0  # the deadline plus about one second (the drip alone takes 4 s)
+
+
+def test_one_deadline_covers_every_redirect_hop(server):
+    """Each hop is quick enough for the socket timeout, but the three of them together pass the deadline."""
+    guard = loopback_guard(server)
+    started = time.monotonic()
+    with pytest.raises((TimeoutError, urllib.error.URLError)):
+        get_page(base(server) + "/hop1", transport_for(guard), guard, deadline_s=1.0)
+    assert time.monotonic() - started < 1.6
+    assert "/ok" not in server.seen
+
+
 def test_a_slow_page_times_out(server):
     guard = loopback_guard(server)
     started = time.monotonic()
@@ -356,6 +378,17 @@ def test_article_text_wins_over_the_rest_of_the_page():
     assert STORY.strip() in page_text(html(short_article))[0]
 
 
+def test_a_body_wrapped_in_a_form_is_read():
+    """ASP.NET WebForms pages put the whole body in one <form>."""
+    page = f'<html><body><form id="aspnetForm" method="post"><article><p>{STORY}</p></article></form></body></html>'
+    assert page_text(html(page))[0] == STORY.strip()
+
+
+def test_a_page_without_a_head_end_tag_is_read():
+    page = f"<html><head><title>Water cut</title><meta charset='utf-8'><body><p>{STORY}</p></body></html>"
+    assert page_text(html(page))[0] == STORY.strip()
+
+
 def test_charset_from_meta_and_plain_text():
     body = f'<meta charset="windows-1256"><p>{STORY}</p>'.encode("cp1256") + "<p>تونس</p>".encode("cp1256")
     assert page_text(Response(200, {"content-type": "text/html"}, body))[0].endswith("تونس")
@@ -392,7 +425,7 @@ def test_read_into_writes_articles_json_with_every_status(server, tmp_path):
     write_raw(tmp_path, server)
     guard = loopback_guard(server)
     refs = ["1", "2", "3", "4", "5", "1", "6", "7", "8", "r1", "9", "404"]
-    warnings = read_into(tmp_path, refs, threading.Event(), transport=transport_for(guard, timeout_s=0.3), guard=guard)
+    warnings = read_into(tmp_path, refs, threading.Event(), guard=guard, deadline_s=1.0)
     saved = json.loads((tmp_path / "articles.json").read_text(encoding="utf-8"))["articles"]
     by_source = {a["source_ref"]: a for a in saved}
     assert [a["ref"] for a in saved] == [f"a{n}" for n in range(1, 11)]  # repeats dropped, unknown ref skipped
@@ -431,11 +464,9 @@ def test_google_news_items_are_never_fetched(tmp_path):
         {"ref": "2", "source": "Flagged", "via_google_news": True, "url": "https://news.google.com/a"},
     ]
     (tmp_path / "raw.json").write_text(json.dumps({"items": items}), encoding="utf-8")
-    fake = FakeTransport({})
-    assert read_into(tmp_path, ["1", "2"], threading.Event(), transport=fake) == []
+    assert read_into(tmp_path, ["1", "2"], threading.Event(), guard=REFUSE_ALL) == []  # no request, no warning
     saved = json.loads((tmp_path / "articles.json").read_text(encoding="utf-8"))["articles"]
     assert [a["status"] for a in saved] == ["feed_only", "feed_only"]
-    assert fake.requests == []
 
 
 def test_a_cancel_leaves_unstarted_articles_out(tmp_path):
@@ -444,11 +475,9 @@ def test_a_cancel_leaves_unstarted_articles_out(tmp_path):
     (tmp_path / "raw.json").write_text(json.dumps({"items": items}), encoding="utf-8")
     cancel = threading.Event()
     cancel.set()
-    fake = FakeTransport({})
-    read_into(tmp_path, ["1", "2"], cancel, transport=fake)
+    assert read_into(tmp_path, ["1", "2"], cancel, guard=REFUSE_ALL) == []  # no request, no warning
     saved = json.loads((tmp_path / "articles.json").read_text(encoding="utf-8"))["articles"]
     assert [(a["ref"], a["status"]) for a in saved] == [("a2", "feed_only")]
-    assert fake.requests == []
 
 
 def test_the_brief_budget_reserves_the_article_cap():

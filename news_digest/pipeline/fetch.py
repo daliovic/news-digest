@@ -116,6 +116,9 @@ class Request:
     # False for requests with credentials: urllib copies every header (Authorization too) to the redirect
     # target, so a 3xx raises urllib.error.HTTPError instead of being followed.
     follow_redirects: bool = True
+    # A time.monotonic() value: the request, its body included, must be done by then (TimeoutError if not).
+    # Each socket operation then waits at most the time left (and never more than the transport's timeout).
+    deadline: float | None = None
 
 
 @dataclass(frozen=True)
@@ -145,35 +148,43 @@ def build_transport(
     *handlers: urllib.request.BaseHandler,
     timeout_s: float = TIMEOUT_S,
     max_bytes: int = MAX_BYTES,
-    deadline_s: float | None = None,
 ) -> Transport:
-    """A urllib transport: TLS verified, a timeout for each socket operation, a size cap on the body and, with
-    `deadline_s`, a cap on the time spent reading the body. `handlers` replace or add urllib handlers (the
-    article reader passes its guarded HTTP and HTTPS handlers)."""
+    """A urllib transport: TLS verified, a timeout for each socket operation, a size cap on the body and the
+    request's `deadline`, if it has one. `handlers` replace or add urllib handlers (the article reader passes
+    its guarded HTTP and HTTPS handlers)."""
 
     def transport(req: Request) -> Response:
         headers = {"User-Agent": USER_AGENT, **req.headers}
         r = urllib.request.Request(req.url, data=req.data, headers=headers, method=req.method)
         opener = urllib.request.build_opener(*handlers, *([] if req.follow_redirects else [_NoRedirect()]))
-        with opener.open(r, timeout=timeout_s) as resp:
-            body = _read_capped(resp, max_bytes, deadline_s)
+        timeout = timeout_s if req.deadline is None else min(timeout_s, _time_left(req.deadline))
+        with opener.open(r, timeout=timeout) as resp:
+            body = _read_capped(resp, max_bytes, req.deadline)
             return Response(resp.status, {k.lower(): v for k, v in resp.headers.items()}, body)
 
     return transport
 
 
-def _read_capped(resp: Any, max_bytes: int, deadline_s: float | None) -> bytes:
-    """The body, in chunks, so a size cap or a deadline stops a large or slow answer early."""
-    end = None if deadline_s is None else time.monotonic() + deadline_s
+def _time_left(deadline: float) -> float:
+    left = deadline - time.monotonic()
+    if left <= 0:
+        raise TimeoutError("request deadline passed")
+    return left
+
+
+def _read_capped(resp: Any, max_bytes: int, deadline: float | None) -> bytes:
+    """The body, so a size cap or a deadline stops a large or slow answer early. `read1` returns what one
+    socket read gives, so a body that arrives a byte at a time is checked against the deadline after every
+    byte (a single wait is still capped by the socket timeout, which is at most the time left at the start)."""
     chunks: list[bytes] = []
     size = 0
-    while chunk := resp.read(min(READ_CHUNK, max_bytes + 1 - size)):
+    while chunk := resp.read1(min(READ_CHUNK, max_bytes + 1 - size)):
         chunks.append(chunk)
         size += len(chunk)
         if size > max_bytes:
             raise TooLarge(f"response larger than {_size_text(max_bytes)}")
-        if end is not None and time.monotonic() > end:
-            raise TimeoutError(f"response not read within {deadline_s:g} s")
+        if deadline is not None and time.monotonic() > deadline:
+            raise TimeoutError("response not read before the request deadline")
     return b"".join(chunks)
 
 
