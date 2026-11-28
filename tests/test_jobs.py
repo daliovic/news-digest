@@ -20,6 +20,7 @@ from news_digest.jobs import (
     read_events,
     stage_states,
 )
+from news_digest.pipeline.articles import PUBLIC_WEB
 from news_digest.store import db, prefs
 from news_digest.store.prefs import muted_sources
 from news_digest.textgen import base as textgen_base
@@ -371,11 +372,12 @@ def test_the_real_digest_job_uses_the_default_steps(cfg, monkeypatch):
     finally:
         conn.close()
     assert seen["run_id"] == "2026-11-28-0800" and seen["kw"] == {"window_hours": 48, "model": "opus"}
-    folder = cfg.data_dir / "runs" / "x"
-    folder.mkdir(parents=True)
-    warnings = seen["steps"].read_articles(folder, ["1"], threading.Event())
-    assert json.loads((folder / "articles.json").read_text()) == {"articles": []}
-    assert warnings and "not read" in warnings[0]
+    reads = []
+    monkeypatch.setattr(
+        jobs.digest_pipeline.article_step, "read_into", lambda *a, **kw: reads.append(kw["guard"]) or ["read"]
+    )
+    assert seen["steps"].read_articles(cfg.data_dir, ["1"], threading.Event()) == ["read"]
+    assert reads == [PUBLIC_WEB]  # the real read step, with the SSRF guard of the public web
 
 
 def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch):
@@ -419,13 +421,13 @@ def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
             shutil.copy(FIXTURES / name, run_dir / name)
         return []
 
-    def fake_read(run_dir, refs, cancel):
+    def fake_read(run_dir, refs, cancel, **kw):  # no network
         shutil.copy(FIXTURES / "articles.json", run_dir / "articles.json")
         return []
 
     fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
     monkeypatch.setattr(jobs.digest_pipeline, "fetch_into", fake_fetch_into)
-    monkeypatch.setattr(jobs, "_articles_not_read", fake_read)
+    monkeypatch.setattr(jobs.digest_pipeline.article_step, "read_into", fake_read)
     monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake)  # never a real model
     runner = JobRunner(cfg, now=clock)  # the default digest job, as in the app and `news-digest run`
     done = finish(runner, runner.start("digest", "manual"))

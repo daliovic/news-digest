@@ -123,17 +123,8 @@ def run_digest_job(
     model: str | None,
 ) -> None:
     """A real digest run: the configured text method and the data steps of `default_steps`."""
-    steps = digest_pipeline.default_steps(cfg, conn, read_articles=_articles_not_read, model=model)
+    steps = digest_pipeline.default_steps(cfg, conn, model=model)
     digest_pipeline.run_digest(cfg, run_id, steps, conn, on_event, cancel, window_hours=window_hours, model=model)
-
-
-def _articles_not_read(run_dir: Path, refs: list[str], cancel: threading.Event) -> list[str]:
-    """The read step until T1.2 (article reading) is merged: it reads nothing and says so.
-
-    With T1.2, `default_steps` builds the real read step and this function goes away.
-    """
-    (run_dir / "articles.json").write_text('{"articles": []}\n', encoding="utf-8")
-    return ["articles are not read in this version yet: the digest is written from feed text"]
 
 
 # --- lock file -------------------------------------------------------------------------------------------
