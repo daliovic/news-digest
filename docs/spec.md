@@ -287,7 +287,7 @@ page token (`X-ND-Token` header or `token` form field) and an `Origin` that is p
 | `GET /api/jobs/{id}` | job state |
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
 | `POST /api/jobs/{id}/cancel` | cancel |
-| `GET /api/radio/estimate?run_id=` | requests, audio minutes, cost, quota left (never calls TTS; Gemini countTokens per section) |
+| `GET /api/radio/estimate?run_id=` | requests, audio minutes, cost, quota left (local estimate, no network call) |
 | `POST /api/feedback` | `{run_id, item_key, kind}` toggle |
 | `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today) |
 | `POST /api/prefs/mute` | `{kind: "source" or "topic", value}`; the "Mute" button on digest items, as today |
