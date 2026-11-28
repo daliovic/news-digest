@@ -54,9 +54,10 @@ agent CLIs and ffmpeg are subprocesses of that thread.
 news_digest/
   cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
   config.py         # load and check config.toml, paths, secrets
-  store/            # db.py (SQLite, migrations), runs.py (run folders)
+  importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
+  store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table)
   pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, brief.py, history.py, feedback.py,
-                    # digest.py (orchestrates a run), validate.py, refs.py
+                    # context.py (history and feedback types), digest.py (orchestrates a run), validate.py, refs.py
   textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
                     # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
   tts/              # base.py (interface, errors), engine.py (shared rules), gemini.py, openai_compat.py,
@@ -388,3 +389,23 @@ Daly's current data in `~/news-digests` stays untouched. `news-digest import --a
 <old profile.md> --sources <old sources.json>` reads them (never writes) and copies runs, feedback, settings, the
 profile and the converted sources into the new data folder (plan T1.3). The live service on port 8765 keeps running until Daly
 switches; the new app uses another port while it is tested.
+
+What `import` does (`importer.py`):
+
+- It checks everything before the first write: the three sources exist, the data folder and the archive are not
+  inside each other, and the converted `sources.json` passes the sources loader. On a problem it stops and
+  imports nothing.
+- Runs: every `<archive>/<run_id>/` with a readable `digest.json`. Only `raw.json`, `brief.txt`, `digest.json`
+  and `articles.json` are copied (the old `digest.html` is not), into a temporary folder that is then renamed.
+  The `runs` row has status `ok`, method `claude_cli`, model, tokens and cost NULL (the old runs did not record
+  them), `created_at` from `raw.json` `generated_at` in the configured zone, and `window_hours`, `items` and
+  `feed_errors` from `raw.json`.
+- Feedback: each event of `feedback.json` becomes a row (`ref-<N>` keys become the ref `N`; slugs are kept).
+  Events with no valid run id, key, kind or time with an offset are skipped and listed.
+- Prefs: `model` (only when it is in `[text] models`), `window`, `muted_sources` and `muted_topics`.
+- `profile.md` is copied; in `sources.json` each subreddit of the old `"reddit"` map becomes
+  `{"section", "name": "r/<sub>", "type": "reddit", "subreddit", "limit": 8}` (8 posts, as the old digest read),
+  with no `min_hours`.
+- It never replaces what the data folder already has: an existing run (folder or row) is skipped, a set `model`
+  or `window` is kept, muted lists are merged, and an existing `profile.md` or `sources.json` is kept. So it can
+  run again and adds only what is new. It prints what it imported and skipped.
