@@ -64,7 +64,7 @@ def test_trim_fits_and_never_cuts_a_line(raw, max_tokens):
     assert brief.estimate_tokens(full) > max_tokens
     text, warning = brief.build_brief(big, max_tokens)
     assert brief.estimate_tokens(text) <= max_tokens
-    assert warning and f"max_input_tokens ({max_tokens}, estimated)" in warning
+    assert warning and f"its budget of {max_tokens} tokens (estimated)" in warning
     assert f"# warnings: {warning}" in text
     full_lines = set(item_lines(full))
     kept = item_lines(text)

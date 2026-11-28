@@ -1,0 +1,164 @@
+"""The real fetch step in a digest run: default_steps, the brief budget and the run folder mode."""
+
+import dataclasses
+import datetime as dt
+import os
+import threading
+
+import pytest
+
+from news_digest.config import RedditConfig
+from news_digest.pipeline import brief, reddit
+from news_digest.pipeline.digest import (
+    FeedbackSummary,
+    HistoryEntry,
+    brief_input_tokens,
+    brief_token_budget,
+    default_steps,
+    run_digest,
+)
+from news_digest.pipeline.validate import check_digest, load_context
+from news_digest.store import db as store_db
+from news_digest.store import runs
+from news_digest.textgen.base import Usage
+from news_digest.textgen.fake import FakeText
+from tests.digest_helpers import (
+    FIXTURES,
+    RUN_ID,
+    example_config,
+    fixture_history,
+    fixture_steps,
+    load,
+    model_digest,
+    model_shortlist,
+)
+from tests.fake_http import FakeTransport
+
+NOW = dt.datetime(2026, 11, 28, 7, 0, tzinfo=dt.UTC)
+FEEDBACK = FeedbackSummary(muted_topics=("celebrity",), more_like=("Router patch",), less_like=())
+
+
+class Cancel(threading.Event):
+    """A cancel flag whose waits end at once, so the Reddit spacing never sleeps in tests."""
+
+    def wait(self, timeout=None):
+        return self.is_set()
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    monkeypatch.setattr(reddit, "TOKENS", reddit.TokenCache())
+    secret = tmp_path / "reddit-secret"
+    secret.write_text("fake-reddit-secret-for-tests\n", encoding="utf-8")
+    os.chmod(secret, 0o600)
+    data = tmp_path / "data"
+    data.mkdir(mode=0o700)
+    (data / "sources.json").write_text((FIXTURES / "sources.json").read_text(encoding="utf-8"), encoding="utf-8")
+    (data / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
+    return dataclasses.replace(example_config(data), reddit=RedditConfig("abcdefgh1234", secret))
+
+
+@pytest.fixture
+def db(cfg):
+    conn = store_db.connect(cfg.data_dir / "app.db")
+    yield conn
+    conn.close()
+
+
+def real_steps(cfg, db, transport=None, model=None):
+    fixed = fixture_steps()  # read_articles, history and feedback come from fixtures (T1.2 and T1.3 build them)
+    return default_steps(
+        cfg,
+        db,
+        read_articles=fixed.read_articles,
+        history=fixed.history,
+        feedback=fixed.feedback,
+        model=model,
+        transport=transport or FakeTransport(),
+        now=lambda: NOW,
+    )
+
+
+def test_run_with_the_real_fetch_step_writes_a_valid_digest(cfg, db):
+    transport = FakeTransport()
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
+    outcome = run_digest(
+        cfg, RUN_ID, real_steps(cfg, db, transport), db, [].append, Cancel(), adapter=fake, now=lambda: NOW
+    )
+    folder = cfg.data_dir / "runs" / RUN_ID
+    raw = load(folder / "raw.json")
+    assert raw == load(FIXTURES / "raw.json")  # the fetch over the fixture feeds, nothing copied
+    assert (folder / "brief.txt").read_text(encoding="utf-8") == (FIXTURES / "brief.txt").read_text(encoding="utf-8")
+    assert transport.requests  # every request went to the fake transport (the conftest refuses sockets)
+    digest = load(folder / "digest.json")
+    assert digest == outcome.digest
+    context = load_context(
+        folder,
+        RUN_ID,
+        [a.id for a in cfg.digest.areas],
+        cfg.digest.for_you_max,
+        [(h.run, h.slug) for h in fixture_history()],
+    )
+    assert check_digest({k: digest[k] for k in ("overview", "for_you", "sections")}, context) == []
+    assert digest["stats"]["items"] == len(raw["items"]) and digest["stats"]["reddit"] == 1
+
+
+def test_the_real_fetch_step_trims_the_brief_to_the_budget(cfg, db):
+    profile = "I am a developer in Sampleton.\n"
+    overhead = cfg.text.max_input_tokens - brief_token_budget(cfg, profile, fixture_history(), FEEDBACK)
+    small = dataclasses.replace(cfg, text=dataclasses.replace(cfg.text, max_input_tokens=overhead + 300))
+    budget = brief_token_budget(small, profile, fixture_history(), FEEDBACK)
+    assert budget == 300
+    full = (FIXTURES / "brief.txt").read_text(encoding="utf-8")
+    assert brief_input_tokens(full) > budget
+    run = small.data_dir / "runs" / "manual"
+    run.mkdir(parents=True)
+    warnings = real_steps(small, db).fetch(run, 24, Cancel())
+    text = (run / "brief.txt").read_text(encoding="utf-8")
+    assert brief_input_tokens(text) <= budget
+    assert any(w.startswith("brief trimmed to fit its budget of 300 tokens (estimated)") for w in warnings)
+
+
+def test_budget_leaves_room_for_every_other_input(cfg):
+    history: list[HistoryEntry] = fixture_history()
+    empty = brief_token_budget(cfg, "", [], FeedbackSummary())
+    assert empty < cfg.text.max_input_tokens  # system prompt, schema, retry block, articles
+    big_profile = "x" * 40_000  # about 10,000 tokens
+    with_profile = brief_token_budget(cfg, big_profile, history, FEEDBACK)
+    assert empty - with_profile >= 10_000
+    # The digest task must also fit the largest articles block after the shortlist.
+    articles_room = cfg.digest.for_you_max * 4000 // brief.BYTES_PER_TOKEN
+    assert cfg.text.max_input_tokens - empty > articles_room
+
+
+def test_budget_uses_the_smaller_task_limit(cfg):
+    digest_cfg = dataclasses.replace(cfg.text, max_input_tokens=20_000)
+    small = dataclasses.replace(cfg, text_tasks={**cfg.text_tasks, "digest": digest_cfg})
+    assert brief_token_budget(small, "", [], FeedbackSummary()) < 20_000 - 8000  # the articles block
+    assert brief_token_budget(small, "", [], FeedbackSummary()) < brief_token_budget(cfg, "", [], FeedbackSummary())
+
+
+def test_brief_input_tokens_counts_the_json_rows():
+    text = (FIXTURES / "brief.txt").read_text(encoding="utf-8")
+    assert brief_input_tokens(text) > brief.estimate_tokens(text) * 0.9
+    assert brief_input_tokens("# only a header\n") == 0
+
+
+def test_run_folders_have_mode_700(cfg, db):
+    old = os.umask(0o022)
+    try:
+        fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+        run_digest(cfg, RUN_ID, fixture_steps(), db, [].append, threading.Event(), adapter=fake, now=lambda: NOW)
+    finally:
+        os.umask(old)
+    for folder in (cfg.data_dir / "runs", cfg.data_dir / "runs" / RUN_ID):
+        assert folder.stat().st_mode & 0o777 == 0o700, folder
+
+
+def test_create_run_dir_refuses_an_existing_run(tmp_path):
+    folder = runs.create_run_dir(tmp_path, RUN_ID)
+    assert folder == tmp_path / "runs" / RUN_ID and folder.stat().st_mode & 0o077 == 0
+    with pytest.raises(FileExistsError):
+        runs.create_run_dir(tmp_path, RUN_ID)
+    with pytest.raises(ValueError):
+        runs.create_run_dir(tmp_path, "../x")

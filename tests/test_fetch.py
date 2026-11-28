@@ -383,7 +383,7 @@ def test_fetch_into_trims_to_the_brief_budget(tmp_path, fixtures, secret_file):
     assert budget == 400
     warnings = brief.fetch_into(cfg, conn, run, 24, Cancel(), brief_tokens=budget, transport=FakeTransport(), now=NOW)
     assert brief.estimate_tokens((run / "brief.txt").read_text(encoding="utf-8")) <= 400
-    assert any(w.startswith("brief trimmed to fit max_input_tokens (400, estimated)") for w in warnings)
+    assert any(w.startswith("brief trimmed to fit its budget of 400 tokens (estimated)") for w in warnings)
     conn.close()
 
 

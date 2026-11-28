@@ -18,7 +18,7 @@ import os
 import sqlite3
 import tempfile
 import threading
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -168,12 +168,20 @@ def render_brief(raw: Mapping, items: list[dict], warnings: list[str]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build_brief(raw: Mapping, max_tokens: int) -> tuple[str, str | None]:
-    """(brief text, trim warning or None). The text fits `max_tokens` (estimated) unless no line is left."""
+BriefCost = Callable[[str], int]  # tokens that a brief text costs in the model input
+
+
+def build_brief(raw: Mapping, max_tokens: int, cost: BriefCost | None = None) -> tuple[str, str | None]:
+    """(brief text, trim warning or None). The text fits `max_tokens` unless no line is left.
+
+    `cost` counts the tokens of a brief as the model input encodes it (the pipeline passes one that measures the
+    JSON rows of the task input); the default is `estimate_tokens` of the text itself.
+    """
+    cost = cost or estimate_tokens
     items = list(raw["items"])
     warnings = list(raw.get("warnings", []))
     text = render_brief(raw, items, warnings)
-    if estimate_tokens(text) <= max_tokens:
+    if cost(text) <= max_tokens:
         return text, None
     groups: dict[str, list[dict]] = {}
     for item in items:
@@ -188,11 +196,11 @@ def build_brief(raw: Mapping, max_tokens: int) -> tuple[str, str | None]:
         dropped.add(groups[biggest].pop()["ref"])  # the lowest ranked line of the largest group
         kept = [i for i in items if i["ref"] not in dropped]
         warning = (
-            f"brief trimmed to fit max_input_tokens ({max_tokens}, estimated): {len(dropped)} of {len(items)} "
+            f"brief trimmed to fit its budget of {max_tokens} tokens (estimated): {len(dropped)} of {len(items)} "
             "items left out, the lowest ranked of the largest sources first"
         )
         text = render_brief(raw, kept, [*warnings, warning])
-        if estimate_tokens(text) <= max_tokens:
+        if cost(text) <= max_tokens:
             break
     return text, warning
 
@@ -200,9 +208,9 @@ def build_brief(raw: Mapping, max_tokens: int) -> tuple[str, str | None]:
 # --- write -------------------------------------------------------------------------------------------------
 
 
-def write_run_files(run_dir: Path, raw: dict, max_tokens: int) -> tuple[dict, str]:
+def write_run_files(run_dir: Path, raw: dict, max_tokens: int, cost: BriefCost | None = None) -> tuple[dict, str]:
     """Write raw.json and brief.txt. A trim warning is added to raw["warnings"] too."""
-    brief, trim_warning = build_brief(raw, max_tokens)
+    brief, trim_warning = build_brief(raw, max_tokens, cost)
     if trim_warning:
         raw = {**raw, "warnings": [*raw["warnings"], trim_warning]}
     _write_atomic(run_dir / "raw.json", json.dumps(raw, ensure_ascii=False, indent=2) + "\n")
@@ -218,6 +226,7 @@ def fetch_into(
     cancel: threading.Event,
     *,
     brief_tokens: int | None = None,
+    brief_cost: BriefCost | None = None,
     transport: Transport = urllib_transport,
     now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
@@ -227,6 +236,8 @@ def fetch_into(
 
     `brief_tokens` is the budget of brief.txt, from `brief_budget()`. None means the whole
     `max_input_tokens` of the shortlist task, which is right only when nothing else is sent with the brief.
+    `brief_cost` counts a brief's tokens as the model input encodes it (see `build_brief`). The pipeline passes
+    both (`pipeline.digest.default_steps`).
 
     A cancel skips the feeds not started yet and stops Reddit (waits end at once); the files are still
     written, and the pipeline stops at its next stage.
@@ -244,7 +255,7 @@ def fetch_into(
         cancel=cancel,
     )
     budget = brief_tokens if brief_tokens is not None else cfg.text_for("shortlist").max_input_tokens
-    raw, _ = write_run_files(run_dir, raw, budget)
+    raw, _ = write_run_files(run_dir, raw, budget, brief_cost)
     return list(raw["warnings"])
 
 
