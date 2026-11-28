@@ -59,7 +59,8 @@ news_digest/
                     # digest.py (orchestrates a run), validate.py, refs.py
   textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
                     # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
-  tts/              # base.py (interface, errors), gemini.py, openai_compat.py, quota.py, cache.py, fake.py
+  tts/              # base.py (interface, errors), engine.py (shared rules), gemini.py, openai_compat.py,
+                    # quota.py, cache.py, check.py (dropped text), audio.py (WAV), http.py, fake.py
   radio/            # script.py (radio_script task + checks), assemble.py (join sections), mix.py (music)
   jobs.py           # job runner, cancel, events
   scheduler.py      # daily run with catch-up
@@ -196,15 +197,21 @@ class TtsRequest:
     voice: str            # "Aoede"
     style: str = ""       # Gemini speechMetadata.style, OpenAI-compatible "instructions"
     model: str = ""
+    section_ids: list[str] = []   # optional, file names "<n>-<id>.wav"
 
 class TtsProvider(Protocol):
     def validate(self, req) -> None: ...           # never spends quota
-    def estimate(self, req) -> Estimate: ...       # requests, audio seconds, cost USD, quota left
-    def synthesize(self, req, out_dir, cancel) -> TtsResult: ...
-# TtsResult: wav paths (24 kHz mono 16-bit), section durations, usage, cost_usd, request ids
-# Errors: ConfigError, RequestRejected (do not retry), QuotaExceeded (do not retry),
-#         ProviderError (do not auto-retry: the attempt may have counted), BadAudio
+    def estimate(self, req, skip_cache=frozenset()) -> Estimate: ...  # requests, audio seconds, cost USD, quota left
+    def synthesize(self, req, out_dir, cancel, *, job_id=None, skip_cache=frozenset()) -> TtsResult: ...
+# TtsResult: wav paths (24 kHz mono 16-bit), section durations and speech spans, usage, cost_usd, request ids,
+#            dropped (sections flagged by the dropped text check)
+# Errors: ConfigError, RequestRejected (do not retry), QuotaExceeded (do not retry; scope local, day, minute,
+#         credits or unknown), ProviderError (do not auto-retry: the attempt may have counted), BadAudio, Cancelled
 ```
+
+Every adapter builds on `engine.SectionTts`, which holds the shared rules, so an adapter only builds, checks and sends
+one request. `skip_cache` is for "Regenerate section". `estimate()` is local (no network): it uses factors measured on
+the approved Arabic episode (0.053 s of audio and 0.55 input tokens per character, 25 audio tokens per second).
 
 | Adapter | Endpoint | Validation | Notes |
 |---|---|---|---|

@@ -231,7 +231,8 @@ feedback (id INTEGER PK, run_id TEXT, item_key TEXT,         -- slug, or ref whe
           kind TEXT,                                         -- up | down | done
           area TEXT, headline TEXT, source TEXT, created_at, undone_at)
 tts_usage(id INTEGER PK, provider TEXT, model TEXT, day TEXT, -- day in the provider's quota zone
-          job_id INT, ok INT, input_tokens INT, output_tokens INT, cost_usd REAL, created_at)
+          job_id INT, ok INT, input_tokens INT, output_tokens INT, cost_usd REAL, created_at,
+          kind TEXT)                                         -- request (one attempt) | day_exhausted (per-day 429)
 prefs    (key TEXT PK, value TEXT)                           -- JSON values, see 4.4
 schema_version (version INT)
 ```
@@ -365,8 +366,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    synthesized again.
    **Dropped text check**: the API can return `finishReason: STOP` while the audio skips part of the text (seen with
    `gemini-3.8-flash-lite-tts` in M0.5), so the app does not trust it. For each section it computes seconds of
-   speech per character of text. A section whose value is far below the median of the episode's sections (threshold
-   is a code constant, tuned in M6 on the M0.5 numbers) is flagged: the job still finishes, the warning goes into
+   speech (first to last speech frame) per character of text. A section whose value is far below the median of the
+   episode's sections is flagged. The threshold is a code constant, `DROPPED_TEXT_RATIO = 0.80` in `tts/check.py`,
+   tuned in M6 on the M0.5 numbers: the skipped section was at 0.68 of the median, every complete section at 0.95 or
+   more. A flagged section: the job still finishes, the warning goes into
    `episode.json` and the player page, and the player offers "Regenerate section" for that section. It costs one
    request, shows the quota first like any radio job, skips the cache for that section, and then joins and mixes
    again.
