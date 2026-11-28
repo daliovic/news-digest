@@ -22,6 +22,7 @@ Made by Daly (2026-11-28):
 | Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (Daly listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
 | TTS default model | `gemini-3.8-flash-tts` stays the default (Daly, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
+| Radio switch | `[radio] enabled` gates all radio (default `false`). When it is false, every radio job is refused (the API answers 400 "radio is off in config ([radio] enabled)", `news-digest radio` says the same and exits 1), the scheduler starts no radio job, and the pages show a short note instead of the Make radio, Try again, Rewrite script and Regenerate section forms. Episodes made before still play. (Daly, 2026-11-28) |
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
 | UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
@@ -129,7 +130,7 @@ model = "opus"
 max_output_tokens = 16000            # full Arabic diacritics need a lot of tokens
 
 [radio]
-enabled = true
+enabled = true                       # default false: radio off (no radio jobs at all, see section 1)
 auto_after_digest = false
 language = "ar"
 script_rules = "msa-tunisia"         # prompt variant: "msa-tunisia" | "plain"

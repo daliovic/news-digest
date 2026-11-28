@@ -663,6 +663,8 @@ class JobRunner:
 
     def _radio_options(self, run_id: str | None, rewrite_script: bool, section: str | None) -> _Options:
         """Check a radio job's run and options before it starts (no TTS and no model call)."""
+        if not self.cfg.radio.enabled:
+            raise JobError(radio_episode.RADIO_OFF, 400)
         if not isinstance(run_id, str) or not runs.RUN_ID.match(run_id):
             raise JobError("a radio job needs the run_id of a run", 400)
         if not isinstance(rewrite_script, bool):

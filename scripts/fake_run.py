@@ -150,7 +150,7 @@ def write_config(folder: Path, port: int) -> Path:
     config.write_text(
         f'data_dir = "{data_dir}"\ntimezone = "Africa/Tunis"\n\n[server]\nport = {port}\n\n'
         '[text]\nmodel = "sonnet"\nmodels = ["haiku", "sonnet", "opus"]\n\n'
-        "[tts]\nmin_interval_s = 1.0\n\n[tts.prices]\nchecked = 2026-11-28\ninput = 0.50\noutput = 9.00\n",
+        "[radio]\nenabled = true\n\n[tts]\nmin_interval_s = 1.0\n\n[tts.prices]\nchecked = 2026-11-28\ninput = 0.50\noutput = 9.00\n",
         encoding="utf-8",
     )
     return config

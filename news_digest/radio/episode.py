@@ -59,6 +59,7 @@ RADIO_STAGES = (
     ("mix", "Mix with the music"),
     ("save", "Save the episode"),
 )
+RADIO_OFF = "radio is off in config ([radio] enabled)"
 FIXED_TITLES = {INTRO: "Introduction", ACT: "Act now", WORLD: "Also happening", OUTRO: "Closing"}
 
 TtsFactory = Callable[[Config, sqlite3.Connection], SectionTts]

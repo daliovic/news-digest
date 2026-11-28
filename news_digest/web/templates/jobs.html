@@ -48,6 +48,9 @@
           </div>
         </form>
         {#- "Make radio" opens the run's player page, which shows the estimate and asks to confirm (spec 7, step 4). -#}
+        {% if not radio_enabled %}
+        <div class="card card-pad" data-radio-off><p class="muted">Radio is off in config (<span class="mono">[radio] enabled = false</span>), so no episode can be made.</p></div>
+        {% else %}
         <form class="card card-pad" action="/radio" method="get">
           <div class="form-grid">
             <div class="field">
@@ -62,6 +65,7 @@
             <button class="btn btn-secondary" type="submit"{% if not radio_runs %} disabled{% endif %}>{{ icon("radio", "icon-sm") }}Make radio</button>
           </div>
         </form>
+        {% endif %}
       </section>
 
       {% if current %}

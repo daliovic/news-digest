@@ -160,7 +160,7 @@ def cmd_radio(args: argparse.Namespace) -> int:
     """
     from news_digest.jobs import SHUTDOWN_WAIT_S, JobError, JobRunner, event_text
     from news_digest.radio import RadioError
-    from news_digest.radio.episode import estimate
+    from news_digest.radio.episode import RADIO_OFF, estimate
     from news_digest.store.runs import RUN_ID
     from news_digest.tts.base import TtsError
 
@@ -168,6 +168,9 @@ def cmd_radio(args: argparse.Namespace) -> int:
         cfg = load_config(args.config)
     except ConfigError as e:
         print("\n".join(e.errors), file=sys.stderr)
+        return 1
+    if not cfg.radio.enabled:
+        print(f"news-digest radio: {RADIO_OFF}", file=sys.stderr)
         return 1
     if not RUN_ID.fullmatch(args.run_id):
         print(f"news-digest radio: not a run id: {args.run_id}", file=sys.stderr)

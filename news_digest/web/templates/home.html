@@ -34,7 +34,7 @@
         <span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>
         <div class="player-info">
           <div class="player-title">No radio episode yet</div>
-          <div class="player-sub">{% if digest.version == 2 %}<a href="/r/{{ digest.run_id }}/radio">Make one from this digest</a>. It is read with one request per section, and the cost is shown first.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
+          <div class="player-sub">{% if not radio_enabled %}Radio is off in config ([radio] enabled).{% elif digest.version == 2 %}<a href="/r/{{ digest.run_id }}/radio">Make one from this digest</a>. It is read with one request per section, and the cost is shown first.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
         </div>
       </section>
       {% endif %}

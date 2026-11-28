@@ -37,7 +37,7 @@ def test_python_m_entry_point():
     assert "install-service" in result.stdout
 
 
-def radio_setup(tmp_path, key=True):
+def radio_setup(tmp_path, key=True, enabled=True):
     from tests.web_data import make_data_dir
 
     data = make_data_dir(tmp_path / "data")
@@ -48,6 +48,7 @@ def radio_setup(tmp_path, key=True):
     config = tmp_path / "config.toml"
     config.write_text(
         f'data_dir = "{data}"\ntimezone = "Africa/Tunis"\n[server]\nport = 8791\n'
+        f"[radio]\nenabled = {'true' if enabled else 'false'}\n"
         f'[tts]\napi_key_file = "{key_file}"\n'
         "[tts.prices]\nchecked = 2026-11-28\ninput = 0.5\noutput = 9.0\n",
         encoding="utf-8",
@@ -71,3 +72,10 @@ def test_radio_without_a_key_or_with_a_bad_run_exits_1(tmp_path, capsys):
     assert cli.main(["--config", str(config), "radio", "2026-11-22-0800"]) == 1
     assert cli.main(["--config", str(config), "radio", "nope"]) == 1
     assert "not a run id" in capsys.readouterr().err
+
+
+def test_radio_off_in_config_exits_1_before_the_estimate(tmp_path, capsys):
+    config = radio_setup(tmp_path, enabled=False)
+    assert cli.main(["--config", str(config), "radio", "2026-11-28-0800", "--yes"]) == 1
+    err = capsys.readouterr().err
+    assert "radio is off in config ([radio] enabled)" in err and "TTS request" not in err

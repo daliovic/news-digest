@@ -225,3 +225,14 @@ def test_no_radio_after_the_digest_when_radio_auto_is_off_or_the_digest_failed(c
     clock.set(local(29, 8, 0))
     assert ended(runner, sched.tick()).status == "failed"
     assert sched.tick() is None and radio.calls == []
+
+
+def test_no_radio_after_the_digest_when_radio_is_off_in_config(cfg, clock):
+    import dataclasses
+
+    off = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=False))
+    set_prefs(off, schedule_enabled=True, schedule_time="08:00", radio_auto=True)
+    runner, sched, radio = radio_scheduler(off, clock)
+    clock.set(local(28, 8, 0))
+    assert ended(runner, sched.tick()).status == "ok"
+    assert sched.tick() is None and radio.calls == []

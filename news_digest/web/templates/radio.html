@@ -28,7 +28,9 @@
         </div>
       </section>
 
-      {% if candidates %}
+      {% if not radio_enabled %}
+      <div class="callout" role="note" data-radio-off>{{ icon("info") }}<div>Radio is off in config (<span class="mono">[radio] enabled = false</span>). Episodes made before still play.</div></div>
+      {% elif candidates %}
       <section aria-labelledby="make-h">
         <div class="section-head"><h2 id="make-h">Digests without an episode</h2></div>
         <div class="card">
