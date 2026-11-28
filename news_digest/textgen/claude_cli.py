@@ -13,14 +13,18 @@ One call runs `claude -p` once, with the argv of `build_argv()`:
   the working folder, never inside it.
 - The working folder is a new, empty temp folder, so no project `.claude/`, `.mcp.json` or CLAUDE.md is found.
 - The user input goes on stdin. `--no-session-persistence` keeps the call out of the session history.
+- `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from the environment, so the
+  call always uses the Claude subscription login (Daly, 2026-11-28). The init event's `apiKeySource` goes into the
+  first `detail` event, and a value other than "none" also gives a warning.
 - Spend and length caps: `--max-budget-usd`, `--max-turns` and our own wall-clock timeout (`timeout_s`).
 
 Claude Code itself adds a reminder with the account email and an environment block (cwd, platform, date) to
 the context. The prompts must not depend on them.
 
 The process starts in its own process group. Cancel and timeout send SIGINT to the group, then SIGTERM after
-`grace_s` seconds (10 by default, architecture 3.3), then SIGKILL if the group still runs `kill_after_s`
-seconds later, so a stuck CLI can never block the job runner.
+`grace_s` seconds (10 by default, architecture 3.3), then SIGKILL if the leader still runs `kill_after_s`
+seconds later, so a stuck CLI can never block the job runner. After the leader ends (cancel, timeout or a normal
+end), what is left of the group gets SIGKILL, so no child outlives the call or keeps stdout open.
 
 `--output-format stream-json --verbose` prints one JSON event per line. Each event becomes a short `detail`
 event for `on_event` (no model text, which can be long and is saved in the run folder by `generate()`).
@@ -61,6 +65,9 @@ KILL_AFTER_S = 5.0  # seconds between SIGTERM and SIGKILL
 AUTH_STATUS_TIMEOUT_S = 15.0
 STDERR_TAIL = 2000  # characters of stderr kept for error messages
 ALLOWED_TOOLS = frozenset({"StructuredOutput"})  # the only tool the init event may list
+# Removed from the child environment (Daly, 2026-11-28): claude_cli always uses the Claude subscription login.
+# Billing through an Anthropic API key belongs to the anthropic_compat method.
+REMOVED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 
 # Result text that means the CLI has no usable login (logged out, expired or revoked token, bad API key).
 AUTH_HINTS = (
@@ -196,6 +203,7 @@ class _Call:
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
+                env=child_env(),
                 start_new_session=True,  # its own process group, so cancel reaches every child
             )
         except OSError as e:
@@ -212,10 +220,13 @@ class _Call:
         finally:
             if proc.poll() is None:
                 self._stop(proc)
+            proc.wait()
+            # Children can outlive the leader (one that ignores SIGINT, or a normal end). Kill what is left of
+            # the group, so nothing keeps running or holds stdout open.
+            _signal_group(proc, signal.SIGKILL)
             for t in threads:
                 t.join(timeout=5)
-        returncode = proc.wait()
-        return self._finish(result, returncode)
+        return self._finish(result, proc.returncode)
 
     def _write_stdin(self, proc: subprocess.Popen) -> None:
         assert proc.stdin is not None
@@ -247,6 +258,7 @@ class _Call:
         task = self.request.task
         deadline = time.monotonic() + self.request.cfg.timeout_s
         result: dict | None = None
+        group_killed = False
         while True:
             if self.cancel.is_set():
                 self._stop(proc)
@@ -258,6 +270,11 @@ class _Call:
             try:
                 line = self.lines.get(timeout=min(0.2, left))
             except queue.Empty:
+                if proc.poll() is not None and not group_killed:
+                    # The leader has ended but a child still holds stdout open: kill the rest of the group so
+                    # the reader sees the end of the stream instead of waiting for the timeout.
+                    _signal_group(proc, signal.SIGKILL)
+                    group_killed = True
                 continue
             if line is None:
                 return result
@@ -268,6 +285,7 @@ class _Call:
             if event.get("type") == "result":
                 result = event
             self.on_event(_detail(task, event))
+            self._check_key_source(event)
 
     def _check_isolation(self, proc: subprocess.Popen, event: dict) -> None:
         """Stop the call when the init event lists a tool that the argv should have removed (MCP tools too)."""
@@ -277,6 +295,21 @@ class _Call:
         if extra:
             self._stop(proc)
             raise ConfigError(f"claude started with tools it should not have ({', '.join(extra)}); call stopped")
+
+    def _check_key_source(self, event: dict) -> None:
+        """Warn when the init event says the CLI uses an API key instead of the subscription login."""
+        if event.get("type") != "system" or event.get("subtype") != "init":
+            return
+        source = event.get("apiKeySource")
+        if source is not None and source != "none":
+            task = self.request.task
+            self.on_event(
+                {
+                    "type": "warning",
+                    "task": task,
+                    "message": f"{task}: claude uses an API key ({source}), not the subscription login",
+                }
+            )
 
     def _finish(self, result: dict | None, returncode: int) -> AdapterResponse:
         task = self.request.task
@@ -327,6 +360,11 @@ class _Call:
         return "".join(self.stderr).strip()[-STDERR_TAIL:]
 
 
+def child_env() -> dict[str, str]:
+    """The environment of the `claude` process: ours without the Anthropic API variables (REMOVED_ENV)."""
+    return {k: v for k, v in os.environ.items() if k not in REMOVED_ENV}
+
+
 def _signal_group(proc: subprocess.Popen, sig: int) -> None:
     with contextlib.suppress(ProcessLookupError, PermissionError):
         os.killpg(proc.pid, sig)
@@ -352,6 +390,7 @@ def _detail(task: str, event: dict) -> dict:
         out["subtype"] = str(subtype)
     if kind == "system" and subtype == "init":
         out["detail"] = f"claude started (model {event.get('model', 'unknown')})"
+        out["api_key_source"] = str(event.get("apiKeySource", "unknown"))
     elif kind == "assistant":
         blocks = _blocks(event)
         out["detail"] = "model: " + ", ".join(blocks) if blocks else "model message"

@@ -24,7 +24,7 @@ from news_digest.textgen.base import (
     adapter_for,
     generate,
 )
-from news_digest.textgen.claude_cli import MAX_TURNS, ClaudeCli, build_argv
+from news_digest.textgen.claude_cli import MAX_TURNS, ClaudeCli, build_argv, child_env
 from tests.digest_helpers import example_config
 
 FAKE = Path(__file__).with_name("fake_claude.py")
@@ -137,15 +137,54 @@ def test_success_returns_structured_output_and_usage(cfg, log, monkeypatch):
     assert kinds == [("system", "init"), ("assistant", None), ("user", None), ("result", "success")]
     assert all(e["type"] == "detail" and e["task"] == "shortlist" for e in events)
     assert events[0]["detail"] == "claude started (model claude-haiku-fake)"
-    assert events[1]["detail"] == "model: tool StructuredOutput"
+    assert events[0]["api_key_source"] == "none"
+    assert events[1]["detail"] == "model: text (15 characters), tool StructuredOutput"
     assert events[-1]["input_tokens"] == 125 and events[-1]["cost_usd"] == 0.0123
 
 
 def test_events_never_copy_model_text(cfg, log, monkeypatch):
+    marker = "MARKER-7f3a9c"
+    output = json.dumps({"n": 1, "note": marker})
+    mode(monkeypatch, "success", FAKE_CLAUDE_OUTPUT=output, FAKE_CLAUDE_MARKER=marker)
+    events = []
+    response = complete(cfg, events)
+    assert marker in response.text
+    assert marker not in json.dumps(events)
+
+
+def test_events_never_copy_result_text(cfg, log, monkeypatch):
     mode(monkeypatch, "missing")
     events = []
     complete(cfg, events)
     assert "plain text" not in json.dumps(events)
+
+
+# environment and login
+
+
+def test_anthropic_api_variables_are_removed(cfg, log, monkeypatch):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        monkeypatch.setenv(name, "sk-ant-fake-value")
+    monkeypatch.setenv("NEWS_DIGEST_KEEP_ME", "1")
+    complete(cfg)
+    assert call(log)["anthropic_vars"] == []
+    assert "NEWS_DIGEST_KEEP_ME" in child_env()
+
+
+def test_api_key_source_other_than_none_gives_a_warning(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_API_KEY_SOURCE="ANTHROPIC_API_KEY")
+    events = []
+    complete(cfg, events)
+    assert events[0]["api_key_source"] == "ANTHROPIC_API_KEY"
+    warnings = [e for e in events if e["type"] == "warning"]
+    assert len(warnings) == 1
+    assert "API key (ANTHROPIC_API_KEY)" in warnings[0]["message"]
+
+
+def test_subscription_login_gives_no_warning(cfg, log):
+    events = []
+    complete(cfg, events)
+    assert not [e for e in events if e["type"] == "warning"]
 
 
 def test_missing_structured_output_gives_invalid_output_after_retry(cfg, log, monkeypatch, tmp_path):
@@ -276,6 +315,36 @@ def test_cancel_sends_sigterm_when_sigint_is_ignored(cfg, log, monkeypatch):
         ClaudeCli(grace_s=0.5).complete(request(cfg), cancel_on_first_model_message(cancel), cancel)
     assert (log / "signals.txt").read_text().split() == ["SIGINT", "SIGTERM"]
     assert time.monotonic() - start >= 0.5
+    assert pid_gone(int((log / "child.pid").read_text()))
+
+
+def test_cancel_kills_a_child_that_ignores_sigint(cfg, log, monkeypatch):
+    mode(monkeypatch, "hang", FAKE_CLAUDE_STUBBORN_CHILD="1")
+    cancel = threading.Event()
+    start = time.monotonic()
+    with pytest.raises(Cancelled):
+        ClaudeCli(grace_s=5).complete(request(cfg), cancel_on_first_model_message(cancel), cancel)
+    assert (log / "signals.txt").read_text().split() == ["SIGINT"]
+    assert pid_gone(int((log / "child.pid").read_text()))
+    assert time.monotonic() - start < 4  # no 5 second wait on a thread join
+
+
+def test_cancel_sends_sigkill_when_sigterm_is_ignored(cfg, log, monkeypatch):
+    mode(monkeypatch, "hang", FAKE_CLAUDE_IGNORE_SIGINT="1", FAKE_CLAUDE_IGNORE_SIGTERM="1")
+    cancel = threading.Event()
+    with pytest.raises(Cancelled):
+        ClaudeCli(grace_s=0.2, kill_after_s=0.2).complete(request(cfg), cancel_on_first_model_message(cancel), cancel)
+    assert (log / "signals.txt").read_text().split() == ["SIGINT", "SIGTERM"]
+    assert pid_gone(call(log)["pid"])
+    assert pid_gone(int((log / "child.pid").read_text()))
+
+
+def test_normal_end_kills_a_child_that_keeps_stdout_open(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_STUBBORN_CHILD="1")
+    start = time.monotonic()
+    response = complete(dataclasses.replace(cfg, timeout_s=20))
+    assert json.loads(response.text) == {"n": 3}
+    assert time.monotonic() - start < 4
     assert pid_gone(int((log / "child.pid").read_text()))
 
 

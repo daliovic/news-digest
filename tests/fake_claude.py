@@ -7,6 +7,11 @@ The tests copy it to `<tmp>/bin/claude` and put that folder first on PATH. Envir
   usage_limit, crash, extra_tools, hang.
 - FAKE_CLAUDE_OUTPUT: JSON text of `structured_output` in success mode.
 - FAKE_CLAUDE_IGNORE_SIGINT: "1" in hang mode to ignore SIGINT, so only SIGTERM stops it.
+- FAKE_CLAUDE_IGNORE_SIGTERM: "1" in hang mode to ignore SIGTERM too, so only SIGKILL stops it.
+- FAKE_CLAUDE_STUBBORN_CHILD: "1" to start a child (in hang and success modes) that ignores SIGINT and SIGTERM
+  and keeps stdout open. Its pid goes to `child.pid`.
+- FAKE_CLAUDE_MARKER: a text put in an assistant text block and in the tool_use input (success mode).
+- FAKE_CLAUDE_API_KEY_SOURCE: the `apiKeySource` of the init event ("none" by default).
 - FAKE_CLAUDE_AUTH: "in" (default) or "out", the answer of `claude auth status --json`.
 """
 
@@ -18,6 +23,12 @@ import sys
 import time
 from pathlib import Path
 
+ANTHROPIC_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
+STUBBORN = (
+    "import pathlib, signal, sys, time; signal.signal(signal.SIGINT, signal.SIG_IGN); "
+    "signal.signal(signal.SIGTERM, signal.SIG_IGN); pathlib.Path(sys.argv[1]).write_text('ready'); time.sleep(120)"
+)
+
 LOG = Path(os.environ["FAKE_CLAUDE_LOG"])
 MODE = os.environ.get("FAKE_CLAUDE_MODE", "success")
 
@@ -27,7 +38,16 @@ def emit(event):
 
 
 def init(tools=("StructuredOutput",)):
-    emit({"type": "system", "subtype": "init", "model": "claude-haiku-fake", "tools": list(tools), "mcp_servers": []})
+    emit(
+        {
+            "type": "system",
+            "subtype": "init",
+            "model": "claude-haiku-fake",
+            "tools": list(tools),
+            "mcp_servers": [],
+            "apiKeySource": os.environ.get("FAKE_CLAUDE_API_KEY_SOURCE", "none"),
+        }
+    )
 
 
 def result(**fields):
@@ -76,7 +96,9 @@ def main():
         "stdin": stdin,
         "system_prompt": Path(prompt_file).read_text(),
         "prompt_file_in_cwd": Path(prompt_file).resolve().is_relative_to(Path.cwd().resolve()),
+        "pid": os.getpid(),
         "pgid_is_own": os.getpgrp() == os.getpid(),
+        "anthropic_vars": sorted(k for k in ANTHROPIC_VARS if k in os.environ),
     }
     (LOG / "call.json").write_text(json.dumps(call))
 
@@ -103,9 +125,17 @@ def main():
     if MODE == "usage_limit":
         result(is_error=True, result="Claude AI usage limit reached|1764370800")
         return 1
-    if MODE == "hang":
-        child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+    stubborn = os.environ.get("FAKE_CLAUDE_STUBBORN_CHILD") == "1"
+    if stubborn:
+        ready = LOG / "child.ready"
+        child = subprocess.Popen([sys.executable, "-c", STUBBORN, str(ready)])
+        while not ready.exists():  # the child ignores the signals before the call goes on
+            time.sleep(0.02)
         (LOG / "child.pid").write_text(str(child.pid))
+    if MODE == "hang":
+        if not stubborn:
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)"])
+            (LOG / "child.pid").write_text(str(child.pid))
 
         def on_int(signum, frame):
             record_signal("SIGINT")
@@ -114,7 +144,8 @@ def main():
 
         def on_term(signum, frame):
             record_signal("SIGTERM")
-            sys.exit(143)
+            if os.environ.get("FAKE_CLAUDE_IGNORE_SIGTERM") != "1":
+                sys.exit(143)
 
         signal.signal(signal.SIGINT, on_int)
         signal.signal(signal.SIGTERM, on_term)
@@ -122,7 +153,10 @@ def main():
         for _ in range(1200):
             time.sleep(0.1)
         return 0
-    emit({"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "StructuredOutput", "input": {}}]}})
+    marker = os.environ.get("FAKE_CLAUDE_MARKER", "")
+    blocks = [{"type": "text", "text": f"Let me answer. {marker}"}]
+    blocks.append({"type": "tool_use", "name": "StructuredOutput", "input": {"note": marker}})
+    emit({"type": "assistant", "message": {"content": blocks}})
     emit({"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}})
     if MODE == "missing":
         result(result="Here is the answer as plain text.")
