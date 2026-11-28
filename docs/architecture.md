@@ -151,7 +151,10 @@ Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, hist
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
 source group (lowest scores first, never inside a line) and records a warning. The brief's budget is
 `max_input_tokens` minus the estimated size of the other inputs (prompt, profile, history, feedback summary),
-computed by the pipeline with `brief_budget()` and passed to the fetch step.
+computed by `pipeline.digest.brief_token_budget()` for both the shortlist and the digest task (the digest task
+also keeps room for the largest articles block), the smaller of the two. `default_steps()` builds the fetch step
+with it, just before the fetch, from the profile, history and feedback. Run folders (and `runs/`) are made with
+mode 700.
 
 ### 3.5 Text generation interface
 
