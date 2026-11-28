@@ -1,0 +1,145 @@
+{
+  "generated_at": "2026-11-28T07:00+00:00",
+  "timezone": "Africa/Tunis",
+  "window_hours": 24,
+  "since": "2026-11-27T07:00+00:00",
+  "sections": {
+    "security": "Security",
+    "stack": "My stack",
+    "tech": "Tech",
+    "money": "Money"
+  },
+  "counts": {
+    "Example Security Wire": 3,
+    "Sample Dev Blog": 2,
+    "Example Broken Feed": 0,
+    "Hacker News": 2,
+    "Lobste.rs": 2,
+    "r/examplehomelab": 2
+  },
+  "errors": [
+    "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
+  ],
+  "items": [
+    {
+      "ref": "1",
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Example payment app adds two-step login for all users",
+      "url": "https://security.example.com/2026/11/payment-app-2fa",
+      "published": "2026-11-28T05:10+00:00",
+      "desc": "The change starts next week, the company said."
+    },
+    {
+      "ref": "2",
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Fictional Bank of Examplia warns customers about card skimming",
+      "url": "https://security.example.com/2026/11/examplia-bank-skimming?utm_source=rss&utm_medium=feed",
+      "published": "2026-11-27T18:30+00:00",
+      "desc": "The fictional bank said skimmers were found on 12 cash machines. Customers should check their statements."
+    },
+    {
+      "ref": "3",
+      "section": "security",
+      "source": "Example Security Wire",
+      "title": "Made-up router firmware patch fixes a remote login flaw",
+      "url": "https://security.example.com/2026/11/router-patch",
+      "published": "2026-11-27T12:05+00:00",
+      "desc": "Version 4.2 of the sample firmware closes a flaw that let anyone log in from the internet.",
+      "discussion_url": "https://security.example.com/2026/11/router-patch#comments",
+      "also_in": [
+        "Hacker News"
+      ]
+    },
+    {
+      "ref": "4",
+      "section": "stack",
+      "source": "Sample Dev Blog",
+      "title": "Sample Runtime 9.1 released with faster startup",
+      "url": "https://blog.example.org/runtime-9-1",
+      "published": "2026-11-27T15:00+00:00",
+      "desc": "Startup is about twice as fast, and two old flags are removed."
+    },
+    {
+      "ref": "5",
+      "section": "stack",
+      "source": "Sample Dev Blog",
+      "title": "Deprecation notice for the old sample CLI flags",
+      "url": "https://blog.example.org/cli-flags",
+      "published": "2026-11-27T09:45+00:00",
+      "desc": "The flags --old-mode and --legacy stop working in version 10."
+    },
+    {
+      "ref": "6",
+      "section": "tech",
+      "source": "Hacker News",
+      "title": "Show HN: A tiny made-up text editor",
+      "url": "https://editor.example.net/",
+      "published": "2026-11-27T20:00+00:00",
+      "score": 412,
+      "comments": 128,
+      "discussion_url": "https://news.ycombinator.com/item?id=90000001"
+    },
+    {
+      "ref": "7",
+      "section": "tech",
+      "source": "Hacker News",
+      "title": "Ask HN: How do you back up a home server?",
+      "url": "https://news.ycombinator.com/item?id=90000002",
+      "published": "2026-11-27T16:40+00:00",
+      "score": 233,
+      "comments": 301,
+      "discussion_url": "https://news.ycombinator.com/item?id=90000002"
+    },
+    {
+      "ref": "8",
+      "section": "tech",
+      "source": "Lobste.rs",
+      "title": "Writing a toy database in a weekend",
+      "url": "https://notes.example.net/toy-db",
+      "published": "2026-11-28T04:10+00:00",
+      "desc": "databases, programming",
+      "score": 45,
+      "comments": 12,
+      "discussion_url": "https://lobste.rs/s/zz9xx1"
+    },
+    {
+      "ref": "9",
+      "section": "tech",
+      "source": "Lobste.rs",
+      "title": "Notes on a made-up build tool",
+      "url": "https://lobste.rs/s/zz9xx2",
+      "published": "2026-11-27T16:00+00:00",
+      "desc": "practices",
+      "score": 17,
+      "comments": 3,
+      "discussion_url": "https://lobste.rs/s/zz9xx2"
+    },
+    {
+      "ref": "r1",
+      "section": "tech",
+      "source": "r/examplehomelab",
+      "title": "My fictional homelab rack after one year",
+      "url": "https://www.reddit.com/r/examplehomelab/comments/aa0002/my_fictional_homelab_rack_after_one_year/",
+      "published": "2026-11-27T14:20+00:00",
+      "desc": "Three small machines, one switch and a lot of labels.",
+      "score": 1520,
+      "comments": 210,
+      "discussion_url": "https://www.reddit.com/r/examplehomelab/comments/aa0002/my_fictional_homelab_rack_after_one_year/",
+      "subreddit": "examplehomelab"
+    },
+    {
+      "ref": "r2",
+      "section": "tech",
+      "source": "r/examplehomelab",
+      "title": "Sample NAS vendor ends updates for older models",
+      "url": "https://news.example.com/2026/11/nas-updates-end",
+      "published": "2026-11-27T19:05+00:00",
+      "score": 640,
+      "comments": 88,
+      "discussion_url": "https://www.reddit.com/r/examplehomelab/comments/aa0003/sample_nas_vendor_ends_updates_for_older/",
+      "subreddit": "examplehomelab"
+    }
+  ]
+}

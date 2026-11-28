@@ -1,0 +1,25 @@
+{
+  "articles": [
+    {
+      "ref": "a1",
+      "source_ref": "2",
+      "url": "https://security.example.com/2026/11/examplia-bank-skimming",
+      "status": "ok",
+      "text": "The Fictional Bank of Examplia said on Friday that card skimmers were found on 12 of its cash machines in the made-up city of Sampleton. The bank said it has blocked the affected cards and will send new ones. Customers who used a machine in Sampleton since 20 November should check their statements and report unknown payments."
+    },
+    {
+      "ref": "a2",
+      "source_ref": "3",
+      "url": "https://security.example.com/2026/11/router-patch",
+      "status": "paywall",
+      "text": ""
+    },
+    {
+      "ref": "a3",
+      "source_ref": "4",
+      "url": "https://blog.example.org/runtime-9-1",
+      "status": "ok",
+      "text": "Sample Runtime 9.1 starts about twice as fast as 9.0. The flags --old-mode and --legacy are removed. Upgrade notes are in the sample docs."
+    }
+  ]
+}

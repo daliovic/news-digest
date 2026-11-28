@@ -1,0 +1,27 @@
+[
+  {
+    "short_id": "zz9xx1",
+    "short_id_url": "https://lobste.rs/s/zz9xx1",
+    "title": "Writing a toy database in a weekend",
+    "url": "https://notes.example.net/toy-db",
+    "created_at": "2026-11-27T22:10:00.000-06:00",
+    "score": 45,
+    "comment_count": 12,
+    "tags": [
+      "databases",
+      "programming"
+    ]
+  },
+  {
+    "short_id": "zz9xx2",
+    "short_id_url": "https://lobste.rs/s/zz9xx2",
+    "title": "Notes on a made-up build tool",
+    "url": "",
+    "created_at": "2026-11-27T10:00:00.000-06:00",
+    "score": 17,
+    "comment_count": 3,
+    "tags": [
+      "practices"
+    ]
+  }
+]

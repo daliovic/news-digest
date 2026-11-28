@@ -1,0 +1,120 @@
+{
+  "title": "News Digest 28 Nov 2026",
+  "eyebrow": "News digest · last 24 hours",
+  "heading": "Saturday, 28 November 2026",
+  "stats": [
+    "11 items",
+    "6 feeds, 1 error",
+    "1 subreddit",
+    "2 articles read",
+    "generated 08:03 Tunis time"
+  ],
+  "overview": "One security story needs attention: a made-up bank found card skimmers. The rest is quiet.",
+  "for_you": [
+    {
+      "slug": "examplia-bank-skimming",
+      "area": "security",
+      "status": "act",
+      "headline": "Fictional Bank of Examplia finds card skimmers on 12 machines",
+      "summary": "The bank found skimmers on 12 cash machines in Sampleton and blocked the affected cards.",
+      "impact": "If you used one of these machines, your card may be copied.",
+      "action": "Check your statements for unknown payments since 20 November.",
+      "links": [
+        {
+          "label": "Example Security Wire",
+          "ref": 2
+        }
+      ],
+      "basis": "Read: Example Security Wire article",
+      "previous": {
+        "run": "2026-11-27-0800",
+        "slug": "examplia-bank-skimming",
+        "label": "27 Nov"
+      }
+    }
+  ],
+  "sections": [
+    {
+      "id": "money",
+      "title": "Money & banks",
+      "items": []
+    },
+    {
+      "id": "security",
+      "title": "Security & privacy",
+      "items": [
+        {
+          "headline": "Router firmware 4.2 fixes a remote login flaw",
+          "ref": 3,
+          "status": "watch",
+          "note": "Update if you use this router.",
+          "meta": "Example Security Wire"
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "title": "Work & tech stack",
+      "items": [
+        {
+          "headline": "Sample Runtime 9.1 removes two old flags",
+          "ref": 4,
+          "status": "know",
+          "meta": "Sample Dev Blog"
+        }
+      ]
+    },
+    {
+      "id": "life",
+      "title": "Daily life in Tunisia",
+      "items": []
+    },
+    {
+      "id": "forums",
+      "title": "Forums",
+      "groups": [
+        {
+          "title": "Hacker News & Lobste.rs",
+          "items": [
+            {
+              "headline": "Show HN: A tiny made-up text editor",
+              "ref": 6,
+              "meta": "Hacker News · 412 pts · 128 comments",
+              "discussion_label": "HN thread"
+            }
+          ]
+        },
+        {
+          "title": "Reddit",
+          "items": [
+            {
+              "headline": "Sample NAS vendor ends updates for older models",
+              "url": "https://news.example.com/2026/11/nas-updates-end",
+              "meta": "r/examplehomelab · 640 upvotes",
+              "discussion_url": "https://www.reddit.com/r/examplehomelab/comments/aa0003/",
+              "discussion_label": "thread"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "also",
+      "title": "Also happening",
+      "items": [
+        {
+          "headline": "Example payment app adds two-step login",
+          "ref": 1,
+          "meta": "Example Security Wire"
+        }
+      ]
+    }
+  ],
+  "warnings": [
+    "Example Broken Feed: feed failed (HTTPError 404)"
+  ],
+  "footer": [
+    "Feeds checked 28 Nov 2026, 08:00 Tunis time.",
+    "Ranked for the reader profile in profile.md."
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "kind": "Listing",
+  "data": {
+    "after": null,
+    "before": null,
+    "dist": 3,
+    "children": [
+      {
+        "kind": "t3",
+        "data": {
+          "id": "aa0001",
+          "name": "t3_aa0001",
+          "subreddit": "examplehomelab",
+          "title": "Weekly questions thread",
+          "url": "https://www.reddit.com/r/examplehomelab/comments/aa0001/weekly_questions_thread/",
+          "permalink": "/r/examplehomelab/comments/aa0001/weekly_questions_thread/",
+          "score": 12,
+          "num_comments": 40,
+          "created_utc": 1795737600.0,
+          "selftext": "Ask anything here.",
+          "is_self": true,
+          "over_18": false,
+          "stickied": true,
+          "author": "sample_redditor"
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "aa0002",
+          "name": "t3_aa0002",
+          "subreddit": "examplehomelab",
+          "title": "My fictional homelab rack after one year",
+          "url": "https://www.reddit.com/r/examplehomelab/comments/aa0002/my_fictional_homelab_rack_after_one_year/",
+          "permalink": "/r/examplehomelab/comments/aa0002/my_fictional_homelab_rack_after_one_year/",
+          "score": 1520,
+          "num_comments": 210,
+          "created_utc": 1795789200.0,
+          "selftext": "Three small machines, one switch and a lot of labels.",
+          "is_self": true,
+          "over_18": false,
+          "stickied": false,
+          "author": "sample_redditor"
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "aa0003",
+          "name": "t3_aa0003",
+          "subreddit": "examplehomelab",
+          "title": "Sample NAS vendor ends updates for older models",
+          "url": "https://news.example.com/2026/11/nas-updates-end",
+          "permalink": "/r/examplehomelab/comments/aa0003/sample_nas_vendor_ends_updates_for_older/",
+          "score": 640,
+          "num_comments": 88,
+          "created_utc": 1795806300.0,
+          "selftext": "",
+          "is_self": false,
+          "over_18": false,
+          "stickied": false,
+          "author": "sample_redditor"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic test feed. Every name, story and URL is made up. -->
+<rss version="2.0">
+  <channel>
+    <title>Example Security Wire</title>
+    <link>https://security.example.com/</link>
+    <description>Made-up security news for tests</description>
+    <item>
+      <title>Fictional Bank of Examplia warns customers about card skimming</title>
+      <link>https://security.example.com/2026/11/examplia-bank-skimming?utm_source=rss&amp;utm_medium=feed</link>
+      <pubDate>Fri, 27 Nov 2026 18:30:00 +0000</pubDate>
+      <description>&lt;p&gt;The &lt;b&gt;fictional&lt;/b&gt; bank said skimmers were found on 12 cash machines.&#x202E; Customers should check their statements.&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>Made-up router firmware patch fixes a remote login flaw</title>
+      <link>https://security.example.com/2026/11/router-patch</link>
+      <comments>https://security.example.com/2026/11/router-patch#comments</comments>
+      <pubDate>Fri, 27 Nov 2026 12:05:00 +0000</pubDate>
+      <description>Version 4.2 of the sample firmware closes a flaw that let anyone log in from the internet.</description>
+    </item>
+    <item>
+      <title>Example payment app adds two-step login for all users</title>
+      <link>https://security.example.com/2026/11/payment-app-2fa</link>
+      <pubDate>Sat, 28 Nov 2026 05:10:00 +0000</pubDate>
+      <description>The change starts next week, the company said.</description>
+    </item>
+    <item>
+      <title>Old story outside the time window</title>
+      <link>https://security.example.com/2026/11/old-story</link>
+      <pubDate>Fri, 20 Nov 2026 09:00:00 +0000</pubDate>
+      <description>This item is older than the window and must be dropped.</description>
+    </item>
+  </channel>
+</rss>

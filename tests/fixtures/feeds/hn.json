@@ -1,0 +1,34 @@
+{
+  "hits": [
+    {
+      "objectID": "90000001",
+      "title": "Show HN: A tiny made-up text editor",
+      "url": "https://editor.example.net/",
+      "points": 412,
+      "num_comments": 128,
+      "created_at_i": 1795809600,
+      "author": "sample_user_1"
+    },
+    {
+      "objectID": "90000002",
+      "title": "Ask HN: How do you back up a home server?",
+      "url": null,
+      "points": 233,
+      "num_comments": 301,
+      "created_at_i": 1795797600,
+      "author": "sample_user_2"
+    },
+    {
+      "objectID": "90000003",
+      "title": "Made-up router firmware patch fixes a remote login flaw",
+      "url": "https://security.example.com/2026/11/router-patch/",
+      "points": 98,
+      "num_comments": 40,
+      "created_at_i": 1795784400,
+      "author": "sample_user_3"
+    }
+  ],
+  "nbHits": 3,
+  "page": 0,
+  "hitsPerPage": 50
+}

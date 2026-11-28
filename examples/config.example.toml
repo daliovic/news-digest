@@ -1,0 +1,70 @@
+data_dir = "~/.local/share/news-digest"
+timezone = "Africa/Tunis"            # IANA name; default: system time zone
+language = "en"                      # digest language
+
+[server]
+port = 8765                          # in tailscale mode, the port `tailscale serve` points to
+local_port = 8766                    # tailscale mode only: second listener for this machine, never served by Tailscale
+remote_access = "off"                # "off" (local only) | "tailscale"
+allowed_logins = []                  # tailscale mode; empty = the tailnet owner (start fails if it cannot be detected)
+hosts = []                           # extra allowed Host entries as "name[:port]"; the MagicDNS name and serve port are detected
+
+[digest]
+window = "24h"
+for_you_max = 8
+history_runs = 5
+areas = [                            # decision areas, in priority order (ids: a-z and -)
+  { id = "money",    title = "Money & banks" },
+  { id = "security", title = "Security & privacy" },
+  { id = "work",     title = "Work & tech stack" },
+  { id = "life",     title = "Daily life" },
+]
+
+[text]
+method = "claude_cli"                # claude_cli | openai_compat | anthropic_compat | codex_cli
+model = "haiku"                      # default model
+models = ["haiku", "sonnet", "opus"] # choices offered on the run page (as today)
+timeout_s = 600
+max_input_tokens = 100000
+max_output_tokens = 8000             # required by Anthropic-compatible APIs
+max_budget_usd = 1.0                 # claude_cli only
+
+# [text]                             # API example
+# method = "openai_compat"
+# base_url = "https://openrouter.ai/api/v1"
+# model = "google/gemini-3-flash"
+# structured = "json_schema"         # json_schema | json_object | none
+# api_key_file = "~/.config/openrouter/api-key"
+# api_key_env = "OPENROUTER_API_KEY" # optional override
+# base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
+
+[text.tasks.radio_script]            # optional per-task override (any [text] key)
+model = "opus"
+max_output_tokens = 16000            # full Arabic diacritics need a lot of tokens
+
+[radio]
+enabled = true
+auto_after_digest = false
+language = "ar"
+script_rules = "msa-tunisia"         # prompt variant: "msa-tunisia" | "plain"
+music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an absolute path to your own file
+section_break_s = 2.0
+target_minutes = 7
+max_sections = 7                     # one TTS request per section; keep under the free daily cap
+keep_wav_days = 7                    # section WAVs and voice.wav are deleted after this (episode.mp3 is kept)
+cache_days = 14                      # cache/tts entries older than this are pruned
+
+[tts]
+provider = "gemini"                  # gemini | openai_compat
+model = "gemini-3.8-flash-tts"
+voice = "Aoede"
+style = "news broadcast"
+api_key_file = "~/.config/gemini/api-key"
+daily_request_cap = 10               # counts failed requests too
+min_interval_s = 30                  # wait between section requests (free-tier per-minute limits); check RPM in AI Studio
+quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
+
+[tts.prices]                         # USD per 1M tokens; the app warns when `checked` is over 60 days old
+checked = "2026-11-28"
+input = 0.50                         # doubles to 1.00 on 2027-01-01
+output = 9.00                        # doubles to 18.00 on 2027-01-01

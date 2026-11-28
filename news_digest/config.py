@@ -1,0 +1,781 @@
+"""Load and check config.toml (spec section 3).
+
+Rules:
+- The path comes from `--config`, then `NEWS_DIGEST_CONFIG`, then ~/.config/news-digest/config.toml.
+- Unknown keys are an error. Every error names the file and the key.
+- A key value (not a key file path) in the config stops the app. Error messages never show the value.
+- Paths expand `~`.
+- A key file that group or others can read gives a warning. Key files are never opened here: only their mode
+  is checked.
+"""
+
+import contextlib
+import datetime as dt
+import os
+import re
+import stat
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+ENV_CONFIG = "NEWS_DIGEST_CONFIG"
+DEFAULT_CONFIG_PATH = "~/.config/news-digest/config.toml"
+DEFAULT_DATA_DIR = "~/.local/share/news-digest"
+DEFAULT_MUSIC = "music/nastelbom-breaking-news-news-629327.mp3"
+
+TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
+API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
+STRUCTURED_MODES = ("json_schema", "json_object", "none")
+TEXT_TASKS = ("shortlist", "digest", "radio_script")
+REMOTE_ACCESS_MODES = ("off", "tailscale")
+SCRIPT_RULES = ("msa-tunisia", "plain")
+TTS_PROVIDERS = ("gemini", "openai_compat")
+RESERVED_SECTION_IDS = ("forums", "also")
+
+# A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
+# `_file` and `_env`.
+SECRET_KEY_NAME = re.compile(r"(^|_)(api_?key|key|token|secret|password|passwd|credentials?)$", re.IGNORECASE)
+# A value that looks like an API key or token (OpenAI, Anthropic, Google, GitHub, GitLab, Slack).
+SECRET_VALUE = re.compile(r"^\s*((?i:bearer)\s+)?(sk-|AIza|ghp_|gho_|github_pat_|glpat-|xox[abpr]-)")
+
+AREA_ID = re.compile(r"^[a-z]+(-[a-z]+)*$")
+WINDOW = re.compile(r"^([1-9][0-9]*)([hd])$")
+LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+HOST_ENTRY = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$")
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+URL = re.compile(r"^https?://[^/\s?#@]+(/[^\s?#]*)?$")
+MAX_WINDOW_HOURS = 30 * 24
+
+
+class ConfigError(Exception):
+    """The config file is missing, cannot be parsed, or has invalid values."""
+
+    def __init__(self, errors: list[str]):
+        self.errors = list(errors)
+        super().__init__("\n".join(self.errors))
+
+
+@dataclass(frozen=True)
+class Area:
+    id: str
+    title: str
+
+
+@dataclass(frozen=True)
+class ServerConfig:
+    port: int = 8765
+    local_port: int = 8766
+    remote_access: str = "off"
+    allowed_logins: tuple[str, ...] = ()
+    hosts: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class DigestConfig:
+    window: str = "24h"
+    window_hours: int = 24
+    for_you_max: int = 8
+    history_runs: int = 5
+    areas: tuple[Area, ...] = ()
+
+
+@dataclass(frozen=True)
+class TextConfig:
+    method: str = "claude_cli"
+    model: str = "haiku"
+    models: tuple[str, ...] = ("haiku",)
+    timeout_s: int = 600
+    max_input_tokens: int = 100_000
+    max_output_tokens: int = 8000
+    max_budget_usd: float = 1.0
+    base_url: str | None = None
+    structured: str = "json_schema"
+    api_key_file: Path | None = None
+    api_key_env: str | None = None
+
+
+@dataclass(frozen=True)
+class RadioConfig:
+    enabled: bool = False
+    auto_after_digest: bool = False
+    language: str = "en"
+    script_rules: str = "plain"
+    music: str = DEFAULT_MUSIC  # a bundled path ("music/...") or an absolute path
+    section_break_s: float = 2.0
+    target_minutes: int = 7
+    max_sections: int = 7
+    keep_wav_days: int = 7
+    cache_days: int = 14
+
+
+@dataclass(frozen=True)
+class TtsPrices:
+    checked: dt.date
+    input: float  # USD per 1M input tokens
+    output: float  # USD per 1M output tokens
+
+
+@dataclass(frozen=True)
+class TtsConfig:
+    provider: str = "gemini"
+    model: str = "gemini-3.8-flash-tts"
+    voice: str = "Aoede"
+    style: str = "news broadcast"
+    base_url: str | None = None
+    api_key_file: Path | None = None
+    api_key_env: str | None = None
+    daily_request_cap: int = 10
+    min_interval_s: float = 30.0
+    quota_reset: str = "America/Los_Angeles"
+    prices: TtsPrices | None = None
+
+
+@dataclass(frozen=True)
+class Config:
+    path: Path
+    data_dir: Path
+    timezone: str
+    language: str
+    server: ServerConfig
+    digest: DigestConfig
+    text: TextConfig
+    radio: RadioConfig
+    tts: TtsConfig
+    text_tasks: Mapping[str, TextConfig] = field(default_factory=dict)
+    warnings: tuple[str, ...] = ()
+
+    def text_for(self, task: str) -> TextConfig:
+        """The text config for one task: [text] with the [text.tasks.<task>] override applied."""
+        if task not in TEXT_TASKS:
+            raise ValueError(f"unknown text task: {task}")
+        return self.text_tasks.get(task, self.text)
+
+
+DEFAULT_AREAS = (
+    Area("money", "Money & banks"),
+    Area("security", "Security & privacy"),
+    Area("work", "Work & tech stack"),
+    Area("life", "Daily life"),
+)
+
+TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts"}
+SERVER_KEYS = {"port", "local_port", "remote_access", "allowed_logins", "hosts"}
+DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
+AREA_KEYS = {"id", "title"}
+TEXT_KEYS = {
+    "method",
+    "model",
+    "models",
+    "timeout_s",
+    "max_input_tokens",
+    "max_output_tokens",
+    "max_budget_usd",
+    "base_url",
+    "structured",
+    "api_key_file",
+    "api_key_env",
+    "tasks",
+}
+TASK_KEYS = TEXT_KEYS - {"tasks"}
+RADIO_KEYS = {
+    "enabled",
+    "auto_after_digest",
+    "language",
+    "script_rules",
+    "music",
+    "section_break_s",
+    "target_minutes",
+    "max_sections",
+    "keep_wav_days",
+    "cache_days",
+}
+TTS_KEYS = {
+    "provider",
+    "model",
+    "voice",
+    "style",
+    "base_url",
+    "api_key_file",
+    "api_key_env",
+    "daily_request_cap",
+    "min_interval_s",
+    "quota_reset",
+    "prices",
+}
+PRICE_KEYS = {"checked", "input", "output"}
+
+_MISSING = object()
+
+
+def resolve_config_path(cli_value: str | None = None, environ: Mapping[str, str] | None = None) -> Path:
+    """`--config`, then $NEWS_DIGEST_CONFIG, then the default path, with `~` expanded."""
+    env = os.environ if environ is None else environ
+    raw = cli_value or env.get(ENV_CONFIG) or DEFAULT_CONFIG_PATH
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError as e:  # no home directory to expand `~`
+        raise ConfigError([f"{raw}: cannot expand ~ ({e})"]) from e
+
+
+def load_config(cli_value: str | None = None, environ: Mapping[str, str] | None = None) -> Config:
+    """Find, read and check the config file. Raises ConfigError with every problem found."""
+    return load_config_file(resolve_config_path(cli_value, environ))
+
+
+def load_config_file(path: Path) -> Config:
+    try:
+        raw_bytes = path.read_bytes()
+    except FileNotFoundError:
+        raise ConfigError([f"{path}: config file not found (create one with `news-digest init`)"]) from None
+    except OSError as e:
+        raise ConfigError([f"{path}: cannot read config file ({e.strerror})"]) from None
+    try:
+        data = tomllib.loads(raw_bytes.decode("utf-8"))
+    except UnicodeDecodeError:
+        raise ConfigError([f"{path}: config file is not valid UTF-8"]) from None
+    except tomllib.TOMLDecodeError as e:
+        raise ConfigError([f"{path}: invalid TOML ({e})"]) from None
+    return parse_config(data, path)
+
+
+def parse_config(data: Mapping[str, Any], path: Path) -> Config:
+    """Check a parsed TOML document. `path` is used in messages and as Config.path."""
+    secrets = find_secrets(data)
+    if secrets:
+        raise ConfigError(
+            [
+                f"{path}: {key}: key values are not allowed in config; put the key in a file (mode 600) and set "
+                "api_key_file, or name an environment variable with api_key_env"
+                for key in secrets
+            ]
+        )
+    c = _Checker(path)
+    c.unknown_keys(data, TOP_KEYS, "")
+    language = c.get(data, "language", "", "str", "en", check=_check_language)
+    tz_value = c.get(data, "timezone", "", "str", None, check=_check_timezone)
+    timezone = tz_value if tz_value is not None else system_timezone()
+    data_dir = c.path(data, "data_dir", "", None) or _expand_default(DEFAULT_DATA_DIR, c)
+
+    server = _parse_server(c, c.table(data, "server", ""))
+    digest = _parse_digest(c, c.table(data, "digest", ""))
+    text_table = c.table(data, "text", "")
+    text = _parse_text(c, text_table, "text.", TextConfig(), top=True)
+    tasks: dict[str, TextConfig] = {}
+    tasks_table = c.table(text_table, "tasks", "text.")
+    for task, override in tasks_table.items():
+        key = f"text.tasks.{task}"
+        if task not in TEXT_TASKS:
+            c.error(key, f"unknown task (known: {', '.join(TEXT_TASKS)})")
+            continue
+        if not isinstance(override, dict):
+            c.error(key, "must be a table")
+            continue
+        tasks[task] = _parse_text(c, override, key + ".", text, top=False)
+    radio = _parse_radio(c, c.table(data, "radio", ""), language)
+    tts = _parse_tts(c, c.table(data, "tts", ""))
+
+    if c.errors:
+        raise ConfigError(c.errors)
+    key_files = [("text.api_key_file", text.api_key_file), ("tts.api_key_file", tts.api_key_file)]
+    key_files += [(f"text.tasks.{t}.api_key_file", tc.api_key_file) for t, tc in tasks.items()]
+    warnings = _key_file_warnings(path, key_files)
+    return Config(
+        path=path,
+        data_dir=data_dir,
+        timezone=timezone,
+        language=language,
+        server=server,
+        digest=digest,
+        text=text,
+        radio=radio,
+        tts=tts,
+        text_tasks=tasks,
+        warnings=tuple(warnings),
+    )
+
+
+def find_secrets(data: Any, prefix: str = "") -> list[str]:
+    """Dotted names of every key that holds, or looks like it holds, a secret value."""
+    found: list[str] = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            key = f"{prefix}{k}"
+            if SECRET_KEY_NAME.search(str(k)) and not isinstance(v, dict):
+                found.append(key)
+            else:
+                found += find_secrets(v, key + ".")
+    elif isinstance(data, list):
+        for i, v in enumerate(data):
+            found += find_secrets(v, f"{prefix[:-1]}[{i}].")
+    elif isinstance(data, str) and SECRET_VALUE.match(data):
+        found.append(prefix[:-1])
+    return found
+
+
+def system_timezone() -> str:
+    """The IANA name of the system time zone, or "UTC" when it cannot be found."""
+    candidates = []
+    tz_env = os.environ.get("TZ", "").lstrip(":")
+    if tz_env:
+        candidates.append(tz_env)
+    with contextlib.suppress(OSError):
+        candidates.append(Path("/etc/timezone").read_text(encoding="utf-8").strip())
+    try:
+        target = os.readlink("/etc/localtime")
+        if "zoneinfo/" in target:
+            candidates.append(target.split("zoneinfo/", 1)[1])
+    except OSError:
+        pass
+    for name in candidates:
+        if name and _check_timezone(name) is None:
+            return name
+    return "UTC"
+
+
+def ensure_data_dir(cfg: Config) -> Path:
+    """Create the data folder and its fixed sub-folders (mode 700 for new folders)."""
+    for sub in (cfg.data_dir, cfg.data_dir / "runs", cfg.data_dir / "cache" / "tts"):
+        sub.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return cfg.data_dir
+
+
+# --- sections ---------------------------------------------------------------------------------------
+
+
+def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
+    p = "server."
+    c.unknown_keys(t, SERVER_KEYS, p)
+    port = c.get(t, "port", p, "int", 8765, check=_check_port)
+    local_port = c.get(t, "local_port", p, "int", port + 1 if port < 65535 else port - 1, check=_check_port)
+    if local_port == port:
+        c.error(p + "local_port", "must differ from server.port")
+    remote_access = c.get(t, "remote_access", p, "str", "off", check=_enum(REMOTE_ACCESS_MODES))
+    logins = c.get(t, "allowed_logins", p, "list[str]", [], check=_check_non_empty_items)
+    hosts = c.get(t, "hosts", p, "list[str]", [], check=_check_hosts)
+    return ServerConfig(port, local_port, remote_access, tuple(logins), tuple(hosts))
+
+
+def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
+    p = "digest."
+    c.unknown_keys(t, DIGEST_KEYS, p)
+    window = c.get(t, "window", p, "str", "24h", check=_check_window)
+    m = WINDOW.match(window)
+    hours = int(m[1]) * (24 if m[2] == "d" else 1) if m else 24
+    for_you_max = c.get(t, "for_you_max", p, "int", 8, check=_int_range(0, 20))
+    history_runs = c.get(t, "history_runs", p, "int", 5, check=_int_range(0, 100))
+    areas = DEFAULT_AREAS
+    raw_areas = t.get("areas", _MISSING)
+    if raw_areas is not _MISSING:
+        areas = _parse_areas(c, raw_areas)
+    return DigestConfig(window, hours, for_you_max, history_runs, areas)
+
+
+def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:
+    key = "digest.areas"
+    if not isinstance(raw, list) or not raw:
+        c.error(key, "must be a non-empty list of { id, title } tables")
+        return DEFAULT_AREAS
+    areas, seen = [], set()
+    for i, a in enumerate(raw):
+        k = f"{key}[{i}]"
+        if not isinstance(a, dict):
+            c.error(k, "must be a table { id, title }")
+            continue
+        c.unknown_keys(a, AREA_KEYS, k + ".")
+        area_id = c.get(a, "id", k + ".", "str", _MISSING, check=_check_area_id)
+        title = c.get(a, "title", k + ".", "str", _MISSING, check=_check_title)
+        if area_id is _MISSING or title is _MISSING:
+            continue
+        if area_id in seen:
+            c.error(k + ".id", f"duplicate area id {area_id!r}")
+        seen.add(area_id)
+        areas.append(Area(area_id, title))
+    return tuple(areas)
+
+
+def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) -> TextConfig:
+    c.unknown_keys(t, TEXT_KEYS if top else TASK_KEYS, p)
+    method = c.get(t, "method", p, "str", base.method, check=_enum(TEXT_METHODS))
+    model = c.get(t, "model", p, "str", base.model, check=_check_non_empty)
+    models = base.models
+    if top:
+        models = tuple(c.get(t, "models", p, "list[str]", [model], check=_check_models))
+        if model not in models:
+            c.error(p + "model", f"{model!r} is not in text.models")
+    elif "models" in t:
+        models = tuple(c.get(t, "models", p, "list[str]", list(base.models), check=_check_models))
+    timeout_s = c.get(t, "timeout_s", p, "int", base.timeout_s, check=_int_range(1, 24 * 3600))
+    max_in = c.get(t, "max_input_tokens", p, "int", base.max_input_tokens, check=_int_range(1000, 10_000_000))
+    max_out = c.get(t, "max_output_tokens", p, "int", base.max_output_tokens, check=_int_range(1, 1_000_000))
+    budget = c.get(t, "max_budget_usd", p, "float", base.max_budget_usd, check=_float_range(0.0, 1000.0, True))
+    base_url = c.get(t, "base_url", p, "str", base.base_url, check=_check_url)
+    structured = c.get(t, "structured", p, "str", base.structured, check=_enum(STRUCTURED_MODES))
+    key_file = c.path(t, "api_key_file", p, base.api_key_file)
+    key_env = c.get(t, "api_key_env", p, "str", base.api_key_env, check=_check_env_name)
+    if base_url is not None:
+        base_url = base_url.rstrip("/")
+    if method in API_TEXT_METHODS and not base_url and "base_url" not in t:
+        c.error(p + "base_url", f"is required when method is {method!r}")
+    if method == "anthropic_compat" and base_url and base_url.endswith("/v1"):
+        c.error(p + "base_url", "must not end with /v1 for anthropic_compat (the app adds /v1/messages)")
+    return TextConfig(
+        method,
+        model,
+        models,
+        timeout_s,
+        max_in,
+        max_out,
+        float(budget),
+        base_url,
+        structured,
+        key_file,
+        key_env,
+    )
+
+
+def _parse_radio(c: "_Checker", t: dict, language: str) -> RadioConfig:
+    p = "radio."
+    c.unknown_keys(t, RADIO_KEYS, p)
+    d = RadioConfig()
+    return RadioConfig(
+        enabled=c.get(t, "enabled", p, "bool", d.enabled),
+        auto_after_digest=c.get(t, "auto_after_digest", p, "bool", d.auto_after_digest),
+        language=c.get(t, "language", p, "str", language, check=_check_language),
+        script_rules=c.get(t, "script_rules", p, "str", d.script_rules, check=_enum(SCRIPT_RULES)),
+        music=c.music(t, "music", p, d.music),
+        section_break_s=float(
+            c.get(t, "section_break_s", p, "float", d.section_break_s, check=_float_range(0.0, 10.0))
+        ),
+        target_minutes=c.get(t, "target_minutes", p, "int", d.target_minutes, check=_int_range(1, 60)),
+        max_sections=c.get(t, "max_sections", p, "int", d.max_sections, check=_int_range(3, 20)),
+        keep_wav_days=c.get(t, "keep_wav_days", p, "int", d.keep_wav_days, check=_int_range(0, 3650)),
+        cache_days=c.get(t, "cache_days", p, "int", d.cache_days, check=_int_range(0, 3650)),
+    )
+
+
+def _parse_tts(c: "_Checker", t: dict) -> TtsConfig:
+    p = "tts."
+    c.unknown_keys(t, TTS_KEYS, p)
+    d = TtsConfig()
+    provider = c.get(t, "provider", p, "str", d.provider, check=_enum(TTS_PROVIDERS))
+    base_url = c.get(t, "base_url", p, "str", None, check=_check_url)
+    if base_url is not None:
+        base_url = base_url.rstrip("/")
+    if provider == "openai_compat" and not base_url and "base_url" not in t:
+        c.error(p + "base_url", "is required when provider is 'openai_compat'")
+    default_reset = "America/Los_Angeles" if provider == "gemini" else "UTC"
+    prices = None
+    if "prices" in t:
+        prices = _parse_prices(c, c.table(t, "prices", p))
+    return TtsConfig(
+        provider=provider,
+        model=c.get(t, "model", p, "str", d.model, check=_check_non_empty),
+        voice=c.get(t, "voice", p, "str", d.voice, check=_check_non_empty),
+        style=c.get(t, "style", p, "str", d.style),
+        base_url=base_url,
+        api_key_file=c.path(t, "api_key_file", p, None),
+        api_key_env=c.get(t, "api_key_env", p, "str", None, check=_check_env_name),
+        daily_request_cap=c.get(t, "daily_request_cap", p, "int", d.daily_request_cap, check=_int_range(1, 100_000)),
+        min_interval_s=float(c.get(t, "min_interval_s", p, "float", d.min_interval_s, check=_float_range(0.0, 3600.0))),
+        quota_reset=c.get(t, "quota_reset", p, "str", default_reset, check=_check_timezone),
+        prices=prices,
+    )
+
+
+def _parse_prices(c: "_Checker", t: dict) -> TtsPrices | None:
+    p = "tts.prices."
+    c.unknown_keys(t, PRICE_KEYS, p)
+    checked = t.get("checked", _MISSING)
+    day: dt.date | None = None
+    if checked is _MISSING:
+        c.error(p + "checked", "is required (the date the prices were checked, YYYY-MM-DD)")
+    elif isinstance(checked, dt.date) and not isinstance(checked, dt.datetime):
+        day = checked
+    elif isinstance(checked, str):
+        try:
+            day = dt.date.fromisoformat(checked)
+        except ValueError:
+            c.error(p + "checked", "must be a date as YYYY-MM-DD")
+    else:
+        c.error(p + "checked", "must be a date as YYYY-MM-DD")
+    price_in = c.get(t, "input", p, "float", _MISSING, check=_float_range(0.0, 10_000.0))
+    price_out = c.get(t, "output", p, "float", _MISSING, check=_float_range(0.0, 10_000.0))
+    if day is None or price_in is _MISSING or price_out is _MISSING:
+        return None
+    return TtsPrices(day, float(price_in), float(price_out))
+
+
+def _expand_default(raw: str, c: "_Checker") -> Path:
+    try:
+        return Path(raw).expanduser()
+    except RuntimeError:
+        c.error("data_dir", "cannot expand the default ~/.local/share/news-digest (no home directory)")
+        return Path(raw)
+
+
+def _key_file_warnings(config_path: Path, key_files: list[tuple[str, Path | None]]) -> list[str]:
+    warnings, seen = [], set()
+    for key, path in key_files:
+        if path is None or path in seen:
+            continue
+        seen.add(path)
+        try:
+            mode = path.stat().st_mode
+        except OSError:
+            continue  # a missing key file is reported by `news-digest doctor`
+        if mode & (stat.S_IRGRP | stat.S_IROTH):
+            warnings.append(
+                f"{config_path}: {key}: key file {path} can be read by group or others "
+                f"(mode {stat.S_IMODE(mode):03o}); run: chmod 600 {path}"
+            )
+    return warnings
+
+
+# --- checker ------------------------------------------------------------------------------------------
+
+
+class _Checker:
+    """Collects errors as "<file>: <dotted.key>: <message>"."""
+
+    def __init__(self, path: Path):
+        self.path_name = str(path)
+        self.errors: list[str] = []
+
+    def error(self, key: str, message: str) -> None:
+        self.errors.append(f"{self.path_name}: {key}: {message}")
+
+    def unknown_keys(self, table: Mapping[str, Any], known: set[str], prefix: str) -> None:
+        for k in table:
+            if k not in known:
+                self.error(f"{prefix}{k}", "unknown key")
+
+    def table(self, parent: Mapping[str, Any], name: str, prefix: str) -> dict:
+        value = parent.get(name, {})
+        if not isinstance(value, dict):
+            self.error(prefix + name, "must be a table")
+            return {}
+        return value
+
+    def get(
+        self,
+        table: Mapping[str, Any],
+        name: str,
+        prefix: str,
+        kind: str,
+        default: Any,
+        check: Callable[[Any], str | None] | None = None,
+    ) -> Any:
+        key = prefix + name
+        if name not in table:
+            if default is _MISSING:
+                self.error(key, "is required")
+            return default
+        value = table[name]
+        if not _is_kind(value, kind):
+            self.error(key, f"must be {_KIND_NAMES[kind]}")
+            return default
+        if check is not None:
+            problem = check(value)
+            if problem:
+                self.error(key, problem)
+                return default
+        return value
+
+    def path(self, table: Mapping[str, Any], name: str, prefix: str, default: Path | None) -> Path | None:
+        """An absolute path, or one that starts with `~`, returned with `~` expanded."""
+        if name not in table:
+            return default
+        key = prefix + name
+        raw = self.get(table, name, prefix, "str", _MISSING)
+        if raw is _MISSING:
+            return default
+        expanded = self._expand(key, raw)
+        if expanded is None:
+            return default
+        if not expanded.is_absolute():
+            self.error(key, "must be an absolute path or start with ~")
+            return default
+        return expanded
+
+    def music(self, table: Mapping[str, Any], name: str, prefix: str, default: str) -> str:
+        """A bundled path (music/<file>) or an absolute path (or one that starts with `~`)."""
+        if name not in table:
+            return default
+        raw = self.get(table, name, prefix, "str", _MISSING, check=_check_non_empty)
+        if raw is _MISSING:
+            return default
+        if raw.startswith("music/"):
+            if ".." in Path(raw).parts or raw.endswith("/"):
+                self.error(prefix + name, "a bundled path must be music/<file name>")
+                return default
+            return raw
+        expanded = self._expand(prefix + name, raw)
+        if expanded is None:
+            return default
+        if not expanded.is_absolute():
+            self.error(prefix + name, "must be a bundled path (music/<file>) or an absolute path")
+            return default
+        return str(expanded)
+
+    def _expand(self, key: str, raw: str) -> Path | None:
+        if not raw.strip():
+            self.error(key, "must not be empty")
+            return None
+        try:
+            return Path(raw).expanduser()
+        except RuntimeError:
+            self.error(key, "cannot expand ~ (no home directory)")
+            return None
+
+
+_KIND_NAMES = {
+    "str": "a string",
+    "int": "an integer",
+    "float": "a number",
+    "bool": "true or false",
+    "list[str]": "a list of strings",
+}
+
+
+def _is_kind(value: Any, kind: str) -> bool:
+    if kind == "str":
+        return isinstance(value, str)
+    if kind == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "float":
+        return isinstance(value, int | float) and not isinstance(value, bool)
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "list[str]":
+        return isinstance(value, list) and all(isinstance(v, str) for v in value)
+    raise ValueError(kind)
+
+
+# --- value checks (return a problem, or None) -----------------------------------------------------------
+
+
+def _enum(choices: tuple[str, ...]) -> Callable[[str], str | None]:
+    def check(value: str) -> str | None:
+        return None if value in choices else f"must be one of: {', '.join(choices)}"
+
+    return check
+
+
+def _int_range(low: int, high: int) -> Callable[[int], str | None]:
+    def check(value: int) -> str | None:
+        return None if low <= value <= high else f"must be between {low} and {high}"
+
+    return check
+
+
+def _float_range(low: float, high: float, exclusive_low: bool = False) -> Callable[[float], str | None]:
+    def check(value: float) -> str | None:
+        ok = (value > low if exclusive_low else value >= low) and value <= high
+        if ok:
+            return None
+        return (
+            f"must be more than {low:g} and at most {high:g}"
+            if exclusive_low
+            else f"must be between {low:g} and {high:g}"
+        )
+
+    return check
+
+
+def _check_port(value: int) -> str | None:
+    return None if 1 <= value <= 65535 else "must be a port between 1 and 65535"
+
+
+def _check_non_empty(value: str) -> str | None:
+    return None if value.strip() else "must not be empty"
+
+
+def _check_non_empty_items(values: list[str]) -> str | None:
+    return None if all(v.strip() for v in values) else "must not contain empty strings"
+
+
+def _check_models(values: list[str]) -> str | None:
+    if not values:
+        return "must not be empty"
+    if not all(v.strip() for v in values):
+        return "must not contain empty strings"
+    if len(set(values)) != len(values):
+        return "must not repeat a model"
+    return None
+
+
+def _check_hosts(values: list[str]) -> str | None:
+    for v in values:
+        m = HOST_ENTRY.match(v)
+        if not m or (m[2] and not 1 <= int(m[2][1:]) <= 65535):
+            return f"{v!r} is not a host entry like name or name:port"
+    return None
+
+
+def _check_window(value: str) -> str | None:
+    m = WINDOW.match(value)
+    if not m:
+        return "must be a number of hours or days, like 24h or 2d"
+    hours = int(m[1]) * (24 if m[2] == "d" else 1)
+    return None if hours <= MAX_WINDOW_HOURS else f"must be at most {MAX_WINDOW_HOURS}h"
+
+
+def _check_area_id(value: str) -> str | None:
+    if not AREA_ID.match(value):
+        return "must use only a to z and -, like daily-life"
+    if value in RESERVED_SECTION_IDS:
+        return f"{value!r} is reserved for a fixed digest section"
+    return None
+
+
+def _check_title(value: str) -> str | None:
+    if not value.strip():
+        return "must not be empty"
+    return None if len(value) <= 60 else "must be at most 60 characters"
+
+
+def _check_language(value: str) -> str | None:
+    return None if LANGUAGE.match(value) else "must be a language code like en or ar"
+
+
+def _check_timezone(value: str) -> str | None:
+    if not value or value.startswith("/") or ".." in value:
+        return "must be an IANA time zone name like Africa/Tunis"
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError):
+        return "must be an IANA time zone name like Africa/Tunis"
+    return None
+
+
+def _check_url(value: str) -> str | None:
+    if not URL.match(value):
+        return "must be an http or https URL without user name, password, query or fragment"
+    return None
+
+
+def _check_env_name(value: str) -> str | None:
+    return None if ENV_NAME.match(value) else "must be an environment variable name like OPENROUTER_API_KEY"
+
+
+__all__ = [
+    "Area",
+    "Config",
+    "ConfigError",
+    "DigestConfig",
+    "RadioConfig",
+    "ServerConfig",
+    "TextConfig",
+    "TtsConfig",
+    "TtsPrices",
+    "ensure_data_dir",
+    "find_secrets",
+    "load_config",
+    "load_config_file",
+    "parse_config",
+    "resolve_config_path",
+    "system_timezone",
+]

@@ -1,0 +1,53 @@
+{
+  "sections": {
+    "security": "Security",
+    "stack": "My stack",
+    "tech": "Tech",
+    "money": "Money"
+  },
+  "sources": [
+    {
+      "section": "security",
+      "name": "Example Security Wire",
+      "type": "rss",
+      "limit": 15,
+      "url": "https://security.example.com/feed.xml"
+    },
+    {
+      "section": "stack",
+      "name": "Sample Dev Blog",
+      "type": "rss",
+      "limit": 5,
+      "min_hours": 72,
+      "url": "https://blog.example.org/atom.xml"
+    },
+    {
+      "section": "money",
+      "name": "Example Broken Feed",
+      "type": "rss",
+      "limit": 5,
+      "url": "https://broken.example.com/feed.xml"
+    },
+    {
+      "section": "tech",
+      "name": "Hacker News",
+      "type": "hn",
+      "limit": 15,
+      "url": "https://hn.algolia.com/api/v1/search_by_date?tags=story&numericFilters=created_at_i>{since},points>50"
+    },
+    {
+      "section": "tech",
+      "name": "Lobste.rs",
+      "type": "lobsters",
+      "limit": 10,
+      "url": "https://lobste.rs/hottest.json"
+    },
+    {
+      "section": "tech",
+      "name": "r/examplehomelab",
+      "type": "reddit",
+      "subreddit": "examplehomelab",
+      "limit": 5
+    }
+  ]
+}
