@@ -74,6 +74,7 @@ def test_tables_have_the_columns_of_spec_4_3(tmp_path):
         "output_tokens",
         "cost_usd",
         "created_at",
+        "kind",
     ]
     assert columns(conn, "prefs") == ["key", "value"]
     assert columns(conn, "schema_version") == ["version"]

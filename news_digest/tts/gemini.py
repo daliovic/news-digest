@@ -1,1 +1,198 @@
-"""Gemini generateContent TTS adapter with countTokens check (task T6.1)."""
+"""Gemini TTS adapter: `generateContent`, checked first with `countTokens` on the exact same body.
+
+Request shape (from the prototype's src/gemini_tts.py, single voice, and the M0.5 test):
+
+    {"contents": [{"parts": [{"text": "<section>", "speechMetadata": {"style": "news broadcast"}}]}],
+     "generationConfig": {"responseModalities": ["AUDIO"],
+                          "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": "Aoede"}}}}}
+
+countTokens takes `{"generateContentRequest": {"model": "models/<model>", ...that body...}}`. It parses the whole
+request, generates no audio and uses no TTS quota. The body is serialized once and those bytes are what
+generateContent receives, so the check and the request can never differ.
+
+The key goes only in the `x-goog-api-key` header, never in the URL.
+"""
+
+import base64
+import binascii
+import json
+from dataclasses import dataclass
+from typing import Any
+
+from . import audio
+from .base import BadAudio, ConfigError, ProviderError, QuotaExceeded, RequestRejected, TtsRequest
+from .engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, SectionTts, Sent
+from .http import HttpClient, HttpResponse, TransportError, UrllibClient
+
+DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
+DEFAULT_MODEL = "gemini-3.8-flash-tts"
+MAX_INPUT_TOKENS = 8192  # per request (model page)
+MAX_OUTPUT_TOKENS = 15_000  # estimated audio tokens; a margin under the 16,384 limit
+COUNT_TIMEOUT_S = 60
+GENERATE_TIMEOUT_S = 300
+MESSAGE_LIMIT = 300  # characters of a provider error message kept in our error
+
+
+@dataclass(frozen=True)
+class GeminiBody:
+    text: str
+    body_json: str  # the generateContent body, serialized once
+
+
+class GeminiTts(SectionTts):
+    provider = "gemini"
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        base_url: str | None = None,
+        http: HttpClient | None = None,
+        model: str = DEFAULT_MODEL,
+        **kwargs: Any,
+    ):
+        super().__init__(model=model, **kwargs)
+        self._api_key = api_key
+        self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
+        self.http = http or UrllibClient()
+
+    def _prepare(self, index: int, text: str, req: TtsRequest, model: str) -> GeminiBody:
+        part: dict[str, Any] = {"text": text}
+        if req.style:
+            part["speechMetadata"] = {"style": req.style}
+        body = {
+            "contents": [{"parts": [part]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": req.voice}}},
+            },
+        }
+        return GeminiBody(text, json.dumps(body, ensure_ascii=False))
+
+    def _check(self, prepared: GeminiBody, model: str) -> int:
+        audio_tokens = len(prepared.text) * AUDIO_S_PER_CHAR * AUDIO_TOKENS_PER_S
+        if audio_tokens > MAX_OUTPUT_TOKENS:
+            raise RequestRejected(
+                f"a section of {len(prepared.text)} characters gives about {audio_tokens:.0f} audio tokens, over the "
+                f"{MAX_OUTPUT_TOKENS} limit; make the section shorter"
+            )
+        wrapped = {"generateContentRequest": {"model": f"models/{model}", **json.loads(prepared.body_json)}}
+        r = self._post(model, "countTokens", json.dumps(wrapped, ensure_ascii=False).encode("utf-8"), COUNT_TIMEOUT_S)
+        if r.status != 200:
+            raise _error("countTokens (nothing was sent)", r)
+        total = _json(r, "countTokens").get("totalTokens")
+        if not isinstance(total, int) or isinstance(total, bool):
+            raise ProviderError("Gemini countTokens: the answer has no totalTokens")
+        if total > MAX_INPUT_TOKENS:
+            raise RequestRejected(f"a section has {total} input tokens, over the {MAX_INPUT_TOKENS} limit")
+        return total
+
+    def _send(self, prepared: GeminiBody, model: str) -> Sent:
+        r = self._post(model, "generateContent", prepared.body_json.encode("utf-8"), GENERATE_TIMEOUT_S)
+        if r.status != 200:
+            raise _error("generateContent", r)
+        data = _json(r, "generateContent")
+        block = (data.get("promptFeedback") or {}).get("blockReason")
+        if block:
+            raise RequestRejected(f"Gemini blocked the request ({block})")
+        wav = _audio(data)
+        usage = data.get("usageMetadata") or {}
+        return Sent(
+            wav=wav,
+            request_id=data.get("responseId") if isinstance(data.get("responseId"), str) else None,
+            input_tokens=_int(usage.get("promptTokenCount")),
+            output_tokens=_int(usage.get("candidatesTokenCount")),
+        )
+
+    def _post(self, model: str, method: str, body: bytes, timeout: float) -> HttpResponse:
+        url = f"{self.base_url}/models/{model}:{method}"
+        headers = {"Content-Type": "application/json", "x-goog-api-key": self._api_key}
+        try:
+            return self.http.post(url, headers, body, timeout)
+        except TransportError as e:
+            counted = "" if method == "countTokens" else "; it may still have counted, so it is not retried"
+            raise ProviderError(f"Gemini {method}: {e}{counted}") from e
+
+
+def _audio(data: dict) -> bytes:
+    candidates = data.get("candidates") or []
+    first = candidates[0] if candidates and isinstance(candidates[0], dict) else {}
+    parts = (first.get("content") or {}).get("parts") or []
+    for part in parts:
+        inline = part.get("inlineData") if isinstance(part, dict) else None
+        if isinstance(inline, dict) and inline.get("data"):
+            try:
+                raw = base64.b64decode(inline["data"], validate=True)
+            except (binascii.Error, ValueError, TypeError) as e:
+                raise BadAudio("Gemini audio is not valid base64") from e
+            wav, _ = audio.to_wav(raw, str(inline.get("mimeType", "")))
+            return wav
+    reason = first.get("finishReason") or "none"
+    raise BadAudio(f"Gemini answered without audio (finishReason {reason})")
+
+
+def _json(r: HttpResponse, what: str) -> dict:
+    try:
+        data = json.loads(r.body)
+    except ValueError as e:
+        raise ProviderError(f"Gemini {what}: the answer is not JSON") from e
+    if not isinstance(data, dict):
+        raise ProviderError(f"Gemini {what}: the answer is not a JSON object")
+    return data
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _error(what: str, r: HttpResponse) -> Exception:
+    """Map an HTTP error from Google to a TtsError. Google errors look like
+    {"error": {"code": 429, "message": "...", "status": "RESOURCE_EXHAUSTED", "details": [...]}}."""
+    try:
+        err = json.loads(r.body or b"{}").get("error") or {}
+    except (ValueError, AttributeError):
+        err = {}
+    if not isinstance(err, dict):
+        err = {}
+    status = str(err.get("status") or "")
+    message = str(err.get("message") or "")[:MESSAGE_LIMIT]
+    text = f"Gemini {what}: HTTP {r.status}{' ' + status if status else ''}{': ' + message if message else ''}"
+    if r.status == 429:
+        scope = quota_scope(err.get("details") or [])
+        if scope == "minute":
+            return QuotaExceeded(f"{text}. Per-minute limit: try again in a minute", scope="minute")
+        if scope == "day":
+            return QuotaExceeded(f"{text}. Daily quota used up: no more TTS requests today", scope="day")
+        return QuotaExceeded(text, scope="unknown")
+    if r.status in (401, 403):
+        return ConfigError(f"{text} (check the key in tts.api_key_file)")
+    if r.status == 404:
+        return ConfigError(f"{text} (check tts.model)")
+    if 400 <= r.status < 500:
+        return RequestRejected(text)
+    return ProviderError(text)
+
+
+def quota_scope(details: Any) -> str:
+    """ "day", "minute" or "unknown", from the google.rpc.QuotaFailure details of a 429.
+
+    A violation looks like {"quotaMetric": "generativelanguage.googleapis.com/generate_requests_per_model_per_day",
+    "quotaId": "GenerateRequestsPerDayPerProjectPerModel-FreeTier", ...}. A per-day violation wins over a
+    per-minute one, because it blocks the rest of the day.
+    """
+    found = set()
+    for d in details if isinstance(details, list) else []:
+        if not isinstance(d, dict) or not str(d.get("@type", "")).endswith("google.rpc.QuotaFailure"):
+            continue
+        for v in d.get("violations") or []:
+            if not isinstance(v, dict):
+                continue
+            ident = (str(v.get("quotaId", "")) + " " + str(v.get("quotaMetric", ""))).lower()
+            ident = ident.replace("_", "").replace("-", "")
+            if "perday" in ident:
+                found.add("day")
+            elif "perminute" in ident:
+                found.add("minute")
+    if "day" in found:
+        return "day"
+    return "minute" if "minute" in found else "unknown"
