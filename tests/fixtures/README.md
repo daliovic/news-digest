@@ -6,10 +6,13 @@ feedback or profile text.
 New format (one run, 2026-11-28-0800):
 
 - `feeds/`: one saved response per source type: `rss.xml`, `atom.xml`, `gnews.xml` (a Google News search feed
-  with a `<source>` outlet), `hn.json` (Algolia search), `lobsters.json`, `reddit.json` (a Reddit JSON listing).
+  with a `<source>` outlet), `hn.json` (Algolia search), `lobsters.json`, `reddit.json` (a Reddit listing, the shape
+  of the OAuth API's `/r/<sub>/top`), `reddit-token.json` (an app-only token answer with a fake token).
 - `sources.json`: the sources those feeds come from, in the new format (spec 4.5, Reddit as `"type": "reddit"`).
-- `raw.json` (`"version": 2`, string refs, `source_types` per source), `brief.txt`: what a fetch over these feeds writes (spec 4.1). Item
-  `10` is a Google News item with an `outlet`.
+- `raw.json` (`"version": 2`, string refs, `source_types` for every active source), `brief.txt`: what a fetch over
+  these feeds writes (spec 4.1). Item `10` is a Google News item with an `outlet`; `r3` is a Reddit post with
+  score 0 and 0 comments (they must stay in raw.json and the brief). `tests/test_fetch.py` checks that a fetch of
+  `feeds/` with `sources.json` at 2026-11-28 07:00 UTC writes exactly these two files.
 - `articles.json`: articles read for the run (spec 4.1), one per status: `ok`, `paywall`, `failed`, `feed_only`.
 - `digest.v2.json`: a digest in the new format (spec 4.2), with refs from `raw.json` and `articles.json`, a
   `"thread": true` link and a `previous` that points to the earlier run below.

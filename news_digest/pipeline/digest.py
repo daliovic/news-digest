@@ -8,6 +8,9 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 - `history(limit)` returns the stories of the last `limit` runs before this one;
 - `feedback()` returns the reader's feedback summary.
 
+`default_steps()` builds the real fetch step (`pipeline.brief.fetch_into`) with the brief budget of
+`brief_token_budget()`: the tokens that the other model inputs leave free in both tasks.
+
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
 `{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`.
@@ -29,11 +32,29 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, TextConfig
-from news_digest.pipeline.validate import load_context
+from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into
+from news_digest.pipeline.fetch import Transport, urllib_transport
+from news_digest.pipeline.validate import TEXT_LIMITS, load_context
 from news_digest.store import runs
-from news_digest.textgen.base import Adapter, Cancelled, OnEvent, TextGenError, Usage, generate
+from news_digest.textgen.base import (
+    MAX_ERRORS_SHOWN,
+    Adapter,
+    Cancelled,
+    OnEvent,
+    TextGenError,
+    Usage,
+    generate,
+    retry_input,
+)
+from news_digest.textgen.tasks import DIGEST, SHORTLIST, brief_lines, data_line
 
 DIGEST_VERSION = 2
+# Room kept for inputs that are not known before the fetch (upper bounds, for the brief budget).
+ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4)
+RETRY_ERROR_CHARS = 300  # one error line of the retry input
+# The placeholder character of those reserves: 2 UTF-8 bytes, the worst case for Arabic text (an ASCII "x" is
+# 1 byte, so it would reserve about half the tokens an Arabic article needs).
+WIDE_CHAR = "\u0628"  # ARABIC LETTER BEH
 
 
 @dataclass(frozen=True)
@@ -100,8 +121,7 @@ def run_digest(
     hours = window_hours if window_hours is not None else cfg.digest.window_hours
     shortlist_cfg = _task_cfg(cfg, "shortlist", model)
     digest_cfg = _task_cfg(cfg, "digest", model)
-    folder = runs.run_dir(cfg.data_dir, run_id)
-    folder.mkdir(parents=True, exist_ok=False)
+    folder = runs.create_run_dir(cfg.data_dir, run_id)
     runs.start_run(db, run_id, _iso(clock(), tz), digest_cfg.method, digest_cfg.model, hours)
     run = _Run(cfg, run_id, folder, steps, on_event, cancel, adapter)
     try:
@@ -168,19 +188,7 @@ class _Run:
         profile = self._read_profile(cfg.data_dir / "profile.md")
         history = self.steps.history(cfg.digest.history_runs)
         feedback = self.steps.feedback()
-        inputs: dict[str, Any] = {
-            "areas": list(cfg.digest.areas),
-            "for_you_max": cfg.digest.for_you_max,
-            "language": cfg.language,
-            "profile": profile,
-            "brief": brief,
-            "history": [dataclasses.asdict(h) for h in history],
-            "feedback": {
-                "muted_topics": list(feedback.muted_topics),
-                "more_like": list(feedback.more_like),
-                "less_like": list(feedback.less_like),
-            },
-        }
+        inputs = task_inputs(cfg, profile, brief, history, feedback)
         pairs = [(h.run, h.slug) for h in history]
         area_ids = [a.id for a in cfg.digest.areas]
         inputs["context"] = load_context(self.folder, self.run_id, area_ids, cfg.digest.for_you_max, pairs)
@@ -251,6 +259,97 @@ class _Run:
     def _check_cancel(self) -> None:
         if self.cancel.is_set():
             raise Cancelled("digest run cancelled")
+
+
+def task_inputs(
+    cfg: Config, profile: str, brief: str, history: list[HistoryEntry], feedback: FeedbackSummary
+) -> dict[str, Any]:
+    """The inputs that the shortlist and digest tasks share."""
+    return {
+        "areas": list(cfg.digest.areas),
+        "for_you_max": cfg.digest.for_you_max,
+        "language": cfg.language,
+        "profile": profile,
+        "brief": brief,
+        "history": [dataclasses.asdict(h) for h in history],
+        "feedback": {
+            "muted_topics": list(feedback.muted_topics),
+            "more_like": list(feedback.more_like),
+            "less_like": list(feedback.less_like),
+        },
+    }
+
+
+def brief_input_tokens(brief: str) -> int:
+    """The tokens a brief costs in the task input, where each line is a JSON row (textgen.tasks)."""
+    return estimate_tokens("\n".join(data_line(row) for row in brief_lines(brief)))
+
+
+def brief_token_budget(
+    cfg: Config,
+    profile: str,
+    history: list[HistoryEntry],
+    feedback: FeedbackSummary,
+    *,
+    model: str | None = None,
+) -> int:
+    """The tokens left for the brief in both tasks, from their `max_input_tokens`.
+
+    Each task subtracts its system prompt, its JSON schema, its user input without the brief (profile,
+    history, feedback) and the largest retry error block. The digest task also subtracts what it gets after
+    the shortlist, at its largest: `for_you_max` picks with a full reason and as many articles of
+    ARTICLE_TEXT_CHARS. The brief must fit the smaller of the two.
+    """
+    inputs = task_inputs(cfg, profile, "", history, feedback)
+    retry = retry_input("", [WIDE_CHAR * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN)
+    n = cfg.digest.for_you_max
+    digest_inputs = {
+        **inputs,
+        "shortlist": [{"ref": "r9999", "reason": WIDE_CHAR * TEXT_LIMITS["reason"]}] * n,
+        "articles": [{"ref": "a99", "source_ref": "r9999", "status": "ok", "text": WIDE_CHAR * ARTICLE_TEXT_CHARS}] * n,
+    }
+    budgets = []
+    for task, task_in in ((SHORTLIST, inputs), (DIGEST, digest_inputs)):
+        text_cfg = _task_cfg(cfg, task.name, model)
+        other = (task.system(task_in), task.user(task_in), json.dumps(task.schema), retry)
+        budgets.append(brief_budget(text_cfg.max_input_tokens, *other))
+    return min(budgets)
+
+
+def default_steps(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    *,
+    read_articles: ReadStep,
+    history: Callable[[int], list[HistoryEntry]],
+    feedback: Callable[[], FeedbackSummary],
+    model: str | None = None,
+    transport: Transport = urllib_transport,
+    now: Callable[[], dt.datetime] | None = None,
+) -> DigestSteps:
+    """The steps of a real run. The fetch step is `fetch_into` with the brief budget, which it computes from
+    the profile, history and feedback just before it fetches. `read_articles`, `history` and `feedback` are
+    given by the caller until their own tasks (T1.2, T1.3) build them."""
+
+    def fetch(run_dir: Path, window_hours: int, cancel: threading.Event) -> list[str]:
+        try:
+            profile = (cfg.data_dir / "profile.md").read_text(encoding="utf-8")
+        except FileNotFoundError:
+            profile = ""  # the run warns about it at its context stage
+        budget = brief_token_budget(cfg, profile, history(cfg.digest.history_runs), feedback(), model=model)
+        return fetch_into(
+            cfg,
+            conn,
+            run_dir,
+            window_hours,
+            cancel,
+            brief_tokens=budget,
+            brief_cost=brief_input_tokens,
+            transport=transport,
+            now=now() if now else None,
+        )
+
+    return DigestSteps(fetch=fetch, read_articles=read_articles, history=history, feedback=feedback)
 
 
 def source_stats(raw: dict) -> dict[str, int]:

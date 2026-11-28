@@ -23,3 +23,4 @@
 ## tech
 r1 | r/examplehomelab | 27 15:20 | 1520p/210c | My fictional homelab rack after one year | Three small machines, one switch and a lot of labels.
 r2 | r/examplehomelab | 27 20:05 | 640p/88c | Sample NAS vendor ends updates for older models
+r3 | r/examplehomelab | 28 00:00 | 0p/0c | A made-up question about cable labels with no answers yet

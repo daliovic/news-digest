@@ -21,6 +21,15 @@ def run_dir(data_dir: Path, run_id: str) -> Path:
     return data_dir / "runs" / run_id
 
 
+def create_run_dir(data_dir: Path, run_id: str) -> Path:
+    """Make runs/ and runs/<run_id>/ with mode 700 (run folders hold the model inputs and outputs).
+    Raises FileExistsError when the run folder already exists."""
+    folder = run_dir(data_dir, run_id)
+    folder.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700)
+    return folder
+
+
 def start_run(
     conn: sqlite3.Connection, run_id: str, created_at: str, method: str, model: str, window_hours: int
 ) -> None:

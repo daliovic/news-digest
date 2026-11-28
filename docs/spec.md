@@ -26,7 +26,7 @@ Made by Daly (2026-11-28):
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
 | UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
-| Reddit | Public JSON listing (`/r/<sub>/top.json`), with scores and comments. No MCP. |
+| Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -54,7 +54,7 @@ Still open (Daly): the two Pixabay attribution links (needed in M7).
 
 1. Install with `uv tool install`; commands `init`, `doctor`, `serve`, `run`, `radio <run_id>`, `import`,
    `install-service`.
-2. Daily digest run (manual or scheduled) with Option A pipeline: feeds (RSS, HN, Lobste.rs, Reddit JSON),
+2. Daily digest run (manual or scheduled) with Option A pipeline: feeds (RSS, HN, Lobste.rs, Reddit API),
    feedback, history, shortlist, article reading, digest, validation.
 3. Text methods: `claude_cli`, `openai_compat`, `anthropic_compat`, with a free "Test" check each.
 4. Web app: latest digest, archive, story timeline (developing stories), search, feedback (up, down, done, undo),
@@ -154,10 +154,17 @@ quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
 checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
+
+# [reddit]                           # optional; without it, reddit sources are skipped with a warning
+# client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
+# client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
+# client_secret_env = "REDDIT_CLIENT_SECRET"             # optional override
+# user_agent_user = "your_reddit_name"                   # optional, for the User-Agent "(by /u/<name>)"
 ```
 
 Rules: unknown keys are an error with the key name. A key value (not a path) found in config stops the app. Paths
-expand `~`. Validation errors name the file and the key.
+expand `~`. Validation errors name the file and the key. Key files (`api_key_file`, `client_secret_file`) are never
+opened while the config loads; only their mode is checked (a warning when group or others can read them).
 
 ## 4. Data model
 
@@ -167,8 +174,8 @@ expand `~`. Validation errors name the file and the key.
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | every item with ref, source, URL, time, score, comments, discussion URL; `counts` (items kept per source name) and `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every key of `counts`) |
-| `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description` |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit skipped or stopped, brief trimmed), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
+| `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description`, times in `timezone`; header lines start with `#` (feed errors and warnings included). Lines are left out (whole lines, lowest ranked of the largest sources first) when the brief is over its budget: for each of the `shortlist` and `digest` tasks, its `max_input_tokens` minus the estimated size (4 bytes per token) of everything else it sends (system prompt, schema, profile, history, feedback summary, the largest retry error block, and for `digest` up to `for_you_max` shortlist picks and articles of 4,000 characters), the smaller of the two; the brief is counted as the JSON rows the task input holds; `raw.json` keeps every item |
 | `articles.json` | read step | `aN` refs: source ref, final URL, text (capped), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
@@ -210,7 +217,7 @@ The model writes the content fields. The app adds the rest.
 Rules (checked by `validate.py`):
 
 - Refs are strings: `"12"` feed item, `"rN"` Reddit post, `"aN"` article. Every ref must exist in this run.
-  Reddit items (`rN`) have score and comments from the JSON listing; any item may lack score, comments or
+  Reddit items (`rN`) have score and comments from the API listing; any item may lack score, comments or
   description, and the app shows only what exists.
 - `area` and section ids come from `[digest] areas`, plus `forums` and `also`. Status is `act`, `watch` or `know`.
 - `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
@@ -434,7 +441,7 @@ Cache key: SHA-256 of provider, model, voice, style, language, section text, out
 Tools: `pytest` (no Jest or Vitest in this project). No test may call a real provider or spend quota.
 
 - **Unit**
-  - fetch parsers (RSS, Atom, HN, Lobste.rs, Reddit JSON) on saved synthetic feeds; `clean()` strips control and
+  - fetch parsers (RSS, Atom, HN, Lobste.rs, Reddit API listing and token) on saved synthetic feeds; `clean()` strips control and
     bidi characters; URL normalizing.
   - brief building, refs, trimming when over `max_input_tokens`.
   - validators: one test per rule (bad ref, repeated ref, URL in text, em dash, bad slug, bad `previous`, too long).

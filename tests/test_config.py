@@ -506,3 +506,72 @@ def test_pasted_key_in_api_key_env_is_refused(tmp_path):
     error = one_error(tmp_path, "[text]\napi_key_env = 'gsk_abcdefghijklmnop1234'\n")
     assert ": text.api_key_env: key values are not allowed" in error
     assert "gsk_abcdef" not in error
+
+
+# --- reddit -------------------------------------------------------------------------------------------------
+
+
+def test_no_reddit_table_means_no_reddit(tmp_path):
+    assert load_config_file(write(tmp_path, "")).reddit is None
+
+
+def test_reddit_table_with_defaults(tmp_path, fake_home):
+    cfg = load_config_file(write(tmp_path, "[reddit]\nclient_id = 'abcDEF123_-x'\n"))
+    assert cfg.reddit == config.RedditConfig("abcDEF123_-x", fake_home / ".config/reddit/client-secret", None, None)
+
+
+def test_reddit_table_with_every_key(tmp_path, fake_home):
+    cfg = load_config_file(
+        write(
+            tmp_path,
+            """
+            [reddit]
+            client_id = "abcdefgh1234"
+            client_secret_file = "~/keys/reddit"
+            client_secret_env = "REDDIT_CLIENT_SECRET"
+            user_agent_user = "sample_user-1"
+            """,
+        )
+    )
+    assert cfg.reddit == config.RedditConfig(
+        "abcdefgh1234", fake_home / "keys/reddit", "REDDIT_CLIENT_SECRET", "sample_user-1"
+    )
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ("[reddit]\n", "reddit.client_id"),
+        ("[reddit]\nclient_id = 'short'\n", "reddit.client_id"),
+        ("[reddit]\nclient_id = 'abcdefgh1234'\nclient_secret_file = 'relative/path'\n", "reddit.client_secret_file"),
+        ("[reddit]\nclient_id = 'abcdefgh1234'\nclient_secret_env = 'lower'\n", "reddit.client_secret_env"),
+        ("[reddit]\nclient_id = 'abcdefgh1234'\nuser_agent_user = 'u/someone'\n", "reddit.user_agent_user"),
+        ("[reddit]\nclient_id = 'abcdefgh1234'\ncolour = 1\n", "reddit.colour"),
+        ("reddit = 1\n", "reddit"),
+    ],
+)
+def test_bad_reddit_values(tmp_path, body, key):
+    assert f": {key}: " in one_error(tmp_path, body)
+
+
+def test_reddit_client_secret_in_config_is_refused(tmp_path):
+    fake = "fake-reddit-secret-never-print"
+    error = one_error(tmp_path, f"[reddit]\nclient_id = 'abcdefgh1234'\nclient_secret = '{fake}'\n")
+    assert ": reddit.client_secret: key values are not allowed" in error
+    assert fake not in error
+
+
+def test_reddit_secret_file_mode_warns_and_is_never_opened(tmp_path, monkeypatch):
+    path = key_file(tmp_path, 0o644)
+    opened: list[Path] = []
+    real_read_text = Path.read_text
+
+    def spy_read_text(self, *args, **kwargs):
+        opened.append(self)
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", spy_read_text)
+    cfg = load_config_file(write(tmp_path, f"[reddit]\nclient_id = 'abcdefgh1234'\nclient_secret_file = '{path}'\n"))
+    assert path not in opened
+    assert len(cfg.warnings) == 1 and ": reddit.client_secret_file: " in cfg.warnings[0]
+    assert "sk-this" not in cfg.warnings[0]

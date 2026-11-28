@@ -17,8 +17,8 @@
     "Example Broken Feed": 0,
     "Hacker News": 2,
     "Lobste.rs": 2,
-    "r/examplehomelab": 2,
-    "Sampleton news (Google News)": 1
+    "Sampleton news (Google News)": 1,
+    "r/examplehomelab": 3
   },
   "source_types": {
     "Example Security Wire": "rss",
@@ -26,12 +26,13 @@
     "Example Broken Feed": "rss",
     "Hacker News": "hn",
     "Lobste.rs": "lobsters",
-    "r/examplehomelab": "reddit",
-    "Sampleton news (Google News)": "rss"
+    "Sampleton news (Google News)": "rss",
+    "r/examplehomelab": "reddit"
   },
   "errors": [
     "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
   ],
+  "warnings": [],
   "items": [
     {
       "ref": "1",
@@ -161,6 +162,18 @@
       "score": 640,
       "comments": 88,
       "discussion_url": "https://www.reddit.com/r/examplehomelab/comments/aa0003/sample_nas_vendor_ends_updates_for_older/",
+      "subreddit": "examplehomelab"
+    },
+    {
+      "ref": "r3",
+      "section": "tech",
+      "source": "r/examplehomelab",
+      "title": "A made-up question about cable labels with no answers yet",
+      "url": "https://www.reddit.com/r/examplehomelab/comments/aa0004/a_madeup_question_about_cable_labels/",
+      "published": "2026-11-27T23:00+00:00",
+      "score": 0,
+      "comments": 0,
+      "discussion_url": "https://www.reddit.com/r/examplehomelab/comments/aa0004/a_madeup_question_about_cable_labels/",
       "subreddit": "examplehomelab"
     }
   ]

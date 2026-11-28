@@ -3,7 +3,7 @@
   "data": {
     "after": null,
     "before": null,
-    "dist": 3,
+    "dist": 4,
     "children": [
       {
         "kind": "t3",
@@ -57,6 +57,25 @@
           "created_utc": 1795806300.0,
           "selftext": "",
           "is_self": false,
+          "over_18": false,
+          "stickied": false,
+          "author": "sample_redditor"
+        }
+      },
+      {
+        "kind": "t3",
+        "data": {
+          "id": "aa0004",
+          "name": "t3_aa0004",
+          "subreddit": "examplehomelab",
+          "title": "A made-up question about cable labels with no answers yet",
+          "url": "https://www.reddit.com/r/examplehomelab/comments/aa0004/a_madeup_question_about_cable_labels/",
+          "permalink": "/r/examplehomelab/comments/aa0004/a_madeup_question_about_cable_labels/",
+          "score": 0,
+          "num_comments": 0,
+          "created_utc": 1795820400.0,
+          "selftext": "",
+          "is_self": true,
           "over_18": false,
           "stickied": false,
           "author": "sample_redditor"
