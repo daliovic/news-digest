@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "id": "chatcmpl-test0001",
+    "object": "chat.completion",
+    "created": 1795852800,
+    "model": "gpt-test-mini",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"for_you\": [{\"ref\": \"12\", \"reason\": \"Bank fee change for the reader\"}]}",
+          "refusal": null
+        },
+        "logprobs": null,
+        "finish_reason": "stop"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 1200,
+      "completion_tokens": 80,
+      "total_tokens": 1280
+    }
+  }
+}

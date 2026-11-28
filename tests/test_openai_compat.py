@@ -1,0 +1,159 @@
+"""openai_compat adapter: request body, answer parsing, error mapping and the "Test" check (recorded responses)."""
+
+import json
+import threading
+
+import pytest
+
+from news_digest.textgen.base import AuthError, ConfigError, ProviderError, Timeout, Usage
+from news_digest.textgen.openai_compat import OpenAICompat, check_connection, request_body
+from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, recorded, text_cfg
+
+ENV = {"TEST_API_KEY": FAKE_KEY}
+
+
+def call(responses, cfg=None, events=None):
+    transport = FakeTransport(list(responses))
+    adapter = OpenAICompat(transport, ENV)
+    log = events if events is not None else []
+    result = adapter.complete(adapter_request(cfg or text_cfg("openai_compat")), log.append, threading.Event())
+    return result, transport.sent[0], log
+
+
+def test_json_schema_body_and_headers():
+    result, sent, events = call([recorded("openai_chat_ok.json")])
+    assert sent.method == "POST"
+    assert sent.url == "https://api.example.test/v1/chat/completions"
+    assert sent.headers["Authorization"] == f"Bearer {FAKE_KEY}"
+    assert sent.headers["Content-Type"] == "application/json"
+    assert sent.timeout_s == 120
+    assert sent.json() == {
+        "model": "test-model",
+        "messages": [{"role": "system", "content": "system prompt"}, {"role": "user", "content": "user input"}],
+        "max_tokens": 8000,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {"name": "shortlist", "strict": True, "schema": SCHEMA},
+        },
+    }
+    assert json.loads(result.text) == {"for_you": [{"ref": "12", "reason": "Bank fee change for the reader"}]}
+    assert result.usage == Usage(1200, 80, None)
+    assert [e["type"] for e in events] == ["detail", "detail"]
+
+
+def test_json_object_and_none_modes():
+    _, sent, _ = call([recorded("openai_chat_ok.json")], text_cfg("openai_compat", structured="json_object"))
+    assert sent.json()["response_format"] == {"type": "json_object"}
+    _, sent, _ = call([recorded("openai_chat_ok.json")], text_cfg("openai_compat", structured="none"))
+    assert "response_format" not in sent.json()
+
+
+@pytest.mark.parametrize("structured", ["json_schema", "json_object", "none"])
+def test_body_never_has_tools_and_always_max_tokens(structured):
+    cfg = text_cfg("openai_compat", structured=structured, max_output_tokens=1234)
+    body = request_body(adapter_request(cfg))
+    assert "max_tokens" in body and body["max_tokens"] == 1234
+    assert set(body) <= {"model", "messages", "max_tokens", "response_format"}
+    assert "tools" not in json.dumps(body)
+
+
+def test_no_key_configured_sends_no_authorization():
+    cfg = text_cfg("openai_compat", api_key_env=None, base_url="http://127.0.0.1:11434/v1")
+    transport = FakeTransport([recorded("openai_chat_ok.json")])
+    OpenAICompat(transport, {}).complete(adapter_request(cfg), lambda e: None, threading.Event())
+    assert "Authorization" not in transport.sent[0].headers
+    assert transport.sent[0].url == "http://127.0.0.1:11434/v1/chat/completions"
+
+
+def test_openrouter_cost_is_kept():
+    result, _, _ = call([recorded("openai_chat_openrouter_cost.json")])
+    assert result.usage == Usage(1500, 90, 0.00042)
+
+
+def test_length_stop_gives_a_warning_and_keeps_the_text():
+    result, _, events = call([recorded("openai_chat_length.json")])
+    assert result.text.startswith('{"for_you"')
+    warnings = [e for e in events if e["type"] == "warning"]
+    assert len(warnings) == 1 and "max_tokens (8000)" in warnings[0]["message"]
+
+
+def test_refusal_text_is_returned_as_the_answer():
+    result, _, _ = call([recorded("openai_chat_refusal.json")])
+    assert result.text == "I cannot help with that request."
+
+
+@pytest.mark.parametrize(
+    ("fixture", "error", "retryable", "words"),
+    [
+        ("openai_error_401.json", AuthError, None, "HTTP 401"),
+        ("openai_error_429.json", ProviderError, True, "retry after 20 s"),
+        ("openai_error_500.json", ProviderError, True, "HTTP 500"),
+        ("gateway_502.html.json", ProviderError, True, "502 Bad Gateway"),
+        ("openai_error_400_schema.json", ProviderError, False, "set structured to json_object or none"),
+        ("openai_error_404_model.json", ProviderError, False, "gpt-unknown"),
+    ],
+)
+def test_error_mapping(fixture, error, retryable, words):
+    with pytest.raises(error) as info:
+        call([recorded(fixture)])
+    assert words in str(info.value)
+    assert str(info.value).startswith("shortlist: api.example.test: ")
+    if retryable is not None:
+        assert info.value.retryable is retryable
+
+
+def test_not_json_200_is_a_provider_error():
+    from news_digest.textgen.http_api import HttpResponse
+
+    with pytest.raises(ProviderError, match="not JSON"):
+        call([HttpResponse(200, b"<html>login page</html>", {})])
+
+
+def test_missing_choices_is_a_provider_error():
+    from news_digest.textgen.http_api import HttpResponse
+
+    with pytest.raises(ProviderError, match="no choices"):
+        call([HttpResponse(200, b'{"choices": []}', {})])
+
+
+def test_transport_errors_pass_through():
+    with pytest.raises(Timeout):
+        call([Timeout("api.example.test: no answer after 120 s")])
+
+
+def test_unknown_structured_mode_is_a_config_error():
+    with pytest.raises(ConfigError):
+        request_body(adapter_request(text_cfg("openai_compat", structured="xml")))
+
+
+def test_check_openrouter_checks_the_key():
+    cfg = text_cfg("openai_compat", base_url="https://openrouter.ai/api/v1")
+    transport = FakeTransport([recorded("openrouter_key.json")])
+    result = check_connection(cfg, transport, ENV)
+    assert transport.sent[0].method == "GET"
+    assert transport.sent[0].url == "https://openrouter.ai/api/v1/key"
+    assert transport.sent[0].body is None
+    assert result.key_checked is True
+    assert result.message == "OpenRouter accepted the key (credit left: 7.5 USD)"
+    assert "sk-or" not in result.message  # the key label is never shown
+
+
+def test_check_openrouter_refused_key():
+    cfg = text_cfg("openai_compat", base_url="https://openrouter.ai/api/v1")
+    with pytest.raises(AuthError):
+        check_connection(cfg, FakeTransport([recorded("openrouter_error_401.json")]), ENV)
+
+
+def test_check_openrouter_without_key_is_a_config_error():
+    cfg = text_cfg("openai_compat", base_url="https://openrouter.ai/api/v1", api_key_env=None)
+    with pytest.raises(ConfigError):
+        check_connection(cfg, FakeTransport([]), {})
+
+
+def test_check_other_server_lists_models_and_says_key_not_checked():
+    transport = FakeTransport([recorded("openai_models.json")])
+    result = check_connection(text_cfg("openai_compat"), transport, ENV)
+    assert transport.sent[0].url == "https://api.example.test/v1/models"
+    assert transport.sent[0].timeout_s == 30
+    assert result.key_checked is False
+    assert result.message == "api.example.test answered GET /models, 2 models listed (key not checked)"
