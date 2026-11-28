@@ -147,6 +147,7 @@ class App:
             "mode": "tailscale" if self.cfg.server.remote_access == "tailscale" else "local",
             "lang": self.cfg.language,
             "timezone": self.cfg.timezone,
+            "radio_enabled": self.cfg.radio.enabled,
             "window_choices": window_choices(self.runner.default_window()),
             "default_window": self.runner.default_window(),
             "dir": "rtl" if self.cfg.language.split("-")[0] in RTL_LANGUAGES else "ltr",
@@ -531,7 +532,7 @@ class App:
         has_script = isinstance(script, dict)
         estimates: dict[str, Any] = {}
         error = None
-        if digest.version == 2:
+        if digest.version == 2 and self.cfg.radio.enabled:
             main, error = await run_in_threadpool(self.radio_estimate_for, run_id)
             estimates["main"] = main
             if has_script:
@@ -539,6 +540,17 @@ class App:
             for chapter in ep.dropped if ep else ():
                 found, _ = await run_in_threadpool(self.radio_estimate_for, run_id, section=chapter.id)
                 estimates[f"section:{chapter.id}"] = found
+        main = estimates.get("main")
+        show_retry = (
+            ep is not None
+            and has_script
+            and main is not None
+            and main.requests > 0
+            and _newer(
+                self.store.run_dir(run_id) / "radio" / "script.json",
+                self.store.run_dir(run_id) / "radio" / "episode.json",
+            )
+        )
         return self.render(
             request,
             "player.html",
@@ -547,6 +559,7 @@ class App:
             digest=digest,
             episode=ep,
             has_script=has_script,
+            show_retry=show_retry,
             estimates=estimates,
             estimate_error=error,
             running=self.runner.running(),
@@ -750,6 +763,14 @@ def _radio_fields(body: dict, form: bool) -> dict:
     if not form and not isinstance(rewrite, bool):
         raise JobError("rewrite_script must be true or false", 400)
     return {"run_id": run_id, "rewrite_script": _flag(rewrite), "section": section or None}
+
+
+def _newer(a: Path, b: Path) -> bool:
+    """Was file `a` changed after file `b`?"""
+    try:
+        return a.stat().st_mtime_ns > b.stat().st_mtime_ns
+    except OSError:
+        return False
 
 
 def _read_json(path: Path) -> Any:

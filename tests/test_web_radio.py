@@ -3,6 +3,7 @@
 import dataclasses
 import datetime as dt
 import json
+import os
 import re
 
 import pytest
@@ -29,9 +30,13 @@ def data_dir(tmp_path):
 
 
 class Site:
-    def __init__(self, data_dir, tts_provider=None, script_fake=None):
+    def __init__(self, data_dir, tts_provider=None, script_fake=None, enabled=True):
         cfg = make_config(data_dir)
-        self.cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, min_interval_s=0.0))
+        self.cfg = dataclasses.replace(
+            cfg,
+            radio=dataclasses.replace(cfg.radio, enabled=enabled),
+            tts=dataclasses.replace(cfg.tts, min_interval_s=0.0),
+        )
         self.factory = TtsFactory()
         fake = script_fake
 
@@ -270,3 +275,47 @@ def test_the_confirm_form_starts_the_job_and_the_player_shows_the_episode(data_d
     page = site.client.get(f"/jobs?job={job_id}").text
     assert "data-open-episode" in page and "Mix with the music" in page and "Episode saved:" in page
     assert site.client.get(f"/media/{RUN}/episode.mp3", headers={"Range": "bytes=0-9"}).status_code == 206
+
+
+# --- Try again after a failed Rewrite script ---------------------------------------------------------------
+
+
+def test_an_episode_older_than_its_script_offers_try_again(data_dir):
+    folder = write_episode(data_dir)
+    site = Site(data_dir)
+    html = site.client.get(f"/r/{RUN}/radio").text
+    assert "data-try-again" not in html  # the script and the episode belong together
+    # A Rewrite script that failed after writing the new script: the episode is older than script.json.
+    script = json.loads((folder / "script.json").read_text(encoding="utf-8"))
+    script["sections"][1]["lines"][0]["text"] = "New security text from the rewrite."
+    (folder / "script.json").write_text(json.dumps(script), encoding="utf-8")
+    stamp = (folder / "episode.json").stat().st_mtime
+    os.utime(folder / "script.json", (stamp + 10, stamp + 10))
+    html = site.client.get(f"/r/{RUN}/radio").text
+    assert 'data-try-again="true"' in html and "The episode above is older than the script" in html
+    assert "<strong>3</strong> TTS requests" in html  # none of the new sections is in the cache
+    form = re.search(r'<section class="card card-pad" aria-labelledby="make-h".*?</section>', html, re.S)
+    assert form and 'name="run_id"' in form[0] and "Try again" in form[0] and 'name="section"' not in form[0]
+    assert "New security text from the rewrite." in html
+
+
+# --- [radio] enabled = false ---------------------------------------------------------------------------
+
+
+def test_radio_off_hides_every_job_form_and_refuses_jobs(data_dir):
+    write_episode(data_dir, dropped=True)
+    site = Site(data_dir, enabled=False)
+    html = site.client.get(f"/r/{RUN}/radio").text
+    assert "data-radio-off" in html and f'src="/media/{RUN}/episode.mp3"' in html  # old episodes still play
+    assert 'name="kind" value="radio"' not in html
+    assert "Regenerate section" not in html and "Rewrite script" not in html and "data-try-again" not in html
+    jobs = site.client.get("/jobs").text
+    assert "data-radio-off" in jobs and 'action="/radio"' not in jobs
+    digest = site.client.get(f"/r/{RUN}").text
+    assert "Listen</a>" in digest  # the episode still plays
+    (data_dir / "runs" / RUN / "radio" / "episode.json").unlink()
+    digest = site.client.get(f"/r/{RUN}").text
+    assert f'href="/r/{RUN}/radio"' not in digest and "Radio is off in config" in digest
+    assert "data-radio-off" in site.client.get("/radio").text
+    r = site.client.post("/api/jobs", headers=GOOD, json={"kind": "radio", "run_id": RUN})
+    assert r.status_code == 400 and r.json()["error"] == "radio is off in config ([radio] enabled)"

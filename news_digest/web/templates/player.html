@@ -18,7 +18,9 @@
       <div class="callout" role="note">{{ icon("info") }}<div>This is a version 1 digest (imported). Radio episodes need a version 2 digest.</div></div>
       {% else %}
 
-      {% if estimate_error %}
+      {% if not radio_enabled %}
+      <div class="callout" role="note" data-radio-off>{{ icon("info") }}<div>Radio is off in config (<span class="mono">[radio] enabled = false</span>). Episodes made before still play here; set it to true to make new ones.</div></div>
+      {% elif estimate_error %}
       <div class="callout" role="alert">{{ icon("triangle-alert") }}<div>{{ estimate_error }}</div></div>
       {% endif %}
 
@@ -31,23 +33,30 @@
         {{ icon("triangle-alert") }}
         <div>
           <strong>Section {{ c.index + 1 }} ({{ c.title }}) may be missing part of its text.</strong>
-          <p>Its speech is far shorter than the other sections for the same amount of text: the voice model may have skipped some of it. Listen to it from <button class="link-btn" type="button" data-start="{{ c.start_s }}">{{ c.label }}</button>. Regenerate section reads only this section again (the cache is skipped for it), then joins and mixes the episode again.</p>
+          <p>Its speech is far shorter than the other sections for the same amount of text: the voice model may have skipped some of it. Listen to it from <button class="link-btn" type="button" data-start="{{ c.start_s }}">{{ c.label }}</button>.{% if radio_enabled %} Regenerate section reads only this section again (the cache is skipped for it), then joins and mixes the episode again.{% endif %}</p>
+          {% if radio_enabled %}
           {% if est %}{{ estimate_box(est) }}{% endif %}
           {{ radio_form(token, digest.run_id, "Regenerate section", "rotate-ccw", est, running, section=c.id) }}
+          {% endif %}
         </div>
       </div>
       {% endfor %}
-      {% else %}
+      {% endif %}
+
+      {#- "Make" when there is no episode; "Try again" when there is no episode yet or the script is newer than the
+          episode (a Rewrite script that failed) and some sections are still missing. -#}
+      {% if radio_enabled and (not episode or show_retry) %}
       {% set est = estimates.get("main") %}
-      <section class="card card-pad" aria-labelledby="make-h">
+      <section class="card card-pad" aria-labelledby="make-h" data-try-again="{{ 'true' if has_script else 'false' }}">
         <div class="card-head"><span class="icon-tile">{{ icon("radio") }}</span><h2 id="make-h">{{ "Try again" if has_script else "Make the radio episode" }}</h2></div>
+        {% if episode %}<p class="muted"><strong>The episode above is older than the script</strong>: the script was written again, but its episode was not finished. The text below is the new script.</p>{% endif %}
         <p class="muted">{% if has_script %}The script of this run is kept, and sections already read come from the cache: only the missing sections are sent.{% else %}The text model writes the script first, then each section is read with one request.{% endif %}</p>
         {% if est %}{{ estimate_box(est) }}{% endif %}
         {{ radio_form(token, digest.run_id, "Try again" if has_script else "Make radio episode", "radio", est, running) }}
       </section>
       {% endif %}
 
-      {% if has_script %}
+      {% if has_script and radio_enabled %}
       {% set est = estimates.get("rewrite") %}
       <details class="card card-pad disclosure">
         <summary>{{ icon("file-text", "icon-sm") }}Rewrite script</summary>
