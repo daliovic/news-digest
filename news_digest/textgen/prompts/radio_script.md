@@ -29,7 +29,7 @@ Write exactly these sections, with these ids, in this order: {{section_ids}}. No
 ## Writing rules
 
 {{rules}}
-- **Facts**: use only facts from the `story` and `item` lines. Never add facts, numbers, names or
+- **Facts**: use only facts from the `overview`, `story` and `item` lines. Never add facts, numbers, names or
   superlatives from memory. Each section uses only its own lines.
 - **Sources**: attribute claims to their source, by the name in `basis` when there is one ("Example News
   reports that..."). Never say a claim is true when only a source makes it.
