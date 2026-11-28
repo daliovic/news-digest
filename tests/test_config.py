@@ -187,8 +187,8 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[server]\nport = 70000\n", "server.port", "between 1 and 65535"),
         ("[server]\nport = 9000\nlocal_port = 9000\n", "server.local_port", "must differ"),
         ("[server]\nremote_access = 'funnel'\n", "server.remote_access", "one of: off, tailscale"),
-        ("[server]\nhosts = ['bad host']\n", "server.hosts", "host entry"),
-        ("[server]\nhosts = ['box:99999']\n", "server.hosts", "host entry"),
+        ("[server]\nhosts = ['bad host']\n", "server.hosts[0]", "host entry"),
+        ("[server]\nhosts = ['ok', 'box:99999']\n", "server.hosts[1]", "host entry"),
         ("[server]\nallowed_logins = ['']\n", "server.allowed_logins", "empty"),
         ("[server]\nallowed_logins = 'me'\n", "server.allowed_logins", "list of strings"),
         ("timezone = 'Mars/Olympus'\n", "timezone", "IANA"),
@@ -203,7 +203,7 @@ def test_all_errors_are_reported_together(tmp_path):
         (
             "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
             "digest.areas[1].id",
-            "duplicate",
+            "repeats the id",
         ),
         ("[digest]\nareas = [{ id = 'money' }]\n", "digest.areas[0].title", "is required"),
         ("[text]\nmethod = 'gpt'\n", "text.method", "one of"),
@@ -228,6 +228,9 @@ def test_all_errors_are_reported_together(tmp_path):
             "without user name",
         ),
         ("[text]\napi_key_env = 'MY-KEY'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = 'openrouter_api_key'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = '_KEY'\n", "text.api_key_env", "environment variable name"),
+        ("[text]\napi_key_env = 'A" + "B" * 64 + "'\n", "text.api_key_env", "environment variable name"),
         (
             "[text.tasks.radio_script]\nmax_output_tokens = 'lots'\n",
             "text.tasks.radio_script.max_output_tokens",
@@ -285,6 +288,10 @@ FAKE_KEYS = [
     "AIzaSyTest000000000000000000000000000",
     "ghp_test0000000000000000000000000000",
     "Bearer sk-test0000000000000000",
+    "gsk_test000000000000000000000000",
+    "xai-test000000000000000000000000",
+    "hf_test0000000000000000000000000",
+    "pplx-test00000000000000000000000",
 ]
 
 
@@ -459,3 +466,32 @@ def test_ensure_data_dir_creates_private_folders(tmp_path):
         assert sub.is_dir()
         assert sub.stat().st_mode & 0o077 == 0
     config.ensure_data_dir(cfg)  # a second call is fine
+
+
+# --- error messages never echo values from the file -------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "value"),
+    [
+        ("[server]\nhosts = ['ok', 'a b c-unique-value']\n", "server.hosts[1]", "unique-value"),
+        ("[text]\nmodel = 'unique-model'\nmodels = ['haiku']\n", "text.model", "unique-model"),
+        (
+            "[digest]\nareas = [{ id = 'uniq', title = 'A' }, { id = 'uniq', title = 'B' }]\n",
+            "digest.areas[1].id",
+            "uniq",
+        ),
+        ("[digest]\nareas = [{ id = 'also', title = 'A' }]\n", "digest.areas[0].id", "'also'"),
+        ("[text]\napi_key_env = 'abc-unique-1234'\n", "text.api_key_env", "unique"),
+    ],
+)
+def test_errors_name_the_key_not_the_value(tmp_path, body, key, value):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error
+    assert value not in error
+
+
+def test_pasted_key_in_api_key_env_is_refused(tmp_path):
+    error = one_error(tmp_path, "[text]\napi_key_env = 'gsk_abcdefghijklmnop1234'\n")
+    assert ": text.api_key_env: key values are not allowed" in error
+    assert "gsk_abcdef" not in error

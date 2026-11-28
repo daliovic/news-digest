@@ -3,7 +3,8 @@
 Rules:
 - The path comes from `--config`, then `NEWS_DIGEST_CONFIG`, then ~/.config/news-digest/config.toml.
 - Unknown keys are an error. Every error names the file and the key.
-- A key value (not a key file path) in the config stops the app. Error messages never show the value.
+- A key value (not a key file path) in the config stops the app. Error messages never show a value from the
+  file: they name the key (and the list index) instead.
 - Paths expand `~`.
 - A key file that group or others can read gives a warning. Key files are never opened here: only their mode
   is checked.
@@ -38,14 +39,16 @@ RESERVED_SECTION_IDS = ("forums", "also")
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
 # `_file` and `_env`.
 SECRET_KEY_NAME = re.compile(r"(^|_)(api_?key|key|token|secret|password|passwd|credentials?)$", re.IGNORECASE)
-# A value that looks like an API key or token (OpenAI, Anthropic, Google, GitHub, GitLab, Slack).
-SECRET_VALUE = re.compile(r"^\s*((?i:bearer)\s+)?(sk-|AIza|ghp_|gho_|github_pat_|glpat-|xox[abpr]-)")
+# A value that looks like an API key or token (OpenAI, Anthropic, Google, GitHub, GitLab, Slack, Groq, xAI,
+# Hugging Face, Perplexity).
+SECRET_PREFIXES = r"sk-|AIza|ghp_|gho_|github_pat_|glpat-|xox[abpr]-|gsk_|xai-|hf_|pplx-"
+SECRET_VALUE = re.compile(rf"^\s*((?i:bearer)\s+)?({SECRET_PREFIXES})")
 
 AREA_ID = re.compile(r"^[a-z]+(-[a-z]+)*$")
 WINDOW = re.compile(r"^([1-9][0-9]*)([hd])$")
 LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 HOST_ENTRY = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$")
-ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 URL = re.compile(r"^https?://[^/\s?#@]+(/[^\s?#]*)?$")
 MAX_WINDOW_HOURS = 30 * 24
 
@@ -354,7 +357,10 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
         c.error(p + "local_port", "must differ from server.port")
     remote_access = c.get(t, "remote_access", p, "str", "off", check=_enum(REMOTE_ACCESS_MODES))
     logins = c.get(t, "allowed_logins", p, "list[str]", [], check=_check_non_empty_items)
-    hosts = c.get(t, "hosts", p, "list[str]", [], check=_check_hosts)
+    hosts = c.get(t, "hosts", p, "list[str]", [])
+    for i, host in enumerate(hosts):
+        if not _is_host_entry(host):
+            c.error(f"{p}hosts[{i}]", "is not a host entry like name or name:port")
     return ServerConfig(port, local_port, remote_access, tuple(logins), tuple(hosts))
 
 
@@ -390,7 +396,7 @@ def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:
         if area_id is _MISSING or title is _MISSING:
             continue
         if area_id in seen:
-            c.error(k + ".id", f"duplicate area id {area_id!r}")
+            c.error(k + ".id", "repeats the id of an earlier area")
         seen.add(area_id)
         areas.append(Area(area_id, title))
     return tuple(areas)
@@ -404,7 +410,7 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
     if top:
         models = tuple(c.get(t, "models", p, "list[str]", [model], check=_check_models))
         if model not in models:
-            c.error(p + "model", f"{model!r} is not in text.models")
+            c.error(p + "model", "is not in text.models")
     elif "models" in t:
         models = tuple(c.get(t, "models", p, "list[str]", list(base.models), check=_check_models))
     timeout_s = c.get(t, "timeout_s", p, "int", base.timeout_s, check=_int_range(1, 24 * 3600))
@@ -707,12 +713,9 @@ def _check_models(values: list[str]) -> str | None:
     return None
 
 
-def _check_hosts(values: list[str]) -> str | None:
-    for v in values:
-        m = HOST_ENTRY.match(v)
-        if not m or (m[2] and not 1 <= int(m[2][1:]) <= 65535):
-            return f"{v!r} is not a host entry like name or name:port"
-    return None
+def _is_host_entry(value: str) -> bool:
+    m = HOST_ENTRY.match(value)
+    return bool(m) and (not m[2] or 1 <= int(m[2][1:]) <= 65535)
 
 
 def _check_window(value: str) -> str | None:
@@ -727,7 +730,7 @@ def _check_area_id(value: str) -> str | None:
     if not AREA_ID.match(value):
         return "must use only a to z and -, like daily-life"
     if value in RESERVED_SECTION_IDS:
-        return f"{value!r} is reserved for a fixed digest section"
+        return "is reserved for a fixed digest section (forums, also)"
     return None
 
 
@@ -758,7 +761,9 @@ def _check_url(value: str) -> str | None:
 
 
 def _check_env_name(value: str) -> str | None:
-    return None if ENV_NAME.match(value) else "must be an environment variable name like OPENROUTER_API_KEY"
+    if ENV_NAME.match(value):
+        return None
+    return "must be an environment variable name in capitals, like OPENROUTER_API_KEY"
 
 
 __all__ = [
