@@ -12,8 +12,24 @@
           <p>Icons are from <a href="https://lucide.dev" target="_blank" rel="noopener noreferrer">Lucide</a>
             (ISC License). Parts of Lucide come from Feather (MIT License). The full notices are in
             THIRD_PARTY.md.</p>
-          <p>The bundled music is not under the MIT License. Its titles, authors and license links are listed
-            here and on the radio player page once the radio feature is installed (MUSIC.md).</p>
+          <p>The bundled music is not under the MIT License (see MUSIC.md). Do not share the music files on
+            their own.</p>
+        </div>
+      </section>
+      <section aria-labelledby="music-h">
+        <div class="section-head"><h2 id="music-h">Music credits</h2></div>
+        <div class="card">
+          <ul class="list">
+            {% for t in tracks %}
+            <li>
+              <span class="icon-tile">{{ icon("audio-lines") }}</span>
+              <div class="row-main">
+                <div class="row-title">"{{ t.title }}" by {{ t.author }}</div>
+                <div class="row-meta"><span>{{ t.license }}</span>{% if t.source_url %}<a href="{{ t.source_url }}" target="_blank" rel="noopener noreferrer">Pixabay page</a>{% else %}<span>Pixabay page link to come</span>{% endif %}<span class="mono">{{ t.file }}</span></div>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
         </div>
       </section>
       <section aria-labelledby="content-h">

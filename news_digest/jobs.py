@@ -13,8 +13,10 @@
   left from a process that ended: it becomes `failed` with "app restarted". `recover()` does it when the app
   starts (if the lock is free) and every `start()` does it again under the lock.
 
-Job kinds: `digest` runs `pipeline.digest.run_digest`. `radio` is the hook for plan M7: the kind exists in the
-table and in `JOB_KINDS`, and `start()` refuses it until the radio job is built.
+Job kinds: `digest` runs `pipeline.digest.run_digest` in a new run. `radio` runs `radio.episode.run_radio` on an
+existing run (its `run_id` is given): options `rewrite_script` (run the radio_script task again) and `section`
+(regenerate one section). The TTS provider is made in the job thread with `tts_provider` (default: the one in
+`[tts]`), so a missing key fails the job with a clear message.
 """
 
 import datetime as dt
@@ -32,8 +34,12 @@ from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, check_window, ensure_data_dir, window_hours
 from news_digest.pipeline import digest as digest_pipeline
+from news_digest.radio import episode as radio_episode
 from news_digest.store import db, prefs, runs
 from news_digest.textgen.base import Cancelled, OnEvent, TextGenError
+from news_digest.tts import create_provider
+from news_digest.tts.base import TtsError
+from news_digest.tts.engine import SectionTts
 
 JOB_KINDS = ("digest", "radio")
 TRIGGERS = ("manual", "schedule", "cli")
@@ -52,7 +58,8 @@ DIGEST_STAGES = (
     ("digest", "Write the digest"),
     ("save", "Save"),
 )
-STAGES = {"digest": DIGEST_STAGES, "radio": ()}
+STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES}
+STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
 
 log = logging.getLogger("news_digest.jobs")
 
@@ -111,6 +118,55 @@ class DigestJob(Protocol):
         window_hours: int,
         model: str | None,
     ) -> None: ...
+
+
+class RadioJob(Protocol):
+    """What a radio job runs. Tests and the FakeText demo script give their own."""
+
+    def __call__(
+        self,
+        cfg: Config,
+        run_id: str,
+        conn: sqlite3.Connection,
+        on_event: OnEvent,
+        cancel: threading.Event,
+        *,
+        provider: SectionTts,
+        job_id: int,
+        rewrite_script: bool,
+        section: str | None,
+    ) -> None: ...
+
+
+TtsProviderFactory = Callable[[Config, sqlite3.Connection], SectionTts]
+
+
+def run_radio_job(
+    cfg: Config,
+    run_id: str,
+    conn: sqlite3.Connection,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    *,
+    provider: SectionTts,
+    job_id: int,
+    rewrite_script: bool,
+    section: str | None,
+) -> None:
+    """A real radio job: the configured text method for the script and the music of the saved prefs."""
+    music = prefs.load_prefs(conn, cfg).music
+    radio_episode.run_radio(
+        cfg,
+        run_id,
+        conn,
+        on_event,
+        cancel,
+        provider=provider,
+        job_id=job_id,
+        rewrite_script=rewrite_script,
+        section=section,
+        music=music,
+    )
 
 
 def run_digest_job(
@@ -252,7 +308,7 @@ def event_text(event: dict) -> str:
         stage = str(event.get("stage", ""))
         if stage == "validate":  # a step inside a model task (textgen.generate)
             return f"{event.get('task', 'model')}: checking the answer (attempt {event.get('attempt', 1)})"
-        return dict(DIGEST_STAGES).get(stage, stage.capitalize())
+        return STAGE_LABELS.get(stage, stage.capitalize())
     if kind == "detail":
         detail, task = str(event.get("detail") or event.get("event") or ""), event.get("task")
         return f"{task}: {detail}" if task else detail
@@ -260,6 +316,13 @@ def event_text(event: dict) -> str:
         return f"Warning: {event.get('message', '')}"
     if kind == "error":
         return f"Error: {event.get('message', '')}"
+    if kind == "done" and event.get("job") == "radio":
+        seconds = event.get("duration_s")
+        parts = [f"{int(seconds // 60)} min {int(seconds % 60)} s"] if isinstance(seconds, int | float) else []
+        parts.append(f"{event.get('requests') or 0} TTS request(s), {event.get('cached') or 0} from the cache")
+        if isinstance(event.get("tts_cost_usd"), int | float):
+            parts.append(f"${event['tts_cost_usd']:.2f}")
+        return "Episode saved: " + ", ".join(parts)
     if kind == "done":
         parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
         if isinstance(event.get("cost_usd"), int | float):
@@ -300,6 +363,16 @@ class _Active:
     emit: EventLog
 
 
+@dataclass(frozen=True)
+class _Options:
+    """What one job runs with: window and model (digest), or the radio options."""
+
+    hours: int = 0
+    model: str | None = None
+    rewrite_script: bool = False
+    section: str | None = None
+
+
 class JobRunner:
     """Starts, cancels and lists jobs. One instance per process."""
 
@@ -308,6 +381,8 @@ class JobRunner:
         cfg: Config,
         *,
         digest_job: DigestJob | None = None,
+        radio_job: RadioJob | None = None,
+        tts_provider: TtsProviderFactory | None = None,
         now: Callable[[], dt.datetime] | None = None,
     ):
         self.cfg = cfg
@@ -315,6 +390,8 @@ class JobRunner:
         self.db_path = cfg.data_dir / db.DB_NAME
         self.lock = JobLock(cfg.data_dir / LOCK_NAME)
         self.digest_job = digest_job or run_digest_job
+        self.radio_job = radio_job or run_radio_job
+        self.tts_provider = tts_provider or create_provider
         self._now = now or (lambda: dt.datetime.now(dt.UTC))
         self._mutex = threading.Lock()
         self._active: _Active | None = None
@@ -330,17 +407,21 @@ class JobRunner:
         window: str | None = None,
         model: str | None = None,
         on_event: OnEvent | None = None,
+        run_id: str | None = None,
+        rewrite_script: bool = False,
+        section: str | None = None,
     ) -> Job:
         """Start a job in a background thread. Raises JobError: 409 when a job runs (here or in another
-        process) or a run already has this minute's id, 400 for a bad kind, window or model."""
+        process) or a run already has this minute's id, 400 for a bad kind, window or model (or bad radio
+        options), 404 for a radio job on a run without a digest."""
         if trigger not in TRIGGERS:
             raise ValueError(f"unknown trigger: {trigger!r}")
-        if kind == "radio":
-            # Hook for plan M7: the radio job (script, TTS per section, join, mix) starts here.
-            raise JobError("radio jobs are not available in this version yet", 400)
         if kind not in JOB_KINDS:
             raise JobError(f"unknown job kind: {kind!r}", 400)
-        hours, chosen_model = self._digest_options(window, model)
+        if kind == "radio":
+            options = self._radio_options(run_id, rewrite_script, section)
+        else:
+            options = _Options(*self._digest_options(window, model))
         with self._mutex:
             if self.stopping.is_set():
                 raise JobError("the app is stopping", 503)
@@ -350,7 +431,7 @@ class JobRunner:
             if not self.lock.acquire():
                 raise JobError("another job is running (news-digest run); wait for it to finish")
             try:
-                job = self._insert(kind, trigger)
+                job = self._insert(kind, trigger, run_id if kind == "radio" else None)
             except BaseException:
                 self.lock.release()
                 raise
@@ -358,7 +439,7 @@ class JobRunner:
             active = _Active(job, threading.Event(), threading.Event(), emit)
             self._active = active
             thread = threading.Thread(
-                target=self._run, args=(active, hours, chosen_model), name=f"news-digest-job-{job.id}", daemon=True
+                target=self._run, args=(active, options), name=f"news-digest-job-{job.id}", daemon=True
             )
             try:
                 thread.start()
@@ -471,13 +552,34 @@ class JobRunner:
 
     # --- inside
 
-    def _run(self, active: _Active, hours: int, model: str | None) -> None:
+    def _run(self, active: _Active, options: _Options) -> None:
         job = active.job
         status, error = "ok", None
         try:
             conn = db.connect(self.db_path)
             try:
-                self.digest_job(self.cfg, job.run_id, conn, active.emit, active.cancel, window_hours=hours, model=model)
+                if job.kind == "radio":
+                    self.radio_job(
+                        self.cfg,
+                        job.run_id,
+                        conn,
+                        active.emit,
+                        active.cancel,
+                        provider=self.tts_provider(self.cfg, conn),
+                        job_id=job.id,
+                        rewrite_script=options.rewrite_script,
+                        section=options.section,
+                    )
+                else:
+                    self.digest_job(
+                        self.cfg,
+                        job.run_id,
+                        conn,
+                        active.emit,
+                        active.cancel,
+                        window_hours=options.hours,
+                        model=options.model,
+                    )
             finally:
                 conn.close()
         except Cancelled as e:
@@ -496,15 +598,19 @@ class JobRunner:
                     self.lock.release()
                 active.finished.set()
 
-    def _insert(self, kind: str, trigger: str) -> Job:
+    def _insert(self, kind: str, trigger: str, run_id: str | None = None) -> Job:
+        """The job row. A digest job gets a new run id; a radio job works on the existing run `run_id`."""
         conn = db.connect(self.db_path)
         try:
             self._fail_stale(conn)
             now = self._now()
-            run_id = runs.new_run_id(now, self.cfg.timezone)
-            taken = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
-            if taken or runs.run_dir(self.cfg.data_dir, run_id).exists():
-                raise JobError(f"a run with id {run_id} exists already (one run per minute); start again in a minute")
+            if run_id is None:
+                run_id = runs.new_run_id(now, self.cfg.timezone)
+                taken = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
+                if taken or runs.run_dir(self.cfg.data_dir, run_id).exists():
+                    raise JobError(
+                        f"a run with id {run_id} exists already (one run per minute); start again in a minute"
+                    )
             started = _iso(now, self.tz)
             cur = conn.execute(
                 "INSERT INTO jobs (kind, run_id, status, trigger, started_at) VALUES (?, ?, 'running', ?, ?)",
@@ -555,6 +661,29 @@ class JobRunner:
             raise JobError(f"model {model!r} is not one of [text] models", 400)
         return window_hours(window), model
 
+    def _radio_options(self, run_id: str | None, rewrite_script: bool, section: str | None) -> _Options:
+        """Check a radio job's run and options before it starts (no TTS and no model call)."""
+        if not isinstance(run_id, str) or not runs.RUN_ID.match(run_id):
+            raise JobError("a radio job needs the run_id of a run", 400)
+        if not isinstance(rewrite_script, bool):
+            raise JobError("rewrite_script must be true or false", 400)
+        if section is not None and (not isinstance(section, str) or not radio_episode.SECTION_ID.fullmatch(section)):
+            raise JobError("section must be a section id of the script", 400)
+        if rewrite_script and section is not None:
+            raise JobError("Rewrite script and Regenerate section cannot be combined", 400)
+        if not (runs.run_dir(self.cfg.data_dir, run_id) / "digest.json").is_file():
+            raise JobError(f"run {run_id} has no digest", 404)
+        try:
+            radio_episode.load_digest(self.cfg, run_id)
+            if section is not None:
+                script = radio_episode.read_script(radio_episode.radio_dir(self.cfg, run_id))
+                if script is None:
+                    raise radio_episode.RadioError("this run has no radio script yet, so no section to regenerate")
+                radio_episode.section_index(script, section)
+        except radio_episode.RadioError as e:
+            raise JobError(str(e), 400) from None
+        return _Options(rewrite_script=rewrite_script, section=section)
+
     def saved_prefs(self) -> prefs.Prefs:
         """The saved preferences over the config defaults (`store.prefs.load_prefs`), read only."""
         conn = self._read_only()
@@ -597,7 +726,7 @@ class JobRunner:
 
 def _expected(e: Exception) -> bool:
     """Errors that the event log and the job row explain well enough, without a traceback in the app log."""
-    return isinstance(e, TextGenError | ValueError | OSError | JobError)
+    return isinstance(e, TextGenError | TtsError | radio_episode.RadioError | ValueError | OSError | JobError)
 
 
 def _iso(moment: dt.datetime, tz: ZoneInfo) -> str:

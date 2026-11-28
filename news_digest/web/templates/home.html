@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, status_pill, feed_only_pill %}
 {% from "_runs.html" import run_rows %}
+{% from "_player.html" import player_card %}
 {% block content %}
       <section class="page-head" aria-labelledby="day">
         <div class="eyebrow">Latest digest · {{ digest.time }}{% if digest.window %} · {{ digest.window }}{% endif %}</div>
@@ -26,12 +27,14 @@
         <a class="tile" href="/settings"><span class="icon-tile">{{ icon("settings", "icon-lg") }}</span>Settings</a>
       </nav>
 
-      {% if not digest.has_radio %}
+      {% if episode %}
+      {{ player_card(episode, link=true) }}
+      {% else %}
       <section class="card card-pad player" id="radio" aria-label="Radio episode">
         <span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>
         <div class="player-info">
           <div class="player-title">No radio episode yet</div>
-          <div class="player-sub">Make one from this digest on the run page. It is read with one request per section.</div>
+          <div class="player-sub">{% if digest.version == 2 %}<a href="/r/{{ digest.run_id }}/radio">Make one from this digest</a>. It is read with one request per section, and the cost is shown first.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
         </div>
       </section>
       {% endif %}

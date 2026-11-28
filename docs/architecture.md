@@ -122,7 +122,9 @@ tests/
   `end` event that carries the job state. Every run uses the saved prefs (`window`, `model`, `muted_sources`,
   `muted_topics`); a window or model chosen on the run page or with `--window`/`--model` wins for that run only.
   The schedule prefs default to off (`schedule_enabled`) at 08:00 (`schedule_time`), so a new install never
-  spends quota on its own. The `radio` kind exists in the table and the runner, which refuses it until M7.
+  spends quota on its own. A `radio` job (T7.1) works on an existing run (`run_id`, with `rewrite_script` or
+  `section`) and gets its TTS provider from `JobRunner(tts_provider=...)` in the job thread; it holds the same
+  lock and follows the same cancel and `shutdown()` rules (the TTS wait, the stages and the mix check the flag).
 - `scheduler.py`: one scheduled attempt per day (in `timezone`), whatever its result. A failed scheduled run is not
   retried automatically, so a broken config cannot loop or spend quota on every restart. At the configured time,
   start a digest run if there is no job with `trigger = schedule` today (in `timezone`). A manual run earlier that

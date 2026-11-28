@@ -18,6 +18,7 @@ synthesize():
 
 import sqlite3
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -157,8 +158,11 @@ class SectionTts:
         *,
         job_id: int | None = None,
         skip_cache: frozenset[int] = frozenset(),
+        on_progress: Callable[[str], None] | None = None,
     ) -> TtsResult:
+        """`on_progress` gets one short line per step (a wait, a request sent, a section done), for the job log."""
         model = self._model(req)
+        progress = on_progress or (lambda message: None)
         texts = self._texts(req)
         names = self._file_names(req)
         quota = self.quota(model)
@@ -182,14 +186,20 @@ class SectionTts:
         results: list[SectionResult] = []
         for i, text in enumerate(texts):
             dest = out_dir / names[i]
+            where = f"section {i + 1} of {len(texts)}"
             if i in cached:
                 link_into(cached[i], dest)
                 results.append(self._result(i, dest, text, cached=True))
+                progress(f"{where}: from the cache, no request")
                 continue
             # Spacing uses the last attempt in tts_usage, so "Try again" right after a job also waits.
-            self.clock.wait(quota.seconds_until_next(self.min_interval_s), cancel)
+            pause = quota.seconds_until_next(self.min_interval_s)
+            if pause > 0:
+                progress(f"{where}: waiting {pause:.0f} s (tts.min_interval_s)")
+            self.clock.wait(pause, cancel)
             if cancel is not None and cancel.is_set():
                 raise Cancelled(f"cancelled before section {i + 1} of {len(texts)}")
+            progress(f"{where}: sending one request ({len(text)} characters)")
             attempt = quota.record_attempt(job_id)
             try:
                 sent = self._send(prepared[i], model)
@@ -217,6 +227,7 @@ class SectionTts:
                     cost_usd=cost,
                 )
             )
+            progress(f"{where}: done, {results[-1].duration_s:.1f} s of audio")
 
         dropped = find_dropped_text([r.chars for r in results], [r.speech_s for r in results])
         return TtsResult(tuple(results), tuple(dropped))

@@ -651,3 +651,128 @@ def count(value: Any) -> int | None:
     """A non-negative whole number from a file, or None."""
     n = _num(value)
     return int(n) if n is not None and n >= 0 else None
+
+
+# --- radio episode ---------------------------------------------------------------------------------------
+
+LANGUAGE_LABELS = {"ar": "Arabic", "en": "English", "fr": "French", "de": "German", "es": "Spanish", "it": "Italian"}
+RTL = frozenset({"ar", "fa", "he", "ur"})
+WAVE_BARS = 72
+
+
+@dataclass(frozen=True)
+class Chapter:
+    index: int
+    id: str
+    title: str
+    start_s: float
+    label: str  # "2:18"
+    dropped: bool
+
+
+@dataclass(frozen=True)
+class ScriptSection:
+    id: str
+    title: str
+    lines: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Episode:
+    run_id: str
+    title: str  # "Radio, Saturday 28 November"
+    sub: str  # "Arabic · 7 min 12 s · 6 chapters"
+    duration_s: float
+    duration_label: str
+    src: str
+    lang: str
+    dir: str
+    chapters: tuple[Chapter, ...]
+    wave: tuple[int, ...]  # levels 1 to 10
+    foot: tuple[str, ...]  # voice and cost lines
+    music_credit: str
+    music_url: str  # empty when not known
+    dropped: tuple[Chapter, ...]
+    script: tuple[ScriptSection, ...]
+
+
+def clock_label(seconds: float) -> str:
+    s = max(0, int(seconds))
+    return f"{s // 60}:{s % 60:02d}"
+
+
+def duration_text(seconds: float) -> str:
+    s = max(0, round(seconds))
+    return f"{s // 60} min {s % 60} s" if s >= 60 else f"{s} s"
+
+
+def episode(run_id: str, data: dict, script: dict | None, tz: ZoneInfo) -> Episode:
+    """Display data for one episode.json (and script.json, for the text). Unknown or broken fields are left out."""
+    language = _text(data.get("language")) or "en"
+    base = language.split("-")[0]
+    duration = float(_num(data.get("duration_s")) or 0.0)
+    chapters = []
+    for n, s in enumerate(_dicts(data.get("sections"))):
+        start = _num(s.get("start_s"))
+        sid = _text(s.get("id"))
+        if start is None or not sid:
+            continue
+        title = _text(s.get("title")) or sid
+        chapters.append(Chapter(n, sid, title, float(start), clock_label(start), s.get("dropped") is True))
+    wave = data.get("wave")
+    levels = (
+        tuple(
+            int(v) if isinstance(v, int) and not isinstance(v, bool) and 1 <= v <= 10 else 1
+            for v in (wave if isinstance(wave, list) else [])
+        )[:WAVE_BARS]
+        or (3,) * WAVE_BARS
+    )
+    tts = data.get("tts") if isinstance(data.get("tts"), dict) else {}
+    foot = []
+    voice = " · ".join(x for x in (_text(tts.get("voice")), _text(tts.get("model"))) if x)
+    if voice:
+        foot.append(f"Voice: {voice}")
+    requests = count(tts.get("requests"))
+    spend = [plural(requests, "request")] if requests is not None else []
+    if money(tts.get("cost_usd")):
+        spend.append(money(tts.get("cost_usd")))
+    if spend:
+        foot.append(" · ".join(spend))
+    music = data.get("music") if isinstance(data.get("music"), dict) else {}
+    credit = _music_credit(music)
+    url = safe_url(music.get("source_url")) if isinstance(music.get("source_url"), str) else None
+    when = run_datetime(run_id, tz)
+    sub = [LANGUAGE_LABELS.get(base, language), duration_text(duration), plural(len(chapters), "chapter")]
+    titles = {c.id: c.title for c in chapters}
+    sections = []
+    for s in _dicts((script or {}).get("sections")):
+        sid = _text(s.get("id"))
+        lines = tuple(_text(line.get("text")) for line in _dicts(s.get("lines")) if _text(line.get("text")))
+        if sid and lines:
+            sections.append(ScriptSection(sid, titles.get(sid, sid), lines))
+    return Episode(
+        run_id=run_id,
+        title=f"Radio, {when.strftime('%A')} {when.day} {when.strftime('%B')}",
+        sub=" · ".join(sub),
+        duration_s=duration,
+        duration_label=clock_label(duration),
+        src=f"/media/{run_id}/episode.mp3",
+        lang=language,
+        dir="rtl" if base in RTL else "ltr",
+        chapters=tuple(chapters),
+        wave=levels,
+        foot=tuple(foot),
+        music_credit=credit,
+        music_url=url or "",
+        dropped=tuple(c for c in chapters if c.dropped),
+        script=tuple(sections),
+    )
+
+
+def _music_credit(music: dict) -> str:
+    title, author, license_ = (_text(music.get(k)) for k in ("title", "author", "license"))
+    if not title:
+        return ""
+    if not license_:
+        return f"Music: {_text(music.get('file')) or title} (your own file)"
+    return f'Music: "{title}"' + (f" by {author}" if author else "") + f" ({license_})"

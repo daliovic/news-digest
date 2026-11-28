@@ -22,7 +22,12 @@ installed command has no setting that selects it). It serves a copy of the synth
 ```sh
 uv run python scripts/fake_run.py serve                                    # open the printed address, then Run
 uv run --with playwright python scripts/fake_run.py screenshots <folder>   # run page during and after a run
+uv run --with playwright python scripts/fake_run.py radio-screenshots <folder>   # a radio episode (FakeTTS)
 ```
+
+Radio jobs in that demo use `FakeTTS` (sine-wave sections, no provider). The radio needs ffmpeg on PATH and numpy
+(the `radio` extra; it is in the dev group too). `uv run news-digest --config <config.toml> radio <run_id>`
+prints the estimate, then asks before it sends anything (`--yes` to skip the question).
 
 Screenshots of Home, a digest and the archive on the synthetic fixtures (Playwright stays in the uv cache, it is
 not a project dependency):
@@ -32,4 +37,5 @@ uv run --with playwright playwright install chromium-headless-shell   # once, in
 uv run --with playwright python scripts/screenshots.py <output folder>
 ```
 
-Third-party notices (Lucide icons) are in [THIRD_PARTY.md](THIRD_PARTY.md).
+Third-party notices (Lucide icons) are in [THIRD_PARTY.md](THIRD_PARTY.md). The bundled music is not under the
+MIT License: see [MUSIC.md](MUSIC.md).

@@ -1,7 +1,6 @@
 """Command line entry point: `news-digest <command>`.
 
-`init`, `serve`, `run`, `doctor`, `import` and `install-service` work. The other commands are stubs that later
-tasks fill in (see docs/plan.md).
+Every command works: `init`, `serve`, `run`, `radio`, `doctor`, `import` and `install-service`.
 """
 
 import argparse
@@ -47,6 +46,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--model", metavar="MODEL", help="one of [text] models (default: prefs, then [text] model)")
     radio = commands.add_parser("radio", help="make the radio episode of a run")
     radio.add_argument("run_id", help="run id, for example 2026-11-28-0800")
+    radio.add_argument("--rewrite-script", action="store_true", help="run the radio script task again")
+    radio.add_argument("--section", metavar="ID", help="regenerate one section (one request), then mix again")
+    radio.add_argument("--yes", action="store_true", help="start without asking after the estimate")
     commands.add_parser("doctor", help="check Python, ffmpeg, logins, keys, the data folder and ports (no quota)")
     imp = commands.add_parser("import", help="import an old ~/news-digests archive (read only)")
     imp.add_argument("--archive", required=True, metavar="DIR", help="old archive folder")
@@ -143,26 +145,109 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"news-digest run: {e}", file=sys.stderr)
         return 1
     print(f"job {job.id}, run {job.run_id}", file=sys.stderr, flush=True)
+    status = _follow(runner, job, "run", SHUTDOWN_WAIT_S)
+    if status == "ok":
+        print(f"digest saved in {cfg.data_dir / 'runs' / job.run_id}")
+        return 0
+    return {"cancelled": 130, "stuck": 1}.get(status, 1)
+
+
+def cmd_radio(args: argparse.Namespace) -> int:
+    """One radio job on a run, in this process (same job rows, event file and lock as the app).
+
+    The estimate is printed first (requests, minutes, cost, quota left; no network call). Without `--yes` the
+    command asks before it starts, and refuses when it cannot ask (no terminal). Exit codes as `run`.
+    """
+    from news_digest.jobs import SHUTDOWN_WAIT_S, JobError, JobRunner, event_text
+    from news_digest.radio import RadioError
+    from news_digest.radio.episode import estimate
+    from news_digest.store.runs import RUN_ID
+    from news_digest.tts.base import TtsError
+
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print("\n".join(e.errors), file=sys.stderr)
+        return 1
+    if not RUN_ID.fullmatch(args.run_id):
+        print(f"news-digest radio: not a run id: {args.run_id}", file=sys.stderr)
+        return 1
+    runner = JobRunner(cfg)
+    try:
+        conn = db.connect(ensure_data_dir(cfg) / db.DB_NAME)
+        try:
+            est = estimate(
+                cfg,
+                args.run_id,
+                runner.tts_provider(cfg, conn),
+                rewrite_script=args.rewrite_script,
+                section=args.section,
+            )
+        finally:
+            conn.close()
+    except (RadioError, TtsError) as e:
+        print(f"news-digest radio: {e}", file=sys.stderr)
+        return 1
+    cost = f"about ${est.cost_usd:.2f}" if est.cost_usd is not None else "cost not known"
+    print(
+        f"{est.requests} TTS request(s), {est.cached} from the cache, about {est.audio_s / 60:.1f} min, {cost}; "
+        f"{est.quota_left} of {est.quota_cap} left today (local count, resets {est.resets_at})",
+        file=sys.stderr,
+    )
+    for warning in est.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    if not est.fits:
+        print("news-digest radio: not enough TTS requests left today", file=sys.stderr)
+        return 1
+    if not args.yes:
+        if not sys.stdin.isatty():
+            print("news-digest radio: add --yes to start without a terminal", file=sys.stderr)
+            return 1
+        if input("Start? [y/N] ").strip().lower() not in ("y", "yes"):
+            return 1
+
+    def show(event: dict) -> None:
+        print(f"{str(event.get('ts', ''))[11:19]}  {event_text(event)}", file=sys.stderr, flush=True)
+
+    try:
+        job = runner.start(
+            "radio",
+            "cli",
+            run_id=args.run_id,
+            rewrite_script=args.rewrite_script,
+            section=args.section,
+            on_event=show,
+        )
+    except JobError as e:
+        print(f"news-digest radio: {e}", file=sys.stderr)
+        return 1
+    print(f"job {job.id}, run {job.run_id}", file=sys.stderr, flush=True)
+    status = _follow(runner, job, "radio", SHUTDOWN_WAIT_S)
+    if status == "ok":
+        print(f"episode saved in {cfg.data_dir / 'runs' / job.run_id / 'radio'}")
+        return 0
+    return {"cancelled": 130}.get(status, 1)
+
+
+def _follow(runner, job, name: str, wait_s: float) -> str:
+    """Wait for the job; Ctrl-C and SIGTERM cancel it and wait at most `wait_s`. Returns its final status, or
+    "stuck" when it did not stop in time."""
     with _sigterm_as_interrupt():
         try:
             while not runner.wait(job.id, timeout=0.5):
                 pass
         except KeyboardInterrupt:
-            print("news-digest run: cancelling the job", file=sys.stderr, flush=True)
+            print(f"news-digest {name}: cancelling the job", file=sys.stderr, flush=True)
             runner.cancel(job.id)
             try:
-                stopped = runner.wait(job.id, SHUTDOWN_WAIT_S)
+                stopped = runner.wait(job.id, wait_s)
             except KeyboardInterrupt:  # a second Ctrl-C or SIGTERM: stop waiting
                 stopped = False
             if not stopped:
-                print(f"news-digest run: job {job.id} did not stop in time", file=sys.stderr)
-                return 1
+                print(f"news-digest {name}: job {job.id} did not stop in time", file=sys.stderr)
+                return "stuck"
     final = runner.get(job.id)
-    status = final.status if final else "failed"
-    if status == "ok":
-        print(f"digest saved in {cfg.data_dir / 'runs' / job.run_id}")
-        return 0
-    return 130 if status == "cancelled" else 1
+    return final.status if final else "failed"
 
 
 @contextlib.contextmanager
@@ -279,6 +364,7 @@ COMMANDS = {
     "init": cmd_init,
     "serve": cmd_serve,
     "run": cmd_run,
+    "radio": cmd_radio,
     "doctor": cmd_doctor,
     "import": cmd_import,
     "install-service": cmd_install_service,

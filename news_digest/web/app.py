@@ -31,7 +31,7 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -49,10 +49,14 @@ from news_digest.jobs import (
     stage_states,
 )
 from news_digest.pipeline.refs import REF
+from news_digest.radio import RadioError
+from news_digest.radio import episode as radio
+from news_digest.radio import music as music_lib
 from news_digest.scheduler import Scheduler
 from news_digest.store import db
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
+from news_digest.tts.base import TtsError
 from news_digest.tts.quota import QuotaCounter
 from news_digest.web import settings as st
 from news_digest.web import views
@@ -67,6 +71,7 @@ from news_digest.web.security import (
     check_feedback_id,
     check_job_id,
     check_run_id,
+    check_section_id,
     check_slug,
     detect_tailscale,
     new_token,
@@ -76,6 +81,7 @@ HOST = "127.0.0.1"  # never 0.0.0.0 (architecture section 7)
 MAX_QUERY = 200
 MAX_TERMS = 10
 RECENT_RUNS = 5
+RECENT_JOB_RUNS = 20  # runs offered by the run page's "Make radio"
 RECENT_FEEDBACK = 60
 MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {"prefs": "Preferences saved", "profile": "Profile saved", "sources": "Sources saved"}
@@ -225,6 +231,7 @@ class App:
             "home",
             "Home",
             digest=digest,
+            episode=self._episode(digest.run_id),
             runs=self._archive_rows()[:RECENT_RUNS],
         )
 
@@ -320,6 +327,7 @@ class App:
             events=[self._event_row(e) for e in events],
             quota=quota,
             worst_case=st.worst_case(self.cfg),
+            music_choices=music_lib.choices(self.cfg),
         )
 
     def _event_row(self, e: fb.Event) -> dict:
@@ -437,7 +445,121 @@ class App:
             return _safe(lambda: prefs_store.load_prefs(conn, self.cfg), None) or prefs_store.load_prefs(None, self.cfg)
 
     async def about(self, request: Request) -> Response:
-        return self.render(request, "about.html", "about", "About")
+        return self.render(request, "about.html", "about", "About", tracks=music_lib.BUNDLED)
+
+    # --- radio (spec 5, 6 and 7: player, episode audio, estimate)
+
+    def _episode(self, run_id: str) -> views.Episode | None:
+        files = self.store.files(run_id)
+        if files is None or files.episode is None:
+            return None
+        script = _read_json(self.store.run_dir(run_id) / "radio" / "script.json")
+        return views.episode(run_id, files.episode, script if isinstance(script, dict) else None, self.tz)
+
+    @contextlib.contextmanager
+    def _quota_db(self) -> Iterator[sqlite3.Connection]:
+        """A connection the TTS quota counter can read: the database read-only, or an empty one in memory when
+        there is no database yet (nothing was used then, and a page never creates app.db)."""
+        with self._read_db() as conn:
+            if conn is not None:
+                yield conn
+                return
+        mem = db.connect(Path(":memory:"))
+        try:
+            yield mem
+        finally:
+            mem.close()
+
+    def radio_estimate_for(
+        self, run_id: str, *, rewrite_script: bool = False, section: str | None = None
+    ) -> tuple[radio.RadioEstimate | None, str | None]:
+        """The estimate of a radio job on this run, or None and the reason it cannot be made. No network call."""
+        try:
+            with self._quota_db() as conn:
+                provider = self.runner.tts_provider(self.cfg, conn)
+                return radio.estimate(self.cfg, run_id, provider, rewrite_script=rewrite_script, section=section), None
+        except (RadioError, TtsError) as e:
+            return None, str(e)
+        except sqlite3.Error as e:
+            log.warning("quota read failed: %s", e)
+            return None, "the TTS quota cannot be read"
+
+    async def radio_estimate(self, request: Request) -> Response:
+        """`GET /api/radio/estimate?run_id=&rewrite_script=1&section=`: requests, minutes, cost, quota left."""
+        q = request.query_params
+        run_id = q.get("run_id") or ""
+        if not views.RUN_ID.fullmatch(run_id):
+            raise HTTPException(400, "bad run_id")
+        if self.store.digest(run_id) is None:
+            raise HTTPException(404, "No digest for this run")
+        section = q.get("section") or None
+        if section is not None:
+            section = check_section_id(section, status=400)
+        rewrite = _flag(q.get("rewrite_script"))
+        est, error = await run_in_threadpool(self.radio_estimate_for, run_id, rewrite_script=rewrite, section=section)
+        if est is None:
+            return JSONResponse({"error": error}, status_code=400)
+        return JSONResponse(est.as_dict())
+
+    async def radio_index(self, request: Request) -> Response:
+        """The "Radio" page: every episode, and the runs that can get one. `?run=<id>` opens that run's player
+        (the "Make radio" form of the run page)."""
+        wanted = request.query_params.get("run")
+        if wanted:
+            return RedirectResponse(f"/r/{check_run_id(wanted)}/radio", status_code=303)
+        episodes, candidates = [], []
+        for run_id, d in self.store.digests():
+            ep = self._episode(run_id)
+            if ep is not None:
+                episodes.append(ep)
+            elif d.get("version") == 2:
+                candidates.append({"run_id": run_id, "title": views.run_title(run_id, self.tz)})
+        return self.render(
+            request, "radio.html", "radio", "Radio", episodes=episodes, candidates=candidates[:RECENT_RUNS]
+        )
+
+    async def player(self, request: Request) -> Response:
+        """The radio player of one run (spec 6): the episode, its chapters and script, the music credit, the
+        dropped text warning with "Regenerate section", and the estimates the job buttons show first."""
+        run_id = check_run_id(request.path_params["run_id"])
+        files = self.store.files(run_id)
+        if files is None:
+            raise HTTPException(404, "No digest for this run")
+        digest = self.views.digest(files)
+        ep = self._episode(run_id)
+        script = _read_json(self.store.run_dir(run_id) / "radio" / "script.json")
+        has_script = isinstance(script, dict)
+        estimates: dict[str, Any] = {}
+        error = None
+        if digest.version == 2:
+            main, error = await run_in_threadpool(self.radio_estimate_for, run_id)
+            estimates["main"] = main
+            if has_script:
+                estimates["rewrite"], _ = await run_in_threadpool(self.radio_estimate_for, run_id, rewrite_script=True)
+            for chapter in ep.dropped if ep else ():
+                found, _ = await run_in_threadpool(self.radio_estimate_for, run_id, section=chapter.id)
+                estimates[f"section:{chapter.id}"] = found
+        return self.render(
+            request,
+            "player.html",
+            "radio",
+            "Radio",
+            digest=digest,
+            episode=ep,
+            has_script=has_script,
+            estimates=estimates,
+            estimate_error=error,
+            running=self.runner.running(),
+            doc_title=f"{ep.title if ep else 'Radio'} · News Digest",
+        )
+
+    async def media(self, request: Request) -> Response:
+        """`GET /media/{run_id}/episode.mp3`, with HTTP Range support (seeking in the player)."""
+        run_id = check_run_id(request.path_params["run_id"])
+        path = self.store.run_dir(run_id) / "radio" / "episode.mp3"
+        if not path.is_file():
+            raise HTTPException(404, "No episode for this run")
+        return FileResponse(path, media_type="audio/mpeg", headers={"cache-control": "no-cache"})
 
     # --- jobs (spec 5 and 6: run page, start, state, SSE log, cancel)
 
@@ -464,6 +586,11 @@ class App:
             jobs=[self._job_row(j) for j in jobs],
             models=self.cfg.text.models,
             default_model=self.runner.default_model(),
+            radio_runs=[
+                {"run_id": run_id, "title": views.run_title(run_id, self.tz)}
+                for run_id, d in self.store.digests()[:RECENT_JOB_RUNS]
+                if d.get("version") == 2
+            ],
         )
 
     async def start_job(self, request: Request) -> Response:
@@ -473,10 +600,13 @@ class App:
             kind = body.get("kind")
             if not isinstance(kind, str):
                 raise JobError("kind is required", 400)
-            window, model = body.get("window"), body.get("model")
-            if not all(v is None or isinstance(v, str) for v in (window, model)):
-                raise JobError("window and model must be strings", 400)
-            job = self.runner.start(kind, "manual", window=window or None, model=model or None)
+            if kind == "radio":
+                job = self.runner.start(kind, "manual", **_radio_fields(body, form))
+            else:
+                window, model = body.get("window"), body.get("model")
+                if not all(v is None or isinstance(v, str) for v in (window, model)):
+                    raise JobError("window and model must be strings", 400)
+                job = self.runner.start(kind, "manual", window=window or None, model=model or None)
         except JobError as e:
             if form:
                 return await self.jobs_page(request, error=str(e), status=e.status)
@@ -556,6 +686,7 @@ class App:
         events = [e for _, e in read_events(self.cfg.data_dir, job)]
         lines = [_event_json(e) for e in events]
         has_digest = job.status == "ok" and job.run_id is not None and self.store.digest(job.run_id) is not None
+        has_episode = job.kind == "radio" and job.run_id is not None and self._episode(job.run_id) is not None
         return {
             **self._job_row(job),
             "stages": stage_states(job.kind, job.status, events),
@@ -564,6 +695,7 @@ class App:
             "live": job.status == "running",
             "can_cancel": self.runner.is_active(job.id),
             "has_digest": has_digest,
+            "has_episode": has_episode,
         }
 
     async def error(self, request: Request, exc: Exception) -> Response:
@@ -599,6 +731,32 @@ async def _job_body(request: Request, form: bool) -> dict:
     if not isinstance(data, dict):
         raise JobError("the body must be a JSON object", 400)
     return data
+
+
+def _flag(value: Any) -> bool:
+    """A true/false job option from JSON (a boolean) or a form ("1", "true" or "on")."""
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, str) and value.lower() in ("1", "true", "on")
+
+
+def _radio_fields(body: dict, form: bool) -> dict:
+    """The options of a radio job: `run_id`, `rewrite_script` and `section` (Regenerate section)."""
+    run_id, section, rewrite = body.get("run_id"), body.get("section"), body.get("rewrite_script", False)
+    if not isinstance(run_id, str) or not run_id:
+        raise JobError("a radio job needs the run_id of a run", 400)
+    if section is not None and not isinstance(section, str):
+        raise JobError("section must be a section id", 400)
+    if not form and not isinstance(rewrite, bool):
+        raise JobError("rewrite_script must be true or false", 400)
+    return {"run_id": run_id, "rewrite_script": _flag(rewrite), "section": section or None}
+
+
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
 
 
 def _event_json(event: dict) -> dict:
@@ -724,6 +882,7 @@ def _submitted_prefs(form: dict[str, list[str]], current: prefs_store.Prefs) -> 
         schedule_enabled=one("schedule_enabled", "") == "on",
         schedule_time=one("schedule_time", current.schedule_time),
         radio_auto=one("radio_auto", "") == "on",
+        music=one("music", current.music),
         muted_sources=lines("muted_sources"),
         muted_topics=lines("muted_topics"),
     )
@@ -762,6 +921,10 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/", handlers.home),
         Route("/runs", handlers.archive),
         Route("/r/{run_id}", handlers.digest),
+        Route("/r/{run_id}/radio", handlers.player),
+        Route("/radio", handlers.radio_index),
+        Route("/media/{run_id}/episode.mp3", handlers.media),
+        Route("/api/radio/estimate", handlers.radio_estimate),
         Route("/stories", handlers.stories),
         Route("/story/{slug}", handlers.story),
         Route("/search", handlers.search),

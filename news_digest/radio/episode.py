@@ -1,0 +1,500 @@
+"""The radio job (spec section 7, architecture 3.6): script, TTS per section, join, mix, save.
+
+`run_radio` makes `runs/<run_id>/radio/episode.mp3` and `episode.json` from the run's `digest.json` (version 2):
+
+1. **Script**: `radio/script.json` is reused when it exists, so a new radio job on the same run ("Try again")
+   never runs the `radio_script` task again. Only `rewrite_script` runs it again (its estimate warns that every
+   section is then synthesized again, because the cache is keyed by the text).
+2. **TTS**: one request per section through the TTS layer (`tts.engine.SectionTts`): sections already in the
+   cache cost nothing, the local daily cap is checked for all sections before the first request, and nothing
+   is retried. A per-day 429 sets the day's count to the cap (the TTS layer does it). After a failure, the
+   finished sections are in the cache, so the next job sends only the missing ones.
+   `section` regenerates one section: one request that skips the cache for that section only, then the episode
+   is joined and mixed again.
+   The dropped text check (`tts/check.py`) flags sections that are far too short for their text. The job still
+   finishes; the warning goes into `episode.json` and the player, which offers "Regenerate section".
+3. **Join** (`assemble.py`) with `[radio] section_break_s` of silence; the section starts are known.
+4. **Mix** (`mix.py`) with the music of the prefs (or `[radio] music`), ID3 tags and chapters.
+5. **Save**: `episode.json`, `runs.has_radio`, then retention (`retention.py`).
+
+`estimate` gives the numbers the UI shows before a job (requests, minutes, cost, quota left). It is local: no
+network call and no quota.
+"""
+
+import dataclasses
+import datetime as dt
+import json
+import os
+import sqlite3
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from news_digest.config import Config
+from news_digest.radio import SECTION_ID, RadioError, retention
+from news_digest.radio import music as music_lib
+from news_digest.radio.assemble import join_sections
+from news_digest.radio.script import (
+    ACT,
+    INTRO,
+    MERGE_JOIN,
+    OUTRO,
+    WORLD,
+    build_plan,
+    provider_section_limit,
+    section_text,
+)
+from news_digest.store import runs
+from news_digest.textgen.base import Adapter, Cancelled, OnEvent, generate
+from news_digest.tts.base import QuotaExceeded, TtsRequest
+from news_digest.tts.engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, INPUT_TOKENS_PER_CHAR, SectionTts
+
+RADIO_STAGES = (
+    ("script", "Radio script"),
+    ("tts", "Read the sections"),
+    ("join", "Join the sections"),
+    ("mix", "Mix with the music"),
+    ("save", "Save the episode"),
+)
+FIXED_TITLES = {INTRO: "Introduction", ACT: "Act now", WORLD: "Also happening", OUTRO: "Closing"}
+
+TtsFactory = Callable[[Config, sqlite3.Connection], SectionTts]
+
+
+@dataclass(frozen=True)
+class RadioEstimate:
+    """What a radio job would cost, before it starts (spec section 7, step 4). Local only."""
+
+    run_id: str
+    script: str  # "reuse" (script.json exists), "write" (none yet) or "rewrite"
+    section: str | None  # the section to regenerate, or None for the whole episode
+    sections: int
+    requests: int
+    cached: int
+    audio_s: float
+    cost_usd: float | None
+    quota_used: int
+    quota_cap: int
+    quota_left: int
+    resets_at: str
+    warnings: tuple[str, ...]
+
+    @property
+    def fits(self) -> bool:
+        return self.requests <= self.quota_left
+
+    def as_dict(self) -> dict[str, Any]:
+        return {**dataclasses.asdict(self), "warnings": list(self.warnings), "fits": self.fits}
+
+
+def radio_dir(cfg: Config, run_id: str) -> Path:
+    return runs.run_dir(cfg.data_dir, run_id) / "radio"
+
+
+def load_digest(cfg: Config, run_id: str) -> dict:
+    """The run's digest.json, which must be version 2 (version 1 digests have no radio)."""
+    path = runs.run_dir(cfg.data_dir, run_id) / "digest.json"
+    try:
+        digest = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise RadioError(f"run {run_id} has no digest") from None
+    except (OSError, ValueError) as e:
+        raise RadioError(f"cannot read the digest of run {run_id} ({e.__class__.__name__})") from None
+    if not isinstance(digest, dict) or digest.get("version") != 2:
+        raise RadioError(f"run {run_id} has a version 1 digest; radio episodes need a version 2 digest")
+    return digest
+
+
+def read_script(folder: Path) -> dict | None:
+    """`script.json` when it exists. A broken one is an error (only "Rewrite script" replaces it)."""
+    path = folder / "script.json"
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        sections = data["sections"]
+        language = data["language"]
+        ok = isinstance(language, str) and isinstance(sections, list) and sections
+        for s in sections if ok else ():
+            ok = ok and isinstance(s.get("id"), str) and SECTION_ID.fullmatch(s["id"]) is not None
+            ok = ok and isinstance(s.get("lines"), list) and bool(s["lines"])
+            ok = ok and all(isinstance(line.get("text"), str) for line in s["lines"])
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        ok = False
+    if not ok:
+        raise RadioError("radio/script.json is broken; use Rewrite script to write a new one")
+    if len({s["id"] for s in sections}) != len(sections):
+        raise RadioError("radio/script.json has a section id twice; use Rewrite script")
+    return data
+
+
+def section_title(section_id: str, cfg: Config) -> str:
+    """A title for a section id: the fixed titles, the area titles from config, merged parts joined by " + "."""
+    areas = {a.id: a.title for a in cfg.digest.areas}
+    return " + ".join(FIXED_TITLES.get(p) or areas.get(p) or p for p in section_id.split(MERGE_JOIN))
+
+
+def tts_request(cfg: Config, script: dict) -> TtsRequest:
+    sections = script["sections"]
+    return TtsRequest(
+        sections=[section_text(s) for s in sections],
+        language=script["language"],
+        voice=cfg.tts.voice,
+        style=cfg.tts.style,
+        section_ids=[s["id"] for s in sections],
+    )
+
+
+def section_index(script: dict, section: str) -> int:
+    ids = [s["id"] for s in script["sections"]]
+    if section not in ids:
+        raise RadioError(f"the script has no section {section!r}")
+    return ids.index(section)
+
+
+# --- estimate --------------------------------------------------------------------------------------------
+
+
+def estimate(
+    cfg: Config,
+    run_id: str,
+    provider: SectionTts,
+    *,
+    rewrite_script: bool = False,
+    section: str | None = None,
+    now: dt.datetime | None = None,
+) -> RadioEstimate:
+    """Requests, minutes, cost and quota left for a radio job on this run (no network call, no quota)."""
+    if rewrite_script and section:
+        raise RadioError("Rewrite script and Regenerate section cannot be combined")
+    digest = load_digest(cfg, run_id)
+    folder = radio_dir(cfg, run_id)
+    script = None if rewrite_script else read_script(folder)
+    warnings: list[str] = []
+    if script is not None:
+        req = tts_request(cfg, script)
+        skip = frozenset({section_index(script, section)}) if section else frozenset()
+        est = provider.estimate(req, skip_cache=skip)
+        if section and est.requests > 1:  # only that section should be read again; the others are cached
+            warnings.append(f"{est.requests - 1} other section(s) are no longer in the cache and are read again too")
+        warnings += list(est.warnings)
+        status = est.quota
+        return RadioEstimate(
+            run_id,
+            "reuse",
+            section,
+            len(req.sections),
+            est.requests,
+            est.cached,
+            est.audio_s,
+            est.cost_usd,
+            status.used,
+            status.cap,
+            status.left,
+            _when(status.resets_at, cfg),
+            tuple(warnings),
+        )
+    if section:
+        raise RadioError("this run has no radio script yet, so there is no section to regenerate")
+    # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache.
+    plan = build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
+    audio_s = cfg.radio.target_minutes * 60.0
+    chars = audio_s / AUDIO_S_PER_CHAR
+    prices = provider.prices
+    cost = None
+    if prices is not None:
+        cost = (chars * INPUT_TOKENS_PER_CHAR * prices.input + audio_s * AUDIO_TOKENS_PER_S * prices.output) / 1e6
+    else:
+        warnings.append("no TTS prices in config ([tts.prices]), so the cost is not known")
+    if rewrite_script:
+        warnings.append(
+            f"Rewrite script runs the radio_script text task again, and all {len(plan)} sections are read "
+            "again (new text is never in the cache)"
+        )
+    else:
+        warnings.append("the radio_script text task writes the script first (one text model call)")
+    status = provider.quota_status()
+    if len(plan) > status.left:
+        warnings.append(f"{len(plan)} request(s) needed but only {status.left} left today (local count)")
+    return RadioEstimate(
+        run_id,
+        "rewrite" if rewrite_script else "write",
+        None,
+        len(plan),
+        len(plan),
+        0,
+        audio_s,
+        cost,
+        status.used,
+        status.cap,
+        status.left,
+        _when(status.resets_at, cfg),
+        tuple(warnings),
+    )
+
+
+# --- the job ---------------------------------------------------------------------------------------------
+
+
+def run_radio(
+    cfg: Config,
+    run_id: str,
+    conn: sqlite3.Connection,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    *,
+    provider: SectionTts,
+    job_id: int | None = None,
+    rewrite_script: bool = False,
+    section: str | None = None,
+    music: str | None = None,
+    adapter: Adapter | None = None,
+    now: Callable[[], dt.datetime] | None = None,
+) -> dict:
+    """Make the episode of `run_id`. Returns episode.json's content. `adapter` replaces the text method (tests)."""
+    clock = now or (lambda: dt.datetime.now(dt.UTC))
+    try:
+        return _Radio(cfg, run_id, conn, on_event, cancel, provider, job_id, adapter, clock).run(
+            rewrite_script, section, music or cfg.radio.music
+        )
+    except BaseException as e:
+        on_event({"type": "error", "run_id": run_id, "message": str(e) or type(e).__name__})
+        raise
+
+
+class _Radio:
+    def __init__(self, cfg, run_id, conn, on_event, cancel, provider, job_id, adapter, clock):
+        self.cfg = cfg
+        self.run_id = run_id
+        self.conn = conn
+        self.emit = on_event
+        self.cancel = cancel
+        self.provider = provider
+        self.job_id = job_id
+        self.adapter = adapter
+        self.clock = clock
+        self.folder = radio_dir(cfg, run_id)
+        self.usage: dict[str, Any] = {}
+
+    def run(self, rewrite_script: bool, section: str | None, music_value: str) -> dict:
+        if rewrite_script and section:
+            raise RadioError("Rewrite script and Regenerate section cannot be combined")
+        digest = load_digest(self.cfg, self.run_id)
+        track = music_lib.track_for(music_value)
+        music_path = music_lib.resolve(music_value)
+        if not music_path.is_file():
+            raise RadioError(f"the music file is missing: {music_path}")
+        try:
+            from news_digest.radio import mix
+        except ImportError as e:
+            raise RadioError(f"the radio mix needs numpy: install the radio extra ({e.name} is missing)") from None
+        mix.ffmpeg_path()  # fail before any request when ffmpeg is missing
+
+        self._stage("script")
+        script = self._script(digest, rewrite_script)
+        skip = frozenset({section_index(script, section)}) if section else frozenset()  # checks the id first
+        self._check_cancel()
+
+        self._stage("tts")
+        req = tts_request(self.cfg, script)
+        est = self.provider.estimate(req, skip_cache=skip)
+        self._detail(
+            f"{est.requests} request(s), {est.cached} section(s) from the cache, about "
+            f"{est.audio_s / 60:.1f} min of voice; {est.quota.left} of {est.quota.cap} requests left today "
+            "(local count)"
+        )
+        if section:
+            self._detail(f"regenerating section {section} (the cache is skipped for it)")
+        sections_dir = self.folder / "sections"
+        for old in sections_dir.glob("*.wav") if sections_dir.is_dir() else []:
+            old.unlink()  # links into the cache; the TTS layer links every section again
+        result = self.provider.synthesize(
+            req, sections_dir, self.cancel, job_id=self.job_id, skip_cache=skip, on_progress=self._detail
+        )
+        ids = req.section_ids
+        dropped = []
+        for d in result.dropped:
+            item = {"index": d.index, "id": ids[d.index], "ratio": round(d.ratio, 3)}
+            dropped.append(item)
+            self.emit(
+                {
+                    "type": "warning",
+                    "message": f"section {d.index + 1} ({ids[d.index]}): the speech is short for its text "
+                    f"({d.ratio:.0%} of the median pace of the episode), so part of the text may be missing; "
+                    "listen to it and use Regenerate section if it is cut",
+                }
+            )
+        self._check_cancel()
+
+        self._stage("join")
+        joined = join_sections(result.wav_paths, self.folder / "voice.wav", self.cfg.radio.section_break_s)
+        self._detail(f"voice.wav: {joined.duration_s:.1f} s, {len(ids)} sections")
+        self._check_cancel()
+
+        self._stage("mix")
+        offset = mix.INTRO
+        total = offset + joined.duration_s + mix.OUTRO_FULL + mix.OUTRO_FADE
+        starts = [0.0] + [offset + s for s in joined.starts_s[1:]]
+        titles = [section_title(i, self.cfg) for i in ids]
+        chapters = [
+            mix.Chapter(titles[n], starts[n], starts[n + 1] if n + 1 < len(starts) else total)
+            for n in range(len(starts))
+        ]
+        day = _run_date(self.run_id)
+        tags = {
+            "title": f"News Digest radio, {day.strftime('%d %B %Y')}",
+            "artist": "News Digest",
+            "album": "News Digest radio",
+            "date": day.isoformat(),
+            "comment": track.credit(),
+        }
+        mixed = mix.mix(
+            joined.path,
+            music_path,
+            self.folder / "episode.mp3",
+            breaks_s=joined.breaks_s,
+            tags=tags,
+            chapters=chapters,
+            cancel=self.cancel,
+        )
+        self._detail(f"episode.mp3: {mixed.duration_s:.1f} s, {mixed.pauses} pause swells, {mixed.breaks} breaks")
+
+        self._stage("save")
+        requests, cost = self._tts_totals(result)
+        warnings = [f"section {d['index'] + 1} ({d['id']}) may be missing part of its text" for d in dropped]
+        episode = {
+            "run_id": self.run_id,
+            "language": script["language"],
+            "duration_s": round(mixed.duration_s, 3),
+            "sections": [
+                {
+                    "id": sid,
+                    "title": titles[n],
+                    "start_s": round(starts[n], 3),
+                    "duration_s": round(result.sections[n].duration_s, 3),
+                    "dropped": any(d["index"] == n for d in dropped),
+                }
+                for n, sid in enumerate(ids)
+            ],
+            "tts": {
+                "provider": self.provider.provider,
+                "model": req.model or self.provider.model,
+                "voice": req.voice,
+                "style": req.style,
+                "requests": requests,
+                "cost_usd": cost,
+            },
+            "music": track.as_episode(),
+            "dropped": dropped,
+            "warnings": warnings,
+            "wave": list(mixed.wave),
+            "created_at": _iso(self.clock(), self.cfg),
+        }
+        _write_json(self.folder / "episode.json", episode)
+        self.conn.execute("UPDATE runs SET has_radio = 1 WHERE id = ?", (self.run_id,))
+        pruned = retention.prune(self.cfg, self.clock())
+        if pruned.wav_files or pruned.cache_entries:
+            self._detail(
+                f"retention: removed {pruned.wav_files} WAV file(s) of {pruned.wav_runs} older episode(s) and "
+                f"{pruned.cache_entries} old cache entr{'y' if pruned.cache_entries == 1 else 'ies'}"
+            )
+        self.emit(
+            {
+                "type": "done",
+                "job": "radio",
+                "run_id": self.run_id,
+                "duration_s": episode["duration_s"],
+                "requests": result.requests,
+                "cached": len(result.sections) - result.requests,
+                "dropped": len(dropped),
+                "tts_cost_usd": result.cost_usd,
+                **self.usage,
+            }
+        )
+        return episode
+
+    def _script(self, digest: dict, rewrite: bool) -> dict:
+        if not rewrite:
+            script = read_script(self.folder)
+            if script is not None:
+                self._detail("reusing radio/script.json (Rewrite script writes a new one)")
+                return script
+        plan = build_plan(digest, self.cfg.digest.areas, self.cfg.radio.max_sections)
+        self._detail(f"section plan: {', '.join(p.id for p in plan)}")
+        # A new script is new text, so every section needs a request: check the cap before the model writes it.
+        status = self.provider.quota_status()
+        if len(plan) > status.left:
+            raise QuotaExceeded(
+                f"{len(plan)} TTS request(s) needed but only {status.left} of {status.cap} left today (local "
+                f"count), so the script is not written; the count resets at {_when(status.resets_at, self.cfg)}",
+                scope="local",
+                resets_at=status.resets_at,
+            )
+        voice, style = self.cfg.tts.voice, self.cfg.tts.style
+        inputs = {
+            "plan": plan,
+            "radio": self.cfg.radio,
+            "run_date": _run_date(self.run_id),
+            "section_limit": provider_section_limit(
+                self.provider, language=self.cfg.radio.language, voice=voice, style=style
+            ),
+        }
+        result = generate(
+            "radio_script",
+            inputs,
+            self.cfg.text_for("radio_script"),
+            self.emit,
+            self.cancel,
+            adapter=self.adapter,
+            run_dir=runs.run_dir(self.cfg.data_dir, self.run_id),
+        )
+        self.usage = result.usage.as_dict()
+        script = {"language": self.cfg.radio.language, "sections": result.data["sections"]}
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        _write_json(self.folder / "script.json", script)
+        self._detail("radio/script.json written")
+        return script
+
+    def _tts_totals(self, result) -> tuple[int, float | None]:
+        """Requests (failed ones too) and cost of every radio job on this run, from `tts_usage`."""
+        if self.job_id is None:
+            return result.requests, result.cost_usd
+        row = self.conn.execute(
+            "SELECT COUNT(*), SUM(u.cost_usd), SUM(u.cost_usd IS NULL AND u.ok = 1) FROM tts_usage u "
+            "JOIN jobs j ON j.id = u.job_id WHERE j.run_id = ? AND j.kind = 'radio' AND u.kind = 'request'",
+            (self.run_id,),
+        ).fetchone()
+        requests, cost, unknown = int(row[0] or 0), row[1], int(row[2] or 0)
+        return requests, (None if unknown or cost is None else round(float(cost), 6))
+
+    def _stage(self, name: str) -> None:
+        self.emit({"type": "stage", "stage": name})
+
+    def _detail(self, text: str) -> None:
+        self.emit({"type": "detail", "detail": text})
+
+    def _check_cancel(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled("radio: cancelled")
+
+
+def _run_date(run_id: str) -> dt.date:
+    return dt.date(int(run_id[:4]), int(run_id[5:7]), int(run_id[8:10]))
+
+
+def _iso(moment: dt.datetime, cfg: Config) -> str:
+    return moment.astimezone(ZoneInfo(cfg.timezone)).isoformat(timespec="seconds")
+
+
+def _when(moment: dt.datetime, cfg: Config) -> str:
+    return moment.astimezone(ZoneInfo(cfg.timezone)).strftime("%Y-%m-%d %H:%M")
+
+
+def _write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)

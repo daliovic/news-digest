@@ -48,4 +48,4 @@ IN THE SOFTWARE.
 
 ## Music
 
-The bundled music is not under the MIT License. Its notice is in MUSIC.md (added with the radio feature).
+The bundled music is not under the MIT License. Its notice is in [MUSIC.md](MUSIC.md).

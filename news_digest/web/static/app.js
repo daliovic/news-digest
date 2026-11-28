@@ -6,6 +6,7 @@
   Writes (T3.2): feedback buttons, "Mute this source", Undo in Recent feedback and the provider "Test"
   buttons send JSON with the page token in X-ND-Token (the browser adds Origin). The settings forms are plain
   HTML forms and work without this script.
+  Radio player (T7.1): play, seek on the waveform, chapter chips (see setupPlayer below).
   Run page (T4.1): a running job ([data-job]) is followed through SSE (/api/jobs/<id>/events): new log lines,
   the stage list and, at the end, the status. Starting and cancelling are plain forms, so they work without
   this script. Pages work without this script for reading.
@@ -276,12 +277,13 @@
       if (run) { run.disabled = false; run.removeAttribute("title"); }
       if (job.status === "ok" && job.run_id) {
         var head = box.parentNode.querySelector(".section-head");
-        if (head && !head.querySelector("[data-open-digest]")) {
+        var radio = job.kind === "radio";
+        if (head && !head.querySelector("[data-open-digest], [data-open-episode]")) {
           var a = document.createElement("a");
           a.className = "btn btn-secondary btn-sm";
-          a.href = "/r/" + encodeURIComponent(job.run_id);
-          a.setAttribute("data-open-digest", "");
-          a.textContent = "Open digest ";
+          a.href = "/r/" + encodeURIComponent(job.run_id) + (radio ? "/radio" : "");
+          a.setAttribute(radio ? "data-open-episode" : "data-open-digest", "");
+          a.textContent = radio ? "Open episode " : "Open digest ";
           a.appendChild(icon("chevron-right"));
           head.appendChild(a);
         }
@@ -304,5 +306,87 @@
   document.addEventListener("DOMContentLoaded", function () {
     var boxes = document.querySelectorAll("[data-job]");
     for (var i = 0; i < boxes.length; i++) followJob(boxes[i]);
+  });
+
+  // Radio player (T7.1): the play button, the waveform (click or arrow keys to seek) and the chapter chips drive
+  // the <audio> element. Without JS the native audio controls stay visible instead.
+  function clock(seconds) {
+    var s = Math.max(0, Math.floor(seconds || 0));
+    return Math.floor(s / 60) + ":" + (s % 60 < 10 ? "0" : "") + (s % 60);
+  }
+
+  function setupPlayer(card) {
+    var audio = card.querySelector("[data-audio]");
+    var play = card.querySelector("[data-play]");
+    var wave = card.querySelector("[data-wave]");
+    var current = card.querySelector("[data-current]");
+    var controls = card.querySelector("[data-player-controls]");
+    if (!audio || !play || !wave) return;
+    var bars = wave.querySelectorAll("i");
+    var chips = card.querySelectorAll(".chip[data-start]");
+    var max = parseFloat(wave.getAttribute("aria-valuemax")) || 0;
+    audio.removeAttribute("controls");
+    play.hidden = false;
+    if (controls) controls.hidden = false;
+    card.classList.add("js-ready");
+
+    function length() { return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : max; }
+
+    function seek(seconds, start) {
+      audio.currentTime = Math.max(0, Math.min(seconds, length() || seconds));
+      if (start && audio.paused) audio.play();
+      update();
+    }
+
+    function update() {
+      var t = audio.currentTime || 0;
+      var share = length() ? t / length() : 0;
+      for (var i = 0; i < bars.length; i++) bars[i].classList.toggle("played", (i + 0.5) / bars.length <= share);
+      if (current) current.textContent = clock(t);
+      wave.setAttribute("aria-valuenow", String(Math.floor(t)));
+      wave.setAttribute("aria-valuetext", clock(t));
+      var at = -1;
+      for (var c = 0; c < chips.length; c++) if (parseFloat(chips[c].getAttribute("data-start")) <= t + 0.25) at = c;
+      for (var k = 0; k < chips.length; k++) chips[k].setAttribute("aria-current", k === Math.max(at, 0) ? "true" : "false");
+    }
+
+    function showState() {
+      var playing = !audio.paused;
+      play.setAttribute("aria-label", playing ? "Pause episode" : "Play episode");
+      var use = play.querySelector("use");
+      if (use) use.setAttribute("href", playing ? "#i-pause" : "#i-play");
+    }
+
+    play.addEventListener("click", function () { if (audio.paused) audio.play(); else audio.pause(); });
+    audio.addEventListener("play", showState);
+    audio.addEventListener("pause", showState);
+    audio.addEventListener("ended", showState);
+    audio.addEventListener("timeupdate", update);
+    audio.addEventListener("loadedmetadata", update);
+    wave.addEventListener("click", function (event) {
+      var box = wave.getBoundingClientRect();
+      var x = event.clientX - box.left;
+      var share = box.width ? x / box.width : 0;
+      if (document.documentElement.dir === "rtl") share = 1 - share;
+      seek(share * length(), false);
+    });
+    wave.addEventListener("keydown", function (event) {
+      var step = { ArrowRight: 5, ArrowLeft: -5, ArrowUp: 5, ArrowDown: -5, PageUp: 30, PageDown: -30 }[event.key];
+      if (event.key === "Home") { seek(0, false); event.preventDefault(); }
+      else if (event.key === "End") { seek(length(), false); event.preventDefault(); }
+      else if (step) { seek((audio.currentTime || 0) + step, false); event.preventDefault(); }
+    });
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].addEventListener("click", function () { seek(parseFloat(this.getAttribute("data-start")) || 0, true); });
+    }
+    // Links outside the card (the dropped text warning) seek the page's player too.
+    document.querySelectorAll(".link-btn[data-start]").forEach(function (b) {
+      b.addEventListener("click", function () { seek(parseFloat(b.getAttribute("data-start")) || 0, true); });
+    });
+  }
+
+  document.addEventListener("DOMContentLoaded", function () {
+    var cards = document.querySelectorAll("[data-player]");
+    for (var i = 0; i < cards.length; i++) setupPlayer(cards[i]);
   });
 })();

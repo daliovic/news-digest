@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="radio-h">
+        <div class="eyebrow">Radio</div>
+        <h1 class="page-title" id="radio-h">Radio episodes</h1>
+        <p class="lede">Each episode reads one digest aloud, one voice request per section, mixed with music.</p>
+      </section>
+
+      <section aria-labelledby="episodes-h">
+        <div class="section-head"><h2 id="episodes-h">Episodes</h2><span class="count">{{ episodes|length }}</span></div>
+        <div class="card">
+          {% if episodes %}
+          <ul class="list">
+            {% for ep in episodes %}
+            <li>
+              <span class="icon-tile">{{ icon("headphones") }}</span>
+              <div class="row-main">
+                <a class="row-title" href="/r/{{ ep.run_id }}/radio">{{ ep.title }}</a>
+                <div class="row-meta"><span>{{ ep.sub }}</span>{% if ep.dropped %}<span class="pill pill-watch">{{ icon("triangle-alert", "icon-sm") }}Check {{ ep.dropped|length }} section{{ "s" if ep.dropped|length != 1 }}</span>{% endif %}</div>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No episodes yet. Pick a digest below to make one.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      {% if candidates %}
+      <section aria-labelledby="make-h">
+        <div class="section-head"><h2 id="make-h">Digests without an episode</h2></div>
+        <div class="card">
+          <ul class="list">
+            {% for run in candidates %}
+            <li>
+              <div class="row-main"><a class="row-title" href="/r/{{ run.run_id }}">{{ run.title }}</a></div>
+              <div class="row-end"><a class="btn btn-secondary btn-sm" href="/r/{{ run.run_id }}/radio">{{ icon("radio", "icon-sm") }}Make radio</a></div>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+      </section>
+      {% endif %}
+{% endblock %}

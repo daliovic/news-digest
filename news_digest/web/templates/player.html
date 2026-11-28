@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% from "_player.html" import player_card, estimate_box, radio_form %}
+{#- The radio player page (spec 6): the episode with its chapters and script, the dropped text warning with
+    "Regenerate section", and the job buttons, each with its estimate shown first (spec 7, step 4). -#}
+{% block content %}
+      <section class="page-head start" aria-labelledby="radio-h">
+        <div class="eyebrow">Radio · run {{ digest.run_id }}</div>
+        <h1 class="page-title" id="radio-h">{{ episode.title if episode else "Radio episode" }}</h1>
+        <p class="lede">From the digest of {{ digest.heading }}. One voice request per section, joined and mixed with the music.</p>
+        <div class="btn-row">
+          <a class="btn btn-secondary" href="/r/{{ digest.run_id }}">{{ icon("newspaper", "icon-sm") }}Open digest</a>
+          {% if running %}<a class="btn btn-secondary" href="/jobs?job={{ running.id }}">{{ icon("loader", "icon-sm spin") }}A job is running</a>{% endif %}
+        </div>
+      </section>
+
+      {% if digest.version != 2 %}
+      <div class="callout" role="note">{{ icon("info") }}<div>This is a version 1 digest (imported). Radio episodes need a version 2 digest.</div></div>
+      {% else %}
+
+      {% if estimate_error %}
+      <div class="callout" role="alert">{{ icon("triangle-alert") }}<div>{{ estimate_error }}</div></div>
+      {% endif %}
+
+      {% if episode %}
+      {{ player_card(episode) }}
+
+      {% for c in episode.dropped %}
+      {% set est = estimates.get("section:" ~ c.id) %}
+      <div class="callout callout-warn" role="note" data-dropped="{{ c.id }}">
+        {{ icon("triangle-alert") }}
+        <div>
+          <strong>Section {{ c.index + 1 }} ({{ c.title }}) may be missing part of its text.</strong>
+          <p>Its speech is far shorter than the other sections for the same amount of text: the voice model may have skipped some of it. Listen to it from <button class="link-btn" type="button" data-start="{{ c.start_s }}">{{ c.label }}</button>. Regenerate section reads only this section again (the cache is skipped for it), then joins and mixes the episode again.</p>
+          {% if est %}{{ estimate_box(est) }}{% endif %}
+          {{ radio_form(token, digest.run_id, "Regenerate section", "rotate-ccw", est, running, section=c.id) }}
+        </div>
+      </div>
+      {% endfor %}
+      {% else %}
+      {% set est = estimates.get("main") %}
+      <section class="card card-pad" aria-labelledby="make-h">
+        <div class="card-head"><span class="icon-tile">{{ icon("radio") }}</span><h2 id="make-h">{{ "Try again" if has_script else "Make the radio episode" }}</h2></div>
+        <p class="muted">{% if has_script %}The script of this run is kept, and sections already read come from the cache: only the missing sections are sent.{% else %}The text model writes the script first, then each section is read with one request.{% endif %}</p>
+        {% if est %}{{ estimate_box(est) }}{% endif %}
+        {{ radio_form(token, digest.run_id, "Try again" if has_script else "Make radio episode", "radio", est, running) }}
+      </section>
+      {% endif %}
+
+      {% if has_script %}
+      {% set est = estimates.get("rewrite") %}
+      <details class="card card-pad disclosure">
+        <summary>{{ icon("file-text", "icon-sm") }}Rewrite script</summary>
+        <p class="muted">Runs the radio script task again. All sections are then read again, because new text is never in the cache.</p>
+        {% if est %}{{ estimate_box(est) }}{% endif %}
+        {{ radio_form(token, digest.run_id, "Rewrite script", "file-text", est, running, primary=false, rewrite=true) }}
+      </details>
+      {% endif %}
+
+      {% if episode and episode.script %}
+      <section aria-labelledby="script-h">
+        <div class="section-head"><h2 id="script-h">Script</h2><span class="count">{{ episode.script|length }} sections</span></div>
+        <div class="card card-pad script" lang="{{ episode.lang }}" dir="{{ episode.dir }}">
+          {% for s in episode.script %}
+          <h3 class="script-title" dir="auto">{{ s.title }}</h3>
+          {% for line in s.lines %}<p>{{ line }}</p>{% endfor %}
+          {% endfor %}
+        </div>
+      </section>
+      {% endif %}
+      {% endif %}
+
+      <footer class="foot">
+        <span>Quota is the local count: other use of the same key is not seen</span>
+        <span><a href="/radio">All episodes</a></span>
+      </footer>
+{% endblock %}

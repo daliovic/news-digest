@@ -14,7 +14,11 @@
           {% if digest.has_radio %}
           <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("headphones", "icon-sm") }}Listen</a>
           {% else %}
-          <button class="btn btn-primary" type="button" disabled title="Making an episode comes with the radio feature">{{ icon("radio", "icon-sm") }}Make radio episode</button>
+          {% if digest.version == 2 %}
+          <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("radio", "icon-sm") }}Make radio episode</a>
+          {% else %}
+          <button class="btn btn-primary" type="button" disabled title="Radio episodes need a version 2 digest">{{ icon("radio", "icon-sm") }}Make radio episode</button>
+          {% endif %}
           {% endif %}
           <a class="btn btn-secondary" href="/runs">{{ icon("archive", "icon-sm") }}Archive</a>
         </div>

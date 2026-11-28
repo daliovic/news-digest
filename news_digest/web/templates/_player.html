@@ -1,0 +1,53 @@
+{% from "_macros.html" import icon %}
+{#- The radio player card (approved mockup, docs/mockups/index.html): a round play button, a waveform that seeks,
+    chapter chips and the credits. static/app.js drives it; without JS the native <audio> controls are shown. -#}
+{% macro player_card(ep, link=false) -%}
+<section class="card card-pad player" id="radio" aria-label="Radio episode" data-player>
+  <button class="play-btn" type="button" aria-label="Play episode" data-play hidden>{{ icon("play") }}</button>
+  <span class="icon-tile player-static" data-player-static>{{ icon("radio", "icon-lg") }}</span>
+  <div class="player-info">
+    <div class="player-title">{% if link %}<a href="/r/{{ ep.run_id }}/radio">{{ ep.title }}</a>{% else %}{{ ep.title }}{% endif %}</div>
+    <div class="player-sub">{{ ep.sub }}</div>
+    <div class="wave-row" data-player-controls hidden>
+      <time data-current>0:00</time>
+      <div class="wave" role="slider" aria-label="Seek" aria-valuemin="0" aria-valuemax="{{ ep.duration_s|round|int }}" aria-valuenow="0" aria-valuetext="0:00" tabindex="0" data-wave>{% for lv in ep.wave %}<i class="lv-{{ lv }}"></i>{% endfor %}</div>
+      <time>{{ ep.duration_label }}</time>
+    </div>
+    <audio class="player-audio" controls preload="metadata" src="{{ ep.src }}" data-audio></audio>
+  </div>
+  {% if ep.chapters %}
+  <div class="chapters" aria-label="Chapters">
+    {% for c in ep.chapters %}<button class="chip{{ ' chip-warn' if c.dropped }}" type="button" data-start="{{ c.start_s }}"{% if loop.first %} aria-current="true"{% endif %}{% if c.dropped %} title="This section may be missing part of its text"{% endif %}>{% if c.dropped %}{{ icon("triangle-alert", "icon-sm") }}{% endif %}{{ c.title }} <time>{{ c.label }}</time></button>{% endfor %}
+  </div>
+  {% endif %}
+  <div class="player-foot">
+    {% for f in ep.foot %}<span>{{ f }}</span>{% endfor %}
+    {% if ep.music_credit %}<span>{% if ep.music_url %}<a href="{{ ep.music_url }}" target="_blank" rel="noopener noreferrer">{{ ep.music_credit }}</a>{% else %}{{ ep.music_credit }}{% endif %}</span>{% endif %}
+  </div>
+</section>
+{%- endmacro %}
+
+{#- The numbers a radio job shows before it starts (spec 7, step 4). -#}
+{% macro estimate_box(est) -%}
+<ul class="estimate">
+  <li><strong>{{ est.requests }}</strong> TTS request{{ "s" if est.requests != 1 }}{% if est.cached %} · {{ est.cached }} from the cache{% endif %}</li>
+  <li>About {{ (est.audio_s / 60)|round(1) }} min of voice</li>
+  <li>{% if est.cost_usd is not none %}About ${{ "%.2f"|format(est.cost_usd) }}{% else %}Cost not known{% endif %}</li>
+  <li class="{{ 'is-bad' if not est.fits }}">{{ est.quota_left }} of {{ est.quota_cap }} requests left today (local count, resets {{ est.resets_at }})</li>
+</ul>
+{% if est.warnings %}
+<ul class="estimate-warnings">{% for w in est.warnings %}<li>{{ icon("triangle-alert", "icon-sm") }}{{ w }}</li>{% endfor %}</ul>
+{% endif %}
+{%- endmacro %}
+
+{#- A form that starts a radio job (POST /api/jobs, works without JS). -#}
+{% macro radio_form(token, run_id, label, icon_name, est, running, primary=true, rewrite=false, section=none) -%}
+<form action="/api/jobs" method="post" class="btn-row">
+  <input type="hidden" name="token" value="{{ token }}">
+  <input type="hidden" name="kind" value="radio">
+  <input type="hidden" name="run_id" value="{{ run_id }}">
+  {% if rewrite %}<input type="hidden" name="rewrite_script" value="1">{% endif %}
+  {% if section %}<input type="hidden" name="section" value="{{ section }}">{% endif %}
+  <button class="btn {{ 'btn-primary' if primary else 'btn-secondary' }}" type="submit"{% if running %} disabled title="A job is running"{% elif not est %} disabled title="No estimate, see the message above"{% elif not est.fits %} disabled title="Not enough TTS requests left today"{% endif %}>{{ icon(icon_name, "icon-sm") }}{{ label }}</button>
+</form>
+{%- endmacro %}

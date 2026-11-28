@@ -167,7 +167,7 @@ def test_one_run_per_minute(cfg, clock):
 @pytest.mark.parametrize(
     ("kwargs", "message"),
     [
-        ({"kind": "radio"}, "radio jobs are not available"),
+        ({"kind": "radio"}, "needs the run_id"),
         ({"kind": "podcast"}, "unknown job kind"),
         ({"kind": "digest", "window": "forever"}, "window 'forever'"),
         ({"kind": "digest", "window": "999d"}, "at most"),

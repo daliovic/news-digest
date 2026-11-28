@@ -83,7 +83,8 @@ def test_a_second_start_gets_409_while_a_job_runs(data_dir, clock):
 @pytest.mark.parametrize(
     ("body", "status"),
     [
-        ({"kind": "radio", "run_id": "2026-11-28-0800"}, 400),
+        ({"kind": "radio"}, 400),
+        ({"kind": "radio", "run_id": "2026-11-28-0800", "rewrite_script": "yes"}, 400),
         ({"kind": "digest", "window": "1y"}, 400),
         ({"kind": "digest", "model": "gpt-9"}, 400),
         ({"kind": "digest", "window": 24}, 400),

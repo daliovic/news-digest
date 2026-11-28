@@ -295,8 +295,12 @@ the app (textarea with validation) or by hand.
   `episode.json` and `script.json` are kept. `cache/tts` is pruned after `cache_days`. About 40 MB per day
   otherwise.
 - `episode.mp3`: final mix, ID3 comment with the music credit.
-- `episode.json`: `{run_id, language, duration_s, sections: [{id, title, start_s}], tts: {provider, model, voice,
-  style, requests, cost_usd}, music: {file, title, author, source_url, license}, created_at}`.
+- `episode.json`: `{run_id, language, duration_s, sections: [{id, title, start_s, duration_s, dropped}], tts:
+  {provider, model, voice, style, requests, cost_usd}, music: {file, title, author, source_url, license}, dropped:
+  [{index, id, ratio}], warnings, wave, created_at}`. `start_s` is in the episode: the first section starts at 0
+  (the music intro), the others where their voice starts. `tts.requests` and `tts.cost_usd` count every attempt
+  of every radio job on the run (failed ones and retries too). `wave` is 72 levels (1 to 10) for the player.
+  The MP3 also has one ID3 chapter per section.
 
 ## 5. Backend API
 
@@ -308,18 +312,19 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /` | latest digest (or a first-run page with next steps) |
 | `GET /runs` | archive: list of runs with status, method, cost, radio badge |
 | `GET /r/{run_id}` | one digest |
-| `GET /r/{run_id}/radio` | radio player page |
+| `GET /r/{run_id}/radio` | radio player page (also "Make radio", "Try again", "Rewrite script" and "Regenerate section", each with its estimate) |
+| `GET /radio` | list of episodes; `?run=<id>` opens that run's player (the run page's "Make radio") |
 | `GET /media/{run_id}/episode.mp3` | episode audio (HTTP Range supported) |
 | `GET /story/{slug}` | timeline of a developing story across runs |
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
 | `GET /jobs` | run page: start, current job, last jobs |
-| `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?}`; 409 if a job is running |
+| `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
 | `POST /api/jobs/{id}/cancel` | cancel |
-| `GET /api/radio/estimate?run_id=` | requests, audio minutes, cost, quota left (local estimate, no network call) |
+| `GET /api/radio/estimate?run_id=&rewrite_script=&section=` | requests, audio minutes, cost, quota left (local estimate, no network call) |
 | `POST /api/feedback` | `{run_id, item_key, kind}` toggle; answers `{state: [active kinds]}`; 404 for an item without feedback buttons |
 | `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today); 404 when it is not active |
 | `POST /api/prefs/mute` | `{kind: "source" or "topic", value}` (one line, 1 to 120 characters); the "Mute" button on digest items mutes the source, as today; topics are muted in the settings form |
