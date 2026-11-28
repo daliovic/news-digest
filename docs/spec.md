@@ -343,7 +343,8 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   Version 2 pages link only refs the app fetched; a `url` written in a version 2 digest is ignored (only
   version 1 digests carry written URLs).
 - **Archive**: runs by date, failed runs shown with their error.
-- **Story**: all runs of one slug in order.
+- **Story**: all runs of one story in order. A story can change its slug from one run to the next; the page
+  follows `previous`, so every slug linked to it counts as the same story. The Stories page groups them the same way.
 - **Search**: results with run date and area.
 - **Run page**: "Run now" (window), "Make radio" (for a run), current job with stage list and live log, cancel,
   the last 20 jobs.
@@ -375,11 +376,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
   card, a compact "For you" list (one row per story, not full cards; Daly, 2026-11-28), and the recent runs.
 - **Feedback buttons** (Daly, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
   Done; on area section items the same three as icon-only buttons (forum and "Also happening" items have none,
-  as in the mockup). The "Developing" badge links to the story page, which follows `previous` so a story whose
-  slug changed still lists all its runs. A pressed button is a filled pill (black in light
-  mode); a story marked done fades. A separate icon button mutes the source.
+  as in the mockup). A pressed button is a filled pill (black in light mode); a story marked done fades. A separate icon button mutes the source.
 - **Developing stories** (Daly, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
-  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS).
+  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS). The
+  story page follows `previous`, so a story whose slug changed still lists all its runs.
 - **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
   16 px radius and no heavy shadows, plenty of white space. Primary buttons are black pills with white text;
   secondary buttons are white pills with a grey border. Active sidebar link: light grey rounded background.
