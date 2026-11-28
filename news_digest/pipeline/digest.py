@@ -9,7 +9,8 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 - `feedback()` returns the reader's feedback summary.
 
 `default_steps()` builds the real fetch step (`pipeline.brief.fetch_into`) with the brief budget of
-`brief_token_budget()`: the tokens that the other model inputs leave free in both tasks.
+`brief_token_budget()`: the tokens that the other model inputs leave free in both tasks. Its history and feedback
+steps are `pipeline.history` and `pipeline.feedback` unless the caller gives others.
 
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
@@ -33,7 +34,10 @@ from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, TextConfig
 from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into
+from news_digest.pipeline.context import FeedbackSummary, HistoryEntry
+from news_digest.pipeline.feedback import feedback_step
 from news_digest.pipeline.fetch import Transport, urllib_transport
+from news_digest.pipeline.history import history_step
 from news_digest.pipeline.validate import TEXT_LIMITS, load_context
 from news_digest.store import runs
 from news_digest.textgen.base import (
@@ -55,22 +59,6 @@ RETRY_ERROR_CHARS = 300  # one error line of the retry input
 # The placeholder character of those reserves: 2 UTF-8 bytes, the worst case for Arabic text (an ASCII "x" is
 # 1 byte, so it would reserve about half the tokens an Arabic article needs).
 WIDE_CHAR = "\u0628"  # ARABIC LETTER BEH
-
-
-@dataclass(frozen=True)
-class HistoryEntry:
-    run: str
-    slug: str
-    area: str
-    status: str
-    headline: str
-
-
-@dataclass(frozen=True)
-class FeedbackSummary:
-    muted_topics: tuple[str, ...] = ()
-    more_like: tuple[str, ...] = ()  # headlines the reader liked
-    less_like: tuple[str, ...] = ()  # headlines the reader disliked
 
 
 class FetchStep(Protocol):
@@ -321,15 +309,20 @@ def default_steps(
     conn: sqlite3.Connection,
     *,
     read_articles: ReadStep,
-    history: Callable[[int], list[HistoryEntry]],
-    feedback: Callable[[], FeedbackSummary],
+    history: Callable[[int], list[HistoryEntry]] | None = None,
+    feedback: Callable[[], FeedbackSummary] | None = None,
     model: str | None = None,
     transport: Transport = urllib_transport,
     now: Callable[[], dt.datetime] | None = None,
 ) -> DigestSteps:
     """The steps of a real run. The fetch step is `fetch_into` with the brief budget, which it computes from
-    the profile, history and feedback just before it fetches. `read_articles`, `history` and `feedback` are
-    given by the caller until their own tasks (T1.2, T1.3) build them."""
+    the profile, history and feedback just before it fetches. `history` and `feedback` default to the run
+    folders (`pipeline.history`) and the database (`pipeline.feedback`); tests may give their own.
+    `read_articles` is given by the caller until its own task (T1.2) builds it."""
+    if history is None:
+        history = history_step(cfg.data_dir)
+    if feedback is None:
+        feedback = feedback_step(conn, now=now)
 
     def fetch(run_dir: Path, window_hours: int, cancel: threading.Event) -> list[str]:
         try:

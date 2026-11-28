@@ -1,13 +1,17 @@
 """Command line entry point: `news-digest <command>`.
 
-`serve` works. The other commands are stubs that later tasks fill in (see docs/plan.md).
+`serve` and `import` work. The other commands are stubs that later tasks fill in (see docs/plan.md).
 """
 
 import argparse
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 
 from news_digest import __version__
+from news_digest.config import ConfigError, ensure_data_dir, load_config
+from news_digest.importer import ImportFailed, check_paths, import_archive
+from news_digest.store import db
 
 NOT_IMPLEMENTED_EXIT = 2
 
@@ -60,9 +64,6 @@ def cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
-COMMANDS = {"serve": cmd_serve}
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     command = COMMANDS.get(args.command)
@@ -70,6 +71,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         return command(args)
     print(f"news-digest {args.command}: not implemented yet", file=sys.stderr)
     return NOT_IMPLEMENTED_EXIT
+
+
+def cmd_import(args: argparse.Namespace) -> int:
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print("\n".join(e.errors), file=sys.stderr)
+        return 1
+    paths = (Path(args.archive), Path(args.profile), Path(args.sources))
+    try:
+        check_paths(cfg.data_dir, *paths)  # before the data folder is made, which must not be in the archive
+        conn = db.connect(ensure_data_dir(cfg) / db.DB_NAME)
+        try:
+            report = import_archive(cfg, conn, *paths)
+        finally:
+            conn.close()
+    except ImportFailed as e:
+        print("import failed, nothing was imported:", file=sys.stderr)
+        print("\n".join(f"  {line}" for line in e.errors), file=sys.stderr)
+        return 1
+    print(f"imported into {cfg.data_dir}")
+    print("\n".join(report.lines()))
+    return 0
+
+
+COMMANDS = {"serve": cmd_serve, "import": cmd_import}
 
 
 if __name__ == "__main__":
