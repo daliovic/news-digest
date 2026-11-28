@@ -229,9 +229,13 @@ def _copy_run(data_dir: Path, archive: Path, run: _Run) -> Path:
     shutil.rmtree(tmp, ignore_errors=True)
     final.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp.mkdir(mode=0o700)
-    for name in run.files:
-        shutil.copyfile(archive / run.run_id / name, tmp / name)
-    os.rename(tmp, final)
+    try:
+        for name in run.files:
+            shutil.copyfile(archive / run.run_id / name, tmp / name)
+        os.rename(tmp, final)
+    except BaseException:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise
     return final
 
 

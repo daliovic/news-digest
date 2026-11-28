@@ -238,6 +238,40 @@ def test_a_second_import_adds_nothing(cfg, conn, old):
     assert report.prefs == []
 
 
+def test_a_second_import_adds_only_the_new_run(cfg, conn, tmp_path):
+    old = tmp_path / "old2"
+    shutil.copytree(V1, old)
+    run_import(cfg, conn, old)
+    shutil.copytree(old / "archive" / "2026-11-23-0800", old / "archive" / "2026-11-24-0800")
+    report = run_import(cfg, conn, old)
+    assert report.runs == ["2026-11-24-0800"]
+    assert report.runs_skipped == [f"{r}: already in the data folder" for r in RUNS]
+    assert [r[0] for r in conn.execute("SELECT id FROM runs ORDER BY id")] == [*RUNS, "2026-11-24-0800"]
+    assert (cfg.data_dir / "runs" / "2026-11-24-0800" / "digest.json").is_file()
+    assert report.feedback == 0
+
+
+def test_a_failed_copy_rolls_back_everything(cfg, conn, old, monkeypatch):
+    real_copyfile = shutil.copyfile
+    copies = []
+
+    def copyfile(src, dst, *args, **kwargs):
+        copies.append(src)
+        if "2026-11-23-0800" in str(src):  # the second run
+            raise OSError("disk full (test)")
+        return real_copyfile(src, dst, *args, **kwargs)
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    with pytest.raises(OSError, match="disk full"):
+        run_import(cfg, conn, old)
+    assert any("2026-11-22-0800" in str(c) for c in copies)  # the first run was copied before the failure
+    assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM feedback").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM prefs").fetchone()[0] == 0
+    assert list((cfg.data_dir / "runs").iterdir()) == []  # no run folders and no .<id>.import folders
+    assert not (cfg.data_dir / "profile.md").exists() and not (cfg.data_dir / "sources.json").exists()
+
+
 def test_runs_without_a_digest_and_extra_files(cfg, conn, tmp_path):
     old = tmp_path / "old2"
     shutil.copytree(V1, old)
