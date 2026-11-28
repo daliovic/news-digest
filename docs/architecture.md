@@ -145,9 +145,10 @@ The app does all data work in code. The model only judges and writes JSON, with 
    HTTPS connections, on the addresses they then connect to, so a second DNS answer cannot swap in a private
    address. Redirects are followed by the read step, not by urllib: every hop is checked again; at most 5
    redirects. Proxies from the environment are not used for articles. Caps: 2 MB per page, and one 30 s deadline
-   per article for all its hops and its body; each socket operation waits at most 10 s or the time left, and the
-   body is read one socket read at a time, so a page that sends a byte now and then stops at the deadline (at
-   most one socket wait later). The name lookup has no timeout of its own. The guard is a value (`Guard`, the
+   per article for all its hops, from the connect to the end of the body; each socket operation waits at most
+   10 s or the time left. At the deadline a timer shuts down the request's socket, which wakes any blocked read
+   (TLS handshake, status line, headers, body), so a server that sends a byte now and then stops at the deadline.
+   The name lookup has no timeout of its own. The guard is a value (`Guard`, the
    `article_guard` of `default_steps()`): tests pass one that also allows their 127.0.0.1 test server, and the
    production rule (`PUBLIC_WEB`) has no switch to weaken it.
 5. **Digest** (model call 2, task `digest`): returns digest JSON that uses refs only (no URLs, no times).
