@@ -27,6 +27,7 @@ SPEECH_LEVEL = 0.1
 SPEECH_PERCENTILE = 95.0
 
 _RATE = re.compile(r"rate=(\d+)")
+_PCM_MIME = re.compile(r"^audio/(pcm|l16)\b|codec=pcm", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -64,8 +65,17 @@ def pcm_to_wav(pcm: bytes, mime_type: str = "") -> bytes:
 
 
 def to_wav(data: bytes, mime_type: str = "") -> tuple[bytes, WavInfo]:
-    """A provider's audio (WAV, or raw PCM when it has no RIFF header) as checked 24 kHz mono 16-bit WAV bytes."""
-    wav = data if data[:4] == b"RIFF" else pcm_to_wav(data, mime_type)
+    """A provider's audio as checked 24 kHz mono 16-bit WAV bytes.
+
+    A RIFF header means a WAV file. Without one, the bytes are taken as raw PCM only when the MIME type says so
+    (audio/pcm, audio/L16 or codec=pcm). Anything else (MP3, an unknown type) is BadAudio, so it is never cached.
+    """
+    if data[:4] == b"RIFF":
+        wav = data
+    elif _PCM_MIME.search(mime_type.strip()):
+        wav = pcm_to_wav(data, mime_type)
+    else:
+        raise BadAudio(f"the audio is neither WAV nor raw PCM (type {mime_type.strip() or 'not given'})")
     return wav, wav_info(wav)
 
 

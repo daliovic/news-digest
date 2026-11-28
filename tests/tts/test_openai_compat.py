@@ -1,7 +1,7 @@
 import pytest
 
 from news_digest.tts import audio
-from news_digest.tts.base import ConfigError, ProviderError, QuotaExceeded, RequestRejected, TtsRequest
+from news_digest.tts.base import BadAudio, ConfigError, ProviderError, QuotaExceeded, RequestRejected, TtsRequest
 from news_digest.tts.openai_compat import MAX_INPUT_CHARS, OpenAICompatTts
 
 from . import recorded as rec
@@ -68,6 +68,12 @@ def test_validate_is_local(common):
         (rec.openrouter_error(401, "No auth credentials found"), ConfigError, None),
         (rec.openrouter_error(402, "Insufficient credits"), QuotaExceeded, "credits"),
         (rec.openrouter_error(429, "Rate limit exceeded"), QuotaExceeded, "unknown"),
+        (
+            rec.json_response(429, {"error": {"message": "You exceeded your quota", "code": "insufficient_quota"}}),
+            QuotaExceeded,
+            "credits",
+        ),
+        (rec.speech_ok(b"ID3\x04\x00" + b"\xff\xfb" * 500, content_type="audio/mpeg"), BadAudio, None),
         (rec.openrouter_error(502, "Provider returned error"), ProviderError, None),
         (rec.timeout(), ProviderError, None),
         (rec.json_response(200, {"ok": True}), ProviderError, None),
@@ -78,6 +84,14 @@ def test_no_retry_on_any_error(common, conn, tmp_path, answer, error, scope):
     with pytest.raises(error) as info:
         tts.synthesize(req(), tmp_path / "o")
     assert len(http.calls) == 1
+    assert KEY not in str(info.value)
     if scope:
         assert info.value.scope == scope
     assert [r["ok"] for r in usage_rows(conn)] == [0]
+
+
+def test_mp3_answer_is_bad_audio_and_not_cached(common, cache, tmp_path):
+    tts, _ = make(common, [rec.speech_ok(b"ID3\x04\x00" + b"\xff\xfb" * 500, content_type="audio/mpeg")])
+    with pytest.raises(BadAudio, match="audio/mpeg"):
+        tts.synthesize(req(["one section"]), tmp_path / "o")
+    assert not cache.folder.exists() or list(cache.folder.iterdir()) == []
