@@ -212,7 +212,10 @@ Rules (checked by `validate.py`):
 - `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
   6 per forum source, 8 in `also`.
 - `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
-- No URLs (`http:`, `https:`, `://`, `www.`) and no em dashes in text fields, which must not be empty. Length caps
+- No web addresses and no em dashes in text fields, which must not be empty. Web address patterns (Daly,
+  2026-11-28, the stricter check), matched after NFKC normalization so full-width forms count: `http:`, `https:`,
+  `://`, `www.`, `mailto:`, and a host with a path (`a.example/x`: a dot, a last label that starts with a letter,
+  then `/`). Text like `Node.js`, `9.1`, `9.1/10`, `v4.2.1` or `TCP/IP` is allowed. Length caps
   per field: overview 600, headline 140, summary 900, impact 400, action 300, basis 200, note 300, link label 60
   (shortlist reason 200).
 - Also checked: each section id at most once; slugs unique within `for_you`; a story has at least one link and two

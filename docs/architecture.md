@@ -127,7 +127,8 @@ events. It gets the data steps as functions (`DigestSteps`): `fetch(run_dir, win
 `raw.json` and `brief.txt`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `history(limit)` and
 `feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`). The
 model only sees refs of `brief.txt` lines (an item trimmed from the brief is an unknown ref) and `aN` refs whose
-source item is in the brief. A model chosen on the run page applies to both tasks.
+source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
+their own in `[text.tasks.<task>]`; a task with another method or model keeps its own.
 
 Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
