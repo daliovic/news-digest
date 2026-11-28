@@ -94,3 +94,10 @@ def test_format_time_in_the_configured_zone():
     assert format_time(dt.datetime(2026, 11, 27, 17, 40, tzinfo=dt.UTC), tz, today) == "Fri 18:40"
     assert format_time(dt.datetime(2026, 11, 10, 8, 0, tzinfo=dt.UTC), tz, today) == "10 Nov 09:00"
     assert format_time(None, tz, today) == ""
+
+
+def test_feed_text_only_means_tried_without_text(v2):
+    assert v2.get("3").feed_text_only  # paywall
+    assert v2.get("6").feed_text_only  # failed
+    assert not v2.get("2").feed_text_only  # read, status ok
+    assert not v2.get("1").feed_text_only  # never read

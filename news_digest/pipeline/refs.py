@@ -52,8 +52,9 @@ class Ref:
 
     @property
     def feed_text_only(self) -> bool:
-        """True when the page can only rely on the feed text (Google News items and `feed_only` articles)."""
-        return self.via_google_news or self.article_status == "feed_only"
+        """True when the read step tried this ref and got no article text (paywall, failed or `feed_only`),
+        or could not try it (a Google News item, whose link is never fetched)."""
+        return self.via_google_news or self.article_status in ("paywall", "failed", "feed_only")
 
 
 class RefIndex:

@@ -252,7 +252,7 @@ class Builder:
         prev = s.get("previous")
         developing = _previous(prev) is not None
         timeline = self._timeline(run_id, slug, _text(s.get("headline")), prev) if developing else ()
-        feed_only = version == 2 and not any(r.article_status == "ok" for r in resolved)
+        feed_only = feed_text_only(resolved)
         first = resolved[0] if resolved else None
         return Story(
             run_id=run_id,
@@ -337,7 +337,7 @@ class Builder:
             score=r.score if r else None,
             comments=r.comments if r else None,
             discussion_url=discussion if discussion and discussion != url else None,
-            feed_text_only=bool(r and r.feed_text_only),
+            feed_text_only=feed_text_only([r] if r else []),
             meta_text="" if r else _text(i.get("meta")),
             feedback_key=slug or ref_key or clean_slug(headline) or "item",
         )
@@ -519,6 +519,16 @@ def _link(link: dict, refs: RefIndex, version: int) -> tuple[Link, Ref | None] |
         bits = [str(r.score) if r.score is not None else "", plural(r.comments, "comment") if r.comments else ""]
         extra = " · ".join(b for b in bits if b)
     return Link(label, url, thread, extra), r
+
+
+def feed_text_only(refs: list[Ref]) -> bool:
+    """The "Feed text only" badge, the same rule for "For you" stories and section items (spec 6).
+
+    Shown when none of the refs has article text (status ok) and the read step tried at least one of them, or
+    could not try it (Google News). Section items the read step never tried get no badge: reading them is not
+    part of a run.
+    """
+    return not any(r.article_status == "ok" for r in refs) and any(r.feed_text_only for r in refs)
 
 
 def _group_by_source(items: tuple[Item, ...]) -> tuple[Group, ...]:

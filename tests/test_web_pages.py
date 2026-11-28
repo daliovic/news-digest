@@ -342,3 +342,18 @@ def test_renamed_story_links_and_lists_its_earlier_slug(data_dir):
     for slug in ("examplia-bank-skimming", "examplia-copied-cards"):
         text = text_of(site.get(f"/story/{slug}").text)
         assert "Fri 27 Nov" in text and "Sat 28 Nov" in text and "Mon 23 Nov" in text
+
+
+def test_feed_text_only_is_one_rule_for_cards_and_rows(data_dir):
+    """The same ref gets the same badge on a "For you" card and on a section row."""
+    path = data_dir / "runs" / V2_RUN / "digest.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["for_you"][1]["links"] = [{"label": "Router patch", "ref": "3"}]  # item 3: read, paywall
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    html = client_for(make_config(data_dir)).get(f"/r/{V2_RUN}").text
+    card = html.split('id="story-sample-runtime-9-1"', 1)[1].split("</article>", 1)[0]
+    row = html.split("Router firmware 4.2 fixes a remote login flaw", 1)[1].split("</li>", 1)[0]
+    assert "Feed text only</span>" in card and "Feed text only</span>" in row
+    # an item the read step never tried has no badge
+    unread = html.split("Example payment app adds two-step login", 1)[1].split("</li>", 1)[0]
+    assert "Feed text only" not in unread
