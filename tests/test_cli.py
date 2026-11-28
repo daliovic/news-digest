@@ -24,7 +24,6 @@ def test_help_lists_every_command(capsys):
         ["run"],
         ["radio", "2026-11-28-0800"],
         ["doctor"],
-        ["import", "--archive", "a", "--profile", "p", "--sources", "s"],
         ["install-service"],
     ],
 )

@@ -392,7 +392,7 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
 def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
     p = "digest."
     c.unknown_keys(t, DIGEST_KEYS, p)
-    window = c.get(t, "window", p, "str", "24h", check=_check_window)
+    window = c.get(t, "window", p, "str", "24h", check=check_window)
     m = WINDOW.match(window)
     hours = int(m[1]) * (24 if m[2] == "d" else 1) if m else 24
     for_you_max = c.get(t, "for_you_max", p, "int", 8, check=_int_range(0, 20))
@@ -759,7 +759,8 @@ def _is_host_entry(value: str) -> bool:
     return bool(m) and (not m[2] or 1 <= int(m[2][1:]) <= 65535)
 
 
-def _check_window(value: str) -> str | None:
+def check_window(value: str) -> str | None:
+    """None when `value` is a valid window (like 24h or 2d), else the problem."""
     m = WINDOW.match(value)
     if not m:
         return "must be a number of hours or days, like 24h or 2d"
@@ -830,6 +831,7 @@ __all__ = [
     "TextConfig",
     "TtsConfig",
     "TtsPrices",
+    "check_window",
     "ensure_data_dir",
     "find_secrets",
     "load_config",
