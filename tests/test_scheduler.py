@@ -136,15 +136,22 @@ def test_a_busy_runner_delays_the_scheduled_run_until_the_next_check(cfg, clock)
 
 
 @pytest.mark.parametrize("bad", ["8:00", "25:00", "08:60", "", 800, None])
-def test_a_bad_schedule_time_schedules_nothing(cfg, clock, bad):
+def test_a_bad_schedule_time_falls_back_to_0800(cfg, clock, bad):
     set_prefs(cfg, schedule_enabled=True, schedule_time=bad)
     runner, sched = make(cfg, clock)
-    clock.set(local(28, 23))
+    clock.set(local(28, 7, 59))
+    assert sched.tick() is None
+    clock.set(local(28, 8))
     job = sched.tick()
-    if bad is None:  # JSON null: no time saved, so the default 08:00 applies
-        assert job is not None and ended(runner, job).trigger == "schedule"
-    else:
-        assert job is None
+    assert job is not None and ended(runner, job).trigger == "schedule"
+
+
+@pytest.mark.parametrize("bad", ["yes", 1, None])
+def test_schedule_enabled_must_be_true(cfg, clock, bad):
+    set_prefs(cfg, schedule_enabled=bad, schedule_time="08:00")
+    _, sched = make(cfg, clock)
+    clock.set(local(28, 9))
+    assert sched.tick() is None
 
 
 def test_parse_time():

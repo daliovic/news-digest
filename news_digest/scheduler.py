@@ -9,14 +9,14 @@ Catch-up: the first check runs when the app starts, so a time that passed while 
 slept) still gets its run that day. When another job is running, the scheduled run waits for the next check:
 it has not been attempted yet.
 
-Settings come from prefs (spec 4.4): `schedule_enabled` (default off, so a new install never spends quota on its
-own) and `schedule_time` (`HH:MM`, default 08:00).
+Settings come from the saved prefs (`store.prefs.load_prefs`, spec 4.4): `schedule_enabled` (default off, so a
+new install never spends quota on its own) and `schedule_time` (`HH:MM`, default 08:00, also used when the saved
+value is not valid).
 """
 
 import datetime as dt
 import logging
 import re
-import sqlite3
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,9 +24,7 @@ from zoneinfo import ZoneInfo
 
 from news_digest.config import Config
 from news_digest.jobs import Job, JobError, JobRunner
-from news_digest.store import db, prefs
 
-DEFAULT_TIME = dt.time(8, 0)
 CHECK_INTERVAL_S = 30.0
 TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
 # Hook for plan M7: start the radio job after a good scheduled digest when `radio_auto` is on.
@@ -37,7 +35,7 @@ log = logging.getLogger("news_digest.scheduler")
 @dataclass(frozen=True)
 class Schedule:
     enabled: bool
-    at: dt.time | None  # None when the saved time is not valid (then nothing is scheduled)
+    at: dt.time | None
 
 
 def parse_time(value: object) -> dt.time | None:
@@ -63,13 +61,8 @@ class Scheduler:
         self._thread: threading.Thread | None = None
 
     def schedule(self) -> Schedule:
-        values = _prefs(self.cfg)
-        enabled = values.get("schedule_enabled") is True
-        raw_time = values.get("schedule_time")
-        at = DEFAULT_TIME if raw_time is None else parse_time(raw_time)
-        if enabled and at is None:
-            log.warning("schedule_time %r is not HH:MM: no scheduled run", raw_time)
-        return Schedule(enabled, at)
+        saved = self.runner.saved_prefs()
+        return Schedule(saved.schedule_enabled, parse_time(saved.schedule_time))
 
     def due(self) -> bool:
         """Is the scheduled run of today due now (time passed, no `schedule` job today)?"""
@@ -114,19 +107,3 @@ class Scheduler:
                 log.exception("scheduler check failed")
             if self._stop.wait(self.interval_s):
                 return
-
-
-def _prefs(cfg: Config) -> dict:
-    path = cfg.data_dir / db.DB_NAME
-    if not path.is_file():
-        return {}
-    try:
-        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
-    except sqlite3.Error:
-        return {}
-    try:
-        return {key: prefs.get_pref(conn, key) for key in ("schedule_enabled", "schedule_time")}
-    except sqlite3.Error:
-        return {}
-    finally:
-        conn.close()

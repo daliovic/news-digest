@@ -38,8 +38,8 @@ from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
 from news_digest.config import Config, ensure_data_dir
-from news_digest.pipeline.refs import REF
 from news_digest.jobs import EventReader, Job, JobError, JobRunner, event_text, read_events, stage_states
+from news_digest.pipeline.refs import REF
 from news_digest.scheduler import Scheduler
 from news_digest.store import db
 from news_digest.store import feedback as fb

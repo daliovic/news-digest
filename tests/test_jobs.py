@@ -75,7 +75,7 @@ def test_a_digest_job_runs_and_records_its_row_run_and_events(cfg, clock):
     assert [e["stage"] for e in events if e["type"] == "stage" and e["stage"] in STAGES] == STAGES
     assert events[-2]["type"] == "done" and events[-1] == {**events[-1], "type": "end", "status": "ok"}
     assert all(e["ts"].startswith("2026-11-28T08:00:00") for e in events)
-    assert fake.calls == [("2026-11-28-0800", 24, None)]
+    assert fake.calls == [("2026-11-28-0800", 24, cfg.text.model)]
 
 
 def test_a_second_job_is_refused_with_409_while_one_runs(cfg, clock):
@@ -196,7 +196,7 @@ def test_window_and_model_come_from_the_request_then_prefs_then_config(cfg, cloc
     conn.close()
     clock.advance(minutes=1)
     finish(runner, runner.start("digest", "manual"))
-    assert [c[1:] for c in fake.calls] == [(48, "opus"), (48, "sonnet"), (24, None)]
+    assert [c[1:] for c in fake.calls] == [(48, "opus"), (48, "sonnet"), (24, cfg.text.model)]
     assert runner.default_model() == cfg.text.model and runner.default_window() == cfg.digest.window
 
 

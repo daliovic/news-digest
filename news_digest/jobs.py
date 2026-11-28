@@ -456,10 +456,10 @@ class JobRunner:
         return self._events(job)
 
     def default_window(self) -> str:
-        return self._pref_window() or self.cfg.digest.window
+        return self.saved_prefs().window
 
     def default_model(self) -> str:
-        return self._pref_model() or self.cfg.text.model
+        return self.saved_prefs().model
 
     # --- inside
 
@@ -534,35 +534,29 @@ class JobRunner:
             log.warning("%d job(s) were left running by an ended process: marked failed (%s)", jobs, RESTARTED)
         return jobs
 
-    def _digest_options(self, window: str | None, model: str | None) -> tuple[int, str | None]:
+    def _digest_options(self, window: str | None, model: str | None) -> tuple[int, str]:
+        """Window and model of a run: the request's, else the saved prefs (which fall back to config)."""
+        saved = self.saved_prefs() if window is None or model is None else None
         if window is None:
-            window = self.default_window()
+            window = saved.window
         elif check_window(window) is not None:
             raise JobError(f"window {window!r} {check_window(window)}", 400)
         if model is None:
-            model = self._pref_model()
+            model = saved.model
         elif model not in self.cfg.text.models:
             raise JobError(f"model {model!r} is not one of [text] models", 400)
         return window_hours(window), model
 
-    def _pref_window(self) -> str | None:
-        value = self._pref("window")
-        return value if isinstance(value, str) and check_window(value) is None else None
-
-    def _pref_model(self) -> str | None:
-        value = self._pref("model")
-        return value if isinstance(value, str) and value in self.cfg.text.models else None
-
-    def _pref(self, key: str) -> Any:
+    def saved_prefs(self) -> prefs.Prefs:
+        """The saved preferences over the config defaults (`store.prefs.load_prefs`), read only."""
         conn = self._read_only()
-        if conn is None:
-            return None
         try:
-            return prefs.get_pref(conn, key)
+            return prefs.load_prefs(conn, self.cfg)
         except sqlite3.Error:
-            return None
+            return prefs.load_prefs(None, self.cfg)
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     def _query(self, sql: str, args: tuple) -> list[sqlite3.Row]:
         conn = self._read_only()
