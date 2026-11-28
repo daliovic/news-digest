@@ -65,7 +65,7 @@ def test_shortlist_input_has_brief_history_and_feedback_but_no_articles():
     kinds = {r["type"] for r in data}
     assert kinds == {"group", "brief", "history", "feedback"}
     refs = [r["ref"] for r in data if r["type"] == "brief"]
-    assert refs == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "r1", "r2"]
+    assert refs == ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "r1", "r2", "r3"]
     assert "<reader_profile>\nI am a developer. I use Sample Runtime.\n</reader_profile>" in text
 
 

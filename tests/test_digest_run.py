@@ -75,7 +75,7 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     assert saved["generated_at"] == "2026-11-28T08:03:12+01:00"  # config time zone (Africa/Tunis)
     assert saved["window_hours"] == 24
     assert saved["method"] == {"kind": "claude_cli", "model": "haiku"}
-    assert saved["stats"] == {"items": 12, "feeds": 6, "feed_errors": 1, "reddit": 1, "articles_read": 2}
+    assert saved["stats"] == {"items": 13, "feeds": 6, "feed_errors": 1, "reddit": 1, "articles_read": 2}
     assert saved["usage"] == {"input_tokens": 2000, "output_tokens": 400, "cost_usd": pytest.approx(0.02)}
     assert saved["warnings"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found", "trimmed 0 lines"]
     warning_events = [e["message"] for e in events if e["type"] == "warning"]
@@ -111,7 +111,7 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
         "claude_cli",
         "haiku",
         24,
-        12,
+        13,
         1,
     )
     assert (row["input_tokens"], row["output_tokens"]) == (2000, 400)

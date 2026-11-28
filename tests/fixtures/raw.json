@@ -29,15 +29,6 @@
     "Sampleton news (Google News)": "rss",
     "r/examplehomelab": "reddit"
   },
-  "source_types": {
-    "Example Security Wire": "rss",
-    "Sample Dev Blog": "rss",
-    "Example Broken Feed": "rss",
-    "Hacker News": "hn",
-    "Lobste.rs": "lobsters",
-    "r/examplehomelab": "reddit",
-    "Sampleton news (Google News)": "rss"
-  },
   "errors": [
     "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
   ],

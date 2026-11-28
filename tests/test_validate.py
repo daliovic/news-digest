@@ -53,7 +53,7 @@ def item(headline="A headline", ref="1", status=None, note=None, slug=None):
 
 
 def test_context_reads_refs_from_brief_raw_and_articles(ctx):
-    assert set(ctx.items) == {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "r1", "r2"}
+    assert set(ctx.items) == {"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "r1", "r2", "r3"}
     assert ctx.articles == {"a1": "2", "a2": "3", "a3": "4", "a4": "10", "a5": "6"}
     assert ctx.items["6"].has_thread and not ctx.items["1"].has_thread
     assert ctx.items["r1"].source == "r/examplehomelab"
