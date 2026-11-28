@@ -6,7 +6,12 @@ readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
 authors = [{ name = "Daly", email = "30472228+daliovic@users.noreply.github.com" }]
-dependencies = []
+dependencies = [
+    "jinja2>=3.1.6",
+    "jsonschema>=4.26.0",
+    "starlette>=1.10.0",
+    "uvicorn>=0.55.0",
+]
 
 [project.optional-dependencies]
 radio = ["numpy>=2.0"]
