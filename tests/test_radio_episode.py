@@ -1,4 +1,8 @@
-"""The radio job (radio/episode.py and its hook in jobs.py), end to end with FakeText and FakeTTS (no network)."""
+"""The radio job (radio/episode.py and its hook in jobs.py), with FakeText and FakeTTS (no network).
+
+The rule tests (retry, quota, rewrite, Regenerate section, estimate, retention, cancel) use a stub of the mix, so
+they run without ffmpeg. The tests that check the real MP3 use the `real_cfg` fixture and need ffmpeg.
+"""
 
 import dataclasses
 import datetime as dt
@@ -15,6 +19,7 @@ from news_digest.radio.episode import estimate, run_radio
 from news_digest.radio.script import section_text
 from news_digest.store import db
 from news_digest.textgen.fake import FakeText
+from news_digest.tts import audio
 from news_digest.tts.base import ProviderError, QuotaExceeded
 from tests.radio_helpers import (
     RUN,
@@ -27,12 +32,31 @@ from tests.radio_helpers import (
     script_answer,
 )
 
-pytestmark = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg and ffprobe are needed for the radio job")
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg and ffprobe are needed for the real mix")
 WAIT_S = 60.0
 
 
+def stub_mix(voice_path, music_path, out_mp3, *, breaks_s=(), tags=None, chapters=(), cancel=None, **_):
+    """The mix without ffmpeg: a small file, and the length the real mix gives (intro, voice, outro)."""
+    if cancel is not None and cancel.is_set():
+        raise mix.MixError("cancelled while mixing")
+    voice_s = audio.wav_info(voice_path.read_bytes()).duration_s
+    out_mp3.write_bytes(b"ID3 stub mix")
+    total = mix.INTRO + voice_s + mix.OUTRO_FULL + mix.OUTRO_FADE
+    return mix.MixResult(out_mp3, total, mix.INTRO, 0, len(breaks_s), (5,) * mix.WAVE_BARS)
+
+
 @pytest.fixture
-def cfg(tmp_path):
+def cfg(tmp_path, monkeypatch):
+    """The radio config, with the mix stubbed (no ffmpeg needed)."""
+    monkeypatch.setattr(mix, "mix", stub_mix)
+    monkeypatch.setattr(mix, "ffmpeg_path", lambda: "ffmpeg")
+    return radio_config(tmp_path)
+
+
+@pytest.fixture
+def real_cfg(tmp_path):
+    """The radio config with the real mix (ffmpeg)."""
     return radio_config(tmp_path)
 
 
@@ -92,7 +116,9 @@ def run_job(runner: JobRunner, **options):
 # --- end to end ------------------------------------------------------------------------------------------
 
 
-def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(cfg):
+@needs_ffmpeg
+def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(real_cfg):
+    cfg = real_cfg
     conn = connect(cfg)
     conn.execute("INSERT INTO runs (id, created_at, status) VALUES (?, '2026-11-28T08:03:00+01:00', 'ok')", (RUN,))
     factory = TtsFactory()
@@ -144,7 +170,9 @@ def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(cfg):
     assert any("section 3 of 7: sending one request" in str(e.get("detail")) for e in events)
 
 
-def test_the_music_pref_picks_the_track(cfg):
+@needs_ffmpeg
+def test_the_music_pref_picks_the_track(real_cfg):
+    cfg = real_cfg
     conn = connect(cfg)
     other = "music/krasnoshchok-news-breaking-news-607255.mp3"
     episode = run_radio(
@@ -262,6 +290,16 @@ def test_dropped_text_is_flagged_and_regenerate_section_sends_one_request(cfg):
     assert ep["dropped"] == [] and ep["tts"]["requests"] == 8
 
 
+def test_radio_off_in_config_refuses_every_radio_job(cfg):
+    off = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=False))
+    runner = runner_for(off, Job(fake_text(off)), TtsFactory())
+    for options in ({}, {"rewrite_script": True}, {"section": "intro"}):
+        with pytest.raises(JobError) as e:
+            runner.start("radio", "manual", run_id=RUN, **options)
+        assert e.value.status == 400 and str(e.value) == "radio is off in config ([radio] enabled)"
+    assert runner.recent() == []
+
+
 def test_bad_radio_options_are_refused_before_the_job_starts(cfg, tmp_path):
     runner = runner_for(cfg, Job(fake_text(cfg)), TtsFactory())
     with pytest.raises(JobError) as e:
@@ -359,3 +397,14 @@ def test_shutdown_cancels_a_radio_job_waiting_between_requests(cfg):
     with pytest.raises(JobError) as e:
         runner.start("radio", "manual", run_id=RUN)
     assert e.value.status == 503
+
+
+def test_the_rule_tests_never_need_ffmpeg(cfg, monkeypatch):
+    """The stub replaces the whole mix, so a machine without ffmpeg still runs the retry and quota tests."""
+    monkeypatch.setenv("PATH", "")
+    conn = connect(cfg)
+    episode = run_radio(
+        cfg, RUN, conn, lambda e: None, threading.Event(), provider=TtsFactory()(cfg, conn), adapter=fake_text(cfg)
+    )
+    assert (radio_dir(cfg) / "episode.mp3").read_bytes() == b"ID3 stub mix"
+    assert len(episode["sections"]) == 7
