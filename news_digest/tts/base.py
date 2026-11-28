@@ -29,6 +29,10 @@ class RequestRejected(TtsError):
     """The provider refused the request (bad shape, too long, blocked). Do not retry: the same request fails again."""
 
 
+class TooLong(RequestRejected):
+    """A section is over the provider's size limit (input tokens, audio tokens or characters). Shorter text fixes it."""
+
+
 class QuotaExceeded(TtsError):
     """A quota is used up: the local daily cap, or a 429 from the provider. Do not retry automatically.
 

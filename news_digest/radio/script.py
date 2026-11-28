@@ -30,13 +30,13 @@ from dataclasses import dataclass
 from typing import Any
 
 from news_digest.config import Area
-from news_digest.tts.base import RequestRejected, TtsProvider, TtsRequest
+from news_digest.tts.base import TooLong, TtsProvider, TtsRequest
 
 INTRO = "intro"
 ACT = "act"
 WORLD = "world"
 OUTRO = "outro"
-FIXED_IDS = (INTRO, ACT, WORLD, OUTRO)
+FIXED_IDS = (INTRO, ACT, WORLD, OUTRO)  # config.RADIO_SECTION_IDS refuses these as area ids
 MERGE_JOIN = "+"
 MIN_SECTIONS = 3  # intro, one middle section, outro
 
@@ -166,7 +166,7 @@ def check_script(
     for n, section in enumerate(sections):
         try:
             section_limit(section_text(section))
-        except RequestRejected as e:
+        except TooLong as e:
             errors.append(f"sections[{n}] ({section['id']}): too long for the voice provider ({e}); make it shorter")
     return errors
 
@@ -177,8 +177,9 @@ def provider_section_limit(
     """The per-section limit check of the TTS layer, for one section at a time.
 
     It runs the provider's `validate()` (Gemini: countTokens on the exact request body, which spends no TTS
-    quota; OpenAI-compatible: the character limit). Other TTS errors (no key, provider down) are not about the
-    script, so they pass through and stop the task instead of asking the model to rewrite.
+    quota; OpenAI-compatible: the character limit). Only `TooLong` is a script error. Other TTS errors (a
+    rejected voice or style field, no key, provider down) are not about the script, so they pass through and
+    stop the task instead of asking the model to rewrite.
     """
 
     def check(text: str) -> None:

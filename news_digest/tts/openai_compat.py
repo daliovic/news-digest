@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import audio
-from .base import ConfigError, ProviderError, QuotaExceeded, RequestRejected, TtsRequest
+from .base import ConfigError, ProviderError, QuotaExceeded, RequestRejected, TooLong, TtsRequest
 from .engine import SectionTts, Sent
 from .http import HttpClient, HttpResponse, TransportError, UrllibClient
 
@@ -51,7 +51,7 @@ class OpenAICompatTts(SectionTts):
     def _check(self, prepared: SpeechBody, model: str) -> None:
         body = json.loads(prepared.body_json)
         if len(body["input"]) > MAX_INPUT_CHARS:
-            raise RequestRejected(
+            raise TooLong(
                 f"a section has {len(body['input'])} characters, over the {MAX_INPUT_CHARS} limit of /audio/speech"
             )
         if len(body.get("instructions", "")) > MAX_INPUT_CHARS:

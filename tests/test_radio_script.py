@@ -23,7 +23,7 @@ from news_digest.store import db
 from news_digest.textgen.base import InvalidOutput, generate
 from news_digest.textgen.fake import FakeText
 from news_digest.textgen.tasks import RADIO_SCRIPT, load_prompt
-from news_digest.tts.base import ConfigError, RequestRejected
+from news_digest.tts.base import ConfigError, RequestRejected, TooLong
 from news_digest.tts.cache import TtsCache
 from news_digest.tts.fake import FakeTTS
 from news_digest.tts.openai_compat import MAX_INPUT_CHARS, OpenAICompatTts
@@ -309,6 +309,27 @@ def test_other_tts_errors_are_not_script_errors():
         check(script_for(plan), plan, section_limit=broken)
 
 
+def test_other_rejections_are_not_script_errors():
+    def bad_voice(text):
+        raise RequestRejected("Gemini countTokens (nothing was sent): 400 invalid voice name")
+
+    plan = plan_of("intro", "outro")
+    with pytest.raises(RequestRejected) as e:
+        check(script_for(plan), plan, section_limit=bad_voice)
+    assert not isinstance(e.value, TooLong)
+
+
+def test_tts_size_checks_raise_too_long(tts):
+    provider = OpenAICompatTts(api_key="k", base_url="https://tts.example/v1", http=NoHttp(), model="m", **tts)
+    limit = provider_section_limit(provider, language="en", voice="alloy")
+    with pytest.raises(TooLong):
+        limit("x" * (MAX_INPUT_CHARS + 1))
+    limit_style = provider_section_limit(provider, language="en", voice="alloy", style="s" * (MAX_INPUT_CHARS + 1))
+    with pytest.raises(RequestRejected) as e:
+        limit_style("short")
+    assert not isinstance(e.value, TooLong)  # a too long style is a config problem, not the script's
+
+
 def test_section_text_joins_lines():
     section = {"id": "x", "lines": [{"speaker": "A", "text": " One. "}, {"speaker": "A", "text": "Two."}]}
     assert section_text(section) == "One.\nTwo."
@@ -415,7 +436,7 @@ def test_size_failure_is_retried_like_the_other_checks():
     def limit(text):
         calls.append(text)
         if len(calls) == 1:
-            raise RequestRejected("a section has 9000 input tokens, over the 8192 limit")
+            raise TooLong("a section has 9000 input tokens, over the 8192 limit")
 
     result, fake = run([sample(), sample()], sample_plan(), section_limit=limit)
     assert result.attempts == 2
