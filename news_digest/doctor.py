@@ -6,17 +6,15 @@ the free check of each text method, the free TTS check, Tailscale (in tailscale 
 Rules:
 - It never calls a model and never sends a TTS request. The text checks are `ClaudeCli.auth_status()` (runs
   `claude auth status`) and the API adapters' `check_connection()` (one GET). The TTS check is
-  `news_digest.tts.connection.check_connection()` (one GET), used only when that module exists.
+  `news_digest.tts.connection.check_connection()` (one GET).
 - It never prints a key. Key files are read only to see that they are not empty; messages name the file or the
   environment variable, never the value. Provider messages are already redacted by the adapters.
 - It writes nothing: a missing data folder is reported, not created.
 """
 
-import importlib
 import importlib.util
 import os
 import shutil
-import socket
 import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -25,9 +23,9 @@ from pathlib import Path
 from typing import Any
 
 from news_digest.config import API_TEXT_METHODS, TEXT_TASKS, Config, ConfigError, TextConfig, TtsConfig, load_config
+from news_digest.ports import port_free
 
 MIN_PYTHON = (3, 12)
-TTS_CHECK_MODULE = "news_digest.tts.connection"
 SHOWN_ERRORS = 5  # sources.json errors shown before "and N more"
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
@@ -57,22 +55,10 @@ def _text_check(cfg: TextConfig) -> Any:
     return check_connection(cfg)
 
 
-def _tts_check() -> Callable[[TtsConfig], Any] | None:
-    """The TTS "Test" check, or None when this version has none yet (it comes with plan T3.2)."""
-    if importlib.util.find_spec(TTS_CHECK_MODULE) is None:
-        return None
-    return importlib.import_module(TTS_CHECK_MODULE).check_connection
+def _tts_check(cfg: TtsConfig) -> Any:
+    from news_digest.tts.connection import check_connection
 
-
-def _port_free(port: int) -> bool:
-    """True when 127.0.0.1:<port> can be bound now, with the same SO_REUSEADDR setting as uvicorn."""
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            s.bind(("127.0.0.1", port))
-        except OSError:
-            return False
-    return True
+    return check_connection(cfg)
 
 
 def _tailscale(port: int) -> Any:
@@ -90,8 +76,8 @@ class Probes:
     has_module: Callable[[str], bool] = lambda name: importlib.util.find_spec(name) is not None
     claude_auth: Callable[[], Any] = _claude_auth
     text_check: Callable[[TextConfig], Any] = _text_check
-    tts_check: Callable[[], Callable[[TtsConfig], Any] | None] = _tts_check
-    port_free: Callable[[int], bool] = _port_free
+    tts_check: Callable[[TtsConfig], Any] = _tts_check
+    port_free: Callable[[int], bool] = port_free
     tailscale: Callable[[int], Any] = _tailscale
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
@@ -322,11 +308,8 @@ def _check_tts(cfg: Config, p: Probes) -> list[Check]:
     if not cfg.radio.enabled:
         return []
     name = f"tts ({cfg.tts.provider})"
-    check = p.tts_check()
-    if check is None:
-        return [Check(INFO, name, "the free TTS check is not available yet in this version")]
     try:
-        result = check(cfg.tts)
+        result = p.tts_check(cfg.tts)
     except TtsError as e:
         return [Check(FAIL, name, str(e))]
     return [Check(OK, name, result.message)]

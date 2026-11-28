@@ -10,6 +10,7 @@ import pytest
 
 from news_digest import cli, doctor
 from news_digest.doctor import FAIL, INFO, OK, WARN, Probes, run_doctor
+from news_digest.ports import port_free
 from news_digest.textgen import openai_compat
 from news_digest.textgen.base import AuthError
 from news_digest.textgen.claude_cli import AuthStatus
@@ -47,12 +48,9 @@ def probes(calls: Calls, **changes) -> Probes:
         calls.text.append(cfg)
         return openai_compat.CheckResult("api.example.test answered GET /models (key not checked)", False)
 
-    def tts_check():
-        def check(cfg):
-            calls.tts.append(cfg)
-            return TtsCheck("Gemini accepted the key; model gemini-3.8-flash-tts found")
-
-        return check
+    def tts_check(cfg):
+        calls.tts.append(cfg)
+        return TtsCheck("Gemini accepted the key; model gemini-3.8-flash-tts found")
 
     def port_free(port):
         calls.ports.append(port)
@@ -232,34 +230,13 @@ def test_api_check_error_is_a_failure(tmp_path):
     assert doctor.failed(checks)
 
 
-def test_tts_check_not_available_yet(tmp_path):
-    body = RADIO.format(key=key_file(tmp_path, "tts"))
-    checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls(), tts_check=lambda: None))
-    check = by_name(checks, "tts (gemini)")[0]
-    assert check.status == INFO and "not available yet" in check.detail
-
-
 def test_tts_check_error_is_a_failure(tmp_path):
-    def tts_check():
-        def check(cfg):
-            raise TtsConfigError("Gemini test: HTTP 403 (check the key in tts.api_key_file)")
-
-        return check
+    def tts_check(cfg):
+        raise TtsConfigError("Gemini test: HTTP 403 (check the key in tts.api_key_file)")
 
     body = RADIO.format(key=key_file(tmp_path, "tts"))
     checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls(), tts_check=tts_check))
     assert by_name(checks, "tts (gemini)")[0].status == FAIL
-
-
-def test_default_tts_probe_matches_the_module():
-    """The default probe returns the check of news_digest.tts.connection when it exists, else None."""
-    import importlib.util
-
-    found = doctor._tts_check()
-    if importlib.util.find_spec(doctor.TTS_CHECK_MODULE) is None:
-        assert found is None
-    else:
-        assert callable(found)
 
 
 def test_radio_tools_missing(tmp_path):
@@ -352,7 +329,7 @@ def test_port_probe_sees_a_listening_socket():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         s.listen()
-        assert not doctor._port_free(s.getsockname()[1])
+        assert not port_free(s.getsockname()[1])
 
 
 # --- the command, with the fake `claude` on PATH ---------------------------------------------------------
