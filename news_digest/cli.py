@@ -1,18 +1,22 @@
 """Command line entry point: `news-digest <command>`.
 
-`serve`, `run` and `import` work. The other commands are stubs that later tasks fill in (see docs/plan.md).
+`init`, `serve`, `run`, `doctor`, `import` and `install-service` work. The other commands are stubs that later
+tasks fill in (see docs/plan.md).
 """
 
 import argparse
 import contextlib
+import os
 import signal
 import sys
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
 
 from news_digest import __version__
-from news_digest.config import ConfigError, ensure_data_dir, load_config
+from news_digest.config import ConfigError, ensure_data_dir, load_config, resolve_config_path
 from news_digest.importer import ImportFailed, check_paths, import_archive
+from news_digest.init import EXAMPLE_SETS
+from news_digest.service import DEFAULT_UNIT, OLD_UNIT
 from news_digest.store import db
 
 NOT_IMPLEMENTED_EXIT = 2
@@ -31,19 +35,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     commands = parser.add_subparsers(dest="command", metavar="<command>", required=True)
 
-    commands.add_parser("init", help="write config.toml and copy the example profile and sources")
+    init = commands.add_parser("init", help="write config.toml and copy the example profile and sources")
+    init.add_argument(
+        "--examples",
+        choices=sorted(EXAMPLE_SETS),
+        help="which example profile and sources to copy (asked when not given)",
+    )
     commands.add_parser("serve", help="start the web app")
     run = commands.add_parser("run", help="run one digest now (for cron or a systemd timer)")
     run.add_argument("--window", metavar="WINDOW", help="time window like 24h or 2d (default: prefs, then config)")
     run.add_argument("--model", metavar="MODEL", help="one of [text] models (default: prefs, then [text] model)")
     radio = commands.add_parser("radio", help="make the radio episode of a run")
     radio.add_argument("run_id", help="run id, for example 2026-11-28-0800")
-    commands.add_parser("doctor", help="check Python, ffmpeg, logins, keys and Tailscale")
+    commands.add_parser("doctor", help="check Python, ffmpeg, logins, keys, the data folder and ports (no quota)")
     imp = commands.add_parser("import", help="import an old ~/news-digests archive (read only)")
     imp.add_argument("--archive", required=True, metavar="DIR", help="old archive folder")
     imp.add_argument("--profile", required=True, metavar="FILE", help="old profile.md")
     imp.add_argument("--sources", required=True, metavar="FILE", help="old sources.json")
-    commands.add_parser("install-service", help="install a systemd user unit for `serve`")
+    svc = commands.add_parser(
+        "install-service", help="write a systemd user unit for `serve` (prints it first; writes only with --yes)"
+    )
+    svc.add_argument("--name", metavar="UNIT", help=f"unit name (default {DEFAULT_UNIT}; {OLD_UNIT} is refused)")
+    svc.add_argument("--yes", action="store_true", help="write the unit file (without it, only print it)")
+    svc.add_argument(
+        "--enable", action="store_true", help="also run systemctl --user daemon-reload and enable --now (needs --yes)"
+    )
     return parser
 
 
@@ -168,7 +184,105 @@ def _sigterm_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-COMMANDS = {"serve": cmd_serve, "run": cmd_run, "import": cmd_import}
+EXAMPLE_CHOICES = {
+    "1": "generic",
+    "2": "tunisia",
+}
+EXAMPLE_PROMPT = (
+    "Which example profile and sources?\n"
+    "  1) generic: a profile to fill in, and international feeds\n"
+    "  2) tunisia: Daly's profile and Tunisia feeds\n"
+    "Choose 1 or 2: "
+)
+
+
+def cmd_init(
+    args: argparse.Namespace,
+    ask: Callable[[str], str] = input,
+    interactive: bool | None = None,
+    is_free: Callable[[int], bool] | None = None,
+) -> int:
+    from news_digest.init import InitError, init_files
+    from news_digest.ports import busy_hint, port_free
+    from news_digest.resources import examples_dir
+
+    choice = args.examples
+    if choice is None:
+        if not (sys.stdin.isatty() if interactive is None else interactive):
+            print(
+                "news-digest init: choose the examples with --examples generic or --examples tunisia", file=sys.stderr
+            )
+            return 2
+        try:
+            answer = ask(EXAMPLE_PROMPT).strip().lower()
+        except EOFError:
+            answer = ""
+        choice = EXAMPLE_CHOICES.get(answer, answer)
+        if choice not in EXAMPLE_SETS:
+            print(f"news-digest init: unknown choice {answer!r}; nothing was written", file=sys.stderr)
+            return 2
+    try:
+        config_path = resolve_config_path(args.config)
+        report = init_files(config_path, choice, examples_dir())
+    except (ConfigError, InitError) as e:
+        done = e.lines if isinstance(e, InitError) else []
+        print("\n".join([*done, *(f"news-digest init: {err}" for err in e.errors)]), file=sys.stderr)
+        return 1
+    print("\n".join(report.lines()))
+    if report.config is not None:
+        free = is_free or port_free
+        server = report.config.server
+        ports = [("port", server.port)] + (
+            [("local_port", server.local_port)] if server.remote_access == "tailscale" else []
+        )
+        taken = tuple(port for _, port in ports)
+        for key, port in ports:
+            if not free(port):
+                print(f"\nNote: {busy_hint(key, port, free, avoid=taken)}.")
+    print(
+        "\nNext: check timezone, [text] (method and model) and [radio] in the config, then run "
+        "`news-digest doctor` and `news-digest serve`."
+    )
+    return 0
+
+
+def cmd_doctor(args: argparse.Namespace) -> int:
+    from news_digest.doctor import failed, run_doctor
+
+    checks = run_doctor(args.config)
+    for check in checks:
+        print(check.line())
+    if failed(checks):
+        print("\nSome checks failed (see [fail] above).")
+        return 1
+    print("\nNo check failed.")
+    return 0
+
+
+def cmd_install_service(args: argparse.Namespace, runner=None) -> int:
+    from news_digest.service import ServiceError, install, plan_service
+
+    try:
+        plan = plan_service(args.config, args.name, os.environ)
+        lines = install(plan, yes=args.yes, enable=args.enable, runner=runner)
+    except ConfigError as e:
+        print("\n".join(f"news-digest install-service: {err}" for err in e.errors), file=sys.stderr)
+        return 1
+    except ServiceError as e:
+        print(f"news-digest install-service: {e}", file=sys.stderr)
+        return 1
+    print("\n".join(lines))
+    return 0
+
+
+COMMANDS = {
+    "init": cmd_init,
+    "serve": cmd_serve,
+    "run": cmd_run,
+    "doctor": cmd_doctor,
+    "import": cmd_import,
+    "install-service": cmd_install_service,
+}
 
 
 if __name__ == "__main__":

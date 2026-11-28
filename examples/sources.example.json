@@ -1,0 +1,38 @@
+{
+  "_comment": "Generic example sources (spec section 4.5). Add feeds for your country and the tools you use. section = source group shown in brief.txt (the digest itself is organized by the decision areas in config). type: rss (RSS/Atom), hn (Algolia API, {since} is replaced with a unix time), lobsters (JSON), reddit (the official OAuth API, needs [reddit] in config, see docs/reddit-setup.md; for example {\"section\": \"tech\", \"name\": \"r/programming\", \"type\": \"reddit\", \"subreddit\": \"programming\", \"limit\": 8}). limit = max items kept per source after the time filter. min_hours widens the window for slow sources (e.g. release feeds, blogs).",
+  "sections": {
+    "security": "Security",
+    "money": "Money",
+    "tech": "Tech",
+    "ai": "AI",
+    "world": "World"
+  },
+  "sources": [
+    {"section": "security", "name": "BleepingComputer", "type": "rss", "limit": 15,
+     "url": "https://www.bleepingcomputer.com/feed/"},
+    {"section": "security", "name": "The Hacker News", "type": "rss", "limit": 15,
+     "url": "https://feeds.feedburner.com/TheHackersNews"},
+    {"section": "security", "name": "Krebs on Security", "type": "rss", "limit": 3, "min_hours": 72,
+     "url": "https://krebsonsecurity.com/feed/"},
+
+    {"section": "money", "name": "BBC Business", "type": "rss", "limit": 12,
+     "url": "https://feeds.bbci.co.uk/news/business/rss.xml"},
+
+    {"section": "tech", "name": "Hacker News", "type": "hn", "limit": 30,
+     "url": "https://hn.algolia.com/api/v1/search?tags=story&numericFilters=created_at_i>{since},points>80&hitsPerPage=50"},
+    {"section": "tech", "name": "Lobste.rs", "type": "lobsters", "limit": 12,
+     "url": "https://lobste.rs/hottest.json"},
+    {"section": "tech", "name": "The Verge", "type": "rss", "limit": 10,
+     "url": "https://www.theverge.com/rss/index.xml"},
+    {"section": "tech", "name": "GitHub Changelog", "type": "rss", "limit": 6, "min_hours": 72,
+     "url": "https://github.blog/changelog/feed/"},
+
+    {"section": "ai", "name": "Simon Willison", "type": "rss", "limit": 8, "min_hours": 72,
+     "url": "https://simonwillison.net/atom/everything/"},
+
+    {"section": "world", "name": "BBC World", "type": "rss", "limit": 12,
+     "url": "https://feeds.bbci.co.uk/news/world/rss.xml"},
+    {"section": "world", "name": "The Guardian", "type": "rss", "limit": 10,
+     "url": "https://www.theguardian.com/world/rss"}
+  ]
+}

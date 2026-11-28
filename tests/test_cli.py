@@ -20,10 +20,7 @@ def test_help_lists_every_command(capsys):
 @pytest.mark.parametrize(
     "argv",
     [
-        ["init"],
         ["radio", "2026-11-28-0800"],
-        ["doctor"],
-        ["install-service"],
     ],
 )
 def test_stubs_say_not_implemented_and_exit_2(argv, capsys):

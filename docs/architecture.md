@@ -375,11 +375,35 @@ database. Backup is one copy of the two folders.
 ```
 curl -LsSf https://astral.sh/uv/install.sh | sh          # once
 uv tool install "news-digest[radio] @ git+<repo url>"     # [radio] adds numpy; ffmpeg comes from the OS
-news-digest doctor                                         # checks Python, ffmpeg, claude/codex login, keys, Tailscale
 news-digest init                                           # writes config.toml and copies the example profile/sources
+news-digest doctor                                         # checks Python, ffmpeg, logins, keys, data folder, ports
 news-digest serve                                          # http://127.0.0.1:8765
 news-digest install-service                                # optional: systemd user unit + loginctl enable-linger note
 ```
+
+- `init [--examples generic|tunisia]` (asked when not given): writes the config from `examples/config.example.toml`,
+  then copies `profile.example.md` and `sources.example.json` (or the `*.tunisia.*` pair) into the data folder of
+  that config as `profile.md` and `sources.json`. It never overwrites a file; existing ones are kept and listed.
+  In the written config only a few keys change (comments are kept): `timezone` becomes the system time zone, and
+  the generic choice sets `[radio] language = "en"` and `script_rules = "plain"` (the Tunisia choice keeps
+  Arabic and `msa-tunisia`).
+- `doctor` writes nothing and uses no quota: Python, uv, ffmpeg and numpy (when radio is on), the config and its
+  warnings, key files (present and not empty; the value is never shown), the data folder, profile (names every
+  area of `[digest] areas`) and sources, the free check of each text method (`claude auth status`, or the API
+  adapters' `check_connection`), the free TTS check (`tts.connection.check_connection`, when radio is on), Tailscale
+  in tailscale mode, and whether the ports are free. It exits with 1 when a check fails.
+- `install-service [--name UNIT] [--yes] [--enable]`: prints the unit
+  (`~/.config/systemd/user/news-digest-app.service` by default) and writes it only with `--yes`, never over an
+  existing file. The unit runs `<this python> -m news_digest --config <absolute path> serve`, with
+  `Environment="PATH=<PATH at install time>"` (the systemd user manager's own PATH has no `~/.local/bin`, so it
+  would not find `claude`). A key named by `api_key_env` or `client_secret_env` gives a warning: the service does
+  not see shell variables, so use the key file or an `EnvironmentFile=` line. `--enable` (with `--yes`) also runs
+  `systemctl --user daemon-reload` and `enable --now`, and is refused while `[server] port` (or `local_port` in
+  tailscale mode) is in use, with a free port to use instead; the dry run warns about it too. Without `--enable`
+  the commands are printed, with the `loginctl enable-linger $USER` note. The name `news-digest.service` is refused:
+  it belongs to the old app. `init` also prints a free port when the configured one is in use.
+- The wheel carries `examples/` as `news_digest/examples` (hatch `force-include`); a source checkout uses the
+  repo's `examples/`.
 
 - Needs on the host: Python 3.12+ (uv installs it), ffmpeg for radio, and either a logged-in `claude`/`codex` CLI or
   an API key file.
