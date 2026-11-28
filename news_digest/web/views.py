@@ -243,7 +243,7 @@ class Builder:
         area = self.area(s.get("area"), titles.get(_text(s.get("area"))))
         links, resolved = [], []
         for link in _dicts(s.get("links")):
-            built = _link(link, refs)
+            built = _link(link, refs, version)
             if built is not None:
                 links.append(built[0])
                 if built[1] is not None:
@@ -299,13 +299,13 @@ class Builder:
         area = self.area(s.get("id"), s.get("title"))
         anchor = f"area-{area.id}"
         default_status = "know" if area.id == "forums" else None
-        items = tuple(self._item(i, refs, today, default_status) for i in _dicts(s.get("items")))
+        items = tuple(self._item(i, refs, today, default_status, version) for i in _dicts(s.get("items")))
         groups: tuple[Group, ...] = ()
         if version == 1 and isinstance(s.get("groups"), list):
             groups = tuple(
                 Group(
                     _text(g.get("title")) or "Other",
-                    tuple(self._item(i, refs, today, default_status) for i in _dicts(g.get("items"))),
+                    tuple(self._item(i, refs, today, default_status, version) for i in _dicts(g.get("items"))),
                 )
                 for g in _dicts(s.get("groups"))
             )
@@ -314,11 +314,13 @@ class Builder:
             groups, items = _group_by_source(items), ()
         return Section(area.id, anchor, area.title, area.icon, items, groups)
 
-    def _item(self, i: dict, refs: RefIndex, today: dt.date, default_status: str | None) -> Item:
+    def _item(self, i: dict, refs: RefIndex, today: dt.date, default_status: str | None, version: int) -> Item:
         ref_key = normalize_ref(i.get("ref"))
         r = refs.get(ref_key) if ref_key is not None else None
-        url = safe_url(i.get("url")) or (r.url if r else None)
-        discussion = safe_url(i.get("discussion_url")) or (r.discussion_url if r else None)
+        # Version 2 links only refs the app fetched (architecture 7). Only version 1 files carry written URLs.
+        written = version == 1
+        url = (safe_url(i.get("url")) if written else None) or (r.url if r else None)
+        discussion = (safe_url(i.get("discussion_url")) if written else None) or (r.discussion_url if r else None)
         slug = clean_slug(i.get("slug")) if i.get("slug") else None
         headline = _text(i.get("headline"))
         return Item(
@@ -482,11 +484,11 @@ def _previous(prev: Any) -> tuple[str, str] | None:
     return run, slug
 
 
-def _link(link: dict, refs: RefIndex) -> tuple[Link, Ref | None] | None:
+def _link(link: dict, refs: RefIndex, version: int) -> tuple[Link, Ref | None] | None:
     label = _text(link.get("label")) or "Source"
     thread = link.get("thread") is True
     r = refs.get(link["ref"]) if "ref" in link else None
-    url = safe_url(link.get("url"))
+    url = safe_url(link.get("url")) if version == 1 else None  # version 2: refs only (architecture 7)
     if url is None and r is not None:
         url = r.discussion_url if thread else r.url
     if url is None:

@@ -300,3 +300,27 @@ def test_malformed_digest_fields_never_break_pages(data_dir, run_id, bad):
         for page in pages:
             r = site.get(page)
             assert r.status_code == 200, (field, page, r.status_code)
+
+
+def test_v2_pages_never_link_a_written_url(data_dir):
+    """Architecture 7: a version 2 digest can only link refs the app fetched."""
+    path = data_dir / "runs" / V2_RUN / "digest.json"
+    doc = json.loads(path.read_text(encoding="utf-8"))
+    doc["for_you"][0]["links"] = [
+        {"label": "Phish", "url": "https://evil.example/phish"},
+        {"label": "Phish 2", "url": "https://evil.example/phish2", "ref": "a1"},
+    ]
+    item = doc["sections"][1]["items"][0]
+    item["url"] = "https://evil.example/item"
+    item["discussion_url"] = "https://evil.example/thread"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    html = client_for(make_config(data_dir)).get(f"/r/{V2_RUN}").text
+    assert "evil.example" not in html
+    assert ">Phish<" not in html  # a link without a ref is dropped
+    assert 'href="https://security.example.com/2026/11/examplia-bank-skimming"' in html  # the ref wins
+    assert 'href="https://security.example.com/2026/11/router-patch"' in html
+
+
+def test_v1_pages_keep_their_written_urls(site):
+    html = site.get("/r/2026-11-23-0800").text
+    assert 'href="https://news.ycombinator.com/item?id=90000004"' in html
