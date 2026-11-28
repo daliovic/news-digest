@@ -393,3 +393,25 @@ def test_tts_test_with_a_broken_key_never_logs_or_returns_it(data_dir, tmp_path,
 def test_music_must_be_one_of_the_listed_tracks(site, data_dir):
     r = site.post("/settings/prefs", data={**PREFS, "music": "/etc/passwd"}, headers=FORM, follow_redirects=False)
     assert r.status_code == 400 and "Music: choose one of the listed tracks" in r.text
+
+
+def test_radio_off_notes_the_radio_fields_and_keeps_them(site, data_dir):
+    html = site.get("/settings").text  # make_config leaves [radio] enabled at its default, false
+    assert html.count("data-radio-off") == 2 and "Radio is off in config ([radio] enabled)" in html
+    assert 'name="radio_auto"' in html and 'name="music"' in html
+    r = site.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert p.radio_auto and p.music == PREFS["music"]
+
+
+def test_radio_on_has_no_off_note(data_dir):
+    import dataclasses
+
+    cfg = make_config(data_dir)
+    on = client(dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=True)))[0]
+    assert "data-radio-off" not in on.get("/settings").text
