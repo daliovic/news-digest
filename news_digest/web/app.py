@@ -1,40 +1,54 @@
 """Starlette app: pages, the security layer per listener, and `serve`.
 
-All pages are GET and server-rendered with Jinja2 (autoescape on). The app reads run folders and SQLite and
-never changes them here; writes (feedback, settings, jobs) come in later tasks and all pass the checks of
-`security.py`.
+All pages are GET and server-rendered with Jinja2 (autoescape on). Pages read run folders and SQLite and never
+change them. Writes are POST routes (feedback, mute, settings, provider tests; jobs come in T4.1), and every one
+passes the checks of `security.py` (Host, Origin, token) before it reaches a handler here. JSON writes need
+`Content-Type: application/json`; settings forms are `application/x-www-form-urlencoded`.
 """
 
 import asyncio
 import contextlib
+import json
 import logging
 import signal
-from collections.abc import Generator
+import sqlite3
+from collections.abc import Generator, Iterator
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from jinja2 import Environment, PackageLoader, select_autoescape
 from starlette.applications import Starlette
+from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse, Response
+from starlette.responses import JSONResponse, RedirectResponse, Response
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
 from news_digest.config import Config, ensure_data_dir
+from news_digest.pipeline.refs import REF
 from news_digest.store import db
+from news_digest.store import feedback as fb
+from news_digest.store import prefs as prefs_store
+from news_digest.tts.quota import QuotaCounter
+from news_digest.web import settings as st
 from news_digest.web import views
 from news_digest.web.runs import RunStore
 from news_digest.web.security import (
+    MAX_FORM_BODY,
+    SLUG,
     Listener,
     SecurityMiddleware,
     TailscaleInfo,
     build_listeners,
+    check_feedback_id,
     check_run_id,
     check_slug,
     detect_tailscale,
@@ -45,6 +59,9 @@ HOST = "127.0.0.1"  # never 0.0.0.0 (architecture section 7)
 MAX_QUERY = 200
 MAX_TERMS = 10
 RECENT_RUNS = 5
+RECENT_FEEDBACK = 60
+MAX_JSON_BODY = 16 * 1024
+SAVED_NOTES = {"prefs": "Preferences saved", "profile": "Profile saved", "sources": "Sources saved"}
 
 log = logging.getLogger("news_digest.web")
 
@@ -75,6 +92,8 @@ class App:
         self.token = token
         self.store = RunStore(cfg.data_dir)
         self.views = views.Builder(cfg, self.store)
+        self.checks = st.ProviderChecks(cfg)
+        self.tz = ZoneInfo(cfg.timezone)
         env = Environment(
             loader=PackageLoader("news_digest.web", "templates"),
             autoescape=select_autoescape(default=True, default_for_string=True),
@@ -108,6 +127,28 @@ class App:
             **ctx,
         }
         return self.templates.TemplateResponse(request, name, context, status_code=status)
+
+    @contextlib.contextmanager
+    def _db(self) -> Iterator[sqlite3.Connection]:
+        """A read-write connection for one write (runs pending migrations on the first open)."""
+        conn = db.connect(self.store.db_path)
+        try:
+            yield conn
+        finally:
+            conn.close()
+
+    @contextlib.contextmanager
+    def _read_db(self) -> Iterator[sqlite3.Connection | None]:
+        """A read-only connection for a page, or None when there is no database yet (a page never creates it)."""
+        if not self.store.db_path.is_file():
+            yield None
+            return
+        conn = sqlite3.connect(f"file:{self.store.db_path}?mode=ro", uri=True, timeout=5)
+        conn.row_factory = sqlite3.Row
+        try:
+            yield conn
+        finally:
+            conn.close()
 
     def _latest_digest(self) -> views.Digest | None:
         run_id = self.store.latest_id()
@@ -173,7 +214,19 @@ class App:
         if files is None:
             raise HTTPException(404, "No digest for this run")
         digest = self.views.digest(files)
-        return self.render(request, "digest.html", "archive", "Digest", digest=digest, doc_title=digest.title)
+        with self._read_db() as conn:
+            state = _safe(lambda: fb.run_state(conn, run_id), {}) if conn else {}
+            muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
+        return self.render(
+            request,
+            "digest.html",
+            "archive",
+            "Digest",
+            digest=digest,
+            doc_title=digest.title,
+            fb_state=state,
+            muted_sources=muted,
+        )
 
     async def archive(self, request: Request) -> Response:
         rows = self._archive_rows()
@@ -199,17 +252,168 @@ class App:
         return self.render(request, "search.html", "", "Search", q=q, hits=hits, searched=bool(terms))
 
     async def settings(self, request: Request) -> Response:
-        profile = _read_text(self.cfg.data_dir / "profile.md")
-        sources = _read_text(self.cfg.data_dir / "sources.json")
+        saved = request.query_params.get("saved")
+        return self._settings_page(request, saved=SAVED_NOTES.get(saved or ""))
+
+    def _settings_page(
+        self,
+        request: Request,
+        *,
+        status: int = 200,
+        saved: str | None = None,
+        form: str | None = None,
+        errors: tuple[str, ...] = (),
+        prefs: prefs_store.Prefs | None = None,
+        profile: str | None = None,
+        sources: str | None = None,
+    ) -> Response:
+        """The settings page. After a refused form, `form` names it and its fields keep the submitted values."""
+        profile_file = _read_text(self.cfg.data_dir / "profile.md")
+        sources_file = _read_text(self.cfg.data_dir / "sources.json")
+        with self._read_db() as conn:
+            current = prefs if prefs is not None else _safe(lambda: prefs_store.load_prefs(conn, self.cfg), None)
+            if current is None:
+                current = prefs_store.load_prefs(None, self.cfg)
+            events = _safe(lambda: fb.recent(conn, RECENT_FEEDBACK), []) if conn else []
+            quota = self._quota(conn)
+        profile_text = profile if profile is not None else profile_file
+        sources_text = sources if sources is not None else sources_file
+        profile_note = st.area_note(profile_file, self.cfg) if profile_file and form != "profile" else None
+        sources_check = st.check_sources(sources_file) if sources_file is not None and form != "sources" else None
         return self.render(
             request,
             "settings.html",
             "settings",
             "Settings",
+            status=status,
             cfg=self.cfg,
-            profile=profile,
-            sources=sources,
+            prefs=current,
+            profile=profile_text,
+            profile_missing=profile_file is None,
+            sources=sources_text,
+            sources_missing=sources_file is None,
+            profile_note=profile_note,
+            sources_check=sources_check,
+            saved=saved,
+            form=form,
+            errors=errors,
+            events=[self._event_row(e) for e in events],
+            quota=quota,
         )
+
+    def _event_row(self, e: fb.Event) -> dict:
+        return {
+            "id": e.id,
+            "kind": e.kind,
+            "label": {"up": "More", "down": "Less", "done": "Done"}[e.kind],
+            "icon": {"up": "thumbs-up", "down": "thumbs-down", "done": "check"}[e.kind],
+            "headline": e.headline or e.item_key,
+            "meta": [x for x in (e.source, views.run_title(e.run_id, self.tz)) if x],
+            "href": f"/r/{e.run_id}" if views.RUN_ID.fullmatch(e.run_id) else None,
+        }
+
+    def _quota(self, conn: sqlite3.Connection | None) -> dict:
+        """TTS requests used today by the local count (no network call)."""
+        t = self.cfg.tts
+        used, resets = 0, None
+        if conn is not None:  # no database yet: nothing was used, and the reset time is left out
+            counter = QuotaCounter(
+                conn, provider=t.provider, model=t.model, cap=t.daily_request_cap, reset_zone=t.quota_reset
+            )
+            status = _safe(counter.status, None)
+            if status is not None:
+                used, resets = status.used, status.resets_at
+        cap = t.daily_request_cap
+        return {
+            "used": min(used, cap),
+            "cap": cap,
+            "step": round(10 * min(used, cap) / cap) * 10,
+            "resets": resets.astimezone(self.tz).strftime("%H:%M") if resets else "",
+        }
+
+    # --- writes (every one already passed Host, Origin and token in SecurityMiddleware)
+
+    async def feedback(self, request: Request) -> Response:
+        """`{run_id, item_key, kind}`: press one feedback button. Area, headline and source come from the digest
+        file, not from the request."""
+        body = await _json_body(request)
+        run_id, item_key, kind = body.get("run_id"), body.get("item_key"), body.get("kind")
+        if kind not in fb.KINDS:
+            raise HTTPException(400, "kind must be up, down or done")
+        if not isinstance(run_id, str) or not views.RUN_ID.fullmatch(run_id):
+            raise HTTPException(400, "bad run_id")
+        if not isinstance(item_key, str) or not (SLUG.fullmatch(item_key) or REF.fullmatch(item_key)):
+            raise HTTPException(400, "bad item_key")
+        files = self.store.files(run_id)
+        found = _find_item(self.views.digest(files), item_key) if files else None
+        if found is None:
+            raise HTTPException(404, "No item with this key in this run")
+        area, headline, source = found
+        with self._db() as conn:
+            state = fb.toggle(conn, run_id, item_key, kind, area=area, headline=headline, source=source or None)
+        return JSONResponse({"state": state})
+
+    async def feedback_undo(self, request: Request) -> Response:
+        event_id = check_feedback_id(request.path_params["event_id"])
+        with self._db() as conn:
+            event = fb.undo(conn, event_id)
+            if event is None:
+                raise HTTPException(404, "No active feedback event with this id")
+            state = fb.state(conn, event.run_id, event.item_key)
+        return JSONResponse({"id": event.id, "run_id": event.run_id, "item_key": event.item_key, "state": state})
+
+    async def mute(self, request: Request) -> Response:
+        """`{kind: "source" or "topic", value}`: add one entry to the muted list (the "Mute" button)."""
+        body = await _json_body(request)
+        kind = body.get("kind")
+        if kind not in prefs_store.MUTE_KINDS:
+            raise HTTPException(400, "kind must be source or topic")
+        value = prefs_store.clean_entry(body.get("value"))
+        if value is None:
+            raise HTTPException(400, f"value must be text of 1 to {prefs_store.MAX_MUTE_CHARS} characters")
+        with self._db() as conn:
+            muted = prefs_store.add_muted(conn, kind, value)
+        return JSONResponse({"kind": kind, "value": value, "muted": muted})
+
+    async def provider_test(self, request: Request) -> Response:
+        """`{kind: "text" or "tts"}`: check login or key without using quota (architecture 3.5)."""
+        body = await _json_body(request)
+        kind = body.get("kind")
+        if kind not in ("text", "tts"):
+            raise HTTPException(400, "kind must be text or tts")
+        result = await run_in_threadpool(self.checks.run, kind)
+        return JSONResponse({"ok": result.ok, "message": result.message, "checked_at": st.checked_at(self.tz)})
+
+    async def save_prefs(self, request: Request) -> Response:
+        form = await _form(request)
+        windows = tuple(value for value, _ in window_choices(self.cfg.digest.window))
+        prefs, errors = st.parse_prefs(form, self.cfg, windows)
+        if prefs is None:
+            submitted = _submitted_prefs(form, self._current_prefs())
+            return self._settings_page(request, status=400, form="prefs", errors=tuple(errors), prefs=submitted)
+        with self._db() as conn:
+            prefs_store.save_prefs(conn, prefs)
+        return RedirectResponse("/settings?saved=prefs#prefs-h", status_code=303)
+
+    async def save_profile(self, request: Request) -> Response:
+        text = _field(await _form(request), "profile")
+        result = st.check_profile(text, self.cfg)
+        if result.errors:
+            return self._settings_page(request, status=400, form="profile", errors=result.errors, profile=text)
+        st.write_text(self.cfg.data_dir / "profile.md", text)
+        return RedirectResponse("/settings?saved=profile#profile-h", status_code=303)
+
+    async def save_sources(self, request: Request) -> Response:
+        text = _field(await _form(request), "sources")
+        result = st.check_sources(text)
+        if result.errors:
+            return self._settings_page(request, status=400, form="sources", errors=result.errors, sources=text)
+        st.write_text(self.cfg.data_dir / "sources.json", text)
+        return RedirectResponse("/settings?saved=sources#sources-h", status_code=303)
+
+    def _current_prefs(self) -> prefs_store.Prefs:
+        with self._read_db() as conn:
+            return _safe(lambda: prefs_store.load_prefs(conn, self.cfg), None) or prefs_store.load_prefs(None, self.cfg)
 
     async def about(self, request: Request) -> Response:
         return self.render(request, "about.html", "about", "About")
@@ -251,6 +455,93 @@ def _run_meta(row: dict) -> list[str]:
     return meta
 
 
+def _safe(read: Any, default: Any) -> Any:
+    """A page read from SQLite; a broken or older database shows the default instead of an error page."""
+    try:
+        return read()
+    except sqlite3.Error as e:
+        log.warning("database read failed: %s", e)
+        return default
+
+
+async def _json_body(request: Request) -> dict:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/json":
+        raise HTTPException(415, "Content-Type must be application/json")
+    body = await _body(request, MAX_JSON_BODY)
+    try:
+        data = json.loads(body)
+    except ValueError:
+        raise HTTPException(400, "The body is not valid JSON") from None
+    if not isinstance(data, dict):
+        raise HTTPException(400, "The body must be a JSON object")
+    return data
+
+
+async def _form(request: Request) -> dict[str, list[str]]:
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if content_type != "application/x-www-form-urlencoded":
+        raise HTTPException(415, "Content-Type must be application/x-www-form-urlencoded")
+    body = await _body(request, MAX_FORM_BODY)
+    try:
+        return parse_qs(body.decode("ascii"), keep_blank_values=True, encoding="utf-8", errors="strict")
+    except UnicodeError:
+        raise HTTPException(400, "The form is not valid UTF-8") from None
+
+
+async def _body(request: Request, limit: int) -> bytes:
+    chunks, size = [], 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > limit:
+            raise HTTPException(413, "Request body too large")
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+def _field(form: dict[str, list[str]], name: str) -> str:
+    values = form.get(name)
+    if not values or len(values) != 1:
+        raise HTTPException(400, f"The form needs one {name} field")
+    return values[0].replace("\r\n", "\n")
+
+
+def _submitted_prefs(form: dict[str, list[str]], current: prefs_store.Prefs) -> prefs_store.Prefs:
+    """The refused form's values as shown again (each one is only displayed, never saved)."""
+
+    def one(name: str, default: str) -> str:
+        values = form.get(name) or []
+        return values[0] if len(values) == 1 else default
+
+    def lines(name: str) -> tuple[str, ...]:
+        return tuple(x for x in one(name, "").splitlines() if x.strip())
+
+    return prefs_store.Prefs(
+        window=one("window", current.window),
+        model=one("model", current.model),
+        schedule_enabled=one("schedule_enabled", "") == "on",
+        schedule_time=one("schedule_time", current.schedule_time),
+        radio_auto=one("radio_auto", "") == "on",
+        muted_sources=lines("muted_sources"),
+        muted_topics=lines("muted_topics"),
+    )
+
+
+def _find_item(digest: views.Digest, key: str) -> tuple[str, str, str] | None:
+    """(area id, headline, source) of the story or area item with this feedback key. Forum and "Also
+    happening" items have no feedback buttons, so they are not found."""
+    for story in digest.for_you:
+        if story.feedback_key == key:
+            return story.area.id, story.headline, story.source
+    for section in digest.sections:
+        if section.kind != "area":
+            continue
+        for item in (*section.items, *(i for g in section.groups for i in g.items)):
+            if item.feedback_key == key:
+                return section.id, item.headline, item.source
+    return None
+
+
 def _read_text(path: Path) -> str | None:
     try:
         return path.read_text(encoding="utf-8")
@@ -273,6 +564,13 @@ def create_app(cfg: Config, token: str) -> Starlette:
         Route("/story/{slug}", handlers.story),
         Route("/search", handlers.search),
         Route("/settings", handlers.settings),
+        Route("/settings/prefs", handlers.save_prefs, methods=["POST"]),
+        Route("/settings/profile", handlers.save_profile, methods=["POST"]),
+        Route("/settings/sources", handlers.save_sources, methods=["POST"]),
+        Route("/api/feedback", handlers.feedback, methods=["POST"]),
+        Route("/api/feedback/{event_id}/undo", handlers.feedback_undo, methods=["POST"]),
+        Route("/api/prefs/mute", handlers.mute, methods=["POST"]),
+        Route("/api/providers/test", handlers.provider_test, methods=["POST"]),
         Route("/about", handlers.about),
         Mount("/static", app=StaticFiles(directory=static_dir()), name="static"),
     ]

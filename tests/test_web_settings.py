@@ -1,0 +1,372 @@
+"""The settings page: preferences, profile and sources editors, provider "Test" buttons (task T3.2)."""
+
+import dataclasses
+import hashlib
+import json
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from news_digest.config import parse_config
+from news_digest.store import db
+from news_digest.store.prefs import get_pref, load_prefs
+from news_digest.web import app as web_app
+from news_digest.web.settings import ProviderChecks, profile_area_ids
+from tests.textgen_http import FAKE_KEY, FakeTransport, recorded
+from tests.web_data import make_config, make_data_dir
+
+BASE = "http://127.0.0.1:8790"
+WRITE = {"Origin": BASE, "X-ND-Token": "tok"}
+FORM = {"Origin": BASE}
+FAKE_CLAUDE = Path(__file__).resolve().parent / "fake_claude.py"
+TTS_KEY = "AIza-fake-settings-key-DO-NOT-LEAK-51c2"
+
+
+@pytest.fixture
+def data_dir(tmp_path):
+    return make_data_dir(tmp_path / "data")
+
+
+def client(cfg):
+    [(_, app)] = web_app.listener_apps(cfg, "tok")
+    return TestClient(app, base_url=BASE), app.app.state.handlers
+
+
+@pytest.fixture
+def site(data_dir):
+    return client(make_config(data_dir))[0]
+
+
+def connect(data_dir):
+    return db.connect(data_dir / db.DB_NAME)
+
+
+def digest(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# --- preferences -------------------------------------------------------------------------------------------
+
+PREFS = {
+    "token": "tok",
+    "window": "48h",
+    "model": "opus",
+    "schedule_enabled": "on",
+    "schedule_time": "07:30",
+    "radio_auto": "on",
+    "muted_sources": "Example Wire\n\n  example wire \nOther Feed",
+    "muted_topics": "football\r\nroyal weddings",
+}
+
+
+def test_save_preferences(site, data_dir):
+    r = site.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/settings?saved=prefs")
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+        assert get_pref(conn, "model") == "opus"
+    finally:
+        conn.close()
+    assert (p.window, p.model, p.schedule_time) == ("48h", "opus", "07:30")
+    assert p.schedule_enabled and p.radio_auto
+    assert p.muted_sources == ("Example Wire", "Other Feed")
+    assert p.muted_topics == ("football", "royal weddings")
+    html = site.get("/settings?saved=prefs").text
+    assert "Preferences saved" in html
+    assert "<option selected>opus</option>" in html and '<option value="48h" selected>' in html
+    assert 'name="schedule_enabled" checked' in html and 'value="07:30"' in html
+
+
+def test_unchecked_boxes_turn_off(site, data_dir):
+    site.post("/settings/prefs", data=PREFS, headers=FORM)
+    off = {k: v for k, v in PREFS.items() if k not in ("schedule_enabled", "radio_auto")}
+    site.post("/settings/prefs", data=off, headers=FORM)
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert not p.schedule_enabled and not p.radio_auto
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        ({"model": "gpt-9"}, "Model: choose one of the models"),
+        ({"window": "999h"}, "Time window"),
+        ({"schedule_time": "25:00"}, "HH:MM"),
+        ({"muted_sources": "x" * 121}, "line 1 is longer than 120 characters"),
+    ],
+)
+def test_bad_preferences_are_refused(site, data_dir, change, message):
+    r = site.post("/settings/prefs", data={**PREFS, **change}, headers=FORM)
+    assert r.status_code == 400
+    assert "Not saved" in r.text and message in r.text
+    assert not (data_dir / db.DB_NAME).exists()
+
+
+def test_model_choice_comes_from_text_models(site):
+    html = site.get("/settings").text
+    select = html[html.index('id="model"') : html.index("</select>", html.index('id="model"'))]
+    assert re.findall(r"<option[^>]*>([^<]+)</option>", select) == ["haiku", "sonnet", "opus"]
+    assert "<option selected>sonnet</option>" in select  # the config default until a pref is saved
+
+
+def test_a_saved_model_removed_from_config_falls_back(data_dir):
+    site, _ = client(make_config(data_dir))
+    site.post("/settings/prefs", data={**PREFS, "model": "opus"}, headers=FORM)
+    cfg = dataclasses.replace(
+        make_config(data_dir), text=dataclasses.replace(make_config(data_dir).text, models=("haiku", "sonnet"))
+    )
+    conn = connect(data_dir)
+    try:
+        assert load_prefs(conn, cfg).model == "sonnet"
+    finally:
+        conn.close()
+
+
+# --- profile -----------------------------------------------------------------------------------------------
+
+
+def test_save_profile_and_area_check(site, data_dir):
+    html = site.get("/settings").text
+    assert "All 4 areas match the config" in html
+    text = "# Who\nA reader.\n\n## Decision areas\n- money: banks\n- garden: plants\n"
+    r = site.post("/settings/profile", data={"token": "tok", "profile": text}, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    assert (data_dir / "profile.md").read_text(encoding="utf-8") == text
+    html = site.get("/settings?saved=profile").text
+    assert "Profile saved" in html
+    assert "missing in the profile: security, work, life" in html and "not in [digest] areas: garden" in html
+
+
+def test_empty_profile_is_refused(site, data_dir):
+    before = digest(data_dir / "profile.md")
+    r = site.post("/settings/profile", data={"token": "tok", "profile": "  \n"}, headers=FORM)
+    assert r.status_code == 400 and "The profile is empty" in r.text
+    assert digest(data_dir / "profile.md") == before
+
+
+def test_profile_area_ids():
+    text = "# Areas\n- money: a\n* `work-tools`: b\n- money: again\n\n# Other\n- life: not an area list\n"
+    assert profile_area_ids(text) == ["money", "work-tools"]
+
+
+# --- sources -----------------------------------------------------------------------------------------------
+
+
+def test_sources_summary_is_shown(site):
+    assert re.search(r"Valid JSON, \d+ feeds, \d+ subreddit", site.get("/settings").text)
+
+
+def test_invalid_sources_json_is_refused_and_the_file_is_unchanged(site, data_dir):
+    path = data_dir / "sources.json"
+    before = digest(path)
+    bad = '{"sections": {"tech": "Tech"}, "sources": [}'
+    r = site.post("/settings/sources", data={"token": "tok", "sources": bad}, headers=FORM)
+    assert r.status_code == 400
+    assert "invalid JSON at line 1" in r.text
+    assert "{&#34;sections&#34;" in r.text or "{&quot;sections&quot;" in r.text  # the text is kept for editing
+    assert digest(path) == before
+
+
+def test_sources_that_break_the_rules_are_refused(site, data_dir):
+    path = data_dir / "sources.json"
+    before = digest(path)
+    bad = {
+        "sections": {"tech": "Tech"},
+        "sources": [
+            {"section": "tech", "name": "A", "type": "rss", "url": "ftp://x"},
+            {"section": "nope", "name": "B", "type": "reddit", "subreddit": "r/bad"},
+        ],
+        "reddit": {"tech": ["x"]},
+    }
+    r = site.post("/settings/sources", data={"token": "tok", "sources": json.dumps(bad)}, headers=FORM)
+    assert r.status_code == 400
+    for message in (
+        "sources[0].url: must be an http or https URL",
+        "sources[1].section: must be one of the ids in sections",
+        "sources[1].subreddit",
+        "reddit: unknown key",
+    ):
+        assert message in r.text
+    assert digest(path) == before
+
+
+def test_valid_sources_are_saved_as_written(site, data_dir):
+    text = '{\n  "sections": {"tech": "Tech"},\n  "sources": [\n    {"section": "tech", "name": "HN", "type": "hn",'
+    text += ' "url": "https://hn.algolia.com/api/v1/search?tags=story"}\n  ]\n}\n'
+    r = site.post("/settings/sources", data={"token": "tok", "sources": text}, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    assert (data_dir / "sources.json").read_text(encoding="utf-8") == text
+    assert "Valid JSON, 1 feed" in site.get("/settings").text
+    assert not [p for p in data_dir.iterdir() if p.name.startswith(".sources.json.")]  # no temp file left
+
+
+def test_forms_need_the_token_field(site, data_dir):
+    before = digest(data_dir / "sources.json")
+    r = site.post("/settings/sources", data={"sources": "{}"}, headers=FORM)
+    assert r.status_code == 403
+    r = site.post("/settings/sources", data={"token": "tok", "sources": "{}"}, headers={"Origin": "http://x.test"})
+    assert r.status_code == 403
+    assert digest(data_dir / "sources.json") == before
+
+
+# --- providers ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def fake_claude(tmp_path, monkeypatch):
+    """The fake `claude` on PATH. A model call would write call.json; `auth status` writes only auth.json."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    script = bin_dir / "claude"
+    script.write_text(f"#!{sys.executable}\n" + FAKE_CLAUDE.read_text())
+    script.chmod(script.stat().st_mode | stat.S_IXUSR)
+    log = tmp_path / "claude-log"
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(log))
+    return log
+
+
+def test_text_test_for_claude_cli_runs_only_auth_status(site, fake_claude, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-value")
+    r = site.post("/api/providers/test", json={"kind": "text"}, headers=WRITE)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True and "logged in" in body["message"] and "max plan" in body["message"]
+    assert re.fullmatch(r"\d\d:\d\d", body["checked_at"])
+    seen = json.loads((fake_claude / "auth.json").read_text())
+    assert seen["argv"] == ["auth", "status", "--json"]
+    assert seen["anthropic_vars"] == []  # runs without the ANTHROPIC_* variables
+    assert not (fake_claude / "call.json").exists()  # no model call
+    assert "x@y.z" not in r.text  # the account email is never returned
+
+
+def test_text_test_reports_logged_out(site, fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_CLAUDE_AUTH", "out")
+    body = site.post("/api/providers/test", json={"kind": "text"}, headers=WRITE).json()
+    assert body["ok"] is False and "not logged in" in body["message"]
+
+
+def test_text_test_without_claude_on_path(site, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    body = site.post("/api/providers/test", json={"kind": "text"}, headers=WRITE).json()
+    assert body["ok"] is False and "not found on PATH" in body["message"]
+
+
+def api_config(data_dir, key_file):
+    data = {
+        "data_dir": str(data_dir),
+        "timezone": "Africa/Tunis",
+        "server": {"port": 8790},
+        "text": {
+            "method": "openai_compat",
+            "base_url": "https://openrouter.ai/api/v1",
+            "model": "google/gemini-3-flash",
+            "models": ["google/gemini-3-flash"],
+            "api_key_file": str(key_file),
+        },
+        "tts": {"api_key_file": str(key_file)},
+    }
+    return parse_config(data, data_dir / "config.toml")
+
+
+@pytest.fixture
+def key_file(tmp_path):
+    path = tmp_path / "keys" / "api-key"
+    path.parent.mkdir()
+    path.write_text(FAKE_KEY + "\n")
+    path.chmod(0o600)
+    return path
+
+
+def test_text_test_for_an_api_sends_only_a_get(data_dir, key_file):
+    cfg = api_config(data_dir, key_file)
+    site, handlers = client(cfg)
+    transport = FakeTransport([recorded("openrouter_key.json")])
+    handlers.checks = ProviderChecks(cfg, text_transport=transport, environ={})
+    body = site.post("/api/providers/test", json={"kind": "text"}, headers=WRITE).json()
+    assert body["ok"] is True and "OpenRouter accepted the key" in body["message"]
+    assert [(s.method, s.url, s.body) for s in transport.sent] == [("GET", "https://openrouter.ai/api/v1/key", None)]
+
+
+def test_text_test_error_never_returns_the_key(data_dir, key_file):
+    cfg = api_config(data_dir, key_file)
+    site, handlers = client(cfg)
+    handlers.checks = ProviderChecks(cfg, text_transport=FakeTransport([recorded("openrouter_error_401.json")]))
+    r = site.post("/api/providers/test", json={"kind": "text"}, headers=WRITE)
+    assert r.json()["ok"] is False
+    assert FAKE_KEY not in r.text
+
+
+class TtsHttp:
+    """GET answers only. countTokens, generateContent or /audio/speech (all POST) fail the test."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.gets = []
+
+    def get(self, url, headers, timeout):
+        self.gets.append(url)
+        return self.responses.pop(0)
+
+    def post(self, url, headers, body, timeout):
+        raise AssertionError(f"the TTS test sent a POST to {url}")
+
+
+def tts_answer(status, data):
+    from news_digest.tts.http import HttpResponse
+
+    return HttpResponse(status, json.dumps(data).encode(), {"content-type": "application/json"})
+
+
+def test_tts_test_reads_the_model_and_uses_no_quota(data_dir, key_file):
+    cfg = api_config(data_dir, key_file)
+    site, handlers = client(cfg)
+    http = TtsHttp(tts_answer(200, {"name": "models/gemini-3.8-flash-tts"}))
+    handlers.checks = ProviderChecks(cfg, tts_http=http, environ={})
+    body = site.post("/api/providers/test", json={"kind": "tts"}, headers=WRITE).json()
+    assert body["ok"] is True and "Gemini accepted the key" in body["message"]
+    assert http.gets == ["https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts"]
+    conn = connect(data_dir)
+    try:
+        assert conn.execute("SELECT COUNT(*) FROM tts_usage").fetchone()[0] == 0
+    finally:
+        conn.close()
+    assert "0 of 10 requests (local count)" in site.get("/settings").text
+
+
+def test_tts_test_error_never_returns_the_key(data_dir, key_file):
+    cfg = api_config(data_dir, key_file)
+    site, handlers = client(cfg)
+    echo = {"error": {"code": 403, "message": f"key {FAKE_KEY} refused", "status": "PERMISSION_DENIED"}}
+    handlers.checks = ProviderChecks(cfg, tts_http=TtsHttp(tts_answer(403, echo)), environ={})
+    r = site.post("/api/providers/test", json={"kind": "tts"}, headers=WRITE)
+    assert r.json()["ok"] is False and "check the key" in r.json()["message"]
+    assert FAKE_KEY not in r.text
+
+
+def test_settings_page_shows_key_paths_never_keys(data_dir, key_file):
+    site, _ = client(api_config(data_dir, key_file))
+    html = site.get("/settings").text
+    assert str(key_file) in html
+    assert FAKE_KEY not in html
+
+
+def test_provider_test_refuses_an_unknown_kind(site):
+    r = site.post("/api/providers/test", json={"kind": "radio"}, headers=WRITE)
+    assert r.status_code == 400 and "error" in r.json()
+
+
+def test_settings_page_renders_without_a_database(site, data_dir):
+    html = site.get("/settings").text
+    assert "No feedback yet" in html
+    assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
+    assert not (data_dir / db.DB_NAME).exists()

@@ -235,7 +235,8 @@ def test_settings_shows_files_and_config_read_only(site):
     html = site.get("/settings").text
     assert "Synthetic" in html or "profile" in html
     assert "Text: claude_cli" in html and "<b>sonnet</b>" in html
-    assert re.search(r'<button class="btn btn-primary" type="submit" disabled>Save preferences', html)
+    assert '<button class="btn btn-primary" type="submit">Save preferences' in html  # the forms work (T3.2)
+    assert "from config.toml, read only" in html
 
 
 def test_not_found_page_is_html(site):
