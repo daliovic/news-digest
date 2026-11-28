@@ -10,7 +10,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from news_digest.jobs import JobRunner
-from news_digest.radio.episode import run_radio
+from news_digest.radio.episode import run_radio, tts_request
+from news_digest.store import db
 from news_digest.tts import create_provider
 from news_digest.web import app as web_app
 from tests.job_helpers import WAIT_S, Clock
@@ -299,6 +300,26 @@ def test_an_episode_older_than_its_script_offers_try_again(data_dir):
     assert "New security text from the rewrite." in html
 
 
+def test_try_again_shows_when_the_newer_script_is_fully_cached(data_dir, tmp_path):
+    """A Rewrite script that read every section but failed in join or mix: Try again only joins and mixes."""
+    folder = write_episode(data_dir)
+    site = Site(data_dir)
+    script = json.loads((folder / "script.json").read_text(encoding="utf-8"))
+    conn = db.connect(data_dir / db.DB_NAME)
+    try:
+        site.factory(site.cfg, conn).synthesize(tts_request(site.cfg, script), tmp_path / "sections")
+    finally:
+        conn.close()
+    stamp = (folder / "episode.json").stat().st_mtime
+    os.utime(folder / "script.json", (stamp + 10, stamp + 10))
+    html = site.client.get(f"/r/{RUN}/radio").text
+    assert 'data-try-again="true"' in html and "The episode above is older than the script" in html
+    assert "<strong>0</strong> TTS requests · 3 from the cache" in html
+    card = re.search(r'<section class="card card-pad" aria-labelledby="make-h".*?</section>', html, re.S)
+    assert card and re.search(r"<button[^>]*>.*Try again</button>", card[0])
+    assert "disabled" not in re.search(r"<button[^>]*>", card[0].split("<form", 1)[1])[0]
+
+
 # --- [radio] enabled = false ---------------------------------------------------------------------------
 
 
@@ -317,5 +338,7 @@ def test_radio_off_hides_every_job_form_and_refuses_jobs(data_dir):
     digest = site.client.get(f"/r/{RUN}").text
     assert f'href="/r/{RUN}/radio"' not in digest and "Radio is off in config" in digest
     assert "data-radio-off" in site.client.get("/radio").text
+    est = site.client.get(f"/api/radio/estimate?run_id={RUN}")
+    assert est.status_code == 400 and est.json() == {"error": "radio is off in config ([radio] enabled)"}
     r = site.client.post("/api/jobs", headers=GOOD, json={"kind": "radio", "run_id": RUN})
     assert r.status_code == 400 and r.json()["error"] == "radio is off in config ([radio] enabled)"

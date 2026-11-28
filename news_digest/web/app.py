@@ -497,6 +497,8 @@ class App:
         if section is not None:
             section = check_section_id(section, status=400)
         rewrite = _flag(q.get("rewrite_script"))
+        if not self.cfg.radio.enabled:
+            return JSONResponse({"error": radio.RADIO_OFF}, status_code=400)
         est, error = await run_in_threadpool(self.radio_estimate_for, run_id, rewrite_script=rewrite, section=section)
         if est is None:
             return JSONResponse({"error": error}, status_code=400)
@@ -540,12 +542,11 @@ class App:
             for chapter in ep.dropped if ep else ():
                 found, _ = await run_in_threadpool(self.radio_estimate_for, run_id, section=chapter.id)
                 estimates[f"section:{chapter.id}"] = found
-        main = estimates.get("main")
+        # Try again also when every section is cached: it then only joins and mixes again, which costs no quota
+        # (a Rewrite script that failed in join or mix).
         show_retry = (
             ep is not None
             and has_script
-            and main is not None
-            and main.requests > 0
             and _newer(
                 self.store.run_dir(run_id) / "radio" / "script.json",
                 self.store.run_dir(run_id) / "radio" / "episode.json",
