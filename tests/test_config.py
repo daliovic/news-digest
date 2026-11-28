@@ -52,6 +52,7 @@ def test_example_config_loads(fake_home):
     assert cfg.text.method == "claude_cli" and cfg.text.models == ("haiku", "sonnet", "opus")
     assert cfg.radio.language == "ar" and cfg.radio.script_rules == "msa-tunisia"
     assert cfg.radio.music == "music/nastelbom-breaking-news-news-629327.mp3"
+    assert cfg.radio.min_diacritics_ratio == 0.6
     assert cfg.tts.api_key_file == fake_home / ".config/gemini/api-key"
     assert cfg.tts.prices is not None and cfg.tts.prices.output == 9.0
     assert cfg.warnings == ()
@@ -69,6 +70,15 @@ def test_empty_config_uses_defaults(tmp_path, fake_home):
     assert cfg.radio.language == "en"
     assert cfg.tts.prices is None
     assert cfg.tts.quota_reset == "America/Los_Angeles"
+
+
+def test_min_diacritics_ratio(tmp_path):
+    assert load_config_file(write(tmp_path, "")).radio.min_diacritics_ratio == 0.6
+    cfg = load_config_file(
+        write(tmp_path, "[radio]\nlanguage = 'ar'\nscript_rules = 'msa-tunisia'\nmin_diacritics_ratio = 0.75\n")
+    )
+    assert cfg.radio.min_diacritics_ratio == 0.75
+    assert load_config_file(write(tmp_path, "[radio]\nmin_diacritics_ratio = 1\n")).radio.min_diacritics_ratio == 1.0
 
 
 def test_local_port_defaults_to_port_plus_one(tmp_path):
@@ -178,6 +188,12 @@ def test_unknown_key_names_file_and_key(tmp_path, body, key):
     assert error.startswith(f"{tmp_path / 'config.toml'}: {key}: ")
 
 
+def test_radio_section_ids_are_reserved():
+    from news_digest.radio.script import FIXED_IDS
+
+    assert set(config.RADIO_SECTION_IDS) == set(FIXED_IDS)
+
+
 def test_all_errors_are_reported_together(tmp_path):
     errors = errors_of(tmp_path, "colour = 1\n[server]\nport = 'x'\n[radio]\nenabled = 'yes'\n")
     assert len(errors) == 3
@@ -209,6 +225,8 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[digest]\nareas = []\n", "digest.areas", "non-empty list"),
         ("[digest]\nareas = [{ id = 'Money', title = 'M' }]\n", "digest.areas[0].id", "a to z"),
         ("[digest]\nareas = [{ id = 'forums', title = 'F' }]\n", "digest.areas[0].id", "reserved"),
+        ("[digest]\nareas = [{ id = 'world', title = 'W' }]\n", "digest.areas[0].id", "reserved for a radio section"),
+        ("[digest]\nareas = [{ id = 'act', title = 'A' }]\n", "digest.areas[0].id", "reserved for a radio section"),
         (
             "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
             "digest.areas[1].id",
@@ -253,6 +271,9 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[radio]\nscript_rules = 'fancy'\n", "radio.script_rules", "one of"),
         ("[radio]\nmax_sections = 50\n", "radio.max_sections", "between"),
         ("[radio]\nsection_break_s = -1\n", "radio.section_break_s", "between"),
+        ("[radio]\nmin_diacritics_ratio = 1.5\n", "radio.min_diacritics_ratio", "between"),
+        ("[radio]\nmin_diacritics_ratio = 'most'\n", "radio.min_diacritics_ratio", "must be a number"),
+        ("[radio]\nlanguage = 'en'\nscript_rules = 'msa-tunisia'\n", "radio.script_rules", 'radio.language = "ar"'),
         ("[tts]\nprovider = 'local'\n", "tts.provider", "one of"),
         ("[tts]\nprovider = 'openai_compat'\n", "tts.base_url", "is required"),
         ("[tts]\nquota_reset = 'Pacific'\n", "tts.quota_reset", "IANA"),

@@ -52,6 +52,7 @@ music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an 
 section_break_s = 2.0
 target_minutes = 7
 max_sections = 7                     # one TTS request per section; keep under the free daily cap
+min_diacritics_ratio = 0.6           # msa-tunisia: at least this share of Arabic letters carry a diacritic
 keep_wav_days = 7                    # section WAVs and voice.wav are deleted after this (episode.mp3 is kept)
 cache_days = 14                      # cache/tts entries older than this are pruned
 

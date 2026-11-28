@@ -37,6 +37,7 @@ REMOTE_ACCESS_MODES = ("off", "tailscale")
 SCRIPT_RULES = ("msa-tunisia", "plain")
 TTS_PROVIDERS = ("gemini", "openai_compat")
 RESERVED_SECTION_IDS = ("forums", "also")
+RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
 # `_file` and `_env`.
@@ -115,6 +116,7 @@ class RadioConfig:
     section_break_s: float = 2.0
     target_minutes: int = 7
     max_sections: int = 7
+    min_diacritics_ratio: float = 0.6  # msa-tunisia: share of Arabic letters that must carry a diacritic
     keep_wav_days: int = 7
     cache_days: int = 14
 
@@ -209,6 +211,7 @@ RADIO_KEYS = {
     "section_break_s",
     "target_minutes",
     "max_sections",
+    "min_diacritics_ratio",
     "keep_wav_days",
     "cache_days",
 }
@@ -473,17 +476,24 @@ def _parse_radio(c: "_Checker", t: dict, language: str) -> RadioConfig:
     p = "radio."
     c.unknown_keys(t, RADIO_KEYS, p)
     d = RadioConfig()
+    radio_language = c.get(t, "language", p, "str", language, check=_check_language)
+    script_rules = c.get(t, "script_rules", p, "str", d.script_rules, check=_enum(SCRIPT_RULES))
+    if script_rules == "msa-tunisia" and isinstance(radio_language, str) and radio_language.split("-")[0] != "ar":
+        c.error(p + "script_rules", 'msa-tunisia writes Arabic, so it needs radio.language = "ar"')
     return RadioConfig(
         enabled=c.get(t, "enabled", p, "bool", d.enabled),
         auto_after_digest=c.get(t, "auto_after_digest", p, "bool", d.auto_after_digest),
-        language=c.get(t, "language", p, "str", language, check=_check_language),
-        script_rules=c.get(t, "script_rules", p, "str", d.script_rules, check=_enum(SCRIPT_RULES)),
+        language=radio_language,
+        script_rules=script_rules,
         music=c.music(t, "music", p, d.music),
         section_break_s=float(
             c.get(t, "section_break_s", p, "float", d.section_break_s, check=_float_range(0.0, 10.0))
         ),
         target_minutes=c.get(t, "target_minutes", p, "int", d.target_minutes, check=_int_range(1, 60)),
         max_sections=c.get(t, "max_sections", p, "int", d.max_sections, check=_int_range(3, 20)),
+        min_diacritics_ratio=float(
+            c.get(t, "min_diacritics_ratio", p, "float", d.min_diacritics_ratio, check=_float_range(0.0, 1.0))
+        ),
         keep_wav_days=c.get(t, "keep_wav_days", p, "int", d.keep_wav_days, check=_int_range(0, 3650)),
         cache_days=c.get(t, "cache_days", p, "int", d.cache_days, check=_int_range(0, 3650)),
     )
@@ -773,6 +783,8 @@ def _check_area_id(value: str) -> str | None:
         return "must use only a to z and -, like daily-life"
     if value in RESERVED_SECTION_IDS:
         return "is reserved for a fixed digest section (forums, also)"
+    if value in RADIO_SECTION_IDS:
+        return f"is reserved for a radio section ({', '.join(RADIO_SECTION_IDS)})"
     return None
 
 

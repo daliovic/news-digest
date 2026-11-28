@@ -9,6 +9,7 @@ from news_digest.tts.base import (
     ProviderError,
     QuotaExceeded,
     RequestRejected,
+    TooLong,
     TtsRequest,
 )
 from news_digest.tts.gemini import GeminiTts, quota_scope
@@ -86,15 +87,16 @@ def test_validate_runs_count_tokens_only_and_spends_nothing(common, conn):
 
 def test_count_tokens_failure_sends_nothing(common, conn, tmp_path):
     tts, http = make(common, [rec.count_ok(), rec.bad_request()])
-    with pytest.raises(RequestRejected, match="countTokens"):
+    with pytest.raises(RequestRejected, match="countTokens") as e:
         tts.synthesize(request(), tmp_path / "out")
+    assert not isinstance(e.value, TooLong)  # a 400 from countTokens is not a size problem
     assert [c.method for c in http.calls] == ["countTokens", "countTokens"]
     assert usage_rows(conn) == []
 
 
 def test_too_many_input_tokens_is_refused_before_sending(common, conn, tmp_path):
     tts, http = make(common, [rec.count_ok(8193)])
-    with pytest.raises(RequestRejected, match="8193 input tokens"):
+    with pytest.raises(TooLong, match="8193 input tokens"):
         tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
     assert len(http.calls) == 1
     assert usage_rows(conn) == []
@@ -102,7 +104,7 @@ def test_too_many_input_tokens_is_refused_before_sending(common, conn, tmp_path)
 
 def test_too_long_for_the_audio_limit_is_refused_without_any_call(common, tmp_path):
     tts, http = make(common, [])
-    with pytest.raises(RequestRejected, match="audio tokens"):
+    with pytest.raises(TooLong, match="audio tokens"):
         tts.synthesize(request(["ب" * 12_000]), tmp_path / "out")
     assert http.calls == []
 

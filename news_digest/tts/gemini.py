@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from . import audio
-from .base import BadAudio, ConfigError, ProviderError, QuotaExceeded, RequestRejected, TtsRequest
+from .base import BadAudio, ConfigError, ProviderError, QuotaExceeded, RequestRejected, TooLong, TtsRequest
 from .engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, SectionTts, Sent
 from .http import HttpClient, HttpResponse, TransportError, UrllibClient
 
@@ -72,7 +72,7 @@ class GeminiTts(SectionTts):
     def _check(self, prepared: GeminiBody, model: str) -> int:
         audio_tokens = len(prepared.text) * AUDIO_S_PER_CHAR * AUDIO_TOKENS_PER_S
         if audio_tokens > MAX_OUTPUT_TOKENS:
-            raise RequestRejected(
+            raise TooLong(
                 f"a section of {len(prepared.text)} characters gives about {audio_tokens:.0f} audio tokens, over the "
                 f"{MAX_OUTPUT_TOKENS} limit; make the section shorter"
             )
@@ -84,7 +84,7 @@ class GeminiTts(SectionTts):
         if not isinstance(total, int) or isinstance(total, bool):
             raise ProviderError("Gemini countTokens: the answer has no totalTokens")
         if total > MAX_INPUT_TOKENS:
-            raise RequestRejected(f"a section has {total} input tokens, over the {MAX_INPUT_TOKENS} limit")
+            raise TooLong(f"a section has {total} input tokens, over the {MAX_INPUT_TOKENS} limit")
         return total
 
     def _send(self, prepared: GeminiBody, model: str) -> Sent:

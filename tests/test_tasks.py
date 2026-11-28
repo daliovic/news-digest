@@ -122,7 +122,7 @@ ALLOWED_KEYWORDS = {
 }
 
 
-@pytest.mark.parametrize("name", ["shortlist", "digest"])
+@pytest.mark.parametrize("name", ["shortlist", "digest", "radio_script"])
 def test_schemas_use_only_the_common_subset(name):
     schema = load_schema(name)
     for path, node in walk_schema(schema):
