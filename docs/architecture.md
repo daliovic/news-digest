@@ -102,10 +102,19 @@ tests/
 
 The app does all data work in code. The model only judges and writes JSON, with no tools, in every method.
 
-1. **Fetch** (`fetch.py`, ported from today): RSS/Atom, Hacker News (Algolia), Lobste.rs, and Reddit through its
-   public JSON listing (`/r/<sub>/top.json?t=day`, with a clear User-Agent and Reddit's rate limits; no MCP). If
-   Reddit refuses (403 or 429), the run goes on without Reddit and records a warning. Muted sources are skipped. Each item gets a numeric ref. Text is cleaned as today (HTML,
-   control and bidi characters stripped, length caps). Output: `raw.json` and `brief.txt` (one line per item).
+1. **Fetch** (`fetch.py`, ported from today, and `reddit.py`): RSS/Atom, Hacker News (Algolia), Lobste.rs, and
+   Reddit through its official OAuth API, app-only (no MCP; Daly, 2026-11-28, since the public JSON listing is
+   blocked on Daly's machine). Each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)); the
+   app gets a token with the client credentials grant (kept in memory only, for its lifetime) and reads
+   `oauth.reddit.com/r/<sub>/top?t=day` with a User-Agent in Reddit's form
+   (`<platform>:news-digest:<version> (by /u/<user>)`). Requests are spaced (1 s) and follow the
+   `X-Ratelimit-Remaining` and `X-Ratelimit-Reset` headers (wait for a reset that comes within 60 s, else stop). A
+   401 gets one new token, once per run. A 403, a 429 or any other error stops Reddit: the run goes on with no Reddit
+   posts at all and records one warning. No `[reddit]` table or no secret: reddit sources are skipped with one
+   warning. Pinned and NSFW posts are dropped; Reddit posts are deduped among themselves only, so each keeps its own
+   thread. Muted sources (and Google News outlets) are skipped. Feed items get refs `"1"`, `"2"`, ..., Reddit posts
+   `"r1"`, `"r2"`, ... Text is cleaned as today (HTML, control and bidi characters stripped, length caps). Output:
+   `raw.json` and `brief.txt` (one line per item, times in `timezone`).
 2. **Context**: feedback summary (from SQLite), history of the last 5 runs (slugs and headlines), the profile.
 3. **Shortlist** (model call 1, task `shortlist`): returns 0 to `for_you_max` refs for "For you", with one-line
    reasons (a quiet day may have 1 or 2; with 0 the digest has an empty "For you" and says so in the overview).
@@ -326,7 +335,7 @@ Model: one install per friend, single user, no accounts, no passwords.
 
 | Today | Redesign |
 |---|---|
-| `fetch.py` parsers, `clean()`, `safe_url()`, `normalize_url()` | kept, moved to `pipeline/fetch.py` as functions; Reddit JSON listing added; time zone from config |
+| `fetch.py` parsers, `clean()`, `safe_url()`, `normalize_url()` | kept, moved to `pipeline/fetch.py` as functions; Reddit OAuth API added (`pipeline/reddit.py`); time zone from config |
 | `brief.txt` format | kept, refs extended (`rN` Reddit, `aN` articles) |
 | `SKILL.md` judging rules (steps 4 and 6, safety rule) | moved into `prompts/shortlist.md` and `prompts/digest.md` |
 | `digest.json` format | kept with small changes (version field, refs only, areas from config) |
@@ -336,7 +345,7 @@ Model: one install per friend, single user, no accounts, no passwords.
 | `urls.py` | dropped (the app resolves refs) |
 | `app/server.py` | replaced by the Starlette app; token, Origin check, headers and owner detection kept |
 | `claude -p "/news-digest ..."` with broad tools | replaced by the text generation interface with no tools |
-| Reddit MCP and Exa MCP | dropped (Reddit JSON listing, articles fetched by the app) |
+| Reddit MCP and Exa MCP | dropped (Reddit OAuth API, articles fetched by the app) |
 | Google News search feeds | replaced by direct publisher feeds where they exist; the rest are "feed text only" |
 | App features: mute a source or topic from an item, recent feedback list with undo per event, model choice per run | kept (spec section 5, prefs and `[text] models`) |
 | Prototype `gemini_tts.py` | becomes `tts/gemini.py` (countTokens check kept) |
