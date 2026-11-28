@@ -30,10 +30,12 @@ class TransportError(Exception):
 class HttpClient(Protocol):
     def post(self, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> HttpResponse: ...
 
+    def get(self, url: str, headers: Mapping[str, str], timeout: float) -> HttpResponse: ...  # the "Test" checks
+
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # urllib then raises HTTPError with the 3xx status, which post() returns as a response
+        return None  # urllib then raises HTTPError with the 3xx status, which _open() returns as a response
 
 
 class UrllibClient:
@@ -43,7 +45,13 @@ class UrllibClient:
         self._opener = urllib.request.build_opener(_NoRedirect)
 
     def post(self, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> HttpResponse:
-        req = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")
+        return self._open(urllib.request.Request(url, data=body, headers=dict(headers), method="POST"), timeout)
+
+    def get(self, url: str, headers: Mapping[str, str], timeout: float) -> HttpResponse:
+        """A GET without a body, for the "Test" checks (they never call a model)."""
+        return self._open(urllib.request.Request(url, headers=dict(headers), method="GET"), timeout)
+
+    def _open(self, req: urllib.request.Request, timeout: float) -> HttpResponse:
         try:
             with self._opener.open(req, timeout=timeout) as r:
                 return HttpResponse(r.status, r.read(), _lower(r.headers.items()))
