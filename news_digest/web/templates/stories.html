@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_pill %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="stories-h">
+        <div class="eyebrow">Stories</div>
+        <h1 class="page-title" id="stories-h">Developing stories</h1>
+        <p class="lede">Stories that appear in more than one digest. Open one to see how it changed.</p>
+      </section>
+      <div class="card">
+        {% if stories %}
+        <ul class="list">
+          {% for slug, m, runs in stories %}
+          <li>
+            {{ status_pill(m.status) }}
+            <div class="row-main">
+              <a class="row-title" href="/story/{{ slug }}">{{ m.headline }}</a>
+              <div class="row-meta"><span>{{ m.area.title }}</span><span>{{ runs }} runs</span><span>latest {{ m.date }}</span></div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="empty">No story has appeared in more than one digest yet.</p>
+        {% endif %}
+      </div>
+{% endblock %}

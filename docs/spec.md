@@ -296,7 +296,7 @@ the app (textarea with validation) or by hand.
 ## 5. Backend API
 
 All pages are GET. Every request must have an allowed `Host` (architecture section 7). All writes are POST with the
-page token (`X-ND-Token` header or `token` form field) and an `Origin` that is present and allowed. JSON responses use `{"error": "..."}` with a 4xx code on failure.
+page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-urlencoded` form) and an `Origin` that is present and equal to the request's allowed `Host`. The same Origin and token rules apply to every method other than GET and HEAD. JSON responses use `{"error": "..."}` with a 4xx code on failure.
 
 | Method and path | Purpose |
 |---|---|
@@ -306,6 +306,7 @@ page token (`X-ND-Token` header or `token` form field) and an `Origin` that is p
 | `GET /r/{run_id}/radio` | radio player page |
 | `GET /media/{run_id}/episode.mp3` | episode audio (HTTP Range supported) |
 | `GET /story/{slug}` | timeline of a developing story across runs |
+| `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
 | `GET /jobs` | run page: start, current job, last jobs |

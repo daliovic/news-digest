@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="{{ lang }}" dir="{{ dir }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="nd-token" content="{{ token }}">
+  <title>{% block title %}{{ doc_title or (page_title ~ " · News Digest") }}{% endblock %}</title>
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/app.js?v={{ version }}"></script>
+</head>
+{% from "_macros.html" import icon %}
+<body>
+{% include "_icons.html" %}
+  <aside class="sidebar" id="sidebar" aria-label="Main">
+    <div class="brand">
+      <span class="brand-mark">{{ icon("newspaper") }}</span>
+      News Digest
+      <button class="icon-btn close-drawer" type="button" data-action="close-drawer" aria-label="Close menu">{{ icon("x") }}</button>
+    </div>
+    <nav class="nav">
+      {% for link in nav %}
+      <a href="{{ link.href }}"{% if link.id == current %} aria-current="page"{% endif %}>{{ icon(link.icon) }}{{ link.title }}</a>
+      {% endfor %}
+    </nav>
+    {% if area_links %}
+    <div class="nav-group-title">Areas</div>
+    <nav class="nav" aria-label="Areas">
+      {% for area, href, count in area_links %}
+      <a href="{{ href }}">{{ icon(area.icon) }}{{ area.title }}{% if count %}<span class="count">{{ count }}</span>{% endif %}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    <div class="sidebar-foot nav">
+      <a href="/about"{% if current == "about" %} aria-current="page"{% endif %}>{{ icon("info") }}About</a>
+      <div class="version">v{{ version }} · {{ mode }}</div>
+    </div>
+  </aside>
+  <div class="backdrop" data-action="close-drawer"></div>
+  <div class="main">
+    <header class="topbar">
+      <button class="icon-btn menu-btn" type="button" data-action="open-drawer" aria-label="Open menu" aria-controls="sidebar">{{ icon("menu") }}</button>
+      <div class="topbar-title">{{ page_title }}</div>
+      <form class="search" role="search" action="/search" method="get">
+        {{ icon("search", "icon-sm") }}
+        <input type="search" name="q" placeholder="Search digests..." aria-label="Search digests" maxlength="200" value="{{ q or '' }}">
+        <kbd>/</kbd>
+      </form>
+      <div class="topbar-actions">
+        <button class="icon-btn" type="button" data-action="toggle-theme" aria-label="Switch light or dark mode">{{ icon("moon") }}</button>
+      </div>
+    </header>
+    <main class="page" id="content">
+{% block content %}{% endblock %}
+    </main>
+  </div>
+</body>
+</html>

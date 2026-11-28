@@ -20,7 +20,11 @@ radio = ["numpy>=2.0"]
 news-digest = "news_digest.cli:main"
 
 [dependency-groups]
-dev = ["pytest>=8.3", "ruff>=0.8"]
+dev = [
+    "httpx2>=2.16.2",
+    "pytest>=8.3",
+    "ruff>=0.8",
+]
 
 [build-system]
 requires = ["hatchling>=1.26"]

@@ -21,7 +21,6 @@ def test_help_lists_every_command(capsys):
     "argv",
     [
         ["init"],
-        ["serve"],
         ["run"],
         ["radio", "2026-11-28-0800"],
         ["doctor"],
@@ -32,6 +31,11 @@ def test_help_lists_every_command(capsys):
 def test_stubs_say_not_implemented_and_exit_2(argv, capsys):
     assert cli.main(argv) == 2
     assert "not implemented yet" in capsys.readouterr().err
+
+
+def test_serve_reports_a_config_error_and_exits_1(tmp_path, capsys):
+    assert cli.main(["--config", str(tmp_path / "missing.toml"), "serve"]) == 1
+    assert "config file not found" in capsys.readouterr().err
 
 
 def test_no_command_is_an_error(capsys):

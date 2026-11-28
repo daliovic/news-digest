@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, story_card, item_row %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="day">
+        <div class="eyebrow">{{ digest.eyebrow }}</div>
+        <h1 class="page-title" id="day">{{ digest.heading }}</h1>
+        {% if digest.stats %}
+        <div class="stats">
+          {% for s in digest.stats %}<span>{{ s }}</span>{% endfor %}
+        </div>
+        {% endif %}
+        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
+        <div class="btn-row">
+          {% if digest.has_radio %}
+          <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("headphones", "icon-sm") }}Listen</a>
+          {% else %}
+          <button class="btn btn-primary" type="button" disabled title="Making an episode comes with the radio feature">{{ icon("radio", "icon-sm") }}Make radio episode</button>
+          {% endif %}
+          <a class="btn btn-secondary" href="/runs">{{ icon("archive", "icon-sm") }}Archive</a>
+        </div>
+      </section>
+
+      <section aria-labelledby="foryou-h">
+        <div class="section-head">
+          <h2 id="foryou-h">For you</h2>
+          <span class="count">{{ digest.for_you|length }} {{ "story" if digest.for_you|length == 1 else "stories" }}</span>
+        </div>
+        {% if digest.for_you %}
+        <div class="stories">
+          {% for s in digest.for_you %}
+          {{ story_card(s) }}
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="card"><p class="empty">Nothing today needs your attention. The lists below are for context.</p></div>
+        {% endif %}
+      </section>
+
+      {% for sec in digest.sections %}
+      <section id="{{ sec.anchor }}" aria-labelledby="{{ sec.anchor }}-h">
+        <div class="section-head">
+          <span class="icon-tile">{{ icon(sec.icon, "icon-sm") }}</span>
+          <h2 id="{{ sec.anchor }}-h">{{ sec.title }}</h2>
+          <span class="count">{{ sec.count }}</span>
+        </div>
+        <div class="card">
+          {% if sec.items %}
+          <ul class="items">
+            {% for it in sec.items %}
+            {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also") }}
+            {% endfor %}
+          </ul>
+          {% endif %}
+          {% for g in sec.groups %}
+          <div class="group">
+            <div class="group-label">{{ icon("message-square", "icon-sm") }}{{ g.title }}</div>
+            <ul class="items">
+              {% for it in g.items %}
+              {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", hide_source=true) }}
+              {% endfor %}
+            </ul>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+      {% endfor %}
+
+      {% if digest.warnings %}
+      <div class="callout" role="note">
+        {{ icon("triangle-alert") }}
+        <div>
+          <strong>{{ digest.warnings|length }} warning{{ "s" if digest.warnings|length != 1 }} in this run</strong>
+          <ul>{% for w in digest.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if digest.footer %}
+      <footer class="foot">
+        {% for f in digest.footer %}<span>{{ f }}</span>{% endfor %}
+      </footer>
+      {% endif %}
+{% endblock %}

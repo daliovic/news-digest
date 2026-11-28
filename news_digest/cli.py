@@ -1,6 +1,6 @@
 """Command line entry point: `news-digest <command>`.
 
-Every command is a stub for now. Later tasks fill them in (see docs/plan.md).
+`serve` works. The other commands are stubs that later tasks fill in (see docs/plan.md).
 """
 
 import argparse
@@ -39,8 +39,35 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def cmd_serve(args: argparse.Namespace) -> int:
+    # Imported here so commands that do not serve pages do not load the web stack.
+    from news_digest.config import ConfigError, load_config
+    from news_digest.web.app import serve
+    from news_digest.web.security import StartupError
+
+    try:
+        cfg = load_config(args.config)
+    except ConfigError as e:
+        print(e, file=sys.stderr)
+        return 1
+    for warning in cfg.warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    try:
+        serve(cfg)
+    except StartupError as e:
+        print(f"news-digest serve: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+COMMANDS = {"serve": cmd_serve}
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    command = COMMANDS.get(args.command)
+    if command is not None:
+        return command(args)
     print(f"news-digest {args.command}: not implemented yet", file=sys.stderr)
     return NOT_IMPLEMENTED_EXIT
 

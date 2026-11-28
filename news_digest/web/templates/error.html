@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+      <section class="page-head" aria-labelledby="error-h">
+        <div class="error-code">Error {{ code }}</div>
+        <h1 class="page-title" id="error-h">{{ "Page not found" if code == 404 else "Something went wrong" }}</h1>
+        <p class="lede">{{ detail }}</p>
+        <div class="btn-row"><a class="btn btn-secondary" href="/">Go to Home</a></div>
+      </section>
+{% endblock %}

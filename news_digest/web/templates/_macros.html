@@ -1,0 +1,93 @@
+{#- Shared pieces of the pages (approved mockup, docs/mockups/). -#}
+
+{% macro icon(name, cls="") -%}
+<svg class="icon{{ ' ' ~ cls if cls }}" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
+{%- endmacro %}
+
+{% macro status_pill(status) -%}
+{% if status %}<span class="pill pill-{{ status }} pill-dot">{{ {"act": "Act", "watch": "Watch", "know": "Know"}[status] }}</span>{% endif %}
+{%- endmacro %}
+
+{% macro feed_only_pill() -%}
+<span class="pill">{{ icon("file-text", "icon-sm") }}Feed text only</span>
+{%- endmacro %}
+
+{#- Feedback buttons (T3.2 wires them; here they are rendered in place and inert). -#}
+{% macro feedback(run_id, key, compact=false) -%}
+<div class="fb{{ ' compact' if compact }}" role="group" aria-label="Feedback" data-run="{{ run_id }}" data-key="{{ key }}">
+  <button type="button" data-kind="up" aria-pressed="false" aria-label="More like this">{{ icon("thumbs-up", "icon-sm") }}{% if not compact %}<span class="label">More</span>{% endif %}</button>
+  <button type="button" data-kind="down" aria-pressed="false" aria-label="Less like this">{{ icon("thumbs-down", "icon-sm") }}{% if not compact %}<span class="label">Less</span>{% endif %}</button>
+  <button type="button" data-kind="done" aria-pressed="false" aria-label="Mark as done">{{ icon("check", "icon-sm") }}{% if not compact %}<span class="label">Done</span>{% endif %}</button>
+</div>
+{%- endmacro %}
+
+{% macro story_card(s) -%}
+<article class="card story" id="{{ s.anchor }}">
+  <div class="story-meta">
+    {{ status_pill(s.status) }}
+    {% if s.developing %}<a class="pill pill-dev" href="/story/{{ s.slug }}">{{ icon("trending-up", "icon-sm") }}Developing{% if s.timeline %} · {{ s.timeline|length }} runs{% endif %}</a>{% endif %}
+    {% if s.feed_text_only %}{{ feed_only_pill() }}{% endif %}
+    <span class="area">{{ icon(s.area.icon, "icon-sm") }}{{ s.area.title }}</span>
+  </div>
+  <h3>{{ s.headline }}</h3>
+  {% if s.summary %}<p class="story-summary">{{ s.summary }}</p>{% endif %}
+  {% if s.impact or s.action %}
+  <dl class="story-block">
+    {% if s.impact %}<div>
+      <dt>Why it matters</dt>
+      <dd>{{ s.impact }}</dd>
+    </div>{% endif %}
+    {% if s.action %}<div class="story-action">
+      <dt>What to do</dt>
+      <dd>{{ s.action }}</dd>
+    </div>{% endif %}
+  </dl>
+  {% endif %}
+  {% if s.timeline %}
+  <details class="history">
+    <summary>{{ icon("clock", "icon-sm") }}Earlier in this story {{ icon("chevron-right", "icon-sm chev") }}</summary>
+    <ol class="timeline">
+      {% for t in s.timeline %}
+      <li{% if t.now %} class="now"{% endif %}><time>{{ t.date }}</time>{% if t.now %}{{ t.text }}{% else %}<a href="/r/{{ t.run_id }}#story-{{ s.slug }}">{{ t.text }}</a>{% endif %}</li>
+      {% endfor %}
+    </ol>
+  </details>
+  {% endif %}
+  {% if s.links %}
+  <div class="links">
+    {% for l in s.links %}
+    <a class="link-chip" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ icon("message-square" if l.thread else "external-link", "icon-sm") }}<span>{{ l.label }}</span>{% if l.extra %}<span class="muted">{{ l.extra }}</span>{% endif %}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if s.basis %}<p class="basis">{{ icon("file-text" if s.feed_text_only else "book-open", "icon-sm") }}{{ s.basis }}</p>{% endif %}
+  <div class="story-foot">
+    {{ feedback(s.run_id, s.feedback_key) }}
+    <span class="spacer"></span>
+    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-label="Mute this source"{% if not s.source %} disabled{% endif %}>{{ icon("volume-x", "icon-sm") }}</button>
+  </div>
+</article>
+{%- endmacro %}
+
+{% macro item_row(run_id, it, with_feedback, with_dot, hide_source=false) -%}
+<li>
+  {% if with_dot and it.status %}<span class="dot dot-{{ it.status }}" title="{{ {'act': 'Act', 'watch': 'Watch', 'know': 'Know'}[it.status] }}"></span>{% endif %}
+  <div class="item-main">
+    {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.headline }}</a>{% else %}<span class="item-title">{{ it.headline }}</span>{% endif %}
+    {% if it.note %}<p class="item-note">{{ it.note }}</p>{% endif %}
+    <div class="item-meta">
+      {%- if it.source and not hide_source %}<span>{{ it.source }}</span>{% endif %}
+      {%- if it.meta_text %}<span>{{ it.meta_text }}</span>{% endif %}
+      {%- if it.score is not none %}<span>{{ icon("arrow-up", "icon-sm") }}{{ it.score }}</span>{% endif %}
+      {%- if it.comments is not none %}{% if it.discussion_url %}<a href="{{ it.discussion_url }}" target="_blank" rel="noopener noreferrer"><span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span></a>{% else %}<span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span>{% endif %}
+      {%- elif it.discussion_url %}<a href="{{ it.discussion_url }}" target="_blank" rel="noopener noreferrer"><span>{{ icon("message-square", "icon-sm") }}Discussion</span></a>{% endif %}
+      {%- if it.time %}<span>{{ it.time }}</span>{% endif %}
+      {%- if it.feed_text_only %}{{ feed_only_pill() }}{% endif %}
+      {%- if it.slug %}<a href="/story/{{ it.slug }}"><span>{{ icon("trending-up", "icon-sm") }}Story</span></a>{% endif %}
+    </div>
+  </div>
+  {% if with_feedback %}
+  <div class="item-side">{{ feedback(run_id, it.feedback_key, compact=true) }}</div>
+  {% endif %}
+</li>
+{%- endmacro %}

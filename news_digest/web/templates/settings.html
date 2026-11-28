@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{#- Saving preferences, profile and sources, and the provider "Test" buttons, come in T3.2. The forms are
+    shown in place; their buttons are disabled until then. The theme choice works (it lives in this browser). -#}
+{% block content %}
+      <section class="page-head start" aria-labelledby="settings-h">
+        <h1 class="page-title" id="settings-h">Settings</h1>
+        <p class="lede">Preferences are saved in the app. Profile and sources are files in your data folder; you can
+          also edit them by hand.</p>
+      </section>
+
+      <section aria-labelledby="prefs-h">
+        <div class="section-head"><h2 id="prefs-h">Preferences</h2></div>
+        <form class="card card-pad" action="/settings/prefs" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="window">Time window</label>
+              <select class="select" id="window" name="window" disabled>
+                {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="model">Model</label>
+              <select class="select" id="model" name="model" disabled>
+                {% for m in cfg.text.models %}<option{% if m == cfg.text.model %} selected{% endif %}>{{ m }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <span class="label">Daily run</span>
+              <label class="switch"><input type="checkbox" name="schedule_enabled" disabled> Every day at</label>
+              <input class="input" type="time" name="schedule_time" value="08:00" aria-label="Run time" disabled>
+            </div>
+            <div class="field">
+              <label for="theme">Theme</label>
+              <select class="select" id="theme" data-theme-select>
+                <option value="system">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option>
+              </select>
+              <span class="help">Only this browser remembers the theme.</span>
+            </div>
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit" disabled>Save preferences</button></div>
+        </form>
+      </section>
+
+      <section aria-labelledby="profile-h">
+        <div class="section-head">
+          <h2 id="profile-h">Profile</h2>
+          <span class="count mono">profile.md</span>
+        </div>
+        <form class="card card-pad" action="/settings/profile" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <div class="field">
+            <label for="profile">Who you are and how to judge news</label>
+            <textarea class="textarea" id="profile" name="profile" spellcheck="false" readonly>{{ profile or "" }}</textarea>
+            <span class="help">{% if profile is none %}No profile.md in the data folder yet. {% endif %}Area ids must match <span class="mono">[digest] areas</span> in config: {{ cfg.digest.areas|map(attribute="id")|join(", ") }}.</span>
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit" disabled>Save profile</button></div>
+        </form>
+      </section>
+
+      <section aria-labelledby="sources-h">
+        <div class="section-head">
+          <h2 id="sources-h">Sources</h2>
+          <span class="count mono">sources.json</span>
+        </div>
+        <form class="card card-pad" action="/settings/sources" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <div class="field">
+            <label for="sources">Feeds, sites and subreddits (JSON)</label>
+            <textarea class="textarea" id="sources" name="sources" spellcheck="false" readonly>{{ sources or "" }}</textarea>
+            {% if sources is none %}<span class="help">No sources.json in the data folder yet.</span>{% endif %}
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit" disabled>Save sources</button></div>
+        </form>
+      </section>
+
+      <section aria-labelledby="providers-h">
+        <div class="section-head">
+          <h2 id="providers-h">Providers</h2>
+          <span class="count">from config.toml, read only</span>
+        </div>
+        <div class="card">
+          <div class="provider">
+            <span class="icon-tile">{{ icon("sparkles") }}</span>
+            <div>
+              <div class="row-title">Text: {{ cfg.text.method }}</div>
+              <div class="kv">
+                <span>Model <b>{{ cfg.text.model }}</b></span>
+                <span>Timeout <b>{{ cfg.text.timeout_s }} s</b></span>
+                {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
+                {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" disabled>Test</button>
+          </div>
+          <div class="provider">
+            <span class="icon-tile">{{ icon("audio-lines") }}</span>
+            <div>
+              <div class="row-title">Speech: {{ cfg.tts.provider }}</div>
+              <div class="kv">
+                <span>Model <b>{{ cfg.tts.model }}</b></span>
+                <span>Voice <b>{{ cfg.tts.voice }}</b></span>
+                <span>Daily cap <b>{{ cfg.tts.daily_request_cap }} requests</b></span>
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" disabled>Test</button>
+          </div>
+        </div>
+      </section>
+{% endblock %}

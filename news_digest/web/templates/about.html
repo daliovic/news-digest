@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="about-h">
+        <div class="eyebrow">About</div>
+        <h1 class="page-title" id="about-h">News Digest</h1>
+        <div class="stats"><span>Version {{ version }}</span><span>MIT License</span></div>
+      </section>
+      <section aria-labelledby="licenses-h">
+        <div class="section-head"><h2 id="licenses-h">Licenses</h2></div>
+        <div class="card card-pad prose">
+          <p>News Digest is free software under the MIT License. The code and the docs are covered by it.</p>
+          <p>Icons are from <a href="https://lucide.dev" target="_blank" rel="noopener noreferrer">Lucide</a>
+            (ISC License). Parts of Lucide come from Feather (MIT License). The full notices are in
+            THIRD_PARTY.md.</p>
+          <p>The bundled music is not under the MIT License. Its titles, authors and license links are listed
+            here and on the radio player page once the radio feature is installed (MUSIC.md).</p>
+        </div>
+      </section>
+      <section aria-labelledby="content-h">
+        <div class="section-head"><h2 id="content-h">Third-party content</h2></div>
+        <div class="card card-pad prose">
+          <p>Headlines, descriptions and article text come from the feeds and sites in your sources list. They
+            belong to their publishers. The digest links to the original pages and keeps copies only in your
+            own data folder.</p>
+          <p>Summaries are written by the text model you set up. They can be wrong: check the source before
+            you act on a story.</p>
+        </div>
+      </section>
+{% endblock %}

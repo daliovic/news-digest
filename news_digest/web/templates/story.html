@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_pill %}
+{% block content %}
+      {% set latest = mentions[-1] %}
+      <section class="page-head start" aria-labelledby="story-h">
+        <div class="eyebrow">Story timeline · {{ slug }}</div>
+        <h1 class="page-title" id="story-h">{{ latest.headline }}</h1>
+        <div class="stats"><span>{{ mentions|length }} mention{{ "s" if mentions|length != 1 }}</span><span>{{ latest.area.title }}</span></div>
+      </section>
+      <div class="card">
+        <ul class="list">
+          {% for m in mentions %}
+          <li>
+            {{ status_pill(m.status) }}
+            <div class="row-main">
+              <a class="row-title" href="{{ m.href }}">{{ m.headline }}</a>
+              <div class="row-meta"><span>{{ m.date }}</span><span>{{ "For you" if m.for_you else m.area.title }}</span></div>
+              {% for t in m.text %}<p class="mention-text">{{ t }}</p>{% endfor %}
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+      </div>
+{% endblock %}

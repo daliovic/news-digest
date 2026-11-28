@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon, status_pill, feed_only_pill %}
+{% from "_runs.html" import run_rows %}
+{% block content %}
+      <section class="page-head" aria-labelledby="day">
+        <div class="eyebrow">Latest digest · {{ digest.time }}{% if digest.window %} · {{ digest.window }}{% endif %}</div>
+        <h1 class="page-title" id="day">{{ digest.heading }}</h1>
+        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
+        <div class="stats">
+          <span>{{ icon("sparkles", "icon-sm") }}{{ digest.for_you|length }} for you</span>
+          {% for s in digest.stats[:2] %}<span>{{ s }}</span>{% endfor %}
+          {% if digest.method %}<span>{{ digest.method }}</span>{% endif %}
+          {% if digest.cost %}<span>{{ digest.cost }}</span>{% endif %}
+        </div>
+      </section>
+
+      <nav class="tiles" aria-label="Quick actions">
+        {% if digest.has_radio %}
+        <a class="tile is-primary" href="/r/{{ digest.run_id }}/radio"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</a>
+        {% else %}
+        <button class="tile is-primary" type="button" disabled title="No radio episode for this digest yet"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</button>
+        {% endif %}
+        <button class="tile" type="button" disabled title="Starting a run from the app comes with the run page"><span class="icon-tile">{{ icon("zap", "icon-lg") }}</span>Run now</button>
+        <a class="tile" href="/runs"><span class="icon-tile">{{ icon("archive", "icon-lg") }}</span>Archive</a>
+        <a class="tile" href="/stories"><span class="icon-tile">{{ icon("layers", "icon-lg") }}</span>Stories</a>
+        <a class="tile" href="/settings"><span class="icon-tile">{{ icon("settings", "icon-lg") }}</span>Settings</a>
+      </nav>
+
+      {% if not digest.has_radio %}
+      <section class="card card-pad player" id="radio" aria-label="Radio episode">
+        <span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>
+        <div class="player-info">
+          <div class="player-title">No radio episode yet</div>
+          <div class="player-sub">Make one from this digest on the run page. It is read with one request per section.</div>
+        </div>
+      </section>
+      {% endif %}
+
+      <section aria-labelledby="foryou-h">
+        <div class="section-head">
+          <h2 id="foryou-h">For you</h2>
+          <span class="count">{{ digest.for_you|length }} {{ "story" if digest.for_you|length == 1 else "stories" }}</span>
+          <span class="spacer"></span>
+          <a class="btn btn-secondary btn-sm" href="/r/{{ digest.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>
+        </div>
+        <div class="card">
+          {% if digest.for_you %}
+          <ul class="list">
+            {% for s in digest.for_you %}
+            <li>
+              {{ status_pill(s.status) }}
+              <div class="row-main">
+                <a class="row-title" href="/r/{{ digest.run_id }}#{{ s.anchor }}">{{ s.headline }}</a>
+                <div class="row-meta"><span>{{ s.area.title }}</span>{% if s.developing %}<span class="pill pill-dev">{{ icon("trending-up", "icon-sm") }}Developing</span>{% endif %}{% if s.feed_text_only %}{{ feed_only_pill() }}{% endif %}</div>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">Nothing today needs your attention. The digest has the full lists.</p>
+          {% endif %}
+        </div>
+      </section>
+
+      <section aria-labelledby="runs-h" id="run">
+        <div class="section-head">
+          <h2 id="runs-h">Recent runs</h2>
+          <span class="spacer"></span>
+          <select class="select select-pill" aria-label="Time window" disabled>
+            {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+          <button class="btn btn-primary btn-sm" type="button" disabled title="Starting a run from the app comes with the run page">{{ icon("zap", "icon-sm") }}Run now</button>
+        </div>
+        <div class="card">
+          {{ run_rows(runs) }}
+        </div>
+      </section>
+
+      <footer class="foot">
+        <span>Times in {{ timezone }}</span>
+        <span><a href="/runs">All runs</a></span>
+      </footer>
+{% endblock %}

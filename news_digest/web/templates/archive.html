@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% from "_runs.html" import run_rows %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="archive-h">
+        <div class="eyebrow">Archive</div>
+        <h1 class="page-title" id="archive-h">All runs</h1>
+        <div class="stats"><span>{{ total }} run{{ "s" if total != 1 }}</span><span>Times in {{ timezone }}</span></div>
+      </section>
+      {% for month, rows in months.items() %}
+      <section aria-labelledby="month-{{ loop.index }}">
+        <div class="section-head">
+          <h2 id="month-{{ loop.index }}">{{ month }}</h2>
+          <span class="count">{{ rows|length }}</span>
+        </div>
+        <div class="card">
+          {{ run_rows(rows) }}
+        </div>
+      </section>
+      {% else %}
+      <div class="card"><p class="empty">No runs yet. The first digest shows up here when it is ready.</p></div>
+      {% endfor %}
+{% endblock %}

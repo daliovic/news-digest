@@ -1,0 +1,23 @@
+{#- Run rows for Home ("Recent runs") and the archive. -#}
+{% from "_macros.html" import icon %}
+{% macro run_rows(rows) -%}
+<ul class="list">
+  {% for row in rows %}
+  <li>
+    <div class="row-main">
+      {% if row.has_digest %}<a class="row-title" href="/r/{{ row.run_id }}">{{ row.title }}</a>{% else %}<div class="row-title">{{ row.title }}</div>{% endif %}
+      {% if row.meta %}<div class="row-meta">{% for m in row.meta %}<span>{{ m }}</span>{% endfor %}</div>{% endif %}
+      {% if row.error %}<div class="row-error">{{ row.error }}</div>{% endif %}
+    </div>
+    <div class="row-end">
+      {% if row.has_radio %}<span class="pill pill-outline">{{ icon("headphones", "icon-sm") }}Radio</span>{% endif %}
+      {% if row.status == "ok" %}<span class="pill pill-ok pill-dot">OK</span>
+      {% elif row.status == "failed" %}<span class="pill pill-act pill-dot">Failed</span>
+      {% elif row.status == "running" %}<span class="pill pill-watch pill-dot">Running</span>
+      {% elif row.status == "cancelled" %}<span class="pill pill-dot">Cancelled</span>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{%- endmacro %}

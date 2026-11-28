@@ -1,0 +1,261 @@
+"""Pages render the v1 and v2 fixtures (spec section 6 and 9, Web)."""
+
+import re
+import shutil
+import sqlite3
+
+import pytest
+from starlette.testclient import TestClient
+
+from news_digest.store import db
+from news_digest.web import app as web_app
+from tests.web_data import V1_RUNS, V2_EARLIER, V2_RUN, make_config, make_data_dir
+
+BASE = "http://127.0.0.1:8790"
+
+
+def client_for(cfg):
+    [(_, app)] = web_app.listener_apps(cfg, "tok")
+    return TestClient(app, base_url=BASE)
+
+
+@pytest.fixture
+def data_dir(tmp_path):
+    return make_data_dir(tmp_path / "data")
+
+
+@pytest.fixture
+def site(data_dir):
+    return client_for(make_config(data_dir))
+
+
+def text_of(html):
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html))
+
+
+def test_v2_digest_renders(site):
+    r = site.get(f"/r/{V2_RUN}")
+    assert r.status_code == 200
+    html, text = r.text, text_of(r.text)
+    assert "Saturday, 28 November" in text
+    assert "Fictional Bank of Examplia finds card skimmers on 12 machines" in text
+    # links come from refs: a1 resolves to the article URL, a thread link to the discussion URL
+    assert 'href="https://security.example.com/2026/11/examplia-bank-skimming"' in html
+    assert 'href="https://news.ycombinator.com/item?id=90000001"' in html
+    assert "412 · 128 comments" in text
+    # status pills, area titles from config, sections, forums grouped by source, warnings and footer
+    assert 'class="pill pill-act pill-dot">Act<' in html
+    assert "Security &amp; privacy" in html
+    for group in ("Hacker News", "Lobste.rs", "r/examplehomelab"):
+        assert f"{group}</div>" in html
+    assert "1 warning in this run" in text and "Example Broken Feed" in text
+    assert "Generated 08:03 (Africa/Tunis)" in text and "28.1k in · 4.2k out · $0.12" in text
+    assert "12 items" in text and "7 feeds (1 error)" in text and "2 articles read" in text
+
+
+def test_v2_item_meta_comes_from_raw(site):
+    text = text_of(site.get(f"/r/{V2_RUN}").text)
+    assert "Example payment app adds two-step login for all users Example Security Wire 06:10" in text
+    assert "Sampleton Times Fri 18:45 Feed text only" in text
+
+
+def test_feedback_buttons_are_in_place(site):
+    html = site.get(f"/r/{V2_RUN}").text
+    assert html.count('class="fb"') == 3  # More / Less / Done pill group on each "For you" card
+    assert html.count('class="fb compact"') == 3  # icon-only buttons on area section items
+    assert 'data-key="examplia-bank-skimming"' in html
+    assert 'data-key="1"' in html  # an item without a slug uses its ref
+    assert '<span class="label">More</span>' in html
+
+
+def test_feed_text_only_story_is_marked(site):
+    html = site.get(f"/r/{V2_RUN}").text
+    card = html.split('id="story-made-up-text-editor"', 1)[1].split("</article>", 1)[0]
+    assert "Feed text only</span>" in card
+    first = html.split('id="story-examplia-bank-skimming"', 1)[1].split("</article>", 1)[0]
+    assert "Feed text only</span>" not in first
+
+
+def test_developing_story_has_a_collapsed_timeline(site):
+    html = site.get(f"/r/{V2_RUN}").text
+    card = html.split('id="story-examplia-bank-skimming"', 1)[1].split("</article>", 1)[0]
+    assert 'href="/story/examplia-bank-skimming"' in card and "Developing · 2 runs" in card
+    assert '<details class="history">' in card and '<details class="history" open' not in card
+    assert "27 Nov" in card and "Fictional Bank of Examplia checks reports of copied cards" in card
+    assert f'href="/r/{V2_EARLIER}#story-examplia-bank-skimming"' in card
+
+
+@pytest.mark.parametrize("run_id", V1_RUNS)
+def test_v1_digests_render(site, run_id):
+    r = site.get(f"/r/{run_id}")
+    assert r.status_code == 200
+    assert "Fictional Bank of Examplia" in r.text
+
+
+def test_v1_digest_keeps_its_own_heading_stats_and_groups(site):
+    html = site.get("/r/2026-11-23-0800").text
+    text = text_of(html)
+    assert "Monday, 23 November 2026" in text and "News digest · last 24 hours" in text
+    assert "4 feeds, 1 error" in text and "Feeds checked 23 Nov 2026, 08:00 Tunis time." in text
+    assert "Hacker News &amp; Lobste.rs</div>" in html and "Reddit</div>" in html
+    # int refs resolve from the old raw.json; a Reddit item keeps its url and meta
+    assert 'href="https://security.example.com/2026/11/router-patch"' in html
+    assert 'href="https://news.example.com/2026/11/nas-updates-end"' in html
+    assert "r/examplehomelab · 640 upvotes" in text
+    # the v1 "previous" builds the same timeline
+    assert "Developing · 2 runs" in text and "22 Nov" in text
+
+
+def test_home_shows_a_compact_for_you_list(site):
+    r = site.get("/")
+    html, text = r.text, text_of(r.text)
+    assert "Saturday, 28 November" in text and "3 for you" in text
+    assert f'href="/r/{V2_RUN}#story-examplia-bank-skimming"' in html
+    assert 'class="card story"' not in html  # no full story cards on Home
+    assert "Recent runs" in text and "Sat 28 Nov, 08:00" in text
+
+
+def test_home_without_digests_shows_first_steps(tmp_path):
+    site = client_for(make_config(tmp_path / "empty"))
+    r = site.get("/")
+    assert r.status_code == 200 and "No digest yet" in r.text
+    assert site.get("/runs").status_code == 200
+
+
+def test_sidebar_lists_areas_with_counts(site):
+    html = site.get("/runs").text
+    assert f'href="/r/{V2_RUN}#area-security">' in html
+    assert re.search(r"Security &amp; privacy<span class=\"count\">3</span>", html)
+    assert '<a href="/runs" aria-current="page">' in html
+
+
+def test_archive_lists_runs_newest_first(site):
+    text = text_of(site.get("/runs").text)
+    assert "4 runs" in text
+    order = [text.index(t) for t in ("Sat 28 Nov", "Fri 27 Nov", "Mon 23 Nov", "Sun 22 Nov")]
+    assert order == sorted(order)
+
+
+def test_archive_shows_failed_runs_with_their_error(data_dir):
+    conn = db.connect(data_dir / db.DB_NAME)
+    conn.execute(
+        "INSERT INTO runs (id, created_at, status, method, model, error) VALUES (?, ?, ?, ?, ?, ?)",
+        (
+            "2026-11-27-1942",
+            "2026-11-27T19:42:00+01:00",
+            "failed",
+            "openai_compat",
+            "gemini-3-flash",
+            'Model output failed validation twice: section "money" has 11 items (max 8).',
+        ),
+    )
+    conn.execute(
+        "INSERT INTO runs (id, created_at, status, cost_usd, has_radio) VALUES (?, ?, ?, ?, ?)",
+        (V2_RUN, "2026-11-28T08:00:00+01:00", "ok", 0.5, 1),
+    )
+    conn.close()
+    html = client_for(make_config(data_dir)).get("/runs").text
+    assert "Fri 27 Nov, 19:42" in html and "failed validation twice" in html
+    assert 'class="pill pill-act pill-dot">Failed' in html
+    assert "$0.50" in html and "Radio</span>" in html
+
+
+def test_story_page_lists_every_run_in_order(site):
+    r = site.get("/story/examplia-bank-skimming")
+    text = text_of(r.text)
+    assert r.status_code == 200 and "4 mentions" in text
+    dates = [text.index(d) for d in ("Sun 22 Nov", "Mon 23 Nov", "Fri 27 Nov", "Sat 28 Nov")]
+    assert dates == sorted(dates)
+
+
+def test_unknown_story_is_404(site):
+    assert site.get("/story/no-such-story").status_code == 404
+
+
+def test_stories_page_lists_developing_stories(site):
+    text = text_of(site.get("/stories").text)
+    assert "Fictional Bank of Examplia finds card skimmers on 12 machines" in text and "4 runs" in text
+
+
+def test_search_finds_headlines_and_notes(site):
+    text = text_of(site.get("/search", params={"q": "ROUTER firmware"}).text)
+    assert "Router firmware 4.2 fixes a remote login flaw" in text and "results" in text
+    assert "Many practical answers" not in text
+    assert "No headline" in text_of(site.get("/search", params={"q": "zebra"}).text)
+    assert site.get("/search").status_code == 200
+
+
+def test_search_query_is_escaped(site):
+    html = site.get("/search", params={"q": "<script>alert(1)</script>"}).text
+    assert "<script>alert(1)</script>" not in html and "&lt;script&gt;" in html
+
+
+def test_text_from_feeds_is_escaped(data_dir):
+    run = data_dir / "runs" / V2_RUN
+    digest = (run / "digest.json").read_text(encoding="utf-8")
+    digest = digest.replace("Router firmware 4.2", "<img src=x onerror=alert(1)> Router firmware 4.2")
+    (run / "digest.json").write_text(digest, encoding="utf-8")
+    html = client_for(make_config(data_dir)).get(f"/r/{V2_RUN}").text
+    assert "<img src=x" not in html and "&lt;img src=x onerror=alert(1)&gt;" in html
+
+
+def test_broken_digest_is_skipped(data_dir):
+    (data_dir / "runs" / "2026-11-29-0800").mkdir()
+    (data_dir / "runs" / "2026-11-29-0800" / "digest.json").write_text("{not json", encoding="utf-8")
+    site = client_for(make_config(data_dir))
+    assert site.get("/r/2026-11-29-0800").status_code == 404
+    assert "Saturday, 28 November" in site.get("/").text
+
+
+def test_digest_without_raw_json_still_renders(data_dir):
+    (data_dir / "runs" / V2_RUN / "raw.json").unlink()
+    r = client_for(make_config(data_dir)).get(f"/r/{V2_RUN}")
+    assert r.status_code == 200 and "Router firmware 4.2" in r.text
+
+
+def test_rtl_language_sets_dir_rtl(data_dir):
+    site = client_for(make_config(data_dir).__class__(**{**make_config(data_dir).__dict__, "language": "ar"}))
+    html = site.get("/").text
+    assert '<html lang="ar" dir="rtl">' in html
+
+
+def test_ltr_by_default(site):
+    assert '<html lang="en" dir="ltr">' in site.get("/").text
+
+
+@pytest.mark.parametrize("path", ["/settings", "/about", "/stories"])
+def test_other_pages_render(site, path):
+    assert site.get(path).status_code == 200
+
+
+def test_settings_shows_files_and_config_read_only(site):
+    html = site.get("/settings").text
+    assert "Synthetic" in html or "profile" in html
+    assert "Text: claude_cli" in html and "<b>sonnet</b>" in html
+    assert re.search(r'<button class="btn btn-primary" type="submit" disabled>Save preferences', html)
+
+
+def test_not_found_page_is_html(site):
+    r = site.get("/no/such/page")
+    assert r.status_code == 404 and "Page not found" in r.text
+
+
+def test_new_run_shows_up_without_restart(data_dir):
+    site = client_for(make_config(data_dir))
+    assert "Saturday, 28 November" in site.get("/").text
+    shutil.copytree(data_dir / "runs" / V2_RUN, data_dir / "runs" / "2026-11-29-0800")
+    assert "Sunday, 29 November" in site.get("/").text
+
+
+def test_database_is_read_only_for_pages(data_dir):
+    db.connect(data_dir / db.DB_NAME).close()
+    client_for(make_config(data_dir)).get("/runs")
+    conn = sqlite3.connect(data_dir / db.DB_NAME)
+    assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
+    conn.close()
+
+
+def test_configured_window_is_offered():
+    assert web_app.window_choices("24h")[0] == ("24h", "Last 24 hours")
+    assert web_app.window_choices("12h")[-1] == ("12h", "Last 12 hours")
+    assert web_app.window_choices("3d")[-1] == ("3d", "Last 3 days")
