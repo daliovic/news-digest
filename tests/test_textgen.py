@@ -1,5 +1,6 @@
 """generate(): call, validate, retry once with the error list, errors and files (textgen/base.py)."""
 
+import dataclasses
 import json
 import threading
 
@@ -184,9 +185,10 @@ def test_provider_error_keeps_retryable():
     assert ProviderError("x", retryable=False).retryable is False
 
 
-def test_real_adapters_are_not_built_yet(cfg):
-    with pytest.raises(ConfigError, match="claude_cli"):
-        generate("shortlist", {}, cfg, lambda e: None, threading.Event())
+def test_api_adapters_are_not_built_yet(cfg):
+    api_cfg = dataclasses.replace(cfg, method="openai_compat")
+    with pytest.raises(ConfigError, match="openai_compat"):
+        generate("shortlist", {}, api_cfg, lambda e: None, threading.Event())
 
 
 def test_unknown_task(cfg):

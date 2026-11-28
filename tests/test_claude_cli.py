@@ -21,6 +21,7 @@ from news_digest.textgen.base import (
     Task,
     Timeout,
     Usage,
+    adapter_for,
     generate,
 )
 from news_digest.textgen.claude_cli import MAX_TURNS, ClaudeCli, build_argv
@@ -158,6 +159,17 @@ def test_missing_structured_output_gives_invalid_output_after_retry(cfg, log, mo
     assert info.value.usage == Usage(250, 80, 0.0246)
     warnings = [e for e in events if e["type"] == "warning" and "no structured_output" in e["message"]]
     assert len(warnings) == 2
+
+
+def test_adapter_for_claude_cli(cfg):
+    assert isinstance(adapter_for(dataclasses.replace(cfg, method="claude_cli")), ClaudeCli)
+
+
+def test_generate_uses_claude_cli_without_an_explicit_adapter(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_OUTPUT='{"n": 4}')
+    result = generate(TOY, {}, dataclasses.replace(cfg, method="claude_cli"), lambda e: None, threading.Event())
+    assert result.data == {"n": 4}
+    assert call(log)["stdin"] == "user input with ünïcode"
 
 
 def test_generate_passes_with_fake_claude(cfg, log, monkeypatch, tmp_path):
