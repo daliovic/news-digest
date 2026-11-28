@@ -70,19 +70,23 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def migrate(conn: sqlite3.Connection, migrations: list[Migration]) -> int:
-    """Run pending migrations. Returns the new schema version."""
+    """Run pending migrations. Returns the new schema version.
+
+    Another process (for example `serve` and a cron `run`) may migrate the same file at the same time, so the
+    version is read again after `BEGIN IMMEDIATE` takes the write lock, and migrations already applied are skipped.
+    """
     conn.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
-    current = schema_version(conn)
     latest = migrations[-1].version if migrations else 0
-    if current > latest:
-        raise MigrationError(
-            f"the database is at schema version {current}, newer than this app knows ({latest}); upgrade news-digest"
-        )
+    current = _check_not_newer(schema_version(conn), latest)
     for mig in migrations:
         if mig.version <= current:
             continue
         try:
             conn.execute("BEGIN IMMEDIATE")
+            current = _check_not_newer(schema_version(conn), latest)
+            if mig.version <= current:  # another process applied it while we waited for the lock
+                conn.execute("COMMIT")
+                continue
             # executescript() would commit the open transaction first, so run statement by statement.
             for statement in _split_sql(mig.sql):
                 conn.execute(statement)
@@ -90,11 +94,20 @@ def migrate(conn: sqlite3.Connection, migrations: list[Migration]) -> int:
             conn.execute("INSERT INTO schema_version (version) VALUES (?)", (mig.version,))
             conn.execute("COMMIT")
         except BaseException as e:
-            conn.execute("ROLLBACK")
+            if conn.in_transaction:
+                conn.execute("ROLLBACK")
             if isinstance(e, sqlite3.Error):
                 raise MigrationError(f"migration {mig.name} failed: {e}") from e
             raise
         current = mig.version
+    return current
+
+
+def _check_not_newer(current: int, latest: int) -> int:
+    if current > latest:
+        raise MigrationError(
+            f"the database is at schema version {current}, newer than this app knows ({latest}); upgrade news-digest"
+        )
     return current
 
 

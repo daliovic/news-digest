@@ -164,3 +164,29 @@ def test_bad_migration_file_name_is_refused(tmp_path):
 def test_incomplete_statement_is_refused():
     with pytest.raises(db.MigrationError, match="incomplete"):
         db._split_sql("CREATE TABLE x (id INTEGER)")
+
+
+class RacyConnection(sqlite3.Connection):
+    """Lets another process migrate the same file just before this connection takes the write lock."""
+
+    other_path: Path | None = None
+
+    def execute(self, sql, *args):
+        if sql == "BEGIN IMMEDIATE" and RacyConnection.other_path is not None:
+            path, RacyConnection.other_path = RacyConnection.other_path, None
+            db.connect(path).close()
+        return super().execute(sql, *args)
+
+
+def test_concurrent_first_open_does_not_rerun_migrations(tmp_path):
+    path = tmp_path / db.DB_NAME
+    conn = sqlite3.connect(path, isolation_level=None, factory=RacyConnection)
+    RacyConnection.other_path = path
+    try:
+        assert db.migrate(conn, db.load_migrations()) == 1
+        assert RacyConnection.other_path is None  # the other connection did run first
+        assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
+        assert tables(conn) >= TABLES
+    finally:
+        RacyConnection.other_path = None
+        conn.close()
