@@ -114,3 +114,6 @@ Notes for T1.2:
 parser is strict `xml.etree.ElementTree` and has no lenient mode, so its raw `&` fails every fetch), and the Reddit
 entries are in the new format (`"type": "reddit"`, `limit` 8 as in the old skill). Reuters, Anthropic and TAP stay
 as Google News sources, "feed text only".
+
+La Presse and TAP were not checked again in T1.2 (the task makes no live calls). Daly checks both before the
+example is released.
