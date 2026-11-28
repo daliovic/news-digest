@@ -18,7 +18,9 @@ Made by Daly (2026-11-28):
 | Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
-| Radio section breaks | One TTS request per section (at most 7 sections), after one live test that Daly approves. The test runs first (plan M0.5), on a day Daly picks. Fallback: one request plus whisper. |
+| Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (Daly listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
+| TTS default model | `gemini-3.8-flash-tts` stays the default (Daly, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
+| Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
@@ -63,7 +65,6 @@ Still open (Daly): the two Pixabay attribution links (needed in M7).
 ### After the MVP
 
 - `codex_cli` method (first, once a tester has Codex).
-- Whisper fallback for radio (only if the live test fails).
 - Two anchors (Gemini multi-speaker) as an option.
 - Radio in more languages with checked prompts (English works from day one, Arabic is the tuned one).
 - Podcast RSS feed of episodes for phone apps. Static HTML export of a digest. launchd plist for macOS.
@@ -362,6 +363,13 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    `script.json`, and finished sections stay cached, so "Try again" only redoes the missing ones. Only "Rewrite
    script" (`rewrite_script: true`) runs the script task again, and its estimate warns that all sections will be
    synthesized again.
+   **Dropped text check**: the API can return `finishReason: STOP` while the audio skips part of the text (seen with
+   `gemini-3.8-flash-lite-tts` in M0.5), so the app does not trust it. For each section it computes seconds of
+   speech per character of text. A section whose value is far below the median of the episode's sections (threshold
+   is a code constant, tuned in M6 on the M0.5 numbers) is flagged: the job still finishes, the warning goes into
+   `episode.json` and the player page, and the player offers "Regenerate section" for that section. It costs one
+   request, shows the quota first like any radio job, skips the cache for that section, and then joins and mixes
+   again.
 6. **Join**: sections with `section_break_s` of silence; section start times recorded.
 7. **Mix**: as in [architecture.md, section 3.6](architecture.md#36-radio-pipeline). The music file is chosen in
    preferences (either bundled track or the user's file).

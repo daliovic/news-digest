@@ -182,9 +182,9 @@ Target recipe (decided by Daly: one TTS request per section, confirmed by one li
 6. **Save**: `episode.mp3` with an ID3 comment that credits the music, and `episode.json` (sections, start times,
    provider, voice, cost, music credit).
 
-Fallback if the live test shows the voice changes between requests: the approved one-request recipe (one request for
-the whole script, faster-whisper alignment to place the breaks) as an optional `[whisper]` extra. It is not built
-unless the test fails.
+The M0.5 live test confirmed this recipe (Daly, 2026-11-28), so the whisper fallback is not built. The test also
+showed that a TTS model can skip text and still report success, so step 3 includes the dropped text check of
+[spec.md section 7](spec.md#7-radio-pipeline-detail), step 5.
 
 ### 3.7 TTS interface
 
