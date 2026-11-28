@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from news_digest.config import Config, check_window
+from news_digest.radio import music as music_lib
 
 
 def get_pref(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:
@@ -81,6 +82,7 @@ class Prefs:
     schedule_enabled: bool
     schedule_time: str
     radio_auto: bool
+    music: str  # a bundled track ("music/<file>") or the config's own file (radio.music.choices)
     muted_sources: tuple[str, ...]
     muted_topics: tuple[str, ...]
 
@@ -101,12 +103,14 @@ def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
     enabled = pref("schedule_enabled")
     time = pref("schedule_time")
     radio = pref("radio_auto")
+    music = pref("music")
     return Prefs(
         window=window,
         model=model,
         schedule_enabled=enabled if isinstance(enabled, bool) else False,
         schedule_time=time if isinstance(time, str) and SCHEDULE_TIME.match(time) else DEFAULT_SCHEDULE_TIME,
         radio_auto=radio if isinstance(radio, bool) else cfg.radio.auto_after_digest,
+        music=music if music_lib.is_choice(cfg, music) else cfg.radio.music,
         muted_sources=tuple(muted_list(conn, "source")) if conn is not None else (),
         muted_topics=tuple(muted_list(conn, "topic")) if conn is not None else (),
     )
@@ -116,7 +120,7 @@ def save_prefs(conn: sqlite3.Connection, prefs: Prefs) -> None:
     """Write every preference in one transaction (the values must already be valid)."""
     conn.execute("BEGIN IMMEDIATE")
     try:
-        for key in ("window", "model", "schedule_enabled", "schedule_time", "radio_auto"):
+        for key in ("window", "model", "schedule_enabled", "schedule_time", "radio_auto", "music"):
             set_pref(conn, key, getattr(prefs, key))
         set_pref(conn, "muted_sources", list(prefs.muted_sources))
         set_pref(conn, "muted_topics", list(prefs.muted_topics))

@@ -59,6 +59,7 @@ PREFS = {
     "schedule_enabled": "on",
     "schedule_time": "07:30",
     "radio_auto": "on",
+    "music": "music/krasnoshchok-news-breaking-news-607255.mp3",
     "muted_sources": "Example Wire\n\n  example wire \nOther Feed",
     "muted_topics": "football\r\nroyal weddings",
 }
@@ -77,7 +78,9 @@ def test_save_preferences(site, data_dir):
     assert p.schedule_enabled and p.radio_auto
     assert p.muted_sources == ("Example Wire", "Other Feed")
     assert p.muted_topics == ("football", "royal weddings")
+    assert p.music == "music/krasnoshchok-news-breaking-news-607255.mp3"
     html = site.get("/settings?saved=prefs").text
+    assert '<option value="music/krasnoshchok-news-breaking-news-607255.mp3" selected>' in html
     assert "Preferences saved" in html
     assert "<option selected>opus</option>" in html and '<option value="48h" selected>' in html
     assert 'name="schedule_enabled" checked' in html and 'value="07:30"' in html
@@ -385,3 +388,30 @@ def test_tts_test_with_a_broken_key_never_logs_or_returns_it(data_dir, tmp_path,
     assert r.status_code == 200
     assert r.json()["ok"] is False and "printable ASCII" in r.json()["message"]
     assert "SECRET" not in r.text and "SECRET" not in caplog.text
+
+
+def test_music_must_be_one_of_the_listed_tracks(site, data_dir):
+    r = site.post("/settings/prefs", data={**PREFS, "music": "/etc/passwd"}, headers=FORM, follow_redirects=False)
+    assert r.status_code == 400 and "Music: choose one of the listed tracks" in r.text
+
+
+def test_radio_off_notes_the_radio_fields_and_keeps_them(site, data_dir):
+    html = site.get("/settings").text  # make_config leaves [radio] enabled at its default, false
+    assert html.count("data-radio-off") == 2 and "Radio is off in config ([radio] enabled)" in html
+    assert 'name="radio_auto"' in html and 'name="music"' in html
+    r = site.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert p.radio_auto and p.music == PREFS["music"]
+
+
+def test_radio_on_has_no_off_note(data_dir):
+    import dataclasses
+
+    cfg = make_config(data_dir)
+    on = client(dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=True)))[0]
+    assert "data-radio-off" not in on.get("/settings").text

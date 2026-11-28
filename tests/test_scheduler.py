@@ -176,3 +176,63 @@ def test_the_scheduler_thread_checks_at_start_and_stops(cfg, clock):
     finally:
         sched.stop()
     assert len(runner.recent()) == 1
+
+
+class RecordRadio:
+    """A radio job that only records its calls (the radio pipeline has its own tests)."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, cfg, run_id, conn, on_event, cancel, *, provider, job_id, rewrite_script, section):
+        self.calls.append((run_id, rewrite_script, section))
+
+
+def radio_scheduler(cfg, clock, digest_job=None):
+    radio = RecordRadio()
+    runner = JobRunner(
+        cfg, digest_job=digest_job or FakeDigest(), radio_job=radio, tts_provider=lambda c, conn: None, now=clock
+    )
+    return runner, Scheduler(cfg, runner, now=clock), radio
+
+
+def test_radio_starts_once_after_a_good_scheduled_digest_when_radio_auto_is_on(cfg, clock):
+    assert cfg.radio.enabled  # the example config turns the radio on
+    set_prefs(cfg, schedule_enabled=True, schedule_time="08:00", radio_auto=True)
+    runner, sched, radio = radio_scheduler(cfg, clock)
+    clock.set(local(28, 8, 0))
+    digest = sched.tick()
+    assert ended(runner, digest).status == "ok"
+    job = sched.tick()
+    assert job is not None and (job.kind, job.trigger, job.run_id) == ("radio", "schedule", digest.run_id)
+    assert ended(runner, job).status == "ok"
+    assert radio.calls == [(digest.run_id, False, None)]
+    assert sched.tick() is None  # one radio job per scheduled run, whatever its result
+    clock.set(local(29, 7))
+    assert sched.tick() is None  # a new day, before the scheduled time
+
+
+def test_no_radio_after_the_digest_when_radio_auto_is_off_or_the_digest_failed(cfg, clock):
+    set_prefs(cfg, schedule_enabled=True, schedule_time="08:00")
+    runner, sched, radio = radio_scheduler(cfg, clock)
+    clock.set(local(28, 8, 0))
+    assert ended(runner, sched.tick()).status == "ok"
+    assert sched.tick() is None and radio.calls == []
+
+    set_prefs(cfg, radio_auto=True)
+    failing = FakeDigest(answers={"shortlist": ["bad", "bad"]})
+    runner, sched, radio = radio_scheduler(cfg, clock, failing)
+    clock.set(local(29, 8, 0))
+    assert ended(runner, sched.tick()).status == "failed"
+    assert sched.tick() is None and radio.calls == []
+
+
+def test_no_radio_after_the_digest_when_radio_is_off_in_config(cfg, clock):
+    import dataclasses
+
+    off = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=False))
+    set_prefs(off, schedule_enabled=True, schedule_time="08:00", radio_auto=True)
+    runner, sched, radio = radio_scheduler(off, clock)
+    clock.set(local(28, 8, 0))
+    assert ended(runner, sched.tick()).status == "ok"
+    assert sched.tick() is None and radio.calls == []

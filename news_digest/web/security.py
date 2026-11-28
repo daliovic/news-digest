@@ -27,6 +27,7 @@ from urllib.parse import parse_qs, urlsplit
 from starlette.exceptions import HTTPException
 
 from news_digest.config import ServerConfig
+from news_digest.radio import SECTION_ID
 
 RUN_ID = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$")
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
@@ -61,6 +62,13 @@ def new_token() -> str:
 
 
 # --- path parameters ---------------------------------------------------------------------------------
+
+
+def check_section_id(value: str, status: int = 404) -> str:
+    """A radio section id like `intro` or `work+security`, else an HTTP error with `status`."""
+    if not SECTION_ID.fullmatch(value):
+        raise HTTPException(status, "Bad section id")
+    return value
 
 
 def check_run_id(value: str) -> str:

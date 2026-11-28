@@ -11,7 +11,7 @@ import datetime as dt
 import os
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
@@ -179,6 +179,7 @@ class TtsProvider(Protocol):
         *,
         job_id: int | None = None,
         skip_cache: frozenset[int] = frozenset(),
+        on_progress: Callable[[str], None] | None = None,
     ) -> TtsResult: ...
 
 

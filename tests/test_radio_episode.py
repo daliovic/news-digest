@@ -1,0 +1,410 @@
+"""The radio job (radio/episode.py and its hook in jobs.py), with FakeText and FakeTTS (no network).
+
+The rule tests (retry, quota, rewrite, Regenerate section, estimate, retention, cancel) use a stub of the mix, so
+they run without ffmpeg. The tests that check the real MP3 use the `real_cfg` fixture and need ffmpeg.
+"""
+
+import dataclasses
+import datetime as dt
+import json
+import os
+import threading
+import time
+
+import pytest
+
+from news_digest.jobs import JobError, JobRunner, event_text
+from news_digest.radio import RadioError, mix, retention
+from news_digest.radio.episode import estimate, run_radio
+from news_digest.radio.script import section_text
+from news_digest.store import db
+from news_digest.textgen.fake import FakeText
+from news_digest.tts import audio
+from news_digest.tts.base import ProviderError, QuotaExceeded
+from tests.radio_helpers import (
+    RUN,
+    TtsFactory,
+    fake_text,
+    has_ffmpeg,
+    plan_ids,
+    probe,
+    radio_config,
+    script_answer,
+)
+
+needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg and ffprobe are needed for the real mix")
+WAIT_S = 60.0
+
+
+def stub_mix(voice_path, music_path, out_mp3, *, breaks_s=(), tags=None, chapters=(), cancel=None, **_):
+    """The mix without ffmpeg: a small file, and the length the real mix gives (intro, voice, outro)."""
+    if cancel is not None and cancel.is_set():
+        raise mix.MixError("cancelled while mixing")
+    voice_s = audio.wav_info(voice_path.read_bytes()).duration_s
+    out_mp3.write_bytes(b"ID3 stub mix")
+    total = mix.INTRO + voice_s + mix.OUTRO_FULL + mix.OUTRO_FADE
+    return mix.MixResult(out_mp3, total, mix.INTRO, 0, len(breaks_s), (5,) * mix.WAVE_BARS)
+
+
+@pytest.fixture
+def cfg(tmp_path, monkeypatch):
+    """The radio config, with the mix stubbed (no ffmpeg needed)."""
+    monkeypatch.setattr(mix, "mix", stub_mix)
+    monkeypatch.setattr(mix, "ffmpeg_path", lambda: "ffmpeg")
+    return radio_config(tmp_path)
+
+
+@pytest.fixture
+def real_cfg(tmp_path):
+    """The radio config with the real mix (ffmpeg)."""
+    return radio_config(tmp_path)
+
+
+def connect(cfg):
+    cfg.data_dir.mkdir(parents=True, exist_ok=True)
+    return db.connect(cfg.data_dir / db.DB_NAME)
+
+
+def radio_dir(cfg, run_id=RUN):
+    return cfg.data_dir / "runs" / run_id / "radio"
+
+
+def episode_json(cfg, run_id=RUN) -> dict:
+    return json.loads((radio_dir(cfg, run_id) / "episode.json").read_text(encoding="utf-8"))
+
+
+def script_texts(cfg) -> list[str]:
+    return [section_text(s) for s in script_answer(cfg)["sections"]]
+
+
+class Job:
+    """A radio job for the runner that uses FakeText for the script and records its events."""
+
+    def __init__(self, fake: FakeText):
+        self.fake = fake
+        self.events: list[dict] = []
+
+    def __call__(self, cfg, run_id, conn, on_event, cancel, *, provider, job_id, rewrite_script, section):
+        def both(event):
+            self.events.append(event)
+            on_event(event)
+
+        run_radio(
+            cfg,
+            run_id,
+            conn,
+            both,
+            cancel,
+            provider=provider,
+            job_id=job_id,
+            rewrite_script=rewrite_script,
+            section=section,
+            adapter=self.fake,
+        )
+
+
+def runner_for(cfg, job: Job, factory: TtsFactory) -> JobRunner:
+    return JobRunner(cfg, radio_job=job, tts_provider=factory)
+
+
+def run_job(runner: JobRunner, **options):
+    job = runner.start("radio", "manual", run_id=RUN, **options)
+    assert runner.wait(job.id, WAIT_S)
+    return runner.get(job.id)
+
+
+# --- end to end ------------------------------------------------------------------------------------------
+
+
+@needs_ffmpeg
+def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(real_cfg):
+    cfg = real_cfg
+    conn = connect(cfg)
+    conn.execute("INSERT INTO runs (id, created_at, status) VALUES (?, '2026-11-28T08:03:00+01:00', 'ok')", (RUN,))
+    factory = TtsFactory()
+    provider = factory(cfg, conn)
+    events: list[dict] = []
+    episode = run_radio(cfg, RUN, conn, events.append, threading.Event(), provider=provider, adapter=fake_text(cfg))
+
+    ids = plan_ids(cfg)
+    assert ids == ["intro", "act", "security", "work", "life", "world", "outro"]
+    texts = script_texts(cfg)
+    assert provider.sent == texts  # one request per section, in order
+    folder = radio_dir(cfg)
+    assert json.loads((folder / "script.json").read_text())["sections"][0]["id"] == "intro"
+    assert sorted(p.name for p in (folder / "sections").iterdir()) == [f"{n}-{i}.wav" for n, i in enumerate(ids, 1)]
+
+    # Expected length: each FakeTTS section is 0.055 s per character plus 0.2 s of silence on both sides,
+    # 2.0 s breaks between them, then the 5 s music intro and 4 + 3 s after the last word.
+    lengths = [0.055 * len(t) + 0.4 for t in texts]
+    voice = sum(lengths) + 2.0 * (len(texts) - 1)
+    total = mix.INTRO + voice + mix.OUTRO_FULL + mix.OUTRO_FADE
+    assert episode["duration_s"] == pytest.approx(total, abs=0.01)
+    info = probe(folder / "episode.mp3")
+    assert float(info["format"]["duration"]) == pytest.approx(total, abs=0.1)
+
+    starts, at = [0.0], mix.INTRO
+    for length in lengths[:-1]:
+        at += length + 2.0
+        starts.append(at)
+    assert [s["start_s"] for s in episode["sections"]] == pytest.approx(starts, abs=0.001)
+    assert [float(c["start_time"]) for c in info["chapters"]] == pytest.approx(starts, abs=0.001)
+    assert [c["tags"]["title"] for c in info["chapters"]][:3] == ["Introduction", "Act now", "Security & privacy"]
+    assert info["format"]["tags"]["comment"] == 'Music: "Breaking News" by nastelbom (Pixabay Content License)'
+
+    assert episode["music"] == {
+        "file": "nastelbom-breaking-news-news-629327.mp3",
+        "title": "Breaking News",
+        "author": "nastelbom",
+        "source_url": None,
+        "license": "Pixabay Content License",
+    }
+    assert episode["tts"]["requests"] == 7 and episode["tts"]["provider"] == "fake"
+    assert episode["dropped"] == [] and episode["language"] == "en"
+    assert episode_json(cfg) == episode
+    assert conn.execute("SELECT has_radio FROM runs WHERE id = ?", (RUN,)).fetchone()[0] == 1
+    stages = [e["stage"] for e in events if e["type"] == "stage" and e["stage"] != "validate"]
+    assert stages == ["script", "tts", "join", "mix", "save"]
+    done = [e for e in events if e["type"] == "done"]
+    assert done and event_text(done[0]).startswith("Episode saved: ")
+    assert any("section 3 of 7: sending one request" in str(e.get("detail")) for e in events)
+
+
+@needs_ffmpeg
+def test_the_music_pref_picks_the_track(real_cfg):
+    cfg = real_cfg
+    conn = connect(cfg)
+    other = "music/krasnoshchok-news-breaking-news-607255.mp3"
+    episode = run_radio(
+        cfg,
+        RUN,
+        conn,
+        lambda e: None,
+        threading.Event(),
+        provider=TtsFactory()(cfg, conn),
+        adapter=fake_text(cfg),
+        music=other,
+    )
+    assert episode["music"]["author"] == "krasnoshchok"
+    assert probe(radio_dir(cfg) / "episode.mp3")["format"]["tags"]["comment"].startswith('Music: "News, Breaking')
+
+
+# --- retry, rewrite and quota ----------------------------------------------------------------------------
+
+
+def test_retry_after_a_mid_job_failure_sends_only_the_missing_sections_and_keeps_the_script(cfg):
+    fake = fake_text(cfg)
+    job = Job(fake)
+    failing = TtsFactory(fail={3: ProviderError("server error 500")})
+    first = run_job(runner_for(cfg, job, failing))
+    assert first.status == "failed" and "server error 500" in first.error
+    texts = script_texts(cfg)
+    assert failing.sent == texts[:4]  # sections 1 to 3 worked, section 4 failed; nothing was retried
+    assert not (radio_dir(cfg) / "episode.mp3").exists()
+
+    working = TtsFactory()
+    second = run_job(runner_for(cfg, job, working))
+    assert second.status == "ok", second.error
+    assert working.sent == texts[3:]  # only the missing sections
+    assert len(fake.calls("radio_script")) == 1  # "Try again" never runs the script task again
+    assert any("reusing radio/script.json" in str(e.get("detail")) for e in job.events)
+    ep = episode_json(cfg)
+    assert ep["tts"]["requests"] == 8  # every attempt of both jobs counts: 4 + 4
+    conn = connect(cfg)
+    assert conn.execute("SELECT COUNT(*) FROM tts_usage WHERE kind = 'request'").fetchone()[0] == 8
+
+
+def test_a_per_day_429_sets_the_count_to_the_cap_and_the_next_job_sends_nothing(cfg):
+    job = Job(fake_text(cfg))
+    day = TtsFactory(fail={1: QuotaExceeded("Daily quota used up", scope="day")})
+    first = run_job(runner_for(cfg, job, day))
+    assert first.status == "failed" and "Daily quota" in first.error
+    conn = connect(cfg)
+    assert TtsFactory()(cfg, conn).quota_status().used == cfg.tts.daily_request_cap
+    again = TtsFactory()
+    second = run_job(runner_for(cfg, job, again))
+    assert second.status == "failed" and "left today (local count)" in second.error
+    assert again.sent == [] and again.made[0].checked == []  # refused before any check or request
+    conn.close()
+
+
+def test_a_per_minute_429_leaves_the_count(cfg):
+    job = Job(fake_text(cfg))
+    minute = TtsFactory(fail={0: QuotaExceeded("Per-minute limit: try again in a minute", scope="minute")})
+    first = run_job(runner_for(cfg, job, minute))
+    assert first.status == "failed" and "try again in a minute" in first.error
+    conn = connect(cfg)
+    assert TtsFactory()(cfg, conn).quota_status().used == 1
+    conn.close()
+
+
+def test_not_enough_quota_stops_before_the_script_is_written(cfg):
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=5))
+    fake = fake_text(cfg)
+    job = Job(fake)
+    factory = TtsFactory()
+    result = run_job(runner_for(cfg, job, factory))
+    assert result.status == "failed" and "so the script is not written" in result.error
+    assert fake.requests == [] and factory.sent == []
+    assert not (radio_dir(cfg) / "script.json").exists()
+
+
+def test_rewrite_script_runs_the_task_again_and_reads_every_section_again(cfg):
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=20))
+    other = tuple(
+        f"Second take, part {w}, read again." for w in ("one", "two", "three", "four", "five", "six", "seven")
+    )
+    fake = FakeText({"radio_script": [script_answer(cfg), script_answer(cfg, lines=other)]})
+    job = Job(fake)
+    assert run_job(runner_for(cfg, job, TtsFactory())).status == "ok"
+    again = TtsFactory()
+    result = run_job(runner_for(cfg, job, again), rewrite_script=True)
+    assert result.status == "ok", result.error
+    assert len(fake.calls("radio_script")) == 2
+    assert len(again.sent) == 7 and again.sent[0].startswith("Second take")
+    assert json.loads((radio_dir(cfg) / "script.json").read_text())["sections"][0]["lines"][0]["text"] == other[0]
+
+
+# --- dropped text and Regenerate section -----------------------------------------------------------------
+
+
+def test_dropped_text_is_flagged_and_regenerate_section_sends_one_request(cfg):
+    job = Job(fake_text(cfg))
+    cut = TtsFactory(cut_short={2: 0.5})
+    assert run_job(runner_for(cfg, job, cut)).status == "ok"
+    ep = episode_json(cfg)
+    assert [d["id"] for d in ep["dropped"]] == ["security"]
+    assert ep["sections"][2]["dropped"] is True and ep["warnings"]
+    assert any(e["type"] == "warning" and "Regenerate section" in e["message"] for e in job.events)
+
+    conn = connect(cfg)
+    est = estimate(cfg, RUN, TtsFactory()(cfg, conn), section="security")
+    assert (est.requests, est.cached, est.script) == (1, 6, "reuse")
+    conn.close()
+
+    fixed = TtsFactory()
+    result = run_job(runner_for(cfg, job, fixed), section="security")
+    assert result.status == "ok", result.error
+    assert fixed.sent == [script_texts(cfg)[2]]  # one request, the cache is skipped for that section only
+    ep = episode_json(cfg)
+    assert ep["dropped"] == [] and ep["tts"]["requests"] == 8
+
+
+def test_radio_off_in_config_refuses_every_radio_job(cfg):
+    off = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=False))
+    runner = runner_for(off, Job(fake_text(off)), TtsFactory())
+    for options in ({}, {"rewrite_script": True}, {"section": "intro"}):
+        with pytest.raises(JobError) as e:
+            runner.start("radio", "manual", run_id=RUN, **options)
+        assert e.value.status == 400 and str(e.value) == "radio is off in config ([radio] enabled)"
+    assert runner.recent() == []
+
+
+def test_bad_radio_options_are_refused_before_the_job_starts(cfg, tmp_path):
+    runner = runner_for(cfg, Job(fake_text(cfg)), TtsFactory())
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id=RUN, section="security")
+    assert e.value.status == 400 and "no radio script yet" in str(e.value)
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id="2026-01-01-0000")
+    assert e.value.status == 404
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id="2026-11-22-0800")  # a v1 digest
+    assert e.value.status == 400 and "version 1" in str(e.value)
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id=RUN, rewrite_script=True, section="intro")
+    assert e.value.status == 400
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id=RUN, section="../x")
+    assert e.value.status == 400
+    assert runner.recent() == []
+
+
+def test_a_broken_script_json_asks_for_rewrite(cfg):
+    folder = radio_dir(cfg)
+    folder.mkdir(parents=True)
+    (folder / "script.json").write_text('{"language": "en", "sections": [{"id": "../x", "lines": []}]}')
+    conn = connect(cfg)
+    with pytest.raises(RadioError, match="Rewrite script"):
+        run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=TtsFactory()(cfg, conn))
+
+
+# --- estimate --------------------------------------------------------------------------------------------
+
+
+def test_estimate_before_and_after_an_episode(cfg):
+    conn = connect(cfg)
+    provider = TtsFactory()(cfg, conn)
+    first = estimate(cfg, RUN, provider)
+    assert (first.script, first.requests, first.sections, first.quota_left) == ("write", 7, 7, 10)
+    assert first.audio_s == cfg.radio.target_minutes * 60 and first.cost_usd is not None
+    assert first.fits
+    run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=provider, adapter=fake_text(cfg))
+    reuse = estimate(cfg, RUN, provider)
+    assert (reuse.script, reuse.requests, reuse.cached, reuse.quota_left) == ("reuse", 0, 7, 3)
+    rewrite = estimate(cfg, RUN, provider, rewrite_script=True)
+    assert (rewrite.script, rewrite.requests) == ("rewrite", 7)
+    assert not rewrite.fits
+    assert any("all 7 sections are read again" in w for w in rewrite.warnings)
+    with pytest.raises(RadioError):
+        estimate(cfg, RUN, provider, section="nope")
+
+
+# --- retention -------------------------------------------------------------------------------------------
+
+
+def test_retention_deletes_old_wavs_and_cache_but_keeps_the_episode(cfg):
+    conn = connect(cfg)
+    run_radio(
+        cfg, RUN, conn, lambda e: None, threading.Event(), provider=TtsFactory()(cfg, conn), adapter=fake_text(cfg)
+    )
+    folder = radio_dir(cfg)
+    created = dt.datetime.fromisoformat(episode_json(cfg)["created_at"])
+
+    soon = retention.prune(cfg, created + dt.timedelta(days=cfg.radio.keep_wav_days - 1))
+    assert soon.wav_files == 0 and (folder / "voice.wav").exists()
+
+    later = created + dt.timedelta(days=cfg.radio.keep_wav_days + 1)
+    cache = cfg.data_dir / "cache" / "tts"
+    old = (later - dt.timedelta(days=cfg.radio.cache_days + 1)).timestamp()
+    for entry in list(cache.glob("*.wav"))[:2]:
+        os.utime(entry, (old, old))
+    pruned = retention.prune(cfg, later)
+    assert (pruned.wav_runs, pruned.wav_files, pruned.cache_entries) == (1, 8, 2)
+    assert not (folder / "voice.wav").exists() and not (folder / "sections").exists()
+    for kept in ("episode.mp3", "episode.json", "script.json"):
+        assert (folder / kept).is_file()
+    assert len(list(cache.glob("*.wav"))) == 5
+
+
+# --- cancel and shutdown ---------------------------------------------------------------------------------
+
+
+def test_shutdown_cancels_a_radio_job_waiting_between_requests(cfg):
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, min_interval_s=30.0))
+    job = Job(fake_text(cfg))
+    factory = TtsFactory()
+    runner = runner_for(cfg, job, factory)
+    started = runner.start("radio", "manual", run_id=RUN)
+    deadline = time.monotonic() + WAIT_S
+    while not any("waiting" in str(e.get("detail")) for e in list(job.events)):
+        assert time.monotonic() < deadline, "the job never reached the wait between requests"
+        time.sleep(0.05)
+    runner.shutdown()
+    assert runner.wait(started.id, WAIT_S)
+    assert runner.get(started.id).status == "cancelled"
+    assert len(factory.sent) == 1  # the wait was cut short, nothing more was sent
+    with pytest.raises(JobError) as e:
+        runner.start("radio", "manual", run_id=RUN)
+    assert e.value.status == 503
+
+
+def test_the_rule_tests_never_need_ffmpeg(cfg, monkeypatch):
+    """The stub replaces the whole mix, so a machine without ffmpeg still runs the retry and quota tests."""
+    monkeypatch.setenv("PATH", "")
+    conn = connect(cfg)
+    episode = run_radio(
+        cfg, RUN, conn, lambda e: None, threading.Event(), provider=TtsFactory()(cfg, conn), adapter=fake_text(cfg)
+    )
+    assert (radio_dir(cfg) / "episode.mp3").read_bytes() == b"ID3 stub mix"
+    assert len(episode["sections"]) == 7

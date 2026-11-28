@@ -22,6 +22,7 @@ news-digest = "news_digest.cli:main"
 [dependency-groups]
 dev = [
     "httpx2>=2.16.2",
+    "numpy>=2.0",
     "pytest>=8.3",
     "ruff>=0.8",
 ]
@@ -47,3 +48,7 @@ addopts = "-ra --strict-markers"
 
 [tool.hatch.build.targets.wheel.force-include]
 "examples" = "news_digest/examples"
+# The bundled music goes inside the package in a wheel, with its license notice; radio/music.py finds it there or
+# next to the package (a source checkout).
+"music" = "news_digest/music"
+"MUSIC.md" = "news_digest/music/MUSIC.md"

@@ -304,3 +304,17 @@ def test_every_example_file_is_in_the_repo_and_packed_into_the_wheel():
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     force = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
     assert force["examples"] == "news_digest/examples"
+
+
+def test_the_music_and_its_notice_are_packed_into_the_wheel():
+    import tomllib
+
+    from news_digest.radio.music import BUNDLED
+
+    pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    force = pyproject["tool"]["hatch"]["build"]["targets"]["wheel"]["force-include"]
+    assert force["music"] == "news_digest/music"
+    assert force["MUSIC.md"] == "news_digest/music/MUSIC.md"  # the license notice travels with the tracks
+    assert (ROOT / "MUSIC.md").is_file()
+    for track in BUNDLED:
+        assert (ROOT / track.value).is_file(), track.value

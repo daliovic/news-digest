@@ -21,6 +21,7 @@ from typing import Any
 
 from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline.fetch import SourcesError, parse_sources
+from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
 from news_digest.textgen.base import MAX_ATTEMPTS
 
@@ -53,6 +54,9 @@ def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, 
     time = _one(form, "schedule_time") or ""
     if not SCHEDULE_TIME.match(time):
         errors.append("Daily run: the time must be HH:MM (24 hours)")
+    music = _one(form, "music")
+    if not music_lib.is_choice(cfg, music):
+        errors.append("Music: choose one of the listed tracks")
     lists = {}
     for field, title in (("muted_sources", "Muted sources"), ("muted_topics", "Muted topics")):
         values, bad = _lines(_one(form, field) or "")
@@ -69,6 +73,7 @@ def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, 
         schedule_enabled=_one(form, "schedule_enabled") == "on",
         schedule_time=time,
         radio_auto=_one(form, "radio_auto") == "on",
+        music=music or cfg.radio.music,
         muted_sources=lists["muted_sources"],
         muted_topics=lists["muted_topics"],
     )

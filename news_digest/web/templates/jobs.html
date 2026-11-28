@@ -45,9 +45,27 @@
           </div>
           <div class="form-foot btn-row">
             <button class="btn btn-primary" type="submit" data-run-now{% if running %} disabled title="A job is running"{% endif %}>{{ icon("zap", "icon-sm") }}Run now</button>
-            <button class="btn btn-secondary" type="button" disabled title="Making an episode comes with the radio feature">{{ icon("radio", "icon-sm") }}Make radio</button>
           </div>
         </form>
+        {#- "Make radio" opens the run's player page, which shows the estimate and asks to confirm (spec 7, step 4). -#}
+        {% if not radio_enabled %}
+        <div class="card card-pad" data-radio-off><p class="muted">Radio is off in config (<span class="mono">[radio] enabled = false</span>), so no episode can be made.</p></div>
+        {% else %}
+        <form class="card card-pad" action="/radio" method="get">
+          <div class="form-grid">
+            <div class="field">
+              <label for="radio-run">Radio episode of</label>
+              <select class="select" id="radio-run" name="run"{% if not radio_runs %} disabled{% endif %}>
+                {% for r in radio_runs %}<option value="{{ r.run_id }}">{{ r.title }}</option>{% else %}<option>No version 2 digest yet</option>{% endfor %}
+              </select>
+              <span class="help">The next page shows the requests, cost and quota left before anything is sent.</span>
+            </div>
+          </div>
+          <div class="form-foot btn-row">
+            <button class="btn btn-secondary" type="submit"{% if not radio_runs %} disabled{% endif %}>{{ icon("radio", "icon-sm") }}Make radio</button>
+          </div>
+        </form>
+        {% endif %}
       </section>
 
       {% if current %}
@@ -56,7 +74,8 @@
         <div class="section-head">
           <h2 id="job-h">{{ "Current job" if current.live else "Job " ~ job.id }}</h2>
           <span class="spacer"></span>
-          {% if current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
+          {% if current.has_episode %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}/radio" data-open-episode>Open episode {{ icon("chevron-right", "icon-sm") }}</a>
+          {% elif current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
         </div>
         <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ current.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
           <div class="card-head pad">

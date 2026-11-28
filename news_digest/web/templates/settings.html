@@ -46,6 +46,15 @@
             <div class="field">
               <span class="label">Radio</span>
               <label class="switch"><input type="checkbox" name="radio_auto"{% if prefs.radio_auto %} checked{% endif %}> Make the episode after each digest</label>
+              {% if not radio_enabled %}<span class="help" data-radio-off>Radio is off in config ([radio] enabled). This choice is kept and used once it is on.</span>{% endif %}
+            </div>
+            <div class="field">
+              <label for="music">Radio music</label>
+              <select class="select" id="music" name="music">
+                {% for track in music_choices %}<option value="{{ track.value }}"{% if track.value == prefs.music %} selected{% endif %}>{{ track.label }}</option>{% endfor %}
+              </select>
+              <span class="help">A bundled track, or your own file set in <span class="mono">[radio] music</span>. Credits are on the About page.</span>
+              {% if not radio_enabled %}<span class="help" data-radio-off>Radio is off in config ([radio] enabled).</span>{% endif %}
             </div>
             <div class="field">
               <label for="muted_sources">Muted sources</label>

@@ -628,3 +628,40 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
 @media (prefers-reduced-motion: reduce) {
   .spin, .stage.is-current .stage-mark { animation: none; }
 }
+
+/* ---------- Radio (T7.1): waveform levels, player page, estimates ---------- */
+.wave { cursor: pointer; }
+.wave:focus-visible { outline: 2px solid var(--text); outline-offset: 3px; border-radius: 4px; }
+.wave i.lv-1 { --h: 10%; } .wave i.lv-2 { --h: 20%; } .wave i.lv-3 { --h: 30%; } .wave i.lv-4 { --h: 40%; }
+.wave i.lv-5 { --h: 50%; } .wave i.lv-6 { --h: 60%; } .wave i.lv-7 { --h: 70%; } .wave i.lv-8 { --h: 80%; }
+.wave i.lv-9 { --h: 90%; } .wave i.lv-10 { --h: 100%; }
+.player-title a { color: inherit; }
+.player-audio { display: block; width: 100%; margin-top: var(--space-3); }
+.player.js-ready .player-audio, .player.js-ready .player-static { display: none; }
+.chip.chip-warn { border-color: var(--watch-dot); }
+.chip.chip-warn .icon { color: var(--watch-fg); }
+.chip .icon { width: 14px; height: 14px; }
+.callout p { margin: var(--space-2) 0; }
+.link-btn { background: none; border: 0; padding: 0; color: inherit; font: inherit; text-decoration: underline;
+  text-underline-offset: 3px; cursor: pointer; }
+.estimate { list-style: none; margin: var(--space-3) 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 18px;
+  font-size: 13.5px; color: var(--text-2); }
+.estimate strong { color: var(--text); }
+.estimate .is-bad { color: var(--act-fg); font-weight: 600; }
+.estimate-warnings { list-style: none; margin: 0 0 var(--space-3); padding: 0; font-size: 13px; color: var(--text-2); }
+.estimate-warnings li { display: flex; gap: var(--space-2); align-items: flex-start; }
+.estimate-warnings .icon { flex: none; margin-top: 2px; }
+.disclosure summary { display: flex; align-items: center; gap: var(--space-2); cursor: pointer; font-weight: 600;
+  list-style: none; }
+.disclosure summary::-webkit-details-marker { display: none; }
+.disclosure[open] summary { margin-bottom: var(--space-2); }
+.script { font-size: 16px; line-height: 1.9; }
+.script[dir="rtl"] { font-family: var(--font-ar); font-size: 18px; }
+.script-title { font-size: 14px; font-weight: 600; color: var(--text-3); margin: var(--space-5) 0 var(--space-2); }
+.script-title:first-child { margin-top: 0; }
+.script p + p { margin-top: var(--space-2); }
+@media (max-width: 640px) {
+  .chapters { gap: 6px; }
+  .chip { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
+}
+.callout .estimate, .callout .estimate-warnings { padding-inline-start: 0; }

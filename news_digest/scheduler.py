@@ -12,6 +12,11 @@ it has not been attempted yet.
 Settings come from the saved prefs (`store.prefs.load_prefs`, spec 4.4): `schedule_enabled` (default off, so a
 new install never spends quota on its own) and `schedule_time` (`HH:MM`, default 08:00, also used when the saved
 value is not valid).
+
+Radio after the digest (`radio_auto` in prefs, and `[radio] enabled`): once today's scheduled digest has ended
+`ok`, the next check starts one radio job (trigger `schedule`) on that run, unless a radio job on that run exists
+already (whatever its result, so a failure is not retried). It skips the confirm step of the UI but not the
+daily TTS cap, which the radio job checks before any request (and before the script is written).
 """
 
 import datetime as dt
@@ -27,7 +32,6 @@ from news_digest.jobs import Job, JobError, JobRunner
 
 CHECK_INTERVAL_S = 30.0
 TIME = re.compile(r"^([01][0-9]|2[0-3]):([0-5][0-9])$")
-# Hook for plan M7: start the radio job after a good scheduled digest when `radio_auto` is on.
 
 log = logging.getLogger("news_digest.scheduler")
 
@@ -75,15 +79,47 @@ class Scheduler:
         return not self.runner.scheduled_on(local.date())
 
     def tick(self) -> Job | None:
-        """One check: start the scheduled run when it is due. Returns the job it started."""
+        """One check: start the scheduled run when it is due, else the radio job after it. Returns the job it
+        started."""
         if not self.due():
-            return None
+            return self.radio_tick()
         try:
             job = self.runner.start("digest", "schedule")
         except JobError as e:
             log.info("scheduled run waits for the next check: %s", e)
             return None
         log.info("scheduled run started: job %d, run %s", job.id, job.run_id)
+        return job
+
+    def radio_due(self) -> str | None:
+        """The run of today's good scheduled digest when its radio job should start now, else None."""
+        if not self.cfg.radio.enabled or not self.runner.saved_prefs().radio_auto:
+            return None
+        today = self._now().astimezone(self.tz).date()
+        recent = self.runner.recent()
+        for job in recent:
+            if job.kind != "digest" or job.trigger != "schedule":
+                continue
+            started = job.started_at and dt.datetime.fromisoformat(job.started_at).astimezone(self.tz).date()
+            if started != today:
+                return None
+            if job.status != "ok" or job.run_id is None:
+                return None
+            if any(j.kind == "radio" and j.run_id == job.run_id for j in recent):
+                return None
+            return job.run_id
+        return None
+
+    def radio_tick(self) -> Job | None:
+        run_id = self.radio_due()
+        if run_id is None:
+            return None
+        try:
+            job = self.runner.start("radio", "schedule", run_id=run_id)
+        except JobError as e:
+            log.info("radio after the scheduled run waits for the next check: %s", e)
+            return None
+        log.info("radio after the scheduled run started: job %d, run %s", job.id, run_id)
         return job
 
     # --- background thread (the app)
