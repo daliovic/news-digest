@@ -4,6 +4,7 @@ import dataclasses
 import datetime as dt
 import json
 import os
+import shutil
 import threading
 
 import pytest
@@ -181,3 +182,22 @@ def test_create_run_dir_refuses_an_existing_run(tmp_path):
         runs.create_run_dir(tmp_path, RUN_ID)
     with pytest.raises(ValueError):
         runs.create_run_dir(tmp_path, "../x")
+
+
+def test_default_history_and_feedback_read_the_data_folder_and_database(cfg, db):
+    """Without `history` and `feedback`, the steps read the run folders and the feedback table (T1.3)."""
+    earlier = "2026-11-27-0800"
+    shutil.copytree(FIXTURES / "runs" / earlier, cfg.data_dir / "runs" / earlier)
+    db.execute(
+        "INSERT INTO feedback (run_id, item_key, kind, area, headline, source, created_at) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?)",
+        (earlier, "x", "up", "security", "Liked story", "Wire", "2026-11-27T09:00:00+01:00"),
+    )
+    steps = default_steps(
+        cfg, db, read_articles=fixture_steps().read_articles, transport=FakeTransport(), now=lambda: NOW
+    )
+    assert steps.history(cfg.digest.history_runs) == fixture_history()
+    assert steps.feedback().more_like == ("[security] Liked story (Wire)",)
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, 0.01))
+    outcome = run_digest(cfg, RUN_ID, steps, db, [].append, Cancel(), adapter=fake, now=lambda: NOW)
+    assert outcome.digest["for_you"][0]["previous"]["run"] == earlier  # `previous` checked against that history
