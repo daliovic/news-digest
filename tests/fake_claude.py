@@ -85,7 +85,9 @@ def main():
     args = sys.argv[1:]
     LOG.mkdir(parents=True, exist_ok=True)
     if args[:2] == ["auth", "status"]:
-        (LOG / "auth.json").write_text(json.dumps({"argv": args, "cwd": os.getcwd()}))
+        present = sorted(k for k in ANTHROPIC_VARS if k in os.environ)
+        seen = {"argv": args, "cwd": os.getcwd(), "anthropic_vars": present}
+        (LOG / "auth.json").write_text(json.dumps(seen))
         return auth_status()
     stdin = sys.stdin.read()
     prompt_file = args[args.index("--system-prompt-file") + 1]

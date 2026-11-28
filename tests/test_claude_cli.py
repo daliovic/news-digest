@@ -379,6 +379,13 @@ def test_auth_status_logged_in(log):
     assert seen["argv"] == ["auth", "status", "--json"]
 
 
+def test_auth_status_runs_without_anthropic_api_variables(log, monkeypatch):
+    for name in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        monkeypatch.setenv(name, "sk-ant-fake-value")
+    assert ClaudeCli().auth_status().ok
+    assert json.loads((log / "auth.json").read_text())["anthropic_vars"] == []
+
+
 def test_auth_status_logged_out(log, monkeypatch):
     monkeypatch.setenv("FAKE_CLAUDE_AUTH", "out")
     status = ClaudeCli().auth_status()

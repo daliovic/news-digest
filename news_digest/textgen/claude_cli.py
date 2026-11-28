@@ -151,6 +151,7 @@ class ClaudeCli:
                 done = subprocess.run(
                     [path, "auth", "status", "--json"],
                     cwd=tmp,
+                    env=child_env(),  # the same login rule as a real call
                     stdin=subprocess.DEVNULL,
                     capture_output=True,
                     text=True,
