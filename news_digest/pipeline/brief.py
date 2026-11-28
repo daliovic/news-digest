@@ -4,9 +4,12 @@
 - The same story (same URL without tracking parameters) is kept once, with `also_in` naming the other sources.
   Reddit posts are deduped among themselves only, so a post keeps its own thread and comments.
 - Muted sources (prefs `muted_sources`, matched on the source name or the Google News outlet) are skipped.
-- brief.txt has one line per item. When it is over `max_input_tokens` (an estimate), the lowest ranked lines
+- brief.txt has one line per item. When it is over its token budget (an estimate), the lowest ranked lines
   of the largest source groups are left out first, whole lines only, and a warning is recorded. raw.json
-  always keeps every item, so every ref stays valid.
+  always keeps every item, so every ref stays valid. The budget is the part of `max_input_tokens` that the
+  other model inputs leave free (see `brief_budget`).
+- `fetch_into` is the fetch step of a run (architecture 3.4). It writes into a run folder made by the caller
+  and never makes run folders or run ids.
 """
 
 import json
@@ -14,9 +17,8 @@ import math
 import os
 import sqlite3
 import tempfile
-import time
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+import threading
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -36,7 +38,6 @@ from news_digest.pipeline.fetch import (
     urllib_transport,
 )
 from news_digest.store.prefs import muted_sources
-from news_digest.store.runs import create_run_dir, run_id_for
 
 RAW_VERSION = 2
 BRIEF_DESC_CHARS = 140
@@ -46,6 +47,12 @@ SOURCES_FILE = "sources.json"
 
 def estimate_tokens(text: str) -> int:
     return math.ceil(len(text.encode("utf-8")) / BYTES_PER_TOKEN)
+
+
+def brief_budget(max_input_tokens: int, *other_inputs: str) -> int:
+    """The tokens left for brief.txt: `max_input_tokens` minus the estimated size of every other input sent
+    with it (prompt, profile, history, feedback summary). The pipeline computes it before the fetch step."""
+    return max(0, max_input_tokens - sum(estimate_tokens(t) for t in other_inputs))
 
 
 # --- collect -----------------------------------------------------------------------------------------------
@@ -61,6 +68,7 @@ def collect(
     reddit_cfg: RedditConfig | None,
     transport: Transport,
     reddit_options: Mapping | None = None,
+    cancel: threading.Event | None = None,
 ) -> dict:
     """Fetch every source and return the raw.json document (without brief warnings)."""
     now = now.astimezone(UTC)
@@ -69,14 +77,13 @@ def collect(
     feeds = [s for s in active if s.type in FEED_TYPES]
     subs = [s for s in active if s.type == "reddit"]
 
-    feed_results = fetch_feeds(feeds, since, now, transport)
-    reddit_result = reddit.fetch_reddit(subs, since, reddit_cfg, transport, **(reddit_options or {}))
+    feed_results = fetch_feeds(feeds, since, now, transport, cancel)
+    reddit_result = reddit.fetch_reddit(subs, since, reddit_cfg, transport, cancel=cancel, **(reddit_options or {}))
 
     counts: dict[str, int] = {}
-    errors: list[str] = []
     feed_items = _merge([(s, items) for s, items, _ in feed_results], muted, counts)
-    errors += [error for _, _, error in feed_results if error]
-    reddit_items = _merge(reddit_result.results, muted, counts)
+    reddit_items = _merge([(s, items) for s, items, _ in reddit_result.results], muted, counts)
+    errors = [error for _, _, error in [*feed_results, *reddit_result.results] if error]
     for n, item in enumerate(feed_items, 1):
         item["ref"] = str(n)
     for n, item in enumerate(reddit_items, 1):
@@ -90,6 +97,7 @@ def collect(
         "since": iso_minutes(since),
         "sections": dict(sources.sections),
         "counts": {s.name: counts.get(s.name, 0) for s in active},
+        "source_types": {s.name: s.type for s in active},
         "errors": errors,
         "warnings": list(reddit_result.warnings),
         "items": items,
@@ -119,7 +127,8 @@ def _merge(results: list[tuple[Source, list[dict]]], muted: set[str], counts: di
 def _tidy(item: dict) -> dict:
     """Ref first, empty fields dropped, the outlet dropped when it is the source name."""
     out = {"ref": item["ref"]}
-    out.update((k, v) for k, v in item.items() if k != "ref" and v not in (None, "", False, []))
+    # `is not False` first: 0 == False, and a score or comment count of 0 must stay.
+    out.update((k, v) for k, v in item.items() if k != "ref" and v is not False and v not in (None, "", []))
     if out.get("outlet") == out["source"]:
         del out["outlet"]
     return out
@@ -191,14 +200,6 @@ def build_brief(raw: Mapping, max_tokens: int) -> tuple[str, str | None]:
 # --- write -------------------------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class FetchOutput:
-    run_id: str
-    run_dir: Path
-    raw: dict
-    brief: str
-
-
 def write_run_files(run_dir: Path, raw: dict, max_tokens: int) -> tuple[dict, str]:
     """Write raw.json and brief.txt. A trim warning is added to raw["warnings"] too."""
     brief, trim_warning = build_brief(raw, max_tokens)
@@ -209,33 +210,42 @@ def write_run_files(run_dir: Path, raw: dict, max_tokens: int) -> tuple[dict, st
     return raw, brief
 
 
-def run_fetch(
+def fetch_into(
     cfg: Config,
     conn: sqlite3.Connection,
+    run_dir: Path,
+    window_hours: int,
+    cancel: threading.Event,
     *,
-    now: datetime | None = None,
-    window_hours: int | None = None,
+    brief_tokens: int | None = None,
     transport: Transport = urllib_transport,
+    now: datetime | None = None,
     environ: Mapping[str, str] | None = None,
-    sleep: Callable[[float], None] = time.sleep,
-) -> FetchOutput:
-    """The fetch step of a run: read sources and muted sources, create the run folder, fetch, write files."""
-    now = now or datetime.now(UTC)
+) -> list[str]:
+    """The fetch step: read sources.json and the muted sources, fetch, write raw.json and brief.txt into
+    `run_dir` (which must exist), and return raw["warnings"] (feed errors stay in raw["errors"]).
+
+    `brief_tokens` is the budget of brief.txt, from `brief_budget()`. None means the whole
+    `max_input_tokens` of the shortlist task, which is right only when nothing else is sent with the brief.
+
+    A cancel skips the feeds not started yet and stops Reddit (waits end at once); the files are still
+    written, and the pipeline stops at its next stage.
+    """
     sources = load_sources(cfg.data_dir / SOURCES_FILE)
     raw = collect(
         sources,
-        now=now,
-        window_hours=window_hours or cfg.digest.window_hours,
+        now=now or datetime.now(UTC),
+        window_hours=window_hours,
         timezone=cfg.timezone,
         muted=muted_sources(conn),
         reddit_cfg=cfg.reddit,
         transport=transport,
-        reddit_options={"environ": environ, "sleep": sleep},
+        reddit_options={"environ": environ, "sleep": cancel.wait},
+        cancel=cancel,
     )
-    run_id = run_id_for(now, cfg.timezone)
-    run_dir = create_run_dir(cfg.data_dir, run_id)
-    raw, brief = write_run_files(run_dir, raw, cfg.text_for("shortlist").max_input_tokens)
-    return FetchOutput(run_id, run_dir, raw, brief)
+    budget = brief_tokens if brief_tokens is not None else cfg.text_for("shortlist").max_input_tokens
+    raw, _ = write_run_files(run_dir, raw, budget)
+    return list(raw["warnings"])
 
 
 def _write_atomic(path: Path, text: str) -> None:
