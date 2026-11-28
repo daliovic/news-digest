@@ -68,6 +68,10 @@ class UrllibClient:
             raise TransportError(f"connection failed ({e.reason})", timeout=is_timeout) from e
         except OSError as e:
             raise TransportError(f"connection failed ({e.__class__.__name__})") from e
+        except ValueError:
+            # http.client refuses a header or URL with a newline or control character before it connects. Its
+            # message quotes the bad value (it may be the key), so it is dropped and not chained.
+            raise TransportError("request refused (bad header or URL)") from None
 
 
 def _lower(items) -> dict[str, str]:

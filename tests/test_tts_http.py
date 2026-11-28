@@ -53,3 +53,17 @@ def test_get_does_not_follow_redirects(server):
     r = UrllibClient().get(f"{server}/redirect", {"x-goog-api-key": "k1"}, 5)
     assert r.status == 302
     assert len(Handler.seen) == 1  # the key header was not sent anywhere else
+
+
+def test_bad_header_value_is_a_transport_error_without_the_value(server):
+    from news_digest.tts.http import TransportError
+
+    for call in (
+        lambda c: c.get(f"{server}/m", {"x-goog-api-key": "abc\nSECRET"}, 5),
+        lambda c: c.post(f"{server}/m", {"x-goog-api-key": "abc\nSECRET"}, b"{}", 5),
+    ):
+        with pytest.raises(TransportError) as caught:
+            call(UrllibClient())
+        assert "SECRET" not in str(caught.value) and caught.value.__cause__ is None
+        assert "bad header or URL" in str(caught.value)
+    assert Handler.seen == []  # refused before anything was sent

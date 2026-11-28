@@ -372,3 +372,16 @@ def test_settings_page_renders_without_a_database(site, data_dir):
     assert "No feedback yet" in html
     assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
     assert not (data_dir / db.DB_NAME).exists()
+
+
+def test_tts_test_with_a_broken_key_never_logs_or_returns_it(data_dir, tmp_path, caplog):
+    bad = tmp_path / "keys" / "bad-key"
+    bad.parent.mkdir(exist_ok=True)
+    bad.write_text("abc\nSECRET-KEY-PART\n")
+    bad.chmod(0o600)
+    site, _ = client(api_config(data_dir, bad))
+    with caplog.at_level("DEBUG"):
+        r = site.post("/api/providers/test", json={"kind": "tts"}, headers=WRITE)
+    assert r.status_code == 200
+    assert r.json()["ok"] is False and "printable ASCII" in r.json()["message"]
+    assert "SECRET" not in r.text and "SECRET" not in caplog.text

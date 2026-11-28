@@ -292,7 +292,9 @@ The "Test" check is `tts/connection.py` `check_connection(cfg.tts)`: one GET wit
 countTokens or generateContent, and it never writes to `tts_usage` or touches the quota counter. Gemini: `GET
 {base_url}/models/<model>` (checks the key and the model name). `openai_compat`: OpenRouter `GET {base_url}/key`;
 other servers `GET {base_url}/models` ("key not checked"). The key is removed from every message, and a network
-error is not chained into the raised error.
+error is not chained into the raised error. A TTS key must be printable ASCII without spaces (else a `ConfigError` names the file
+or variable, never the value), and a header or URL that `http.client` refuses becomes a `TransportError` without
+the value.
 
 Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
 a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the

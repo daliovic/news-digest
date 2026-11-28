@@ -204,7 +204,7 @@ def read_api_key(key_file: Path | None, key_env: str | None, environ: Mapping[st
     """
     env = os.environ if environ is None else environ
     if key_env and env.get(key_env, "").strip():
-        return env[key_env].strip()
+        return _checked_key(env[key_env].strip(), f"the environment variable {key_env} (tts.api_key_env)")
     if key_file is None:
         raise ConfigError("no TTS key: set tts.api_key_file (or tts.api_key_env) in config")
     try:
@@ -215,4 +215,11 @@ def read_api_key(key_file: Path | None, key_env: str | None, environ: Mapping[st
         raise ConfigError(f"cannot read the TTS key file {key_file} ({e.__class__.__name__})") from None
     if not key:
         raise ConfigError(f"the TTS key file is empty: {key_file}")
-    return key
+    return _checked_key(key, f"the TTS key file {key_file}")
+
+
+def _checked_key(value: str, source: str) -> str:
+    """A key may only hold printable ASCII without spaces, so it can never break or leak through a header."""
+    if not all("!" <= c <= "~" for c in value):
+        raise ConfigError(f"{source} must hold only the key, on one line, in printable ASCII without spaces")
+    return value
