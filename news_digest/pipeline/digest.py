@@ -1,1 +1,280 @@
-"""Orchestrate one digest run (task T2.1)."""
+"""One digest run, as in architecture 3.4: fetch, context, shortlist, read, digest, validate, save.
+
+The data steps are given as functions (`DigestSteps`), so this module does not depend on how they are built:
+- `fetch(run_dir, window_hours, cancel)` writes `raw.json` and `brief.txt` (spec 4.1) and returns warnings
+  (feed errors are read from `raw.json`, so it returns only the others, such as trimming or Reddit refusals);
+- `read_articles(run_dir, refs, cancel)` reads the articles of the shortlisted refs, writes `articles.json`
+  (spec 4.1) and returns warnings;
+- `history(limit)` returns the stories of the last `limit` runs before this one;
+- `feedback()` returns the reader's feedback summary.
+
+Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
+`{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
+`{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`.
+
+On invalid model output after the retry, the run fails (status `failed` in the `runs` table, an `error` event,
+InvalidOutput raised) and the raw outputs stay in `outputs/` of the run folder.
+"""
+
+import dataclasses
+import datetime as dt
+import json
+import os
+import sqlite3
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+from zoneinfo import ZoneInfo
+
+from news_digest.config import Config, TextConfig
+from news_digest.pipeline.validate import load_context
+from news_digest.store import runs
+from news_digest.textgen.base import Adapter, Cancelled, InvalidOutput, OnEvent, Usage, generate
+
+DIGEST_VERSION = 2
+
+
+@dataclass(frozen=True)
+class HistoryEntry:
+    run: str
+    slug: str
+    area: str
+    status: str
+    headline: str
+
+
+@dataclass(frozen=True)
+class FeedbackSummary:
+    muted_topics: tuple[str, ...] = ()
+    more_like: tuple[str, ...] = ()  # headlines the reader liked
+    less_like: tuple[str, ...] = ()  # headlines the reader disliked
+
+
+class FetchStep(Protocol):
+    def __call__(self, run_dir: Path, window_hours: int, cancel: threading.Event) -> list[str]: ...
+
+
+class ReadStep(Protocol):
+    def __call__(self, run_dir: Path, refs: list[str], cancel: threading.Event) -> list[str]: ...
+
+
+@dataclass(frozen=True)
+class DigestSteps:
+    fetch: FetchStep
+    read_articles: ReadStep
+    history: Callable[[int], list[HistoryEntry]]
+    feedback: Callable[[], FeedbackSummary]
+
+
+@dataclass(frozen=True)
+class DigestOutcome:
+    run_id: str
+    run_dir: Path
+    digest: dict
+    usage: Usage
+    warnings: tuple[str, ...] = field(default_factory=tuple)
+
+
+def run_digest(
+    cfg: Config,
+    run_id: str,
+    steps: DigestSteps,
+    db: sqlite3.Connection,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    *,
+    window_hours: int | None = None,
+    model: str | None = None,
+    adapter: Adapter | None = None,
+    now: Callable[[], dt.datetime] | None = None,
+) -> DigestOutcome:
+    """Run the whole digest pipeline for a new run folder and save `digest.json`.
+
+    `window_hours` and `model` come from the run page or prefs; they default to the config. `model` applies
+    to both tasks and must be one of `[text] models`. `adapter` replaces the configured text method (tests).
+    """
+    clock = now or (lambda: dt.datetime.now(dt.UTC))
+    tz = ZoneInfo(cfg.timezone)
+    hours = window_hours if window_hours is not None else cfg.digest.window_hours
+    shortlist_cfg = _task_cfg(cfg, "shortlist", model)
+    digest_cfg = _task_cfg(cfg, "digest", model)
+    folder = runs.run_dir(cfg.data_dir, run_id)
+    folder.mkdir(parents=True, exist_ok=False)
+    runs.start_run(db, run_id, _iso(clock(), tz), digest_cfg.method, digest_cfg.model, hours)
+    run = _Run(cfg, run_id, folder, steps, on_event, cancel, adapter)
+    try:
+        outcome = run.execute(hours, shortlist_cfg, digest_cfg, lambda: _iso(clock(), tz))
+    except BaseException as e:
+        status = "cancelled" if isinstance(e, Cancelled) else "failed"
+        message = str(e) or type(e).__name__
+        runs.finish_run(
+            db,
+            run_id,
+            status,
+            items=run.items,
+            feed_errors=run.feed_errors,
+            input_tokens=run.usage.input_tokens,
+            output_tokens=run.usage.output_tokens,
+            cost_usd=run.usage.cost_usd,
+            error=message,
+        )
+        on_event({"type": "error", "run_id": run_id, "message": message})
+        raise
+    stats, usage = outcome.digest["stats"], outcome.usage
+    runs.finish_run(
+        db,
+        run_id,
+        "ok",
+        items=stats["items"],
+        feed_errors=stats["feed_errors"],
+        input_tokens=usage.input_tokens,
+        output_tokens=usage.output_tokens,
+        cost_usd=usage.cost_usd,
+    )
+    on_event({"type": "done", "run_id": run_id, **usage.as_dict()})
+    return outcome
+
+
+class _Run:
+    """The state of one run while it executes (what failed runs still record)."""
+
+    def __init__(self, cfg, run_id, folder, steps, on_event, cancel, adapter):
+        self.cfg: Config = cfg
+        self.run_id: str = run_id
+        self.folder: Path = folder
+        self.steps: DigestSteps = steps
+        self.on_event: OnEvent = on_event
+        self.cancel: threading.Event = cancel
+        self.adapter = adapter
+        self.usage = Usage(0, 0, 0.0)
+        self.items: int | None = None
+        self.feed_errors: int | None = None
+        self.warnings: list[str] = []
+
+    def execute(self, hours: int, shortlist_cfg: TextConfig, digest_cfg: TextConfig, stamp) -> DigestOutcome:
+        cfg = self.cfg
+        self._stage("fetch")
+        self._warn(self.steps.fetch(self.folder, hours, self.cancel))
+        raw = _load_json(self.folder / "raw.json")
+        brief = (self.folder / "brief.txt").read_text(encoding="utf-8")
+        self.items = len(raw.get("items", []))
+        self.feed_errors = len(raw.get("errors", []))
+        self.warnings = _unique([*raw.get("errors", []), *self.warnings])
+
+        self._stage("context")
+        profile = self._read_profile(cfg.data_dir / "profile.md")
+        history = self.steps.history(cfg.digest.history_runs)
+        feedback = self.steps.feedback()
+        inputs: dict[str, Any] = {
+            "areas": list(cfg.digest.areas),
+            "for_you_max": cfg.digest.for_you_max,
+            "language": cfg.language,
+            "profile": profile,
+            "brief": brief,
+            "history": [dataclasses.asdict(h) for h in history],
+            "feedback": {
+                "muted_topics": list(feedback.muted_topics),
+                "more_like": list(feedback.more_like),
+                "less_like": list(feedback.less_like),
+            },
+        }
+        pairs = [(h.run, h.slug) for h in history]
+        area_ids = [a.id for a in cfg.digest.areas]
+        inputs["context"] = load_context(self.folder, self.run_id, area_ids, cfg.digest.for_you_max, pairs)
+
+        self._stage("shortlist")
+        shortlist = self._generate("shortlist", inputs, shortlist_cfg)
+        picks = shortlist.data["for_you"]
+
+        self._stage("read")
+        self._warn(self.steps.read_articles(self.folder, [p["ref"] for p in picks], self.cancel))
+        articles = _load_json(self.folder / "articles.json").get("articles", [])
+        inputs["shortlist"] = picks
+        inputs["articles"] = [{k: a.get(k, "") for k in ("ref", "source_ref", "status", "text")} for a in articles]
+        inputs["context"] = load_context(self.folder, self.run_id, area_ids, cfg.digest.for_you_max, pairs)
+
+        self._stage("digest")
+        written = self._generate("digest", inputs, digest_cfg)
+
+        self._stage("save")
+        digest = {
+            "version": DIGEST_VERSION,
+            "run_id": self.run_id,
+            "generated_at": stamp(),
+            "window_hours": hours,
+            "method": {"kind": digest_cfg.method, "model": digest_cfg.model},
+            "stats": {
+                "items": self.items,
+                "feeds": len(raw.get("counts", {})),
+                "feed_errors": self.feed_errors,
+                "reddit": len({i["subreddit"] for i in raw.get("items", []) if i.get("subreddit")}),
+                "articles_read": sum(1 for a in articles if a.get("status") == "ok"),
+            },
+            "usage": self.usage.as_dict(),
+            "warnings": self.warnings,
+            **written.data,
+        }
+        _write_json_atomic(self.folder / "digest.json", digest)
+        return DigestOutcome(self.run_id, self.folder, digest, self.usage, tuple(self.warnings))
+
+    def _generate(self, task: str, inputs: dict, text_cfg: TextConfig):
+        self._check_cancel()
+        try:
+            result = generate(
+                task, inputs, text_cfg, self.on_event, self.cancel, adapter=self.adapter, run_dir=self.folder
+            )
+        except InvalidOutput as e:
+            self.usage = self.usage + e.usage
+            raise
+        self.usage = self.usage + result.usage
+        return result
+
+    def _stage(self, name: str) -> None:
+        self._check_cancel()
+        self.on_event({"type": "stage", "stage": name, "run_id": self.run_id})
+
+    def _warn(self, warnings: list[str]) -> None:
+        for w in warnings:
+            if w not in self.warnings:
+                self.warnings.append(w)
+                self.on_event({"type": "warning", "message": w})
+
+    def _read_profile(self, path: Path) -> str:
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            self._warn([f"no reader profile ({path.name}): the digest is judged without one"])
+            return ""
+
+    def _check_cancel(self) -> None:
+        if self.cancel.is_set():
+            raise Cancelled("digest run cancelled")
+
+
+def _task_cfg(cfg: Config, task: str, model: str | None) -> TextConfig:
+    text_cfg = cfg.text_for(task)
+    if model is None:
+        return text_cfg
+    if model not in cfg.text.models:
+        raise ValueError(f"model {model!r} is not in [text] models")
+    return dataclasses.replace(text_cfg, model=model)
+
+
+def _load_json(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _iso(moment: dt.datetime, tz: ZoneInfo) -> str:
+    return moment.astimezone(tz).isoformat(timespec="seconds")
+
+
+def _unique(values: list[str]) -> list[str]:
+    return list(dict.fromkeys(values))

@@ -1,0 +1,196 @@
+"""generate(): call, validate, retry once with the error list, errors and files (textgen/base.py)."""
+
+import json
+import threading
+
+import pytest
+
+from news_digest.textgen import base
+from news_digest.textgen.base import (
+    AuthError,
+    Cancelled,
+    ConfigError,
+    InvalidOutput,
+    ProviderError,
+    Task,
+    Usage,
+    generate,
+)
+from news_digest.textgen.fake import FakeText
+from tests.digest_helpers import example_config
+
+SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["n"],
+    "properties": {"n": {"type": "integer"}},
+}
+
+
+def check_positive(data, inputs):
+    return [] if data["n"] > 0 else ["n: must be more than 0"]
+
+
+TOY = Task(
+    name="shortlist",
+    schema=SCHEMA,
+    system=lambda inputs: f"system for {inputs['who']}",
+    user=lambda inputs: f"input for {inputs['who']}",
+    check=check_positive,
+)
+
+
+@pytest.fixture
+def cfg():
+    return example_config().text
+
+
+def run(fake, cfg, run_dir=None, cancel=None, events=None):
+    log = events if events is not None else []
+    return generate(TOY, {"who": "reader"}, cfg, log.append, cancel or threading.Event(), adapter=fake, run_dir=run_dir)
+
+
+def test_valid_first_answer(cfg, tmp_path):
+    fake = FakeText({"shortlist": [{"n": 3}]}, usage=Usage(10, 2, 0.5))
+    result = run(fake, cfg, tmp_path)
+    assert result.data == {"n": 3}
+    assert result.attempts == 1
+    assert result.usage == Usage(10, 2, 0.5)
+    assert result.raw_path == tmp_path / "outputs" / "shortlist-1.txt"
+    request = fake.requests[0]
+    assert (request.system, request.user, request.schema, request.attempt) == (
+        "system for reader",
+        "input for reader",
+        SCHEMA,
+        1,
+    )
+
+
+def test_invalid_answer_is_retried_once_with_the_errors(cfg, tmp_path):
+    fake = FakeText({"shortlist": [{"n": -1}, {"n": 2}]}, usage=Usage(10, 2, 0.5))
+    events = []
+    result = run(fake, cfg, tmp_path, events=events)
+    assert result.data == {"n": 2} and result.attempts == 2
+    assert result.usage == Usage(20, 4, 1.0)
+    retry = fake.requests[1]
+    assert retry.attempt == 2 and retry.system == "system for reader"
+    assert retry.user.startswith("input for reader\n")
+    assert "<previous_answer_errors>" in retry.user and "- n: must be more than 0" in retry.user
+    assert [e["type"] for e in events if e["type"] == "warning"] == ["warning"]
+    assert result.raw_paths == (tmp_path / "outputs" / "shortlist-1.txt", tmp_path / "outputs" / "shortlist-2.txt")
+
+
+def test_schema_errors_are_retried(cfg):
+    fake = FakeText({"shortlist": [{"n": "three"}, {"n": 3}]})
+    assert run(fake, cfg).attempts == 2
+    assert "- n: 'three' is not of type 'integer'" in fake.requests[1].user
+
+
+def test_not_json_is_retried(cfg):
+    fake = FakeText({"shortlist": ['```json\n{"n": 1}\n```', '{"n": 1}']})
+    assert run(fake, cfg).attempts == 2
+    assert "output is not valid JSON" in fake.requests[1].user
+
+
+def test_still_invalid_after_the_retry_fails_and_keeps_the_raw_output(cfg, tmp_path):
+    fake = FakeText({"shortlist": ['{"n": 0}', "not json at all"]}, usage=Usage(5, 1, None))
+    with pytest.raises(InvalidOutput) as info:
+        run(fake, cfg, tmp_path)
+    err = info.value
+    assert len(fake.requests) == 2  # exactly one retry
+    assert err.task == "shortlist" and err.errors[0].startswith("output is not valid JSON")
+    assert err.usage == Usage(10, 2, None)
+    assert [p.read_text(encoding="utf-8") for p in err.raw_paths] == ['{"n": 0}', "not json at all"]
+    assert "invalid model output after 2 attempts" in str(err)
+
+
+def test_inputs_file_has_the_exact_prompts(cfg, tmp_path):
+    fake = FakeText({"shortlist": [{"n": 0}, {"n": 1}]})
+    run(fake, cfg, tmp_path)
+    saved = json.loads((tmp_path / "inputs" / "shortlist.json").read_text(encoding="utf-8"))
+    assert saved["system"] == "system for reader"
+    assert saved["user_inputs"] == [r.user for r in fake.requests]
+    assert saved["method"] == cfg.method and saved["model"] == cfg.model
+
+
+def test_no_files_without_a_run_dir(cfg, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    result = run(FakeText({"shortlist": [{"n": 1}]}), cfg)
+    assert result.raw_path is None and list(tmp_path.iterdir()) == []
+
+
+def test_cancel_before_the_call(cfg):
+    fake = FakeText({"shortlist": [{"n": 1}]})
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(Cancelled):
+        run(fake, cfg, cancel=cancel)
+    assert fake.requests == []
+
+
+def test_cancel_before_the_retry(cfg):
+    cancel = threading.Event()
+
+    def answer(request):
+        cancel.set()
+        return {"n": 0}
+
+    fake = FakeText({"shortlist": [answer, {"n": 1}]})
+    with pytest.raises(Cancelled):
+        run(fake, cfg, cancel=cancel)
+    assert len(fake.requests) == 1
+
+
+@pytest.mark.parametrize(
+    "error", [AuthError("logged out"), ProviderError("overloaded", retryable=True), base.Timeout("slow")]
+)
+def test_adapter_errors_are_not_retried(cfg, error):
+    class Failing:
+        calls = 0
+
+        def complete(self, request, on_event, cancel):
+            Failing.calls += 1
+            raise error
+
+    with pytest.raises(type(error)):
+        run(Failing(), cfg)
+    assert Failing.calls == 1
+
+
+def test_provider_error_keeps_retryable():
+    assert ProviderError("x", retryable=False).retryable is False
+
+
+def test_real_adapters_are_not_built_yet(cfg):
+    with pytest.raises(ConfigError, match="claude_cli"):
+        generate("shortlist", {}, cfg, lambda e: None, threading.Event())
+
+
+def test_unknown_task(cfg):
+    with pytest.raises(ValueError, match="unknown text task"):
+        generate("poem", {}, cfg, lambda e: None, threading.Event(), adapter=FakeText({}))
+
+
+def test_usage_cost_is_unknown_when_one_part_is_unknown():
+    assert (Usage(1, 1, 0.1) + Usage(1, 1, None)).cost_usd is None
+    assert (Usage(1, 1, 0.1) + Usage(2, 3, 0.2)).as_dict() == {
+        "input_tokens": 3,
+        "output_tokens": 4,
+        "cost_usd": pytest.approx(0.3),
+    }
+
+
+def test_schema_error_paths():
+    errors = base.schema_errors(SCHEMA, {"n": 1, "x": 2})
+    assert errors == ["(top level): Additional properties are not allowed ('x' was unexpected)"]
+    assert base.json_path(["for_you", 0, "links", 1, "ref"]) == "for_you[0].links[1].ref"
+
+
+def test_retry_input_caps_the_error_list():
+    text = base.retry_input("in", [f"e{i}" for i in range(40)])
+    assert "- e29" in text and "- e30" not in text and "and 10 more errors" in text
+
+
+def test_fake_text_without_answers_fails_loudly(cfg):
+    with pytest.raises(AssertionError, match="no answer left"):
+        run(FakeText({}), cfg)

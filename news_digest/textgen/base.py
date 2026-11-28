@@ -1,1 +1,277 @@
-"""generate(), TextResult and errors (task T2.1)."""
+"""The text generation interface: generate(), TextResult and errors (architecture 3.5).
+
+`generate()` is shared by every text method. It builds the prompt of a task, calls the adapter, parses and
+validates the JSON answer, and retries once with the list of errors. An adapter only turns (system prompt,
+user input, JSON schema) into text plus usage.
+
+Files written in the run folder (spec 4.1), when `run_dir` is given:
+- `inputs/<task>.json`: the exact system prompt and the user input of every attempt (no secrets).
+- `outputs/<task>-<attempt>.txt`: the raw model output of every attempt, kept when the run fails.
+"""
+
+import json
+import threading
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Protocol
+
+import jsonschema
+
+from news_digest.config import TextConfig
+
+MAX_ATTEMPTS = 2  # the first try and one retry with the error list
+MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
+
+OnEvent = Callable[[dict], None]
+
+
+class TextGenError(Exception):
+    """Base class of every text generation error."""
+
+
+class ConfigError(TextGenError):
+    """The text method is not usable with this config (unknown method, bad base URL, missing key file)."""
+
+
+class AuthError(TextGenError):
+    """The provider refused the login or key (401, logged out)."""
+
+
+class ProviderError(TextGenError):
+    """The provider failed (429, 5xx, overloaded). `retryable` tells the caller if a later try may work."""
+
+    def __init__(self, message: str, *, retryable: bool):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class Timeout(TextGenError):
+    """The call took longer than `timeout_s`."""
+
+
+class Cancelled(TextGenError):
+    """The job was cancelled."""
+
+
+class InvalidOutput(TextGenError):
+    """The model output was still invalid after the retry. The raw outputs stay in `raw_paths`."""
+
+    def __init__(self, task: str, errors: list[str], raw_paths: list[Path], usage: "Usage | None" = None):
+        self.task = task
+        self.usage = usage if usage is not None else Usage()
+        self.errors = list(errors)
+        self.raw_paths = list(raw_paths)
+        shown = "; ".join(self.errors[:5]) + (f" (and {len(self.errors) - 5} more)" if len(self.errors) > 5 else "")
+        super().__init__(f"{task}: invalid model output after {MAX_ATTEMPTS} attempts: {shown}")
+
+
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None  # None when the method does not report a cost
+
+    def __add__(self, other: "Usage") -> "Usage":
+        cost = None if self.cost_usd is None or other.cost_usd is None else self.cost_usd + other.cost_usd
+        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens, cost)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "cost_usd": self.cost_usd}
+
+
+ZERO_USAGE = Usage(0, 0, 0.0)
+
+
+@dataclass(frozen=True)
+class AdapterRequest:
+    """What an adapter sends to the model. The adapter must not add tools, files or settings."""
+
+    task: str
+    system: str
+    user: str
+    schema: dict
+    cfg: TextConfig
+    attempt: int
+
+
+@dataclass(frozen=True)
+class AdapterResponse:
+    text: str
+    usage: Usage = field(default_factory=Usage)
+
+
+class Adapter(Protocol):
+    def complete(self, request: AdapterRequest, on_event: OnEvent, cancel: threading.Event) -> AdapterResponse: ...
+
+
+@dataclass(frozen=True)
+class Task:
+    """One text task: a prompt, a JSON schema and the app rules on top of the schema.
+
+    `system(inputs)` returns the system prompt, `user(inputs)` the user input, and `check(data, inputs)` the
+    list of rule errors (empty when the data is valid). The schema uses only the subset every provider accepts.
+    """
+
+    name: str
+    schema: dict
+    system: Callable[[dict], str]
+    user: Callable[[dict], str]
+    check: Callable[[Any, dict], list[str]]
+
+
+@dataclass(frozen=True)
+class TextResult:
+    data: Any
+    usage: Usage
+    attempts: int
+    raw_path: Path | None  # raw output of the attempt that passed
+    raw_paths: tuple[Path, ...] = ()
+
+
+def generate(
+    task: str | Task,
+    inputs: dict,
+    cfg: TextConfig,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    *,
+    adapter: Adapter | None = None,
+    run_dir: Path | None = None,
+) -> TextResult:
+    """Run one task: prompt, call, parse, validate, and one retry with the error list.
+
+    Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes adapter errors
+    (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry.
+    """
+    spec = task if isinstance(task, Task) else get_task(task)
+    if adapter is None:
+        adapter = adapter_for(cfg)
+    system = spec.system(inputs)
+    first_user = spec.user(inputs)
+    users: list[str] = []
+    raw_paths: list[Path] = []
+    usage = ZERO_USAGE
+    errors: list[str] = []
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        if cancel.is_set():
+            raise Cancelled(f"{spec.name}: cancelled")
+        user = first_user if attempt == 1 else retry_input(first_user, errors)
+        users.append(user)
+        if run_dir is not None:
+            _write_inputs(run_dir, spec.name, cfg, system, users)
+        on_event({"type": "detail", "task": spec.name, "detail": f"calling the model (attempt {attempt})"})
+        request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt)
+        response = adapter.complete(request, on_event, cancel)
+        usage = usage + response.usage
+        raw_path = _write_output(run_dir, spec.name, attempt, response.text) if run_dir is not None else None
+        if raw_path is not None:
+            raw_paths.append(raw_path)
+        on_event({"type": "stage", "stage": "validate", "task": spec.name, "attempt": attempt})
+        data, errors = parse_and_check(spec, response.text, inputs)
+        if not errors:
+            return TextResult(data, usage, attempt, raw_path, tuple(raw_paths))
+        on_event(
+            {
+                "type": "warning",
+                "task": spec.name,
+                "message": f"{spec.name}: attempt {attempt} gave invalid output ({len(errors)} errors)",
+                "errors": errors[:MAX_ERRORS_SHOWN],
+            }
+        )
+    raise InvalidOutput(spec.name, errors, raw_paths, usage)
+
+
+def parse_and_check(spec: Task, text: str, inputs: dict) -> tuple[Any, list[str]]:
+    """Parse the JSON text, check the schema, then the app rules. Returns (data, errors)."""
+    try:
+        data = json.loads(text)
+    except (ValueError, TypeError) as e:
+        return None, [f"output is not valid JSON ({e})"]
+    errors = schema_errors(spec.schema, data)
+    if errors:
+        return data, errors
+    return data, spec.check(data, inputs)
+
+
+def schema_errors(schema: dict, data: Any) -> list[str]:
+    """Readable JSON schema errors, like `for_you[0].slug: 'X' is not of type 'string'`."""
+    validator = jsonschema.Draft202012Validator(schema)
+    found = sorted(validator.iter_errors(data), key=lambda e: [str(p) for p in e.absolute_path])
+    return [f"{json_path(e.absolute_path)}: {_short(e.message)}" for e in found]
+
+
+def json_path(parts) -> str:
+    out = ""
+    for p in parts:
+        out += f"[{p}]" if isinstance(p, int) else (f".{p}" if out else str(p))
+    return out or "(top level)"
+
+
+def retry_input(first_user: str, errors: list[str]) -> str:
+    shown = errors[:MAX_ERRORS_SHOWN]
+    more = len(errors) - len(shown)
+    lines = "\n".join(f"- {e}" for e in shown)
+    if more > 0:
+        lines += f"\n- and {more} more errors of the same kinds"
+    return (
+        f"{first_user}\n\n<previous_answer_errors>\nYour previous answer was rejected by the app because of these "
+        f"errors:\n{lines}\nWrite the whole answer again with these errors fixed. Follow every rule above.\n"
+        "</previous_answer_errors>\n"
+    )
+
+
+def _short(message: str, limit: int = 200) -> str:
+    return message if len(message) <= limit else message[: limit - 3] + "..."
+
+
+def _write_inputs(run_dir: Path, task: str, cfg: TextConfig, system: str, users: list[str]) -> None:
+    folder = run_dir / "inputs"
+    folder.mkdir(parents=True, exist_ok=True)
+    body = {"task": task, "method": cfg.method, "model": cfg.model, "system": system, "user_inputs": users}
+    (folder / f"{task}.json").write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _write_output(run_dir: Path, task: str, attempt: int, text: str) -> Path:
+    folder = run_dir / "outputs"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{task}-{attempt}.txt"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def get_task(name: str) -> Task:
+    from news_digest.textgen.tasks import TASKS
+
+    try:
+        return TASKS[name]
+    except KeyError:
+        raise ValueError(f"unknown text task: {name}") from None
+
+
+def adapter_for(cfg: TextConfig) -> Adapter:
+    """The adapter of `cfg.method`. The real adapters come in T2.2 (claude_cli) and T2.3 (API methods)."""
+    raise ConfigError(f"text method {cfg.method!r} is not available in this version yet")
+
+
+__all__ = [
+    "MAX_ATTEMPTS",
+    "Adapter",
+    "AdapterRequest",
+    "AdapterResponse",
+    "AuthError",
+    "Cancelled",
+    "ConfigError",
+    "InvalidOutput",
+    "ProviderError",
+    "Task",
+    "TextGenError",
+    "TextResult",
+    "Timeout",
+    "Usage",
+    "adapter_for",
+    "generate",
+    "get_task",
+    "parse_and_check",
+    "schema_errors",
+]
