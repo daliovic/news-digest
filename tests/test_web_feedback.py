@@ -226,3 +226,14 @@ def test_store_toggle_and_recent(tmp_path):
             fb.toggle(conn, V2_RUN, "a", "love")
     finally:
         conn.close()
+
+
+def test_recent_sorts_by_time_across_utc_offsets(tmp_path):
+    conn = db.connect(tmp_path / db.DB_NAME)
+    try:
+        insert = "INSERT INTO feedback (run_id, item_key, kind, created_at) VALUES (?, ?, 'up', ?)"
+        conn.execute(insert, (V2_RUN, "new", "2026-11-28T08:45:00+00:00"))  # 09:45 in Tunis
+        conn.execute(insert, (V2_RUN, "imported", "2026-11-28T09:30:00+01:00"))  # 08:30 UTC, older
+        assert [e.item_key for e in fb.recent(conn)] == ["new", "imported"]
+    finally:
+        conn.close()

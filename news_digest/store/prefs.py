@@ -6,7 +6,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any
 
-from news_digest.config import WINDOW, Config
+from news_digest.config import Config, check_window
 
 
 def get_pref(conn: sqlite3.Connection, key: str, default: Any = None) -> Any:
@@ -85,13 +85,6 @@ class Prefs:
     muted_topics: tuple[str, ...]
 
 
-def window_hours(window: str) -> int:
-    m = WINDOW.match(window)
-    if not m:
-        raise ValueError(f"bad window: {window}")
-    return int(m[1]) * (24 if m[2] == "d" else 1)
-
-
 def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
     """Saved preferences over the config defaults. A saved value that is no longer valid (for example a model
     removed from `[text] models`) falls back to the config. `conn` None means no database yet."""
@@ -100,7 +93,7 @@ def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
         return get_pref(conn, key) if conn is not None else None
 
     window = pref("window")
-    if not isinstance(window, str) or not WINDOW.match(window):
+    if not isinstance(window, str) or check_window(window) is not None:
         window = cfg.digest.window
     model = pref("model")
     if model not in cfg.text.models:

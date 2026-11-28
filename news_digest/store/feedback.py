@@ -95,9 +95,14 @@ def run_state(conn: sqlite3.Connection, run_id: str) -> dict[str, set[str]]:
 
 
 def recent(conn: sqlite3.Connection, limit: int = 60) -> list[Event]:
-    """Active events, newest first (the "Recent feedback" list of the settings page)."""
+    """Active events, newest first (the "Recent feedback" list of the settings page).
+
+    Sorted by `julianday(created_at)`, which reads the UTC offset: imported events (`news-digest import`) and new
+    ones may carry different offsets, so the time strings alone do not sort in time order.
+    """
     rows = conn.execute(
-        "SELECT * FROM feedback WHERE undone_at IS NULL ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)
+        "SELECT * FROM feedback WHERE undone_at IS NULL ORDER BY julianday(created_at) DESC, id DESC LIMIT ?",
+        (limit,),
     ).fetchall()
     return [_event(r) for r in rows]
 
