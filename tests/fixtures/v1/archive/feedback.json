@@ -13,7 +13,7 @@
     "id": "f0a1b2c3d5",
     "ts": "2026-11-23T08:40:11+00:00",
     "run": "2026-11-23-0800",
-    "key": "5",
+    "key": "ref-5",
     "kind": "down",
     "headline": "Show HN: A tiny made-up text editor",
     "source": "Hacker News",
@@ -28,5 +28,15 @@
     "headline": "Fictional Bank of Examplia finds card skimmers on 12 machines",
     "source": "Example Security Wire",
     "area": "security"
+  },
+  {
+    "id": "f0a1b2c3d7",
+    "ts": "2026-11-23T08:43:05+00:00",
+    "run": "2026-11-23-0800",
+    "key": "sample-nas-vendor-ends-updates-for-older-models",
+    "kind": "up",
+    "headline": "Sample NAS vendor ends updates for older models",
+    "source": "r/examplehomelab",
+    "area": "forums"
   }
 ]

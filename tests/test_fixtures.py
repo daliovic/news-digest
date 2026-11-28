@@ -207,6 +207,34 @@ def test_v1_sources_feedback_and_settings(fixtures):
     assert (v1 / "profile.md").read_text(encoding="utf-8").startswith("# Reader profile")
 
 
+def old_feedback_keys(digest):
+    """The keys the old app gives digest items (render.py fb_attrs): slug, else ref-<N>, else slug(headline)."""
+    keys = set()
+    items = list(digest["for_you"])
+    for section in digest["sections"]:
+        items += section.get("items", []) + [i for g in section.get("groups", []) for i in g["items"]]
+    for item in items:
+        first = item if "ref" in item or "url" in item else (item.get("links") or [{}])[0]
+        if item.get("slug"):
+            keys.add(item["slug"])
+        elif "ref" in first:
+            keys.add(f"ref-{first['ref']}")
+        else:
+            keys.add(re.sub(r"[^a-z0-9-]+", "-", item["headline"].lower()).strip("-")[:60])
+    return keys
+
+
+def test_v1_feedback_keys_match_the_old_app(fixtures):
+    archive = fixtures / "v1" / "archive"
+    events = load(archive / "feedback.json")
+    shapes = set()
+    for e in events:
+        assert e["key"] in old_feedback_keys(load(archive / e["run"] / "digest.json")), e["key"]
+        shapes.add("ref" if re.fullmatch(r"ref-\d+", e["key"]) else "slug")
+    assert shapes == {"ref", "slug"}
+    assert "sample-nas-vendor-ends-updates-for-older-models" in {e["key"] for e in events}  # Reddit item, URL only
+
+
 def test_no_em_dashes_in_fixtures(fixtures):
     for path in fixtures.rglob("*"):
         if path.is_file():

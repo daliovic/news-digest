@@ -21,6 +21,9 @@ Old format (today's `~/news-digests` archive, for the v1 renderer and `news-dige
   `brief.txt` and a version 1 `digest.json` (int refs, `meta`, Reddit items with `url`). Two runs, the second
   with a `previous` that points to the first.
 - `v1/archive/feedback.json`: feedback events (`id`, `ts`, `run`, `key`, `kind`, `headline`, `source`, `area`).
+  `key` has the three shapes the old app writes (render.py `fb_attrs`): the story slug when there is one,
+  `ref-<N>` for an item with a brief ref and no slug, and a slug of the headline for an item with only a URL
+  (a Reddit post). `news-digest import` turns `ref-<N>` into the ref `N` and keeps the other two as they are.
 - `v1/archive/settings.json`: `model`, `window`, `muted_sources`, `muted_topics`.
 - `v1/sources.json`: old sources format with a separate `"reddit": {section: [subreddits]}` map.
 - `v1/profile.md`: a synthetic reader profile.
