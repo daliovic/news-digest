@@ -1,14 +1,18 @@
 """The run page, the job API and the SSE log (spec 5 and 6), behind the security layer."""
 
+import asyncio
 import datetime as dt
 import json
+import os
 import re
+import signal
 import threading
 
 import pytest
 from starlette.testclient import TestClient
 
-from news_digest.jobs import JobRunner
+from news_digest.jobs import LOCK_NAME, JobLock, JobRunner
+from news_digest.store import db
 from news_digest.web import app as web_app
 from tests.job_helpers import WAIT_S, Clock, FakeDigest
 from tests.web_data import make_config, make_data_dir
@@ -264,3 +268,82 @@ def test_run_page_has_no_inline_script(data_dir, clock):
     html = Site(data_dir, clock).client.get("/jobs").text
     assert re.findall(r"<script[^>]*>", html) == ['<script src="/static/app.js?v=0.1.0.dev0">']
     assert " on" + "click=" not in html and "style=" not in html
+
+
+# --- stale rows and stopping the app ----------------------------------------------------------------------
+
+
+def test_a_stale_cli_row_shows_failed_and_run_now_is_enabled(data_dir, clock):
+    """A `news-digest run` killed without cleanup leaves its row `running`; the lock is free again."""
+    site = Site(data_dir, clock)
+    conn = db.connect(data_dir / db.DB_NAME)
+    conn.execute(
+        "INSERT INTO jobs (kind, run_id, status, trigger, started_at) "
+        "VALUES ('digest', '2026-11-28-0830', 'running', 'cli', '2026-11-28T08:30:00+01:00')"
+    )
+    conn.close()
+    html = site.client.get("/jobs").text
+    assert 'data-status="failed"' in html and "app restarted" in html
+    assert re.search(r'<button class="btn btn-primary" type="submit" data-run-now>', html)
+    assert site.runner.get(1).status == "failed"
+
+
+def test_a_cli_row_stays_running_while_its_process_holds_the_lock(data_dir, clock):
+    site = Site(data_dir, clock)
+    conn = db.connect(data_dir / db.DB_NAME)
+    conn.execute("INSERT INTO jobs (kind, status, trigger, started_at) VALUES ('digest', 'running', 'cli', 'x')")
+    conn.close()
+    other = JobLock(data_dir / LOCK_NAME)
+    assert other.acquire()
+    try:
+        html = site.client.get("/jobs").text
+        assert 'data-status="running"' in html and re.search(r"data-run-now disabled", html)
+    finally:
+        other.release()
+
+
+def test_shutdown_cancels_the_job_and_ends_open_live_logs(data_dir, clock):
+    gate = threading.Event()
+    fake = FakeDigest(gate)
+    site = Site(data_dir, clock, fake)
+    job = site.start().json()
+    assert fake.fetching.wait(WAIT_S)
+    ended = threading.Event()
+    with site.client.stream("GET", job["events_url"]) as r:
+        timer = threading.Timer(0.3, site.runner.shutdown)
+        timer.start()
+        for _ in r.iter_lines():
+            pass  # the stream ends without waiting for the job to be final
+        ended.set()
+    timer.join()
+    assert ended.is_set()
+    assert site.wait(job["id"]).status == "cancelled"
+    clock.advance(minutes=1)
+    refused = site.start()
+    assert refused.status_code == 503 and "stopping" in refused.json()["error"]
+
+
+class _FakeServer:
+    def __init__(self):
+        self.should_exit = False
+        self.force_exit = False
+
+    async def serve(self):
+        while not self.should_exit:
+            await asyncio.sleep(0.01)
+
+
+def test_a_stop_signal_runs_on_stop_before_the_servers_stop():
+    calls = []
+    servers = [_FakeServer(), _FakeServer()]
+
+    def on_stop():
+        calls.append([s.should_exit for s in servers])
+
+    async def main():
+        asyncio.get_running_loop().call_later(0.05, os.kill, os.getpid(), signal.SIGTERM)
+        await web_app._run_servers(servers, on_stop=on_stop)
+
+    asyncio.run(main())
+    assert calls == [[False, False]]
+    assert all(s.should_exit for s in servers)

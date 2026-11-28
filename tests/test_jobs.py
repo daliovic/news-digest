@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import os
 import shutil
+import signal
 import sqlite3
 import threading
 
@@ -389,7 +391,7 @@ def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch):
     seen = {}
     runner = runner_for(cfg, clock)
 
-    async def no_servers(servers):
+    async def no_servers(servers, on_stop=None):
         for _ in range(200):  # the scheduler's first check (the catch-up) runs in its thread
             if len(runner.recent()) == 2:
                 break
@@ -442,3 +444,49 @@ def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
     assert finish(runner, runner.start("digest", "manual", model="haiku")).status == "ok"
     assert {r.cfg.model for r in fake2.requests} == {"haiku"}
     assert runner.default_model() == "opus"
+
+
+# --- `news-digest run` stopped by a signal ------------------------------------------------------------
+
+
+def signal_when_fetching(fake, signum):
+    def send():
+        if fake.fetching.wait(WAIT_S):
+            os.kill(os.getpid(), signum)
+
+    threading.Thread(target=send, daemon=True).start()
+
+
+@pytest.mark.parametrize("signum", [signal.SIGINT, signal.SIGTERM])
+def test_cli_run_cancels_the_job_on_ctrl_c_or_sigterm(cfg, tmp_path, monkeypatch, capsys, signum):
+    fake = FakeDigest(threading.Event())  # the gate stays closed: the job waits at fetch until cancelled
+    monkeypatch.setattr(jobs, "run_digest_job", fake)
+    signal_when_fetching(fake, signum)
+    before = signal.getsignal(signal.SIGTERM)
+    assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run"]) == 130
+    assert signal.getsignal(signal.SIGTERM) == before  # restored
+    [job] = rows(cfg, "SELECT status FROM jobs")
+    assert job["status"] == "cancelled"
+    assert rows(cfg, "SELECT status FROM runs") == [{"status": "cancelled"}]
+    assert "cancelling the job" in capsys.readouterr().err
+
+
+def test_cli_run_waits_a_bounded_time_after_cancel(cfg, tmp_path, monkeypatch, capsys):
+    release, ended = threading.Event(), threading.Event()
+    fetching = threading.Event()
+
+    def stubborn(cfg_, run_id, conn, on_event, cancel, **kw):  # ignores cancel
+        fetching.set()
+        release.wait(WAIT_S)
+        ended.set()
+
+    fake = type("F", (), {"fetching": fetching})()
+    monkeypatch.setattr(jobs, "run_digest_job", stubborn)
+    monkeypatch.setattr(jobs, "SHUTDOWN_WAIT_S", 0.2)
+    signal_when_fetching(fake, signal.SIGTERM)
+    try:
+        assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run"]) == 1
+        assert "did not stop in time" in capsys.readouterr().err
+    finally:
+        release.set()
+        assert ended.wait(WAIT_S)

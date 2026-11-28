@@ -4,8 +4,10 @@
 """
 
 import argparse
+import contextlib
+import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from news_digest import __version__
@@ -101,9 +103,11 @@ def cmd_import(args: argparse.Namespace) -> int:
 def cmd_run(args: argparse.Namespace) -> int:
     """One digest job in this process, with the same job rows, event file and lock as the app.
 
-    Exit codes: 0 ok, 1 failed (or refused, for example while another job runs), 130 cancelled (Ctrl-C).
+    Ctrl-C and SIGTERM cancel the job and wait for it to end, at most SHUTDOWN_WAIT_S.
+    Exit codes: 0 ok, 1 failed (or refused, for example while another job runs, or the job did not stop in
+    time), 130 cancelled.
     """
-    from news_digest.jobs import JobError, JobRunner, event_text
+    from news_digest.jobs import SHUTDOWN_WAIT_S, JobError, JobRunner, event_text
 
     try:
         cfg = load_config(args.config)
@@ -123,18 +127,45 @@ def cmd_run(args: argparse.Namespace) -> int:
         print(f"news-digest run: {e}", file=sys.stderr)
         return 1
     print(f"job {job.id}, run {job.run_id}", file=sys.stderr, flush=True)
-    try:
-        while not runner.wait(job.id, timeout=0.5):
-            pass
-    except KeyboardInterrupt:
-        runner.cancel(job.id)
-        runner.wait(job.id)
+    with _sigterm_as_interrupt():
+        try:
+            while not runner.wait(job.id, timeout=0.5):
+                pass
+        except KeyboardInterrupt:
+            print("news-digest run: cancelling the job", file=sys.stderr, flush=True)
+            runner.cancel(job.id)
+            try:
+                stopped = runner.wait(job.id, SHUTDOWN_WAIT_S)
+            except KeyboardInterrupt:  # a second Ctrl-C or SIGTERM: stop waiting
+                stopped = False
+            if not stopped:
+                print(f"news-digest run: job {job.id} did not stop in time", file=sys.stderr)
+                return 1
     final = runner.get(job.id)
     status = final.status if final else "failed"
     if status == "ok":
         print(f"digest saved in {cfg.data_dir / 'runs' / job.run_id}")
         return 0
     return 130 if status == "cancelled" else 1
+
+
+@contextlib.contextmanager
+def _sigterm_as_interrupt() -> Iterator[None]:
+    """SIGTERM (from a timer, cron or `kill`) cancels the job like Ctrl-C, so its row and its model process
+    end cleanly. Signal handlers can only be set in the main thread; elsewhere nothing changes."""
+
+    def interrupt(signum: int, frame: object) -> None:
+        raise KeyboardInterrupt
+
+    try:
+        previous = signal.signal(signal.SIGTERM, interrupt)
+    except ValueError:  # not the main thread
+        yield
+        return
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 COMMANDS = {"serve": cmd_serve, "run": cmd_run, "import": cmd_import}

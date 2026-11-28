@@ -17,7 +17,7 @@ import json
 import logging
 import signal
 import sqlite3
-from collections.abc import Generator, Iterator
+from collections.abc import Callable, Generator, Iterator
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -38,7 +38,16 @@ from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
 from news_digest.config import Config, ensure_data_dir
-from news_digest.jobs import EventReader, Job, JobError, JobRunner, event_text, read_events, stage_states
+from news_digest.jobs import (
+    SHUTDOWN_WAIT_S,
+    EventReader,
+    Job,
+    JobError,
+    JobRunner,
+    event_text,
+    read_events,
+    stage_states,
+)
 from news_digest.pipeline.refs import REF
 from news_digest.scheduler import Scheduler
 from news_digest.store import db
@@ -72,7 +81,6 @@ MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {"prefs": "Preferences saved", "profile": "Profile saved", "sources": "Sources saved"}
 SSE_POLL_S = 0.4
 SSE_KEEPALIVE_S = 15.0
-SHUTDOWN_WAIT_S = 20.0  # a CLI adapter gets SIGINT, then SIGTERM after 10 s, then SIGKILL 5 s later
 
 log = logging.getLogger("news_digest.web")
 
@@ -434,8 +442,8 @@ class App:
     # --- jobs (spec 5 and 6: run page, start, state, SSE log, cancel)
 
     async def jobs_page(self, request: Request, error: str | None = None, status: int = 200) -> Response:
+        running = self.runner.running()  # first: it marks a stale `running` row failed
         jobs = self.runner.recent()
-        running = self.runner.running()
         shown: Job | None = None
         wanted = request.query_params.get("job")
         if wanted:
@@ -512,6 +520,8 @@ class App:
                     yield _sse(json.dumps(_event_json(event), ensure_ascii=False), event_id=n)
                 if state.final:
                     yield _sse(json.dumps(self._job_json(state)), event="end")
+                    return
+                if self.runner.stopping.is_set():  # the app stops: uvicorn waits for open responses
                     return
                 if lines:
                     quiet = 0.0
@@ -795,10 +805,17 @@ class _ListenerServer(uvicorn.Server):
         yield
 
 
-async def _run_servers(servers: list[_ListenerServer]) -> None:
+async def _run_servers(servers: list[_ListenerServer], on_stop: Callable[[], Any] | None = None) -> None:
+    """Serve until SIGINT or SIGTERM. `on_stop` runs at the first signal, before the servers stop: uvicorn
+    waits for open responses (a live job log), so the job must be cancelled and the logs ended first."""
     loop = asyncio.get_running_loop()
 
     def stop() -> None:
+        if on_stop is not None and not any(server.should_exit for server in servers):
+            try:
+                on_stop()
+            except Exception:
+                log.exception("stopping the jobs failed")
         for server in servers:
             if server.should_exit:
                 server.force_exit = True
@@ -849,10 +866,10 @@ def serve(cfg: Config, tailscale: TailscaleInfo | None = None, runner: JobRunner
     scheduler = Scheduler(cfg, runner)
     scheduler.start()
     try:
-        asyncio.run(_run_servers(servers))
+        asyncio.run(_run_servers(servers, on_stop=runner.shutdown))
     finally:
         scheduler.stop()
-        job = runner.cancel_current()
+        job = runner.shutdown()
         if job is not None:
             print(f"news-digest: cancelling job {job.id} before stopping", flush=True)
             runner.wait(job.id, SHUTDOWN_WAIT_S)

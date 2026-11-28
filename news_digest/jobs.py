@@ -41,6 +41,7 @@ FINAL_STATUSES = ("ok", "failed", "cancelled")
 LOCK_NAME = ".lock"
 RESTARTED = "app restarted"
 RECENT_JOBS = 20
+SHUTDOWN_WAIT_S = 20.0  # a CLI adapter gets SIGINT, then SIGTERM after 10 s, then SIGKILL 5 s later
 
 # The stages that `run_digest` sends, in order, with the label the run page shows.
 DIGEST_STAGES = (
@@ -317,6 +318,7 @@ class JobRunner:
         self._now = now or (lambda: dt.datetime.now(dt.UTC))
         self._mutex = threading.Lock()
         self._active: _Active | None = None
+        self.stopping = threading.Event()  # set by `shutdown()`: no new job, and live logs end
 
     # --- start and stop
 
@@ -340,6 +342,8 @@ class JobRunner:
             raise JobError(f"unknown job kind: {kind!r}", 400)
         hours, chosen_model = self._digest_options(window, model)
         with self._mutex:
+            if self.stopping.is_set():
+                raise JobError("the app is stopping", 503)
             if self._active is not None:
                 raise JobError(f"job {self._active.job.id} is running; wait for it or cancel it")
             ensure_data_dir(self.cfg)
@@ -379,6 +383,12 @@ class JobRunner:
         if job.final:
             raise JobError(f"job {job_id} is not running (it is {job.status})")
         raise JobError(f"job {job_id} runs in another process (news-digest run); stop it there")
+
+    def shutdown(self) -> Job | None:
+        """The app stops: refuse new jobs, end the live logs (`stopping`) and cancel the running job.
+        Returns the job that was cancelled, if any."""
+        self.stopping.set()
+        return self.cancel_current()
 
     def cancel_current(self) -> Job | None:
         """Cancel the job of this runner, if one runs (the app stops)."""
@@ -426,8 +436,15 @@ class JobRunner:
         return [Job.from_row(r) for r in self._query("SELECT * FROM jobs ORDER BY id DESC LIMIT ?", (limit,))]
 
     def running(self) -> Job | None:
-        """The job that runs now, in this process or in `news-digest run`."""
-        rows = self._query("SELECT * FROM jobs WHERE status = 'running' ORDER BY id DESC LIMIT 1", ())
+        """The job that runs now, in this process or in `news-digest run`.
+
+        A `running` row of a process that ended without finishing it (a killed `news-digest run`) is stale:
+        when no job runs here and the lock is free, `recover()` marks it failed first.
+        """
+        sql = "SELECT * FROM jobs WHERE status = 'running' ORDER BY id DESC LIMIT 1"
+        rows = self._query(sql, ())
+        if rows and not self.is_active(rows[0]["id"]) and self.recover():
+            rows = self._query(sql, ())
         return Job.from_row(rows[0]) if rows else None
 
     def is_active(self, job_id: int) -> bool:
