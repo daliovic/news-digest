@@ -196,8 +196,14 @@ EXAMPLE_PROMPT = (
 )
 
 
-def cmd_init(args: argparse.Namespace, ask: Callable[[str], str] = input, interactive: bool | None = None) -> int:
+def cmd_init(
+    args: argparse.Namespace,
+    ask: Callable[[str], str] = input,
+    interactive: bool | None = None,
+    is_free: Callable[[int], bool] | None = None,
+) -> int:
     from news_digest.init import InitError, init_files
+    from news_digest.ports import busy_hint, port_free
     from news_digest.resources import examples_dir
 
     choice = args.examples
@@ -223,6 +229,16 @@ def cmd_init(args: argparse.Namespace, ask: Callable[[str], str] = input, intera
         print("\n".join([*done, *(f"news-digest init: {err}" for err in e.errors)]), file=sys.stderr)
         return 1
     print("\n".join(report.lines()))
+    if report.config is not None:
+        free = is_free or port_free
+        server = report.config.server
+        ports = [("port", server.port)] + (
+            [("local_port", server.local_port)] if server.remote_access == "tailscale" else []
+        )
+        taken = tuple(port for _, port in ports)
+        for key, port in ports:
+            if not free(port):
+                print(f"\nNote: {busy_hint(key, port, free, avoid=taken)}.")
     print(
         "\nNext: check timezone, [text] (method and model) and [radio] in the config, then run "
         "`news-digest doctor` and `news-digest serve`."

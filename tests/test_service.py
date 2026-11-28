@@ -1,5 +1,6 @@
 """`news-digest install-service` (news_digest/service.py), in a temp HOME. It never runs systemctl for real."""
 
+import socket
 import stat
 import subprocess
 from pathlib import Path
@@ -11,6 +12,7 @@ from news_digest.service import (
     DEFAULT_UNIT,
     OLD_UNIT,
     ServiceError,
+    environment_quote,
     install,
     plan_service,
     render_unit,
@@ -18,6 +20,10 @@ from news_digest.service import (
     unit_dir,
     unit_name,
 )
+
+
+def FREE(port):
+    return True
 
 
 @pytest.fixture
@@ -112,8 +118,8 @@ def test_enable_needs_yes(home, no_systemctl, capsys):
 
 def test_enable_runs_systemctl_through_the_runner(home):
     ran = []
-    plan = plan_service(None, None, {"HOME": str(home)})
-    lines = install(plan, yes=True, enable=True, runner=lambda argv: ran.append(list(argv)) or 0)
+    plan = plan_service(None, None, {"HOME": str(home), "PATH": "/usr/bin"})
+    lines = install(plan, yes=True, enable=True, runner=lambda argv: ran.append(list(argv)) or 0, is_free=FREE)
     assert ran == [
         ["systemctl", "--user", "daemon-reload"],
         ["systemctl", "--user", "enable", "--now", DEFAULT_UNIT],
@@ -123,9 +129,9 @@ def test_enable_runs_systemctl_through_the_runner(home):
 
 
 def test_enable_failure_is_reported(home):
-    plan = plan_service(None, None, {"HOME": str(home)})
+    plan = plan_service(None, None, {"HOME": str(home), "PATH": "/usr/bin"})
     with pytest.raises(ServiceError, match="exit code 1"):
-        install(plan, yes=True, enable=True, runner=lambda argv: 1)
+        install(plan, yes=True, enable=True, runner=lambda argv: 1, is_free=FREE)
 
 
 def test_bad_config_is_refused(home, no_systemctl, capsys):
@@ -144,7 +150,7 @@ def test_xdg_config_home(tmp_path):
 
 def test_config_path_is_absolute(home, tmp_path, monkeypatch):
     monkeypatch.chdir(home / ".config")
-    plan = plan_service("news-digest/config.toml", None, {"HOME": str(home)})
+    plan = plan_service("news-digest/config.toml", None, {"HOME": str(home), "PATH": "/usr/bin"})
     assert f"--config {home / '.config' / 'news-digest' / 'config.toml'} serve" in plan.text
 
 
@@ -154,4 +160,89 @@ def test_quoting():
     assert systemd_quote('/x"y') == '"/x\\"y"'
     assert systemd_quote("/50%/$HOME") == "/50%%/$$HOME"
     with pytest.raises(ServiceError):
-        render_unit("/usr/bin/python3", Path("/a\nb"))
+        render_unit("/usr/bin/python3", Path("/a\nb"), "/usr/bin")
+
+
+def write_config(home: Path, body: str) -> None:
+    (home / ".config" / "news-digest" / "config.toml").write_text(f'data_dir = "{home / "data"}"\n{body}')
+
+
+def test_unit_sets_the_install_time_path(home, no_systemctl, monkeypatch):
+    monkeypatch.setenv("PATH", "/home/u/.local/bin:/opt/my tools/bin:/usr/bin")
+    assert cli.main(["install-service", "--yes"]) == 0
+    text = unit_path(home).read_text()
+    assert 'Environment="PATH=/home/u/.local/bin:/opt/my tools/bin:/usr/bin"\n' in text
+
+
+def test_no_path_is_refused(home):
+    with pytest.raises(ServiceError, match="PATH is not set"):
+        plan_service(None, None, {"HOME": str(home)})
+
+
+def test_environment_quote():
+    assert environment_quote("PATH=/a:/b") == '"PATH=/a:/b"'
+    assert environment_quote('PATH=/50%/$x/"q"\\') == '"PATH=/50%%/$x/\\"q\\"\\\\"'
+    with pytest.raises(ServiceError, match="line break"):
+        render_unit("/usr/bin/python3", Path("/c.toml"), "/usr/bin\n/x")
+
+
+def test_keys_from_environment_variables_give_warnings(home, no_systemctl, capsys):
+    write_config(
+        home,
+        '[server]\nport = 18010\n[text]\nmethod = "openai_compat"\nbase_url = "https://api.example.test/v1"\n'
+        'model = "m"\nmodels = ["m"]\napi_key_env = "ND_TEXT_KEY"\n[tts]\napi_key_env = "ND_TTS_KEY"\n'
+        '[reddit]\nclient_id = "abcdefgh12"\nclient_secret_env = "ND_REDDIT"\n',
+    )
+    assert cli.main(["install-service"]) == 0
+    out = capsys.readouterr().out
+    for key, var in [
+        ("text.api_key_env", "ND_TEXT_KEY"),
+        ("tts.api_key_env", "ND_TTS_KEY"),
+        ("reddit.client_secret_env", "ND_REDDIT"),
+    ]:
+        assert f"warning: {key} = '{var}'" in out
+    assert out.count("EnvironmentFile=") == 3
+
+
+def test_key_files_give_no_warning(home, no_systemctl, capsys):
+    assert cli.main(["install-service"]) == 0
+    assert "warning:" not in capsys.readouterr().out
+
+
+@pytest.fixture
+def busy_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        yield s.getsockname()[1]
+
+
+def test_enable_is_refused_while_the_port_is_in_use(home, busy_port, no_systemctl, capsys):
+    write_config(home, f"[server]\nport = {busy_port}\n")
+    assert cli.main(["install-service", "--yes", "--enable"]) == 1
+    err = capsys.readouterr().err
+    assert f"port {busy_port} ([server] port) is in use" in err
+    assert "set [server] port = " in err
+    assert not unit_path(home).exists()  # refused before anything is written
+
+
+def test_dry_run_says_the_port_is_in_use(home, busy_port, no_systemctl, capsys):
+    write_config(home, f"[server]\nport = {busy_port}\n")
+    assert cli.main(["install-service"]) == 0
+    out = capsys.readouterr().out
+    assert f"warning: port {busy_port} ([server] port) is in use" in out
+    assert "`enable --now` would fail" in out
+
+
+def test_tailscale_mode_checks_the_local_port_too(home):
+    write_config(
+        home,
+        '[server]\nport = 18020\nlocal_port = 18021\nremote_access = "tailscale"\n'
+        'allowed_logins = ["me@example.test"]\n',
+    )
+    plan = plan_service(None, None, {"HOME": str(home), "PATH": "/usr/bin"})
+    assert plan.ports == [("port", 18020), ("local_port", 18021)]
+    with pytest.raises(ServiceError) as exc:
+        install(plan, yes=True, enable=True, runner=lambda argv: 0, is_free=lambda port: port != 18021)
+    assert "port 18021 ([server] local_port) is in use" in str(exc.value)
+    assert "set [server] local_port = 18022" in str(exc.value)

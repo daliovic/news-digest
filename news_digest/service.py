@@ -7,7 +7,12 @@ Rules:
   needs `--yes`). Otherwise it prints those commands for the user to run.
 - `news-digest.service` is refused: that name belongs to the old app's unit, which this command never touches.
 - The unit runs this same Python (`sys.executable -m news_digest`) with the config path made absolute, so it keeps
-  working after `uv tool upgrade` and never depends on the shell's PATH or working folder.
+  working after `uv tool upgrade` and never depends on the working folder.
+- The systemd user manager has its own short PATH (no `~/.local/bin`, where `claude` usually is), so the unit
+  sets `PATH` to the PATH at install time. Variables named by `api_key_env` or `client_secret_env` do not reach the
+  service, so each one gives a warning (use the key file, or add an `EnvironmentFile=` line to the unit).
+- `--enable` is refused while a port of `[server]` is in use (for example by the old app on 8765): the unit could
+  not bind it and would restart forever. The dry run says so too, with a free port to use instead.
 """
 
 import os
@@ -18,7 +23,8 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from news_digest.config import load_config_file, resolve_config_path
+from news_digest.config import Config, load_config_file, resolve_config_path
+from news_digest.ports import busy_hint, port_free
 
 DEFAULT_UNIT = "news-digest-app.service"
 OLD_UNIT = "news-digest.service"  # the old app's unit (plan M10): never written, enabled or started here
@@ -38,7 +44,8 @@ class ServicePlan:
     unit_path: Path
     text: str
     port: int
-    lines: list[str] = field(default_factory=list)
+    ports: list[tuple[str, int]] = field(default_factory=list)  # ([server] key, port) the service listens on
+    warnings: list[str] = field(default_factory=list)
 
 
 def unit_name(raw: str | None) -> str:
@@ -74,10 +81,15 @@ def systemd_quote(arg: str) -> str:
     return '"' + arg.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-def render_unit(python: str, config_path: Path) -> str:
+def environment_quote(assignment: str) -> str:
+    """One `NAME=value` of an Environment= line. systemd expands `%` there (not `$`), so only `%` is doubled."""
+    return '"' + assignment.replace("%", "%%").replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def render_unit(python: str, config_path: Path, path_env: str) -> str:
     argv = [python, "-m", "news_digest", "--config", str(config_path), "serve"]
-    if any(c in a for a in argv for c in "\n\r\0"):
-        raise ServiceError("the Python or config path has a line break or a NUL character")
+    if any(c in a for a in [*argv, path_env] for c in "\n\r\0"):
+        raise ServiceError("the Python path, config path or PATH has a line break or a NUL character")
     exec_start = " ".join(systemd_quote(a) for a in argv)
     return (
         "# Written by `news-digest install-service`. Remove this file to uninstall.\n"
@@ -90,6 +102,8 @@ def render_unit(python: str, config_path: Path) -> str:
         "Restart=on-failure\n"
         "RestartSec=5\n"
         "Environment=PYTHONUNBUFFERED=1\n"
+        "# The PATH of `news-digest install-service`, so the service finds `claude` and `ffmpeg` like your shell.\n"
+        f"Environment={environment_quote('PATH=' + path_env)}\n"
         "\n"
         "[Install]\n"
         "WantedBy=default.target\n"
@@ -105,7 +119,40 @@ def plan_service(
     cfg = load_config_file(config_path)  # refuse to install a service whose config does not load
     if not Path(python).is_absolute():
         raise ServiceError(f"the Python path {python!r} is not absolute")
-    return ServicePlan(unit, unit_dir(environ) / unit, render_unit(python, config_path), cfg.server.port)
+    path_env = environ.get("PATH", "")
+    if not path_env:
+        raise ServiceError("PATH is not set; the service needs it to find `claude` and `ffmpeg`")
+    ports = [("port", cfg.server.port)]
+    if cfg.server.remote_access == "tailscale":
+        ports.append(("local_port", cfg.server.local_port))
+    return ServicePlan(
+        unit,
+        unit_dir(environ) / unit,
+        render_unit(python, config_path, path_env),
+        cfg.server.port,
+        ports,
+        env_key_warnings(cfg),
+    )
+
+
+def env_key_warnings(cfg: Config) -> list[str]:
+    """One warning per key that comes from an environment variable: the service does not see your shell's."""
+    named = [("text.api_key_env", cfg.text.api_key_env)]
+    named += [(f"text.tasks.{t}.api_key_env", tc.api_key_env) for t, tc in cfg.text_tasks.items()]
+    named.append(("tts.api_key_env", cfg.tts.api_key_env))
+    if cfg.reddit is not None:
+        named.append(("reddit.client_secret_env", cfg.reddit.client_secret_env))
+    out, seen = [], set()
+    for key, var in named:
+        if not var or (key.startswith("text.tasks.") and var == cfg.text.api_key_env) or (key, var) in seen:
+            continue
+        seen.add((key, var))
+        out.append(
+            f"warning: {key} = {var!r}: the service does not see variables from your shell. Use the key file "
+            "(api_key_file or client_secret_file, mode 600), or add EnvironmentFile=<file with NAME=value lines, "
+            "mode 600> to the [Service] part of the unit."
+        )
+    return out
 
 
 def install(
@@ -114,11 +161,20 @@ def install(
     yes: bool,
     enable: bool,
     runner: Runner | None = None,
+    is_free: Callable[[int], bool] = port_free,
 ) -> list[str]:
     """Print (dry run) or write the unit. Returns the lines to show. Raises ServiceError."""
     if enable and not yes:
         raise ServiceError("--enable needs --yes")
-    lines = []
+    taken = tuple(port for _, port in plan.ports)
+    busy = [busy_hint(key, port, is_free, avoid=taken) for key, port in plan.ports if not is_free(port)]
+    if enable and busy:
+        raise ServiceError(
+            "not enabled: " + "; ".join(busy) + ". The service could not listen there and would restart "
+            "every 5 seconds. Change the port (or stop the program that uses it), then run this again."
+        )
+    lines = list(plan.warnings)
+    lines += [f"warning: {hint}: `enable --now` would fail until it is free." for hint in busy]
     if plan.unit_path.exists() or plan.unit_path.is_symlink():
         same = plan.unit_path.is_file() and plan.unit_path.read_text(encoding="utf-8") == plan.text
         if not same:

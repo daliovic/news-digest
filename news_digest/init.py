@@ -16,7 +16,7 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from news_digest.config import ConfigError, ensure_data_dir, load_config_file, system_timezone
+from news_digest.config import Config, ConfigError, ensure_data_dir, load_config_file, system_timezone
 
 CONFIG_EXAMPLE = "config.example.toml"
 # The two example sets of spec section 1: generic ones, and Daly's Tunisia profile and feeds.
@@ -41,6 +41,7 @@ class InitError(Exception):
 class InitReport:
     written: list[Path] = field(default_factory=list)
     kept: list[Path] = field(default_factory=list)
+    config: Config | None = None  # the config that was written or kept, once it loads
 
     def lines(self) -> list[str]:
         out = [f"wrote {p}" for p in self.written]
@@ -75,6 +76,7 @@ def init_files(config_path: Path, example_set: str, examples: Path, timezone: st
             [*e.errors, "the profile and sources were not copied: fix the config, then run `news-digest init` again"],
             report.lines(),
         ) from None
+    report.config = cfg
     data_dir = ensure_data_dir(cfg)
     _write_new(sources[profile_name].read_bytes(), data_dir / "profile.md", report)
     _write_new(sources[sources_name].read_bytes(), data_dir / "sources.json", report)

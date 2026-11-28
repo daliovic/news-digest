@@ -394,9 +394,14 @@ news-digest install-service                                # optional: systemd u
   in tailscale mode, and whether the ports are free. It exits with 1 when a check fails.
 - `install-service [--name UNIT] [--yes] [--enable]`: prints the unit
   (`~/.config/systemd/user/news-digest-app.service` by default) and writes it only with `--yes`, never over an
-  existing file. The unit runs `<this python> -m news_digest --config <absolute path> serve`. `--enable` (with
-  `--yes`) also runs `systemctl --user daemon-reload` and `enable --now`; without it the commands are printed, with
-  the `loginctl enable-linger $USER` note. The name `news-digest.service` is refused: it belongs to the old app.
+  existing file. The unit runs `<this python> -m news_digest --config <absolute path> serve`, with
+  `Environment="PATH=<PATH at install time>"` (the systemd user manager's own PATH has no `~/.local/bin`, so it
+  would not find `claude`). A key named by `api_key_env` or `client_secret_env` gives a warning: the service does
+  not see shell variables, so use the key file or an `EnvironmentFile=` line. `--enable` (with `--yes`) also runs
+  `systemctl --user daemon-reload` and `enable --now`, and is refused while `[server] port` (or `local_port` in
+  tailscale mode) is in use, with a free port to use instead; the dry run warns about it too. Without `--enable`
+  the commands are printed, with the `loginctl enable-linger $USER` note. The name `news-digest.service` is refused:
+  it belongs to the old app. `init` also prints a free port when the configured one is in use.
 - The wheel carries `examples/` as `news_digest/examples` (hatch `force-include`); a source checkout uses the
   repo's `examples/`.
 
