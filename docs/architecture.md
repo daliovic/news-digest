@@ -122,6 +122,13 @@ The app does all data work in code. The model only judges and writes JSON, with 
    fails with a clear message, and the raw model output is kept in the run folder.
 7. **Save**: `digest.json` in the run folder, a run row in SQLite with stats, cost and warnings.
 
+`pipeline/digest.py` (`run_digest`) runs these steps and sends `stage`, `detail`, `warning`, `error` and `done`
+events. It gets the data steps as functions (`DigestSteps`): `fetch(run_dir, window_hours, cancel)` writes
+`raw.json` and `brief.txt`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `history(limit)` and
+`feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`). The
+model only sees refs of `brief.txt` lines (an item trimmed from the brief is an unknown ref) and `aN` refs whose
+source item is in the brief. A model chosen on the run page applies to both tasks.
+
 Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
 source group (lowest scores first, never inside a line) and records a warning.
@@ -138,8 +145,14 @@ def generate(task: str, inputs: dict, cfg: TextConfig,
 # Errors: ConfigError, AuthError, ProviderError(retryable), Timeout, Cancelled, InvalidOutput(errors)
 ```
 
-`generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. An adapter only
-turns (system prompt, user input, JSON schema) into text plus usage:
+`generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. The retry sends
+the same input plus a `<previous_answer_errors>` block with the error list (at most 30 errors), not the previous
+answer. It writes `inputs/<task>.json` (system prompt and every user input) and `outputs/<task>-<attempt>.txt`.
+Prompts live in `prompts/<task>.md` with `{{areas}}`, `{{for_you_max}}` and `{{language}}` filled from config, so
+no area is written in the prompt files; `prompts/safety.md` holds the safety rule both tasks share. The reader
+profile goes in `<reader_profile>`; brief lines, articles, history and feedback go in `<untrusted_data>` as JSON
+lines with `<`, `>` and `&` escaped, so fetched text cannot close the block. An adapter only turns (system prompt,
+user input, JSON schema) into text plus usage:
 
 | Adapter | How it calls the model | Isolation |
 |---|---|---|

@@ -212,7 +212,14 @@ Rules (checked by `validate.py`):
 - `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
   6 per forum source, 8 in `also`.
 - `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
-- No URLs (`http`, `www.`) and no em dashes in text fields. Length caps per field (headline 140, summary 900, etc.).
+- No URLs (`http:`, `https:`, `://`, `www.`) and no em dashes in text fields, which must not be empty. Length caps
+  per field: overview 600, headline 140, summary 900, impact 400, action 300, basis 200, note 300, link label 60
+  (shortlist reason 200).
+- Also checked: each section id at most once; slugs unique within `for_you`; a story has at least one link and two
+  stories never share a ref; a `"thread": true` link needs an item with a discussion thread (never an `aN` ref).
+- The model's schema (`textgen/schemas/digest.json`) needs every field, with null when not used: section items
+  always have `status`, `note` and `slug`, and links always have `thread`. Saved digests keep those nulls; the
+  renderer also accepts them missing (fixtures, imported runs).
 - The app adds display data from refs: URL, time, source, points and comments (the model no longer writes `meta`
   or times). Forum items are grouped by source by the app.
 - Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
