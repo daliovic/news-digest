@@ -28,7 +28,14 @@ from news_digest.textgen.base import (
     Timeout,
     generate,
 )
-from news_digest.textgen.http_api import HttpResponse, HttpTransport, Redactor, load_key, raise_for_status
+from news_digest.textgen.http_api import (
+    HttpResponse,
+    HttpTransport,
+    Redactor,
+    load_key,
+    parse_json,
+    raise_for_status,
+)
 from news_digest.textgen.openai_compat import OpenAICompat
 from news_digest.textgen.openai_compat import check_connection as openai_check
 from tests.textgen_http import FAKE_KEY, RECORDED, SCHEMA, FakeTransport, adapter_request, recorded, text_cfg
@@ -379,3 +386,20 @@ def test_status_mapping(status, error, retryable):
         raise_for_status(HttpResponse(status, b'{"error": {"message": "x"}}', {}), "t", Redactor(None))
     if retryable is not None:
         assert info.value.retryable is retryable
+
+
+@pytest.mark.parametrize("status", [200, 401, 502])
+def test_key_across_the_old_cut_is_redacted(status):
+    # The key starts at byte 290, so a cut at 200 or 300 bytes before redaction would keep its first part.
+    body = ("x" * 290 + FAKE_KEY + " end").encode()
+    assert body.index(FAKE_KEY.encode()) == 290
+    redact = Redactor(FAKE_KEY)
+    response = HttpResponse(status, body, {"content-type": "text/plain"})
+    with pytest.raises(TextGenError) as info:
+        if status == 200:
+            parse_json(response, "t", redact)
+        else:
+            raise_for_status(response, "t", redact)
+    text = _exception_text(info.value)
+    assert FAKE_KEY[:8] not in text
+    assert "[key]" in text

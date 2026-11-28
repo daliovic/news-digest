@@ -31,6 +31,7 @@ from news_digest.textgen.base import AuthError, Cancelled, ConfigError, Provider
 USER_AGENT = f"news-digest/{__version__}"
 MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_MESSAGE_CHARS = 500  # provider error text kept in a message
+SAMPLE_BYTES = 64 * 1024  # body bytes redacted before a message is cut to MAX_MESSAGE_CHARS
 CHECK_TIMEOUT_S = 30  # the "Test" checks never wait longer than this
 POLL_S = 0.2  # how often a waiting request looks at the cancel flag
 RETRYABLE_4XX = {408, 409, 425, 429}  # every status from 500 up is retryable too (529: Anthropic "overloaded")
@@ -96,6 +97,7 @@ class HttpTransport:
                 # exist yet, so the request is only sent when the caller is still waiting.
                 conn.connect()
                 if stopped.is_set():
+                    conn.close()
                     return
                 conn.request(method, target, body=body, headers=dict(headers))
                 resp = conn.getresponse()
@@ -199,11 +201,17 @@ def json_body(value: Any) -> bytes:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def body_sample(response: HttpResponse, redact: Redactor) -> str:
+    """The start of a body for a message. Redact first, then cut (the Redactor cuts), so a key that crosses the
+    cut is still removed."""
+    return redact(response.body[:SAMPLE_BYTES].decode("utf-8", "replace"))
+
+
 def parse_json(response: HttpResponse, where: str, redact: Redactor) -> Any:
     try:
         return json.loads(response.body.decode("utf-8"))
     except (UnicodeError, ValueError):
-        sample = redact(response.body[:200].decode("utf-8", "replace"))
+        sample = body_sample(response, redact)
         raise ProviderError(
             f"{where}: the answer is not JSON (HTTP {response.status}): {sample}", retryable=False
         ) from None
@@ -214,7 +222,7 @@ def error_text(response: HttpResponse, redact: Redactor) -> str:
     try:
         data = json.loads(response.body.decode("utf-8"))
     except (UnicodeError, ValueError):
-        return redact(response.body[:300].decode("utf-8", "replace"))
+        return body_sample(response, redact)
     error = data.get("error") if isinstance(data, dict) else None
     if isinstance(error, dict) and isinstance(error.get("message"), str):
         kind = error.get("type")
@@ -222,7 +230,7 @@ def error_text(response: HttpResponse, redact: Redactor) -> str:
         return redact(prefix + error["message"])
     if isinstance(error, str):
         return redact(error)
-    return redact(response.body[:300].decode("utf-8", "replace"))
+    return body_sample(response, redact)
 
 
 def raise_for_status(response: HttpResponse, where: str, redact: Redactor, hint_400: str = "") -> None:
