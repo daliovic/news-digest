@@ -3,9 +3,9 @@
 import hashlib
 import json
 import shutil
-import sqlite3
 
 import pytest
+from starlette.testclient import TestClient
 
 from news_digest import cli
 from news_digest.importer import ImportFailed, convert_sources, import_archive, item_key
@@ -13,8 +13,9 @@ from news_digest.pipeline.fetch import parse_sources
 from news_digest.pipeline.history import recent_history
 from news_digest.store import db as store_db
 from news_digest.store.prefs import get_pref, set_pref
-from news_digest.store.runs import RUN_ID
+from news_digest.web import app as web_app
 from tests.digest_helpers import FIXTURES, ROOT, example_config
+from tests.web_data import make_config
 
 V1 = FIXTURES / "v1"
 RUNS = ("2026-11-22-0800", "2026-11-23-0800")
@@ -111,25 +112,6 @@ def test_runs_rows(cfg, conn, old):
         "error": None,
         "has_radio": 0,
     }
-
-
-def test_the_archive_page_data_lists_the_imported_runs(cfg, conn, old):
-    """What the archive page reads (T3.1 RunStore): runs/<id>/digest.json folders and rows of `runs`."""
-    run_import(cfg, conn, old)
-    runs_dir = cfg.data_dir / "runs"
-    with_digest = sorted(
-        (p.name for p in runs_dir.iterdir() if RUN_ID.fullmatch(p.name) and (p / "digest.json").is_file()),
-        reverse=True,
-    )
-    assert with_digest == sorted(RUNS, reverse=True)
-    for run_id in with_digest:
-        assert isinstance(load(runs_dir / run_id / "digest.json"), dict)
-    ro = sqlite3.connect(f"file:{cfg.data_dir / store_db.DB_NAME}?mode=ro", uri=True)
-    try:
-        rows = ro.execute("SELECT id, status FROM runs ORDER BY id DESC").fetchall()
-    finally:
-        ro.close()
-    assert rows == [(r, "ok") for r in sorted(RUNS, reverse=True)]
 
 
 def test_feedback_events_become_rows(cfg, conn, old):
@@ -375,3 +357,31 @@ def test_cli_reports_missing_inputs(tmp_path, capsys):
     assert cli.main(cli_args(config, missing)) == 1
     err = capsys.readouterr().err
     assert "archive folder not found" in err and "profile not found" in err and "sources file not found" in err
+
+
+def test_the_archive_page_lists_the_imported_runs(tmp_path):
+    """The T3.1 web app over a data folder made only by the import."""
+    data = tmp_path / "data"
+    data.mkdir()
+    cfg = make_config(data)
+    conn = store_db.connect(data / store_db.DB_NAME)
+    try:
+        import_archive(cfg, conn, V1 / "archive", V1 / "profile.md", V1 / "sources.json")
+    finally:
+        conn.close()
+    [(_, app)] = web_app.listener_apps(cfg, "tok")
+    site = TestClient(app, base_url="http://127.0.0.1:8790")
+
+    r = site.get("/runs")
+    assert r.status_code == 200
+    text = " ".join(r.text.split())
+    assert "2 runs" in text
+    assert text.index("Mon 23 Nov") < text.index("Sun 22 Nov")
+    assert 'href="/r/2026-11-23-0800"' in r.text and 'href="/r/2026-11-22-0800"' in r.text
+    assert "claude_cli" in text  # the method comes from the imported runs row
+
+    page = site.get("/r/2026-11-23-0800")
+    assert page.status_code == 200
+    assert "Monday, 23 November 2026" in page.text
+    assert "Fictional Bank of Examplia finds card skimmers on 12 machines" in page.text
+    assert 'href="https://security.example.com/2026/11/router-patch"' in page.text  # int ref from the old raw.json
