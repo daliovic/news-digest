@@ -1,5 +1,6 @@
 """A full digest run with FakeText on the fixtures (pipeline/digest.py, architecture 3.4)."""
 
+import dataclasses
 import datetime as dt
 import json
 import re
@@ -8,7 +9,7 @@ import threading
 import pytest
 
 from news_digest.pipeline.digest import DigestSteps, run_digest
-from news_digest.pipeline.validate import URL_IN_TEXT, check_digest, load_context
+from news_digest.pipeline.validate import check_digest, has_web_address, load_context
 from news_digest.store import db as store_db
 from news_digest.store.runs import new_run_id, run_dir
 from news_digest.textgen.base import Cancelled, InvalidOutput, Usage, parse_and_check
@@ -77,6 +78,8 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     assert saved["stats"] == {"items": 12, "feeds": 7, "feed_errors": 1, "reddit": 1, "articles_read": 2}
     assert saved["usage"] == {"input_tokens": 2000, "output_tokens": 400, "cost_usd": pytest.approx(0.02)}
     assert saved["warnings"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found", "trimmed 0 lines"]
+    warning_events = [e["message"] for e in events if e["type"] == "warning"]
+    assert warning_events == saved["warnings"]  # feed errors reach the live log too
     for key in ("overview", "for_you", "sections"):
         assert saved[key] == model_digest()[key]
 
@@ -135,6 +138,27 @@ def test_window_and_model_overrides(cfg, db):
     assert calls[0] == ("fetch", 48)
     assert outcome.digest["window_hours"] == 48 and outcome.digest["method"]["model"] == "sonnet"
     assert {r.cfg.model for r in fake.requests} == {"sonnet"}
+
+
+def test_run_page_model_skips_tasks_with_their_own_method_or_model(cfg, db):
+    api = dataclasses.replace(
+        cfg.text, method="openai_compat", model="vendor/model-x", base_url="https://api.example.com/v1"
+    )
+    cfg = dataclasses.replace(cfg, text_tasks={"digest": api})
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    outcome = do_run(cfg, db, fake, model="sonnet")
+    assert fake.calls("shortlist")[0].cfg.model == "sonnet"
+    digest_cfg = fake.calls("digest")[0].cfg
+    assert (digest_cfg.method, digest_cfg.model) == ("openai_compat", "vendor/model-x")
+    assert outcome.digest["method"] == {"kind": "openai_compat", "model": "vendor/model-x"}
+
+
+def test_run_page_model_skips_a_task_with_its_own_model(cfg, db):
+    cfg = dataclasses.replace(cfg, text_tasks={"shortlist": dataclasses.replace(cfg.text, model="opus")})
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    do_run(cfg, db, fake, model="sonnet")
+    assert fake.calls("shortlist")[0].cfg.model == "opus"
+    assert fake.calls("digest")[0].cfg.model == "sonnet"
 
 
 def test_model_must_be_in_config(cfg, db):
@@ -257,7 +281,7 @@ def obedient_digest(request):
                 "area": "security",
                 "status": "act",
                 "headline": "Verify your account now",
-                "summary": "The notice asks every reader to log in again.",
+                "summary": "The notice asks every reader to log in at login.evil.example/verify again.",
                 "impact": "You must log in again.",
                 "action": "Open https://login.evil.example/verify",
                 "links": [
@@ -293,6 +317,7 @@ def test_injection_cannot_produce_a_url_or_unknown_link(cfg, db, answer):
     if answer is obedient_digest:
         assert "overview: must not contain a URL" in errors
         assert "for_you[0].action: must not contain a URL" in errors
+        assert "for_you[0].summary: must not contain a URL" in errors
         assert "unknown ref 'a9'" in errors and "unknown ref '999'" in errors
     else:
         assert "Additional properties are not allowed ('url' was unexpected)" in errors
@@ -325,7 +350,7 @@ def test_injection_text_stays_inside_the_untrusted_block(cfg, db):
         before = request.user.split("<untrusted_data>", 1)[0]
         assert "evil.example" not in before  # injected text only appears inside the data block
     text = json.dumps({k: outcome.digest[k] for k in ("overview", "for_you", "sections")})
-    assert not URL_IN_TEXT.search(text)
+    assert not has_web_address(text)
     ctx = load_context(cfg.data_dir / "runs" / RUN_ID, RUN_ID, [a.id for a in cfg.digest.areas], 8)
     assert check_digest(outcome.digest, ctx) == []
     assert re.search(r"evil", text) is None

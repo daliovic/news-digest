@@ -29,7 +29,8 @@ The decision areas, in priority order:
 
 ## Judge every candidate against the profile
 
-Group items about the same event across outlets and languages first. Then, for each story:
+Group items about the same event across outlets and languages first, and link the items that cover it (each
+ref once). Then, for each story:
 
 1. **Area**: one of the areas above. If none fits, it is not for the reader.
 2. **Status**:

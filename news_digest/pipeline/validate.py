@@ -13,7 +13,8 @@ Rules for `digest`:
 - a thread link (`"thread": true`) needs an item that has a discussion thread;
 - at most 8 items per area section, 6 per forum source and 8 in `also`;
 - `slug` matches `^[a-z0-9-]{1,80}$`; `previous` names a story of the last `history_runs` runs;
-- no URLs (`http:`, `https:`, `://`, `www.`) and no em dashes in text fields, which are not empty and stay
+- no web addresses (`http:`, `https:`, `://`, `www.`, `mailto:`, or a host with a path like `a.example/x`,
+  checked after NFKC normalization) and no em dashes in text fields, which are not empty and stay
   under their length caps.
 
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
@@ -22,6 +23,7 @@ reason with the same text rules.
 
 import json
 import re
+import unicodedata
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -31,7 +33,11 @@ STATUSES = ("act", "watch", "know")
 FORUMS = "forums"
 ALSO = "also"
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
-URL_IN_TEXT = re.compile(r"(?i)https?:|://|www\.")
+# Web addresses in text (Daly, 2026-11-28: the stricter check). Text is NFKC-normalized first, so full-width
+# letters, colons and slashes match too. HOST_WITH_PATH needs a dot, a last label that starts with a letter
+# and a "/" right after it, so "Node.js", "9.1", "9.1/10", "v4.2.1" and "TCP/IP" are not hit.
+URL_IN_TEXT = re.compile(r"(?i)https?:|://|www\.|mailto:")
+HOST_WITH_PATH = re.compile(r"(?i)\b[a-z0-9-]+(\.[a-z0-9-]+)*\.[a-z][a-z0-9-]*/\S")
 EM_DASH = "\u2014"
 ARTICLE_REF = re.compile(r"^a[1-9][0-9]*$")
 
@@ -257,11 +263,16 @@ def text_errors(path: str, kind: str, value: Any) -> list[str]:
     limit = TEXT_LIMITS[kind]
     if len(value) > limit:
         errors.append(f"{path}: is {len(value)} characters long, the most allowed is {limit}")
-    if URL_IN_TEXT.search(value):
+    if has_web_address(value):
         errors.append(f"{path}: must not contain a URL or web address (links go in refs)")
     if EM_DASH in value:
         errors.append(f"{path}: must not contain an em dash; use a comma, a colon or two sentences")
     return errors
+
+
+def has_web_address(text: str) -> bool:
+    normal = unicodedata.normalize("NFKC", text)
+    return bool(URL_IN_TEXT.search(normal) or HOST_WITH_PATH.search(normal))
 
 
 def _slug_errors(path: str, slug: Any) -> list[str]:
@@ -306,6 +317,7 @@ __all__ = [
     "brief_refs",
     "check_digest",
     "check_shortlist",
+    "has_web_address",
     "load_context",
     "text_errors",
 ]

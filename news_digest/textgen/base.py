@@ -26,8 +26,31 @@ MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
 OnEvent = Callable[[dict], None]
 
 
+@dataclass(frozen=True)
+class Usage:
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cost_usd: float | None = None  # None when the method does not report a cost
+
+    def __add__(self, other: "Usage") -> "Usage":
+        cost = None if self.cost_usd is None or other.cost_usd is None else self.cost_usd + other.cost_usd
+        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens, cost)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "cost_usd": self.cost_usd}
+
+
+ZERO_USAGE = Usage(0, 0, 0.0)
+
+
 class TextGenError(Exception):
-    """Base class of every text generation error."""
+    """Base class of every text generation error.
+
+    `usage` holds the tokens and cost already spent on the task when it failed (earlier attempts included), so
+    a failed run still records them. generate() sets it; it is zero for errors raised before any call.
+    """
+
+    usage: Usage = ZERO_USAGE
 
 
 class ConfigError(TextGenError):
@@ -57,30 +80,13 @@ class Cancelled(TextGenError):
 class InvalidOutput(TextGenError):
     """The model output was still invalid after the retry. The raw outputs stay in `raw_paths`."""
 
-    def __init__(self, task: str, errors: list[str], raw_paths: list[Path], usage: "Usage | None" = None):
+    def __init__(self, task: str, errors: list[str], raw_paths: list[Path], usage: Usage | None = None):
         self.task = task
-        self.usage = usage if usage is not None else Usage()
+        self.usage = usage if usage is not None else ZERO_USAGE
         self.errors = list(errors)
         self.raw_paths = list(raw_paths)
         shown = "; ".join(self.errors[:5]) + (f" (and {len(self.errors) - 5} more)" if len(self.errors) > 5 else "")
         super().__init__(f"{task}: invalid model output after {MAX_ATTEMPTS} attempts: {shown}")
-
-
-@dataclass(frozen=True)
-class Usage:
-    input_tokens: int = 0
-    output_tokens: int = 0
-    cost_usd: float | None = None  # None when the method does not report a cost
-
-    def __add__(self, other: "Usage") -> "Usage":
-        cost = None if self.cost_usd is None or other.cost_usd is None else self.cost_usd + other.cost_usd
-        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens, cost)
-
-    def as_dict(self) -> dict[str, Any]:
-        return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "cost_usd": self.cost_usd}
-
-
-ZERO_USAGE = Usage(0, 0, 0.0)
 
 
 @dataclass(frozen=True)
@@ -153,33 +159,39 @@ def generate(
     raw_paths: list[Path] = []
     usage = ZERO_USAGE
     errors: list[str] = []
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        if cancel.is_set():
-            raise Cancelled(f"{spec.name}: cancelled")
-        user = first_user if attempt == 1 else retry_input(first_user, errors)
-        users.append(user)
-        if run_dir is not None:
-            _write_inputs(run_dir, spec.name, cfg, system, users)
-        on_event({"type": "detail", "task": spec.name, "detail": f"calling the model (attempt {attempt})"})
-        request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt)
-        response = adapter.complete(request, on_event, cancel)
-        usage = usage + response.usage
-        raw_path = _write_output(run_dir, spec.name, attempt, response.text) if run_dir is not None else None
-        if raw_path is not None:
-            raw_paths.append(raw_path)
-        on_event({"type": "stage", "stage": "validate", "task": spec.name, "attempt": attempt})
-        data, errors = parse_and_check(spec, response.text, inputs)
-        if not errors:
-            return TextResult(data, usage, attempt, raw_path, tuple(raw_paths))
-        on_event(
-            {
-                "type": "warning",
-                "task": spec.name,
-                "message": f"{spec.name}: attempt {attempt} gave invalid output ({len(errors)} errors)",
-                "errors": errors[:MAX_ERRORS_SHOWN],
-            }
-        )
-    raise InvalidOutput(spec.name, errors, raw_paths, usage)
+    try:
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            if cancel.is_set():
+                raise Cancelled(f"{spec.name}: cancelled")
+            user = first_user if attempt == 1 else retry_input(first_user, errors)
+            users.append(user)
+            if run_dir is not None:
+                _write_inputs(run_dir, spec.name, cfg, system, users)
+            on_event({"type": "detail", "task": spec.name, "detail": f"calling the model (attempt {attempt})"})
+            request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt)
+            response = adapter.complete(request, on_event, cancel)
+            usage = usage + response.usage
+            raw_path = _write_output(run_dir, spec.name, attempt, response.text) if run_dir is not None else None
+            if raw_path is not None:
+                raw_paths.append(raw_path)
+            on_event({"type": "stage", "stage": "validate", "task": spec.name, "attempt": attempt})
+            data, errors = parse_and_check(spec, response.text, inputs)
+            if not errors:
+                return TextResult(data, usage, attempt, raw_path, tuple(raw_paths))
+            on_event(
+                {
+                    "type": "warning",
+                    "task": spec.name,
+                    "message": f"{spec.name}: attempt {attempt} gave invalid output ({len(errors)} errors)",
+                    "errors": errors[:MAX_ERRORS_SHOWN],
+                }
+            )
+        raise InvalidOutput(spec.name, errors, raw_paths, usage)
+    except TextGenError as e:
+        if not isinstance(e, InvalidOutput):  # InvalidOutput already carries the usage of both attempts
+            # Keep what the earlier attempts spent, plus any usage the adapter put on its error.
+            e.usage = usage + e.usage
+        raise
 
 
 def parse_and_check(spec: Task, text: str, inputs: dict) -> tuple[Any, list[str]]:

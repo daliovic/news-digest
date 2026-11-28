@@ -304,11 +304,31 @@ def test_previous_cannot_be_this_run(digest, ctx):
         "Go to www.example.com now.",
         "Open HTTPS://EXAMPLE.COM",
         "ftp://files.example.com",
+        "Open login.evil.example/verify now",
+        "Write to mailto:x@evil.example",
+        "\uff48\uff54\uff54\uff50\uff53\uff1a\uff0f\uff0fevil.example",
+        "See EVIL.Example/Path",
     ],
 )
 def test_url_in_text(digest, ctx, text):
     digest["for_you"][0]["summary"] = text
     assert_one_error(errors_of(digest, ctx), "for_you[0].summary", "must not contain a URL")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Node.js 24 is out.",
+        "Version 9.1 starts faster.",
+        "Rated 9.1/10 by users.",
+        "Firmware v4.2.1 fixes it.",
+        "A TCP/IP stack in Rust.",
+        "Input/output errors and and/or rules.",
+    ],
+)
+def test_normal_text_is_not_a_web_address(digest, ctx, text):
+    digest["for_you"][0]["summary"] = text
+    assert errors_of(digest, ctx) == []
 
 
 @pytest.mark.parametrize(

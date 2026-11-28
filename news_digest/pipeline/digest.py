@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from news_digest.config import Config, TextConfig
 from news_digest.pipeline.validate import load_context
 from news_digest.store import runs
-from news_digest.textgen.base import Adapter, Cancelled, InvalidOutput, OnEvent, Usage, generate
+from news_digest.textgen.base import Adapter, Cancelled, OnEvent, TextGenError, Usage, generate
 
 DIGEST_VERSION = 2
 
@@ -156,12 +156,13 @@ class _Run:
     def execute(self, hours: int, shortlist_cfg: TextConfig, digest_cfg: TextConfig, stamp) -> DigestOutcome:
         cfg = self.cfg
         self._stage("fetch")
-        self._warn(self.steps.fetch(self.folder, hours, self.cancel))
+        fetch_warnings = self.steps.fetch(self.folder, hours, self.cancel)
         raw = _load_json(self.folder / "raw.json")
         brief = (self.folder / "brief.txt").read_text(encoding="utf-8")
         self.items = len(raw.get("items", []))
         self.feed_errors = len(raw.get("errors", []))
-        self.warnings = _unique([*raw.get("errors", []), *self.warnings])
+        self._warn(raw.get("errors", []))
+        self._warn(fetch_warnings)
 
         self._stage("context")
         profile = self._read_profile(cfg.data_dir / "profile.md")
@@ -225,7 +226,7 @@ class _Run:
             result = generate(
                 task, inputs, text_cfg, self.on_event, self.cancel, adapter=self.adapter, run_dir=self.folder
             )
-        except InvalidOutput as e:
+        except TextGenError as e:
             self.usage = self.usage + e.usage
             raise
         self.usage = self.usage + result.usage
@@ -254,11 +255,18 @@ class _Run:
 
 
 def _task_cfg(cfg: Config, task: str, model: str | None) -> TextConfig:
+    """The text config of a task, with the run-page model when the task uses the [text] method and model.
+
+    A task whose [text.tasks.<task>] sets another method or its own model keeps it: the run-page model is
+    one of `[text] models`, which belong to the [text] method.
+    """
     text_cfg = cfg.text_for(task)
     if model is None:
         return text_cfg
     if model not in cfg.text.models:
         raise ValueError(f"model {model!r} is not in [text] models")
+    if text_cfg.method != cfg.text.method or text_cfg.model != cfg.text.model:
+        return text_cfg
     return dataclasses.replace(text_cfg, model=model)
 
 
@@ -274,7 +282,3 @@ def _write_json_atomic(path: Path, data: dict) -> None:
 
 def _iso(moment: dt.datetime, tz: ZoneInfo) -> str:
     return moment.astimezone(tz).isoformat(timespec="seconds")
-
-
-def _unique(values: list[str]) -> list[str]:
-    return list(dict.fromkeys(values))

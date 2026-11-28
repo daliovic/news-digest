@@ -157,6 +157,29 @@ def test_adapter_errors_are_not_retried(cfg, error):
     assert Failing.calls == 1
 
 
+def test_error_on_the_retry_keeps_the_usage_of_the_first_attempt(cfg):
+    class InvalidThenTimeout:
+        calls = 0
+
+        def complete(self, request, on_event, cancel):
+            InvalidThenTimeout.calls += 1
+            if InvalidThenTimeout.calls == 1:
+                return base.AdapterResponse('{"n": 0}', Usage(10, 2, 0.5))
+            raise base.Timeout("slow")
+
+    with pytest.raises(base.Timeout) as info:
+        run(InvalidThenTimeout(), cfg)
+    assert info.value.usage == Usage(10, 2, 0.5)
+
+
+def test_error_before_any_call_has_zero_usage(cfg):
+    cancel = threading.Event()
+    cancel.set()
+    with pytest.raises(Cancelled) as info:
+        run(FakeText({}), cfg, cancel=cancel)
+    assert info.value.usage == Usage(0, 0, 0.0)
+
+
 def test_provider_error_keeps_retryable():
     assert ProviderError("x", retryable=False).retryable is False
 
