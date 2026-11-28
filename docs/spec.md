@@ -316,10 +316,10 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
 | `POST /api/jobs/{id}/cancel` | cancel |
 | `GET /api/radio/estimate?run_id=` | requests, audio minutes, cost, quota left (local estimate, no network call) |
-| `POST /api/feedback` | `{run_id, item_key, kind}` toggle |
-| `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today) |
-| `POST /api/prefs/mute` | `{kind: "source" or "topic", value}`; the "Mute" button on digest items, as today |
-| `POST /api/providers/test` | `{kind: "text" or "tts"}`; checks login or key without using quota (architecture 3.5) |
+| `POST /api/feedback` | `{run_id, item_key, kind}` toggle; answers `{state: [active kinds]}`; 404 for an item without feedback buttons |
+| `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today); 404 when it is not active |
+| `POST /api/prefs/mute` | `{kind: "source" or "topic", value}` (one line, 1 to 120 characters); the "Mute" button on digest items mutes the source, as today; topics are muted in the settings form |
+| `POST /api/providers/test` | `{kind: "text" or "tts"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
 | `GET /about` | version, licenses, music credits |
 | `GET /static/*` | CSS, JS |
 
@@ -351,8 +351,10 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   the last 20 jobs.
 - **Radio player**: native `<audio>`, chapter buttons from `episode.json`, the script text (RTL for Arabic), the
   music credit, cost and voice info.
-- **Settings**: preferences form, profile and sources editors, read-only provider summary from config with "Test"
-  buttons, TTS quota left today.
+- **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
+  sources and topics one per line), recent feedback with Undo per event, profile and sources editors, read-only
+  provider summary from config with "Test" buttons (key file paths are shown, keys never), TTS quota left today
+  (local count), and for API text methods the worst case of one run.
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
