@@ -192,8 +192,10 @@ news-digest import --archive ~/news-digests --profile <old-profile.md> --sources
 
 `--profile` and `--sources` are the `profile.md` and `sources.json` the old skill used.
 
-It copies the runs, feedback, profile, sources and some settings, and never replaces what is already there, so you
-can run it again. The daily run stays off: turn it on in Settings.
+Run `news-digest init` first (the import needs the config). It copies the runs, feedback, profile, sources and some
+settings, and never replaces what is already there, so you can run it again. The one exception: a `profile.md` or
+`sources.json` that is still exactly the example `init` copied (not edited) is replaced by your old one. The daily
+run stays off: turn it on in Settings.
 
 ## Data
 
