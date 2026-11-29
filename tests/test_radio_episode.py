@@ -188,7 +188,8 @@ def test_the_music_pref_picks_the_track(real_cfg):
         music=other,
     )
     assert episode["music"]["author"] == "Krasnoshchok"
-    assert probe(radio_dir(cfg) / "episode.mp3")["format"]["tags"]["comment"].startswith('Music: "News - Breaking News"')
+    comment = probe(radio_dir(cfg) / "episode.mp3")["format"]["tags"]["comment"]
+    assert comment.startswith('Music: "News - Breaking News"')
 
 
 # --- retry, rewrite and quota ----------------------------------------------------------------------------
