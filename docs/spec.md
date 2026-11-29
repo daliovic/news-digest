@@ -150,7 +150,8 @@ voice = "Aoede"
 style = "news broadcast"
 api_key_file = "~/.config/gemini/api-key"
 daily_request_cap = 10               # counts failed requests too
-min_interval_s = 30                  # wait between section requests (free-tier per-minute limits); check RPM in AI Studio
+min_interval_s = 30                  # wait between section requests; default 30 for gemini (free-tier per-minute
+                                     # limits, check RPM in AI Studio), 0 for openai_compat; a set value always wins
 quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
 
 [tts.prices]                         # USD per 1M tokens; the app warns when `checked` is over 60 days old

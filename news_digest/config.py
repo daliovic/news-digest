@@ -36,6 +36,9 @@ TEXT_TASKS = ("shortlist", "digest", "radio_script")
 REMOTE_ACCESS_MODES = ("off", "tailscale")
 SCRIPT_RULES = ("msa-tunisia", "plain")
 TTS_PROVIDERS = ("gemini", "openai_compat")
+# Default wait between section requests, per provider: the free AI Studio tier has per-minute limits, paid routes
+# (OpenRouter and other OpenAI-compatible servers) need no spacing. An explicit tts.min_interval_s always wins.
+DEFAULT_MIN_INTERVAL_S = {"gemini": 30.0, "openai_compat": 0.0}
 RESERVED_SECTION_IDS = ("forums", "also")
 RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
@@ -138,7 +141,7 @@ class TtsConfig:
     api_key_file: Path | None = None
     api_key_env: str | None = None
     daily_request_cap: int = 10
-    min_interval_s: float = 30.0
+    min_interval_s: float = DEFAULT_MIN_INTERVAL_S["gemini"]  # the parser sets the provider's default
     quota_reset: str = "America/Los_Angeles"
     prices: TtsPrices | None = None
 
@@ -525,7 +528,16 @@ def _parse_tts(c: "_Checker", t: dict) -> TtsConfig:
         api_key_file=c.path(t, "api_key_file", p, None),
         api_key_env=c.get(t, "api_key_env", p, "str", None, check=_check_env_name),
         daily_request_cap=c.get(t, "daily_request_cap", p, "int", d.daily_request_cap, check=_int_range(1, 100_000)),
-        min_interval_s=float(c.get(t, "min_interval_s", p, "float", d.min_interval_s, check=_float_range(0.0, 3600.0))),
+        min_interval_s=float(
+            c.get(
+                t,
+                "min_interval_s",
+                p,
+                "float",
+                DEFAULT_MIN_INTERVAL_S.get(provider, d.min_interval_s),
+                check=_float_range(0.0, 3600.0),
+            )
+        ),
         quota_reset=c.get(t, "quota_reset", p, "str", default_reset, check=_check_timezone),
         prices=prices,
     )

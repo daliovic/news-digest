@@ -72,6 +72,20 @@ def test_empty_config_uses_defaults(tmp_path, fake_home):
     assert cfg.tts.quota_reset == "America/Los_Angeles"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("", 30.0),  # gemini by default: free AI Studio per-minute limits
+        ("[tts]\nprovider = 'gemini'\n", 30.0),
+        ("[tts]\nprovider = 'openai_compat'\nbase_url = 'https://openrouter.ai/api/v1'\n", 0.0),
+        ("[tts]\nprovider = 'gemini'\nmin_interval_s = 0\n", 0.0),  # an explicit value always wins
+        ("[tts]\nprovider = 'openai_compat'\nbase_url = 'https://openrouter.ai/api/v1'\nmin_interval_s = 12\n", 12.0),
+    ],
+)
+def test_min_interval_default_depends_on_the_provider(tmp_path, body, expected):
+    assert load_config_file(write(tmp_path, body)).tts.min_interval_s == expected
+
+
 def test_min_diacritics_ratio(tmp_path):
     assert load_config_file(write(tmp_path, "")).radio.min_diacritics_ratio == 0.6
     cfg = load_config_file(
