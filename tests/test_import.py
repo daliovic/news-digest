@@ -3,6 +3,7 @@
 import hashlib
 import json
 import shutil
+import stat
 
 import pytest
 from starlette.testclient import TestClient
@@ -181,6 +182,7 @@ def test_a_model_outside_text_models_is_not_imported(cfg, conn, tmp_path):
 def test_profile_is_copied_and_sources_converted(cfg, conn, old):
     report = run_import(cfg, conn, old)
     assert (cfg.data_dir / "profile.md").read_bytes() == (old / "profile.md").read_bytes()
+    assert stat.S_IMODE((cfg.data_dir / "profile.md").stat().st_mode) == 0o600
     new = load(cfg.data_dir / "sources.json")
     assert "reddit" not in new
     reddit = [s for s in new["sources"] if s["type"] == "reddit"]
@@ -233,6 +235,8 @@ def test_unchanged_example_files_are_replaced(cfg, conn, old, set_name):
     assert "r/examplehomelab" in (cfg.data_dir / "sources.json").read_text(encoding="utf-8")
     assert report.profile == "copied (replaced the unchanged example)"
     assert report.sources == "converted (replaced the unchanged example)"
+    for name in ("profile.md", "sources.json"):
+        assert stat.S_IMODE((cfg.data_dir / name).stat().st_mode) == 0o600  # as `init` writes them
     # Run again: the files are now the imported ones, so they are kept.
     again = run_import(cfg, conn, old)
     assert again.profile.startswith("kept") and again.sources.startswith("kept")

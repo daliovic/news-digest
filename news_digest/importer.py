@@ -37,7 +37,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, check_window
-from news_digest.init import EXAMPLE_SETS
+from news_digest.init import EXAMPLE_SETS, FILE_MODE
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.resources import examples_dir
 from news_digest.store import prefs
@@ -444,8 +444,12 @@ def _write_file(path: Path, text: str, untouched: set[bytes], done: str) -> str:
 
 
 def _write(path: Path, text: str) -> None:
+    """Write `text` by a new temp file (mode 0600, as `init` writes) and a rename."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.unlink(missing_ok=True)  # a temp file left by an earlier failed write
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
     os.replace(tmp, path)
 
 
