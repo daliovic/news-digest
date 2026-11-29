@@ -430,7 +430,8 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (scheduled runs skip the confirm but still respect the cap).
 5. **TTS** per section, in order. Each attempt is written to `tts_usage` before the request is sent. Stop at the
    first failure (no retry). Requests are spaced by `min_interval_s`. A 429 whose error details name a per-day quota sets that day's count to
-   the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. A new radio job on the same run reuses
+   the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. The error and the job's error event name the limits Google reports (quotaId, metric and limit from
+   the `google.rpc.QuotaFailure` details, before the provider's free text, which is cut). A new radio job on the same run reuses
    `script.json`, and finished sections stay cached, so "Try again" only redoes the missing ones. Only "Rewrite
    script" (`rewrite_script: true`) runs the script task again, and its estimate warns that all sections will be
    synthesized again.

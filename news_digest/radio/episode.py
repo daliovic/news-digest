@@ -262,7 +262,13 @@ def run_radio(
             rewrite_script, section, music or cfg.radio.music
         )
     except BaseException as e:
-        on_event({"type": "error", "run_id": run_id, "message": str(e) or type(e).__name__})
+        event = {"type": "error", "run_id": run_id, "message": str(e) or type(e).__name__}
+        if isinstance(e, QuotaExceeded):
+            # Which limit was hit, also as fields, so it stays readable when the message is long.
+            event["scope"] = e.scope
+            if e.quota:
+                event["quota"] = list(e.quota)
+        on_event(event)
         raise
 
 

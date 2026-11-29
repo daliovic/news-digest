@@ -12,7 +12,7 @@ from news_digest.tts.base import (
     TooLong,
     TtsRequest,
 )
-from news_digest.tts.gemini import GeminiTts, quota_scope
+from news_digest.tts.gemini import MESSAGE_LIMIT, GeminiTts, quota_scope, quota_violations
 
 from . import recorded as rec
 from .conftest import usage_rows
@@ -237,3 +237,67 @@ def test_count_tokens_429_is_not_the_tts_daily_quota(common, conn, tmp_path):
     assert "Daily quota" not in str(info.value)
     assert [c.method for c in http.calls] == ["countTokens"]
     assert usage_rows(conn) == []
+
+
+QUOTA_ID = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+
+
+def test_a_long_429_keeps_the_quota_name_and_cuts_only_the_free_text(common, tmp_path):
+    """M8 live log: the old cut ended in the middle of the metric name. The quota fields now come first, whole."""
+    tts, _ = make(common, [rec.count_ok(), rec.quota_429_long()])
+    with pytest.raises(QuotaExceeded) as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    e = info.value
+    assert e.scope == "minute"
+    assert e.quota == (f"{QUOTA_ID}, metric generate_content_free_tier_requests, limit 3",)
+    text = str(e)
+    assert text.startswith(
+        f"Gemini generateContent: HTTP 429 RESOURCE_EXHAUSTED (quota {QUOTA_ID}, "
+        "metric generate_content_free_tier_requests, limit 3): You exceeded your current quota"
+    )
+    free = " ".join(rec.LONG_QUOTA_MESSAGE.split())  # line breaks become spaces in the log line
+    assert text.endswith(f"): {free[: MESSAGE_LIMIT - 3]}.... Per-minute limit: try again in a minute")
+    assert "Please retry in" not in text  # the end of the free text was cut
+
+
+def test_a_429_without_quota_failure_has_no_quota_part(common, tmp_path):
+    tts, _ = make(common, [rec.count_ok(), rec.quota_429_no_details()])
+    with pytest.raises(QuotaExceeded) as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    assert info.value.quota == ()
+    assert "(quota" not in str(info.value)
+
+
+def test_the_key_is_redacted_from_the_quota_fields_and_the_free_text(common, tmp_path):
+    """No key is expected in these fields, but the redaction runs on them anyway, before any cut."""
+    answer = rec.quota_429_long(message="x" * (MESSAGE_LIMIT - 10) + KEY, quota_id=f"Id-{KEY}")
+    tts, _ = make(common, [rec.count_ok(), answer])
+    with pytest.raises(QuotaExceeded) as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    text = str(info.value)
+    assert KEY not in text and KEY[:8] not in text  # also no piece of it left by the cut
+    assert "Id-[key]" in text and info.value.quota[0].startswith("Id-[key],")
+
+
+def test_count_tokens_429_also_names_the_quota(common, tmp_path):
+    tts, _ = make(common, [rec.quota_429_long()])
+    with pytest.raises(QuotaExceeded, match="no TTS request was sent") as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    assert QUOTA_ID in str(info.value) and info.value.quota
+
+
+def test_quota_violations_are_short_and_bounded():
+    details = json.loads(rec.quota_429("day").body)["error"]["details"]
+    assert quota_violations(details) == [
+        "GenerateRequestsPerDayPerProjectPerModel-FreeTier, metric generate_requests_per_model_per_day, limit 10"
+    ]
+    many = [
+        {
+            "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+            "violations": [{"quotaId": "q" * 500, "limit": 5}] * 5 + ["not a dict", {}],
+        }
+    ]
+    lines = quota_violations(many)
+    assert len(lines) == 3
+    assert lines[0] == "q" * 97 + "..., limit 5"
+    assert quota_violations("not a list") == []

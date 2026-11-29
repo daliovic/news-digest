@@ -238,6 +238,15 @@ def test_a_per_minute_429_leaves_the_count(cfg):
     conn.close()
 
 
+def test_the_error_event_names_the_quota_that_was_hit(cfg):
+    job = Job(fake_text(cfg))
+    quota = ("GenerateRequestsPerMinutePerProjectPerModel-FreeTier, metric generate_requests_per_model, limit 3",)
+    minute = TtsFactory(fail={0: QuotaExceeded("Per-minute limit", scope="minute", quota=quota)})
+    assert run_job(runner_for(cfg, job, minute)).status == "failed"
+    errors = [e for e in job.events if e.get("type") == "error"]
+    assert errors and errors[-1]["scope"] == "minute" and errors[-1]["quota"] == list(quota)
+
+
 def test_not_enough_quota_stops_before_the_script_is_written(cfg):
     cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=5))
     fake = fake_text(cfg)

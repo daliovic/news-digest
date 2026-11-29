@@ -163,6 +163,43 @@ def quota_429(per: str) -> HttpResponse:
     )
 
 
+# The free text of a real per-minute 429 (M8 live log): long, so the old error cut it in the middle of the
+# metric name and nobody could tell which limit was hit.
+LONG_QUOTA_MESSAGE = (
+    "You exceeded your current quota, please check your plan and billing details. For more information on this "
+    "error, head to: https://ai.google.dev/gemini-api/docs/rate-limits. To monitor your current usage, head to: "
+    "https://ai.dev/usage?tab=rate-limit. \n* Quota exceeded for metric: "
+    "generativelanguage.googleapis.com/generate_content_free_tier_requests, limit: 3, model: gemini-3.8-flash-tts"
+    "\nPlease retry in 27.512345s."
+)
+
+
+def quota_429_long(
+    message: str = LONG_QUOTA_MESSAGE, quota_id: str = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier"
+) -> HttpResponse:
+    """A per-minute 429 with Google's long free text and full QuotaFailure details."""
+    return google_error(
+        429,
+        "RESOURCE_EXHAUSTED",
+        message,
+        [
+            {
+                "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+                "violations": [
+                    {
+                        "quotaMetric": "generativelanguage.googleapis.com/generate_content_free_tier_requests",
+                        "quotaId": quota_id,
+                        "quotaDimensions": {"location": "global", "model": "gemini-3.8-flash-tts"},
+                        "quotaValue": "3",
+                    }
+                ],
+            },
+            {"@type": "type.googleapis.com/google.rpc.Help", "links": [{"description": "Learn more", "url": "x"}]},
+            {"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": "27s"},
+        ],
+    )
+
+
 def bad_request() -> HttpResponse:
     return google_error(400, "INVALID_ARGUMENT", 'Invalid JSON payload received. Unknown name "speakr"')
 

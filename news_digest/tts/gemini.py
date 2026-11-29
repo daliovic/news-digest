@@ -30,7 +30,9 @@ MAX_INPUT_TOKENS = 8192  # per request (model page)
 MAX_OUTPUT_TOKENS = 15_000  # estimated audio tokens; a margin under the 16,384 limit
 COUNT_TIMEOUT_S = 60
 GENERATE_TIMEOUT_S = 300
-MESSAGE_LIMIT = 300  # characters of a provider error message kept in our error
+MESSAGE_LIMIT = 300  # characters of a provider error message kept in our error (the quota names are kept whole)
+QUOTA_VIOLATIONS = 3  # QuotaFailure violations named in a 429 error
+QUOTA_FIELD_LIMIT = 100  # characters of one quotaId, metric or limit
 
 
 @dataclass(frozen=True)
@@ -79,7 +81,7 @@ class GeminiTts(SectionTts):
         wrapped = {"generateContentRequest": {"model": f"models/{model}", **json.loads(prepared.body_json)}}
         r = self._post(model, "countTokens", json.dumps(wrapped, ensure_ascii=False).encode("utf-8"), COUNT_TIMEOUT_S)
         if r.status != 200:
-            raise _error("countTokens (nothing was sent)", r, count_tokens=True)
+            raise _error("countTokens (nothing was sent)", r, self._api_key, count_tokens=True)
         total = _json(r, "countTokens").get("totalTokens")
         if not isinstance(total, int) or isinstance(total, bool):
             raise ProviderError("Gemini countTokens: the answer has no totalTokens")
@@ -90,7 +92,7 @@ class GeminiTts(SectionTts):
     def _send(self, prepared: GeminiBody, model: str) -> Sent:
         r = self._post(model, "generateContent", prepared.body_json.encode("utf-8"), GENERATE_TIMEOUT_S)
         if r.status != 200:
-            raise _error("generateContent", r)
+            raise _error("generateContent", r, self._api_key)
         data = _json(r, "generateContent")
         block = (data.get("promptFeedback") or {}).get("blockReason")
         if block:
@@ -145,10 +147,12 @@ def _int(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _error(what: str, r: HttpResponse, *, count_tokens: bool = False) -> Exception:
+def _error(what: str, r: HttpResponse, key: str, *, count_tokens: bool = False) -> Exception:
     """Map an HTTP error from Google to a TtsError. Google errors look like
     {"error": {"code": 429, "message": "...", "status": "RESOURCE_EXHAUSTED", "details": [...]}}.
 
+    A 429 names the limits it hit (quotaId, metric, limit) before the free text, so cutting the free text to
+    MESSAGE_LIMIT never hides which limit it was. The key is removed from everything before anything is cut.
     countTokens has its own limits, so a 429 there never says anything about the TTS daily quota."""
     try:
         err = json.loads(r.body or b"{}").get("error") or {}
@@ -157,20 +161,26 @@ def _error(what: str, r: HttpResponse, *, count_tokens: bool = False) -> Excepti
     if not isinstance(err, dict):
         err = {}
     status = str(err.get("status") or "")
-    message = str(err.get("message") or "")[:MESSAGE_LIMIT]
-    text = f"Gemini {what}: HTTP {r.status}{' ' + status if status else ''}{': ' + message if message else ''}"
+    message = _cut(_redact(" ".join(str(err.get("message") or "").split()), key), MESSAGE_LIMIT)
     details = err.get("details") or []
+    quota = tuple(_redact(q, key) for q in quota_violations(details)) if r.status == 429 else ()
+    text = f"Gemini {what}: HTTP {r.status}{' ' + status if status else ''}"
+    if quota:
+        text += f" (quota {'; '.join(quota)})"
+    text += f": {message}" if message else ""
     if r.status == 429 and count_tokens:
         return QuotaExceeded(
-            f"{text}. countTokens limit reached; no TTS request was sent, wait, then try again", scope="unknown"
+            f"{text}. countTokens limit reached; no TTS request was sent, wait, then try again",
+            scope="unknown",
+            quota=quota,
         )
     if r.status == 429:
         scope = quota_scope(details)
         if scope == "minute":
-            return QuotaExceeded(f"{text}. Per-minute limit: try again in a minute", scope="minute")
+            return QuotaExceeded(f"{text}. Per-minute limit: try again in a minute", scope="minute", quota=quota)
         if scope == "day":
-            return QuotaExceeded(f"{text}. Daily quota used up: no more TTS requests today", scope="day")
-        return QuotaExceeded(text, scope="unknown")
+            return QuotaExceeded(f"{text}. Daily quota used up: no more TTS requests today", scope="day", quota=quota)
+        return QuotaExceeded(text, scope="unknown", quota=quota)
     if r.status in (401, 403) or (r.status == 400 and _key_invalid(details)):
         return ConfigError(f"{text} (check the key in tts.api_key_file)")
     if r.status == 404:
@@ -178,6 +188,39 @@ def _error(what: str, r: HttpResponse, *, count_tokens: bool = False) -> Excepti
     if 400 <= r.status < 500:
         return RequestRejected(text)
     return ProviderError(text)
+
+
+def _redact(text: str, key: str) -> str:
+    return text.replace(key, "[key]") if key else text
+
+
+def _cut(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - 3] + "..."
+
+
+def quota_violations(details: Any) -> list[str]:
+    """One short line per google.rpc.QuotaFailure violation: quotaId, then the metric (without the
+    "generativelanguage.googleapis.com/" service part) and the limit (quotaValue), for example
+    "GenerateRequestsPerDayPerProjectPerModel-FreeTier, metric generate_requests_per_model_per_day, limit 10".
+    At most QUOTA_VIOLATIONS lines, each field cut to QUOTA_FIELD_LIMIT characters."""
+    lines = []
+    for d in details if isinstance(details, list) else []:
+        if not isinstance(d, dict) or not str(d.get("@type", "")).endswith("google.rpc.QuotaFailure"):
+            continue
+        for v in d.get("violations") or []:
+            if not isinstance(v, dict):
+                continue
+            metric = str(v.get("quotaMetric") or "").rsplit("/", 1)[-1]
+            limit = v.get("quotaValue", v.get("limit"))
+            parts = [
+                str(v.get("quotaId") or ""),
+                f"metric {metric}" if metric else "",
+                f"limit {limit}" if limit not in (None, "") else "",
+            ]
+            line = ", ".join(_cut(" ".join(p.split()), QUOTA_FIELD_LIMIT) for p in parts if p)
+            if line:
+                lines.append(line)
+    return lines[:QUOTA_VIOLATIONS]
 
 
 def _key_invalid(details: Any) -> bool:

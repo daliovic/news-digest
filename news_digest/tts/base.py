@@ -38,13 +38,22 @@ class QuotaExceeded(TtsError):
 
     `scope` is "local" (the local cap), "day" (a per-day 429: the day's count was set to the cap), "minute" (a
     per-minute 429: try again in a minute), "credits" (no credits left with the provider) or "unknown" (a 429
-    without details).
+    without details). `quota` names the limits the provider says were hit, one short line each (Gemini: quotaId,
+    metric and limit from the google.rpc.QuotaFailure details), so the job log shows which limit it was.
     """
 
-    def __init__(self, message: str, *, scope: str, resets_at: dt.datetime | None = None):
+    def __init__(
+        self,
+        message: str,
+        *,
+        scope: str,
+        resets_at: dt.datetime | None = None,
+        quota: tuple[str, ...] = (),
+    ):
         super().__init__(message)
         self.scope = scope
         self.resets_at = resets_at
+        self.quota = quota
 
 
 class ProviderError(TtsError):
