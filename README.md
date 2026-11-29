@@ -129,7 +129,7 @@ model = "gemini-3.8-flash-tts"
 voice = "Aoede"
 api_key_file = "~/.config/gemini/api-key"
 daily_request_cap = 10              # the free tier allows only a few requests per day
-min_interval_s = 30                 # wait between sections (free-tier per-minute limit)
+min_interval_s = 30                 # wait between sections (the gemini default, for the free-tier per-minute limit)
 quota_reset = "America/Los_Angeles" # Gemini resets at midnight Pacific
 ```
 
@@ -148,8 +148,9 @@ voice = "Aoede"
 api_key_file = "~/.config/openrouter/api-key"
 ```
 
-The `[tts]` limits `daily_request_cap` (default 10) and `min_interval_s` (the wait between sections) still apply
-on this route. Raise the cap if your plan allows more, and set `min_interval_s = 0` if needed.
+The `[tts]` limit `daily_request_cap` (default 10) still applies on this route; raise it if your plan allows more.
+`min_interval_s` (the wait between sections) is 0 by default on this route, so set it only if your provider has
+a per-minute limit.
 
 Add `[tts.prices]` (USD per 1M tokens, with the date you checked them) to see a cost in the estimate. The full
 list of keys, with comments, is in [examples/config.example.toml](examples/config.example.toml).

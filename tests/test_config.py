@@ -86,6 +86,16 @@ def test_min_interval_default_depends_on_the_provider(tmp_path, body, expected):
     assert load_config_file(write(tmp_path, body)).tts.min_interval_s == expected
 
 
+def test_the_example_leaves_min_interval_to_the_provider_default(tmp_path):
+    """init copies the example, so a set value there would hide the 0 s default of openai_compat."""
+    text = EXAMPLE.read_text(encoding="utf-8")
+    assert load_config_file(EXAMPLE).tts.min_interval_s == 30.0
+    switched = text.replace(
+        'provider = "gemini"', 'provider = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"', 1
+    )
+    assert load_config_file(write(tmp_path, switched)).tts.min_interval_s == 0.0
+
+
 def test_min_diacritics_ratio(tmp_path):
     assert load_config_file(write(tmp_path, "")).radio.min_diacritics_ratio == 0.6
     cfg = load_config_file(
