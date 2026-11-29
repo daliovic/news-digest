@@ -20,6 +20,9 @@ What is imported:
 Nothing already in the data folder is replaced: a run that exists (folder or row) is skipped, a pref that is
 set is kept (the muted lists too, so a topic un-muted in the new app stays un-muted), and an existing
 `profile.md` or `sources.json` is kept. So the import can run again, and a second run adds only what is new.
+The one exception: a `profile.md` or `sources.json` that is byte for byte one of the shipped example files (as
+`news-digest init` copied it, never edited) is replaced, so `init` then `import` gives the old profile and
+sources. Nothing the user wrote is lost: the example is still in the package.
 Everything is read and checked before the first write.
 """
 
@@ -34,7 +37,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, check_window
+from news_digest.init import EXAMPLE_SETS, FILE_MODE
 from news_digest.pipeline.fetch import SourcesError, parse_sources
+from news_digest.resources import examples_dir
 from news_digest.store import prefs
 from news_digest.store.runs import RUN_ID, run_dir
 
@@ -60,8 +65,8 @@ class ImportReport:
     prefs: list[str] = field(default_factory=list)
     prefs_kept: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
-    profile: str = ""  # "copied" or "kept (already there)"
-    sources: str = ""  # "converted" or "kept (already there)"
+    profile: str = ""  # "copied", "copied (replaced the unchanged example)" or "kept (already there)"
+    sources: str = ""  # "converted", "converted (replaced the unchanged example)" or "kept (already there)"
 
     def lines(self) -> list[str]:
         out = [f"runs imported: {len(self.runs)}" + (f" ({', '.join(self.runs)})" if self.runs else "")]
@@ -100,8 +105,18 @@ class _Event:
     created_at: str
 
 
-def import_archive(cfg: Config, conn: sqlite3.Connection, archive: Path, profile: Path, sources: Path) -> ImportReport:
-    """Import the old archive into `cfg.data_dir` (which must exist, with its database open as `conn`)."""
+def import_archive(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    archive: Path,
+    profile: Path,
+    sources: Path,
+    examples: Path | None = None,
+) -> ImportReport:
+    """Import the old archive into `cfg.data_dir` (which must exist, with its database open as `conn`).
+
+    `examples` is the folder of the shipped example files (default: `examples_dir()`).
+    """
     archive, profile, sources = archive.expanduser(), profile.expanduser(), sources.expanduser()
     check_paths(cfg.data_dir, archive, profile, sources)
     report = ImportReport()
@@ -119,6 +134,7 @@ def import_archive(cfg: Config, conn: sqlite3.Connection, archive: Path, profile
     events = _feedback_events(_read_optional_json(archive / "feedback.json", [], report), report)
     plan = _plan_runs(cfg.data_dir, conn, archive, tz, report)
     new_prefs = _plan_prefs(cfg, conn, settings, report)
+    untouched = _example_files(examples or examples_dir())
 
     # Then write: the database in one transaction, run folders made under a temporary name and renamed.
     made: list[Path] = []
@@ -142,9 +158,15 @@ def import_archive(cfg: Config, conn: sqlite3.Connection, archive: Path, profile
             shutil.rmtree(folder, ignore_errors=True)
         raise
     report.prefs = list(new_prefs)
-    report.profile = "copied" if _write_new(cfg.data_dir / "profile.md", profile_text) else "kept (already there)"
-    report.sources = "converted" if _write_new(cfg.data_dir / "sources.json", sources_text) else "kept (already there)"
+    report.profile = _write_file(cfg.data_dir / "profile.md", profile_text, untouched, "copied")
+    report.sources = _write_file(cfg.data_dir / "sources.json", sources_text, untouched, "converted")
     return report
+
+
+def _example_files(examples: Path) -> set[bytes]:
+    """The bytes of every shipped example profile and sources file (what `init` copies, unchanged)."""
+    names = {name for pair in EXAMPLE_SETS.values() for name in pair}
+    return {(examples / name).read_bytes() for name in sorted(names) if (examples / name).is_file()}
 
 
 # --- sources.json ---------------------------------------------------------------------------------------------
@@ -410,14 +432,25 @@ def _load_or_none(path: Path) -> Any:
         return None
 
 
-def _write_new(path: Path, text: str) -> bool:
-    """Write `text` to `path` unless the file exists. Returns whether it wrote."""
-    if path.exists():
-        return False
+def _write_file(path: Path, text: str, untouched: set[bytes], done: str) -> str:
+    """Write `text` to `path` when it is missing or is an unchanged example file. Returns the report line."""
+    if not path.exists() and not path.is_symlink():
+        _write(path, text)
+        return done
+    if path.is_file() and not path.is_symlink() and path.read_bytes() in untouched:
+        _write(path, text)
+        return f"{done} (replaced the unchanged example)"
+    return "kept (already there)"
+
+
+def _write(path: Path, text: str) -> None:
+    """Write `text` by a new temp file (mode 0600, as `init` writes) and a rename."""
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.unlink(missing_ok=True)  # a temp file left by an earlier failed write
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(text)
     os.replace(tmp, path)
-    return True
 
 
 def _str_or_none(value: Any) -> str | None:

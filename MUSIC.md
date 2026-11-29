@@ -6,10 +6,10 @@ works out of the box.
 
 | File | Title | Author | Pixabay page | License |
 |---|---|---|---|---|
-| `nastelbom-breaking-news-news-629327.mp3` | TODO: title from Daly before release (the file name says "Breaking News") | nastelbom | TODO: link from Daly before release | Pixabay Content License |
-| `krasnoshchok-news-breaking-news-607255.mp3` | TODO: title from Daly before release (the file name says "News, Breaking News") | krasnoshchok | TODO: link from Daly before release | Pixabay Content License |
+| `nastelbom-breaking-news-news-629327.mp3` | Breaking News - News | NastelBom | <https://pixabay.com/music/main-title-breaking-news-news-629327/> | Pixabay Content License |
+| `krasnoshchok-news-breaking-news-607255.mp3` | News - Breaking News | Krasnoshchok | <https://pixabay.com/music/main-title-news-breaking-news-607255/> | Pixabay Content License |
 
-When the titles and links are added here, add them in `news_digest/radio/music.py` (`BUNDLED`) too.
+When this table changes, change `news_digest/radio/music.py` (`BUNDLED`) too.
 
 ## The Pixabay Content License, in short
 

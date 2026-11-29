@@ -192,8 +192,10 @@ news-digest import --archive ~/news-digests --profile <old-profile.md> --sources
 
 `--profile` and `--sources` are the `profile.md` and `sources.json` the old skill used.
 
-It copies the runs, feedback, profile, sources and some settings, and never replaces what is already there, so you
-can run it again. The daily run stays off: turn it on in Settings.
+Run `news-digest init` first (the import needs the config). It copies the runs, feedback, profile, sources and some
+settings, and never replaces what is already there, so you can run it again. The one exception: a `profile.md` or
+`sources.json` that is still exactly the example `init` copied (not edited) is replaced by your old one. The daily
+run stays off: turn it on in Settings.
 
 ## Data
 
@@ -210,7 +212,7 @@ headers. The model has no tools and gets no file paths, settings or keys.
 
 ## Credits
 
-- Music: two tracks from Pixabay, by nastelbom and krasnoshchok. See [MUSIC.md](MUSIC.md).
+- Music: two tracks from Pixabay, by NastelBom and Krasnoshchok. See [MUSIC.md](MUSIC.md).
 - Icons: [Lucide](https://lucide.dev) (ISC). See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License

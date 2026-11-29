@@ -3,14 +3,17 @@
 import hashlib
 import json
 import shutil
+import stat
 
 import pytest
 from starlette.testclient import TestClient
 
 from news_digest import cli
 from news_digest.importer import ImportFailed, convert_sources, import_archive, item_key
+from news_digest.init import CONFIG_EXAMPLE, EXAMPLE_SETS, init_files
 from news_digest.pipeline.fetch import parse_sources
 from news_digest.pipeline.history import recent_history
+from news_digest.resources import examples_dir
 from news_digest.store import db as store_db
 from news_digest.store.prefs import get_pref, set_pref
 from news_digest.web import app as web_app
@@ -179,6 +182,7 @@ def test_a_model_outside_text_models_is_not_imported(cfg, conn, tmp_path):
 def test_profile_is_copied_and_sources_converted(cfg, conn, old):
     report = run_import(cfg, conn, old)
     assert (cfg.data_dir / "profile.md").read_bytes() == (old / "profile.md").read_bytes()
+    assert stat.S_IMODE((cfg.data_dir / "profile.md").stat().st_mode) == 0o600
     new = load(cfg.data_dir / "sources.json")
     assert "reddit" not in new
     reddit = [s for s in new["sources"] if s["type"] == "reddit"]
@@ -218,6 +222,59 @@ def test_a_second_import_adds_nothing(cfg, conn, old):
     assert (cfg.data_dir / "profile.md").read_text(encoding="utf-8") == "edited in the new app\n"
     assert report.profile.startswith("kept") and report.sources.startswith("kept")
     assert report.prefs == []
+
+
+@pytest.mark.parametrize("set_name", sorted(EXAMPLE_SETS))
+def test_unchanged_example_files_are_replaced(cfg, conn, old, set_name):
+    # What `news-digest init` copied and nobody edited: the import brings the old files instead.
+    profile, sources = EXAMPLE_SETS[set_name]
+    shutil.copyfile(examples_dir() / profile, cfg.data_dir / "profile.md")
+    shutil.copyfile(examples_dir() / sources, cfg.data_dir / "sources.json")
+    report = run_import(cfg, conn, old)
+    assert (cfg.data_dir / "profile.md").read_bytes() == (old / "profile.md").read_bytes()
+    assert "r/examplehomelab" in (cfg.data_dir / "sources.json").read_text(encoding="utf-8")
+    assert report.profile == "copied (replaced the unchanged example)"
+    assert report.sources == "converted (replaced the unchanged example)"
+    for name in ("profile.md", "sources.json"):
+        assert stat.S_IMODE((cfg.data_dir / name).stat().st_mode) == 0o600  # as `init` writes them
+    # Run again: the files are now the imported ones, so they are kept.
+    again = run_import(cfg, conn, old)
+    assert again.profile.startswith("kept") and again.sources.startswith("kept")
+
+
+def test_an_edited_example_file_is_kept(cfg, conn, old):
+    edited = (examples_dir() / "profile.example.md").read_bytes() + b"- I read the news in the morning.\n"
+    (cfg.data_dir / "profile.md").write_bytes(edited)
+    shutil.copyfile(examples_dir() / "sources.example.json", cfg.data_dir / "sources.json")
+    report = run_import(cfg, conn, old)
+    assert (cfg.data_dir / "profile.md").read_bytes() == edited
+    assert report.profile == "kept (already there)"
+    assert report.sources == "converted (replaced the unchanged example)"
+
+
+def test_a_link_to_an_example_file_is_kept(cfg, conn, old):
+    (cfg.data_dir / "profile.md").symlink_to(examples_dir() / "profile.example.md")
+    report = run_import(cfg, conn, old)
+    assert (cfg.data_dir / "profile.md").is_symlink() and report.profile == "kept (already there)"
+
+
+def test_init_then_import_gives_the_old_profile_and_sources(tmp_path, old, capsys):
+    # The README order: `init`, then `import`. The examples are the real shipped files.
+    data = tmp_path / "data"
+    examples = tmp_path / "examples"
+    examples.mkdir()
+    for name in {n for pair in EXAMPLE_SETS.values() for n in pair}:
+        shutil.copyfile(examples_dir() / name, examples / name)
+    config = write_config(tmp_path, data)
+    (examples / CONFIG_EXAMPLE).write_text(config.read_text(encoding="utf-8"), encoding="utf-8")
+    config.unlink()
+    init_files(config, "generic", examples, timezone="Africa/Tunis")
+    assert (data / "profile.md").read_bytes() == (examples_dir() / "profile.example.md").read_bytes()
+    assert cli.main(cli_args(config, old)) == 0
+    out = capsys.readouterr().out
+    assert "profile.md: copied (replaced the unchanged example)" in out
+    assert "sources.json: converted (replaced the unchanged example)" in out
+    assert (data / "profile.md").read_bytes() == (old / "profile.md").read_bytes()
 
 
 def test_a_second_import_adds_only_the_new_run(cfg, conn, tmp_path):

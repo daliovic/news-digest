@@ -110,6 +110,13 @@ def test_local_port_defaults_to_port_plus_one(tmp_path):
     assert cfg.server.local_port == 9001
 
 
+def test_local_port_may_equal_port_when_remote_access_is_off(tmp_path):
+    # local_port is only opened in tailscale mode, so "off" (the default) does not check it.
+    cfg = load_config_file(write(tmp_path, "[server]\nport = 9000\nlocal_port = 9000\nremote_access = 'off'\n"))
+    assert cfg.server.port == cfg.server.local_port == 9000
+    assert load_config_file(write(tmp_path, "[server]\nport = 9000\nlocal_port = 9000\n")).server.local_port == 9000
+
+
 def test_radio_language_defaults_to_digest_language(tmp_path):
     cfg = load_config_file(write(tmp_path, 'language = "fr"\n'))
     assert cfg.radio.language == "fr"
@@ -234,7 +241,11 @@ def test_all_errors_are_reported_together(tmp_path):
     [
         ("[server]\nport = true\n", "server.port", "must be an integer"),
         ("[server]\nport = 70000\n", "server.port", "between 1 and 65535"),
-        ("[server]\nport = 9000\nlocal_port = 9000\n", "server.local_port", "must differ"),
+        (
+            "[server]\nport = 9000\nlocal_port = 9000\nremote_access = 'tailscale'\n",
+            "server.local_port",
+            "must differ",
+        ),
         ("[server]\nremote_access = 'funnel'\n", "server.remote_access", "one of: off, tailscale"),
         ("[server]\nhosts = ['bad host']\n", "server.hosts[0]", "host entry"),
         ("[server]\nhosts = ['ok', 'box:99999']\n", "server.hosts[1]", "host entry"),

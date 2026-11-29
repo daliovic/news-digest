@@ -496,3 +496,8 @@ What `import` does (`importer.py`):
   already set (`model`, `window`, `muted_sources`, `muted_topics`) is kept, so a topic or source un-muted in the
   new app stays un-muted, and an existing `profile.md` or `sources.json` is kept. So it can
   run again and adds only what is new. It prints what it imported and skipped.
+- The one exception: a `profile.md` or `sources.json` that is byte for byte one of the shipped example files
+  (`examples/profile.*.md`, `examples/sources.*.json`, as `init` copied them, never edited) is replaced, and the
+  report says "replaced the unchanged example". So the documented order, `init` (the import needs its config)
+  and then `import`, gives the old profile and sources. Any edited file, and a link, is kept. Daly's decision of
+  2026-11-29, after the M10 switch over kept the example profile.

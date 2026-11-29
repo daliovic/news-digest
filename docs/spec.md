@@ -48,7 +48,7 @@ Answered by Daly later on 2026-11-28: spec approved; new repo `~/workspaces/misc
 `Daly <30472228+daliovic@users.noreply.github.com>`; SECURITY.md uses GitHub private vulnerability reporting; the
 M0.5 TTS test runs today with `gemini-3.8-flash-lite-tts` (20 free requests left on that model).
 
-Still open (Daly): the two Pixabay attribution links (needed in M7).
+The two Pixabay attribution links: given by Daly on 2026-11-29 (MUSIC.md).
 
 ## 2. Scope
 
@@ -64,7 +64,9 @@ Still open (Daly): the two Pixabay attribution links (needed in M7).
 5. Radio: script, TTS per section (Gemini and OpenAI-compatible), join, mix with the bundled music, player page,
    quota counter, cost estimate, cache.
 6. Security as in [architecture.md, section 7](architecture.md#7-security).
-7. Import of Daly's `~/news-digests` (read only).
+7. Import of Daly's `~/news-digests` (read only). It keeps what the data folder has, except a `profile.md` or
+   `sources.json` that is still an unchanged shipped example (as `init` copied it): that one is replaced. Edited
+   files and links are kept.
 8. Open-source files: README, LICENSE (MIT), MUSIC.md, CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, examples, CI.
 
 ### After the MVP
