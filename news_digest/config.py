@@ -403,9 +403,10 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
     c.unknown_keys(t, SERVER_KEYS, p)
     port = c.get(t, "port", p, "int", 8765, check=_check_port)
     local_port = c.get(t, "local_port", p, "int", port + 1 if port < 65535 else port - 1, check=_check_port)
-    if local_port == port:
-        c.error(p + "local_port", "must differ from server.port")
     remote_access = c.get(t, "remote_access", p, "str", "off", check=_enum(REMOTE_ACCESS_MODES))
+    # local_port is the second listener of tailscale mode only (spec section 3), so "off" mode never opens it.
+    if remote_access == "tailscale" and local_port == port:
+        c.error(p + "local_port", "must differ from server.port in tailscale mode")
     logins = c.get(t, "allowed_logins", p, "list[str]", [], check=_check_non_empty_items)
     hosts = c.get(t, "hosts", p, "list[str]", [])
     for i, host in enumerate(hosts):
