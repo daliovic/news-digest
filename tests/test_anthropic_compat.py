@@ -7,7 +7,7 @@ import pytest
 
 from news_digest.textgen.anthropic_compat import AnthropicCompat, check_connection, request_body
 from news_digest.textgen.base import AuthError, ConfigError, ProviderError, Usage
-from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, recorded, text_cfg
+from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
 ENV = {"TEST_API_KEY": FAKE_KEY}
 
@@ -55,6 +55,13 @@ def test_body_never_has_tools_and_always_max_tokens(structured):
     assert body["max_tokens"] == 16000
     assert set(body) <= {"model", "max_tokens", "system", "messages", "output_config"}
     assert "tools" not in json.dumps(body)
+
+
+def test_text_prices_give_the_cost():
+    """The Messages API reports no cost: anthropic_messages_ok.json has 1100 input and 75 output tokens."""
+    cfg = text_cfg("anthropic_compat", prices=prices_for("test-model", 1.0, 5.0))
+    result, _, _ = call([recorded("anthropic_messages_ok.json")], cfg)
+    assert result.usage.cost_usd == pytest.approx((1100 * 1.0 + 75 * 5.0) / 1e6)
 
 
 def test_cache_tokens_count_as_input():

@@ -206,6 +206,7 @@ def test_second_401_stops_reddit(cfg):
     assert len(transport.urls(TOKEN_URL)) == 2 and len(transport.urls(LISTING)) == 2
     assert result.warnings == ["Reddit stopped: r/one_sub: HTTP 401 (the token was refused); 2 subreddit(s) not read"]
     assert items_of(result) == [[], []] and errors_of(result) == [None, None]
+    assert result.not_read == ["r/one_sub", "r/two_sub"]
 
 
 @pytest.mark.parametrize(
@@ -230,6 +231,7 @@ def test_subreddit_errors_are_per_source_and_the_others_go_on(cfg, error, text):
     assert first is None and last is None
     assert bad.startswith("r/bad_sub: ") and text in bad
     assert [len(items) for items in items_of(result)] == [3, 0, 3]
+    assert result.not_read == []  # a per-source error means the subreddit was read
     assert len(transport.urls(LISTING + "bad_sub/")) == 1  # no retry
     no_secret_anywhere(result)
 
@@ -251,6 +253,7 @@ def test_reddit_errors_stop_reddit_and_keep_posts_already_read(cfg, error, text)
     assert warning.startswith("Reddit stopped: r/two_sub: ") and text in warning
     assert warning.endswith("; 2 subreddit(s) not read")
     assert [len(items) for items in items_of(result)] == [3, 0, 0]  # posts read before the stop are kept
+    assert result.not_read == ["r/two_sub", "r/three_sub"]
     assert errors_of(result) == [None, None, None]
     assert transport.urls(LISTING + "three_sub/") == [] and len(transport.urls(LISTING + "two_sub/")) == 1
     no_secret_anywhere(result)
@@ -318,6 +321,7 @@ def test_cancel_stops_between_subreddits(cfg):
     )
     assert [len(i) for i in items_of(result)] == [3, 0]
     assert result.warnings == ["Reddit stopped: cancelled; 1 subreddit(s) not read"]
+    assert result.not_read == ["r/two_sub"]
     assert len(transport.urls(LISTING)) == 1
 
 
@@ -365,6 +369,7 @@ def test_no_reddit_table_skips_with_one_warning():
     result = run(None, transport, [sub("one_sub"), sub("two_sub")])
     assert result.warnings == ["Reddit: 2 subreddit(s) skipped: no [reddit] table in config (see docs/reddit-setup.md)"]
     assert transport.requests == [] and items_of(result) == [[], []]
+    assert result.not_read == ["r/one_sub", "r/two_sub"]
 
 
 def test_missing_or_empty_secret_skips_with_one_warning(cfg, tmp_path):
@@ -373,6 +378,7 @@ def test_missing_or_empty_secret_skips_with_one_warning(cfg, tmp_path):
     assert result.warnings == [
         f"Reddit: 1 subreddit(s) skipped: no client secret file at {tmp_path / 'none'} (see docs/reddit-setup.md)"
     ]
+    assert run(missing, FakeTransport(routes())).not_read == ["r/examplehomelab"]
     cfg.client_secret_file.write_text("  \n", encoding="utf-8")
     assert "is empty" in run(cfg, FakeTransport(routes())).warnings[0]
 

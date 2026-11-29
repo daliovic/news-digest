@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ..config import TtsPrices
+from ..config import PRICES_MAX_AGE_DAYS, TtsPrices
 from . import audio
 from .base import (
     BadAudio,
@@ -46,7 +46,6 @@ from .quota import QuotaCounter
 AUDIO_S_PER_CHAR = 0.053
 INPUT_TOKENS_PER_CHAR = 0.55
 AUDIO_TOKENS_PER_S = 25  # Gemini audio tokens (also served by OpenRouter)
-PRICES_MAX_AGE_DAYS = 60
 
 
 @dataclass(frozen=True)

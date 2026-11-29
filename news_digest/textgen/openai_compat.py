@@ -17,7 +17,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from news_digest.config import TOKEN_PARAMS, TextConfig
-from news_digest.textgen.base import AdapterRequest, AdapterResponse, ConfigError, OnEvent, ProviderError, Usage
+from news_digest.textgen.base import (
+    AdapterRequest,
+    AdapterResponse,
+    ConfigError,
+    OnEvent,
+    ProviderError,
+    Usage,
+    priced,
+)
 from news_digest.textgen.http_api import (
     CHECK_TIMEOUT_S,
     CheckResult,
@@ -100,7 +108,7 @@ class OpenAICompat:
         raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
         data = parse_json(response, where, redact)
         text, finish = _answer_text(data, where, redact, cfg)
-        usage = _usage(data)
+        usage = priced(_usage(data), cfg)
         warning = stop_warning(request.task, finish, cfg.max_output_tokens, "length", ("stop", None), cfg.token_param)
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
@@ -141,7 +149,7 @@ def _usage(data: dict) -> Usage:
     usage = data.get("usage")
     if not isinstance(usage, dict):
         return Usage()
-    cost = usage.get("cost")  # OpenRouter reports the cost in USD credits
+    cost = usage.get("cost")  # OpenRouter reports the cost in USD credits; it wins over [text.prices]
     cost_usd = float(cost) if isinstance(cost, int | float) and not isinstance(cost, bool) else None
     return Usage(int_or_zero(usage.get("prompt_tokens")), int_or_zero(usage.get("completion_tokens")), cost_usd)
 

@@ -1,16 +1,18 @@
 """The job runner (architecture 3.3): one job at a time, job rows, event files, cancel, restart recovery, lock."""
 
 import asyncio
+import datetime as dt
 import json
 import os
 import shutil
 import signal
 import sqlite3
 import threading
+import types
 
 import pytest
 
-from news_digest import cli, jobs
+from news_digest import cli, jobs, scheduler
 from news_digest.jobs import (
     LOCK_NAME,
     RESTARTED,
@@ -382,7 +384,24 @@ def test_the_real_digest_job_uses_the_default_steps(cfg, monkeypatch):
     assert reads == [PUBLIC_WEB]  # the real read step, with the SSRF guard of the public web
 
 
-def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch):
+def fake_system_time(monkeypatch, moment: dt.datetime) -> None:
+    """Every `dt.datetime.now()` in jobs and scheduler returns `moment`, as if the computer's clock said so."""
+
+    class FakeDatetime(dt.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return moment.astimezone(tz) if tz else moment.replace(tzinfo=None)
+
+    fake_dt = types.SimpleNamespace(**{name: getattr(dt, name) for name in dir(dt) if not name.startswith("__")})
+    fake_dt.datetime = FakeDatetime
+    for module in (jobs, scheduler):
+        monkeypatch.setattr(module, "dt", fake_dt)
+
+
+@pytest.mark.parametrize("system_hour", [0, 11])  # 01:00 and 12:00 in Tunis: before and after the 07:30 run
+def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch, system_hour):
+    """The scheduler in serve uses the runner's clock (START, 08:00 in Tunis), whatever the computer's time is."""
+    fake_system_time(monkeypatch, dt.datetime(2026, 11, 28, system_hour, 0, tzinfo=dt.UTC))
     crashed_job(cfg)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     prefs.set_pref(conn, "schedule_enabled", True)

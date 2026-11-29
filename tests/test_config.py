@@ -72,6 +72,30 @@ def test_empty_config_uses_defaults(tmp_path, fake_home):
     assert cfg.tts.quota_reset == "America/Los_Angeles"
 
 
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("", 30.0),  # gemini by default: free AI Studio per-minute limits
+        ("[tts]\nprovider = 'gemini'\n", 30.0),
+        ("[tts]\nprovider = 'openai_compat'\nbase_url = 'https://openrouter.ai/api/v1'\n", 0.0),
+        ("[tts]\nprovider = 'gemini'\nmin_interval_s = 0\n", 0.0),  # an explicit value always wins
+        ("[tts]\nprovider = 'openai_compat'\nbase_url = 'https://openrouter.ai/api/v1'\nmin_interval_s = 12\n", 12.0),
+    ],
+)
+def test_min_interval_default_depends_on_the_provider(tmp_path, body, expected):
+    assert load_config_file(write(tmp_path, body)).tts.min_interval_s == expected
+
+
+def test_the_example_leaves_min_interval_to_the_provider_default(tmp_path):
+    """init copies the example, so a set value there would hide the 0 s default of openai_compat."""
+    text = EXAMPLE.read_text(encoding="utf-8")
+    assert load_config_file(EXAMPLE).tts.min_interval_s == 30.0
+    switched = text.replace(
+        'provider = "gemini"', 'provider = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"', 1
+    )
+    assert load_config_file(write(tmp_path, switched)).tts.min_interval_s == 0.0
+
+
 def test_min_diacritics_ratio(tmp_path):
     assert load_config_file(write(tmp_path, "")).radio.min_diacritics_ratio == 0.6
     cfg = load_config_file(
@@ -292,6 +316,55 @@ def test_bad_values(tmp_path, body, key, message):
 def test_toml_date_for_prices_checked(tmp_path):
     cfg = load_config_file(write(tmp_path, "[tts.prices]\nchecked = 2026-11-28\ninput = 1\noutput = 2\n"))
     assert cfg.tts.prices is not None and cfg.tts.prices.checked.isoformat() == "2026-11-28"
+
+
+API_TEXT = """
+[text]
+method = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "vendor/model-a"
+models = ["vendor/model-a", "vendor/model-b"]
+"""
+
+
+def test_text_prices_are_optional_and_bound_to_the_text_model(tmp_path):
+    assert load_config_file(write(tmp_path, API_TEXT)).text.prices is None
+    body = API_TEXT + "\n[text.prices]\nchecked = 2026-11-28\ninput = 0.3\noutput = 2.5\n"
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.prices == config.TextPrices(
+        checked=config.dt.date(2026, 11, 28), input=0.3, output=2.5, model="vendor/model-a"
+    )
+
+
+def test_a_task_keeps_text_prices_or_sets_its_own(tmp_path):
+    body = (
+        API_TEXT
+        + "\n[text.prices]\nchecked = '2026-11-28'\ninput = 0.3\noutput = 2.5\n"
+        + "\n[text.tasks.shortlist]\nmodel = 'vendor/model-b'\n"
+        + "\n[text.tasks.digest]\nmodel = 'vendor/model-b'\n"
+        + "[text.tasks.digest.prices]\nchecked = '2026-11-20'\ninput = 1\noutput = 4\n"
+    )
+    cfg = load_config_file(write(tmp_path, body))
+    # Kept, but still for model-a: the shortlist task on model-b gets no cost from it.
+    assert cfg.text_for("shortlist").prices.model == "vendor/model-a"
+    digest = cfg.text_for("digest").prices
+    assert (digest.model, digest.input, digest.output) == ("vendor/model-b", 1.0, 4.0)
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "message"),
+    [
+        ("[text.prices]\ninput = 1\noutput = 2\n", "text.prices.checked", "is required"),
+        ("[text.prices]\nchecked = 'soon'\ninput = 1\noutput = 2\n", "text.prices.checked", "YYYY-MM-DD"),
+        ("[text.prices]\nchecked = 2026-11-28\ninput = -1\noutput = 2\n", "text.prices.input", "between"),
+        ("[text.prices]\nchecked = 2026-11-28\ninput = 1\noutput = 2\nusd = 1\n", "text.prices.usd", "unknown"),
+        ("[text]\nprices = 3\n", "text.prices", "must be a table"),
+        ("[tts]\nprices = 3\n", "tts.prices", "must be a table"),
+    ],
+)
+def test_bad_text_prices(tmp_path, body, key, message):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error and message in error
 
 
 def test_api_method_with_base_url(tmp_path):

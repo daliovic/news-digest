@@ -9,6 +9,7 @@ Files written in the run folder (spec 4.1), when `run_dir` is given:
 - `outputs/<task>-<attempt>.txt`: the raw model output of every attempt, kept when the run fails.
 """
 
+import datetime as dt
 import json
 import threading
 from collections.abc import Callable
@@ -18,7 +19,7 @@ from typing import Any, Protocol
 
 import jsonschema
 
-from news_digest.config import TextConfig
+from news_digest.config import API_TEXT_METHODS, PRICES_MAX_AGE_DAYS, TextConfig
 
 MAX_ATTEMPTS = 2  # the first try and one retry with the error list
 MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
@@ -41,6 +42,43 @@ class Usage:
 
 
 ZERO_USAGE = Usage(0, 0, 0.0)
+
+
+def priced(usage: Usage, cfg: TextConfig) -> Usage:
+    """An API usage with its cost: the cost the provider reported (OpenRouter), else one from [text.prices] when
+    they belong to the model of this request, else None. Prices are never guessed. Anthropic cache tokens are
+    counted as input tokens, so with caching this cost is approximate (cache writes cost more and cache reads less
+    than input)."""
+    prices = cfg.prices
+    if usage.cost_usd is not None or prices is None or prices.model != cfg.model:
+        return usage
+    if usage.input_tokens == 0 and usage.output_tokens == 0:
+        return usage  # no token counts in the answer: a cost of 0 would be wrong
+    cost = (usage.input_tokens * prices.input + usage.output_tokens * prices.output) / 1_000_000
+    return Usage(usage.input_tokens, usage.output_tokens, cost)
+
+
+def unknown_cost_note(cfgs: list[TextConfig]) -> str | None:
+    """Why an API run has no cost, for the job log: the first API task config whose cost cannot be computed."""
+    for cfg in cfgs:
+        if cfg.method not in API_TEXT_METHODS:
+            continue
+        if cfg.prices is None:
+            return "cost unknown (no [text.prices])"
+        if cfg.prices.model != cfg.model:
+            return f"cost unknown ([text.prices] is for {cfg.prices.model}, not {cfg.model})"
+    return None
+
+
+def old_prices_warning(cfgs: list[TextConfig], today: dt.date) -> str | None:
+    """A warning when [text.prices] used by an API task were checked over PRICES_MAX_AGE_DAYS ago."""
+    for cfg in cfgs:
+        p = cfg.prices
+        if cfg.method in API_TEXT_METHODS and p is not None and p.model == cfg.model:
+            age = (today - p.checked).days
+            if age > PRICES_MAX_AGE_DAYS:
+                return f"Text prices were checked {age} days ago ({p.checked}); check them again"
+    return None
 
 
 class TextGenError(Exception):

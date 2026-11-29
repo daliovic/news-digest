@@ -8,11 +8,12 @@ import threading
 
 import pytest
 
+from news_digest.config import TextPrices
 from news_digest.pipeline.digest import DigestSteps, run_digest, source_stats
 from news_digest.pipeline.validate import check_digest, has_web_address, load_context
 from news_digest.store import db as store_db
 from news_digest.store.runs import new_run_id, run_dir
-from news_digest.textgen.base import Cancelled, InvalidOutput, Usage, parse_and_check
+from news_digest.textgen.base import Cancelled, InvalidOutput, Usage, old_prices_warning, parse_and_check
 from news_digest.textgen.fake import FakeText
 from news_digest.textgen.tasks import DIGEST
 from tests.digest_helpers import (
@@ -269,6 +270,18 @@ def test_source_stats_count_subreddits_apart_from_feeds():
     assert source_stats(raw) == {"feeds": 2, "reddit": 2}  # a subreddit with 0 items still counts
 
 
+def test_source_stats_count_only_subreddits_that_were_read():
+    """M8 live run: 'reddit: 7' with Reddit skipped. A subreddit in not_read is not counted."""
+    raw = {
+        "counts": {"Blog": 3, "r/one": 0, "r/two": 0, "r/three": 0},
+        "source_types": {"Blog": "rss", "r/one": "reddit", "r/two": "reddit", "r/three": "reddit"},
+        "not_read": ["r/one", "r/two", "r/three"],
+    }
+    assert source_stats(raw) == {"feeds": 1, "reddit": 0}  # Reddit skipped
+    raw["not_read"] = ["r/three"]  # Reddit stopped before r/three; r/one and r/two gave a listing or an error
+    assert source_stats(raw) == {"feeds": 1, "reddit": 2}
+
+
 def test_source_stats_without_source_types():
     assert source_stats({"counts": {"Blog": 3, "r/busy": 4}}) == {"feeds": 2, "reddit": 0}
     assert source_stats({}) == {"feeds": 0, "reddit": 0}
@@ -368,3 +381,55 @@ def test_injection_text_stays_inside_the_untrusted_block(cfg, db):
     ctx = load_context(cfg.data_dir / "runs" / RUN_ID, RUN_ID, [a.id for a in cfg.digest.areas], 8)
     assert check_digest(outcome.digest, ctx) == []
     assert re.search(r"evil", text) is None
+
+
+# --- cost of API runs ([text.prices]) ---------------------------------------------------------------------------
+
+
+def api_cfg(cfg, prices=None):
+    text = dataclasses.replace(
+        cfg.text, method="openai_compat", model="m", models=("m",), base_url="https://x.test/v1", prices=prices
+    )
+    return dataclasses.replace(cfg, text=text, text_tasks={})
+
+
+def fake_api_run(cfg, db, cost):
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1000, 200, cost))
+    events = []
+    do_run(cfg, db, fake, events=events)
+    return events
+
+
+def test_an_api_run_without_text_prices_says_cost_unknown(cfg, db):
+    from news_digest.jobs import event_text
+
+    events = fake_api_run(api_cfg(cfg), db, None)
+    done = events[-1]
+    assert done["cost_usd"] is None and done["cost_note"] == "cost unknown (no [text.prices])"
+    assert event_text(done) == "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices])"
+
+
+def test_text_prices_for_another_model_say_so(cfg, db):
+    prices = TextPrices(dt.date(2026, 11, 28), 1.0, 2.0, "other")
+    done = fake_api_run(api_cfg(cfg, prices), db, None)[-1]
+    assert done["cost_note"] == "cost unknown ([text.prices] is for other, not m)"
+
+
+def test_an_api_run_with_a_cost_has_no_note(cfg, db):
+    assert "cost_note" not in fake_api_run(api_cfg(cfg), db, 0.01)[-1]
+
+
+def test_claude_cli_without_a_cost_has_no_note(cfg, db):
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}, usage=Usage(1, 1, None))
+    events = []
+    do_run(cfg, db, fake, events=events)
+    assert cfg.text.method == "claude_cli" and "cost_note" not in events[-1]
+
+
+def test_old_text_prices_give_a_warning(cfg, db):
+    prices = TextPrices(dt.date(2026, 9, 1), 1.0, 2.0, "m")  # 88 days before NOW
+    events = fake_api_run(api_cfg(cfg, prices), db, 0.01)
+    warnings = [e["message"] for e in events if e["type"] == "warning"]
+    assert "Text prices were checked 88 days ago (2026-09-01); check them again" in warnings
+    fresh = api_cfg(cfg, TextPrices(dt.date(2026, 11, 1), 1.0, 2.0, "m")).text
+    assert old_prices_warning([fresh], NOW.date()) is None

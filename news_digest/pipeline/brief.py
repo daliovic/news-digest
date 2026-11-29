@@ -98,6 +98,7 @@ def collect(
         "sections": dict(sources.sections),
         "counts": {s.name: counts.get(s.name, 0) for s in active},
         "source_types": {s.name: s.type for s in active},
+        "not_read": list(reddit_result.not_read),
         "errors": errors,
         "warnings": list(reddit_result.warnings),
         "items": items,

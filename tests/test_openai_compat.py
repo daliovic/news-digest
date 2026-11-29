@@ -7,7 +7,7 @@ import pytest
 
 from news_digest.textgen.base import AuthError, ConfigError, ProviderError, Timeout, Usage
 from news_digest.textgen.openai_compat import OpenAICompat, check_connection, request_body
-from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, recorded, text_cfg
+from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
 ENV = {"TEST_API_KEY": FAKE_KEY}
 
@@ -71,6 +71,25 @@ def test_no_key_configured_sends_no_authorization():
 def test_openrouter_cost_is_kept():
     result, _, _ = call([recorded("openai_chat_openrouter_cost.json")])
     assert result.usage == Usage(1500, 90, 0.00042)
+
+
+def test_text_prices_give_the_cost_when_the_provider_reports_none():
+    """openai_chat_ok.json has 1200 input and 80 output tokens and no cost."""
+    cfg = text_cfg("openai_compat", prices=prices_for("test-model", 0.30, 2.50))
+    result, _, _ = call([recorded("openai_chat_ok.json")], cfg)
+    assert result.usage.cost_usd == pytest.approx((1200 * 0.30 + 80 * 2.50) / 1e6)
+
+
+def test_a_reported_cost_wins_over_text_prices():
+    cfg = text_cfg("openai_compat", prices=prices_for("test-model", 100.0, 100.0))
+    result, _, _ = call([recorded("openai_chat_openrouter_cost.json")], cfg)
+    assert result.usage == Usage(1500, 90, 0.00042)
+
+
+def test_text_prices_of_another_model_are_not_used():
+    cfg = text_cfg("openai_compat", prices=prices_for("other-model", 0.30, 2.50))
+    result, _, _ = call([recorded("openai_chat_ok.json")], cfg)
+    assert result.usage == Usage(1200, 80, None)
 
 
 def test_length_stop_gives_a_warning_and_keeps_the_text():

@@ -125,6 +125,12 @@ max_budget_usd = 1.0                 # claude_cli only
 # api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
+# [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
+# checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
+# input = 0.00                       # copy the real prices of your model here; the app never guesses them
+# output = 0.00                      # without this table an API run shows "cost unknown (no [text.prices])"
+# A cost the provider reports (OpenRouter) wins. The prices belong to the model of the table that sets them, so a
+# run-page model or a [text.tasks.<task>] model without its own prices table shows "cost unknown".
 
 [text.tasks.radio_script]            # optional per-task override (any [text] key)
 model = "opus"
@@ -150,7 +156,8 @@ voice = "Aoede"
 style = "news broadcast"
 api_key_file = "~/.config/gemini/api-key"
 daily_request_cap = 10               # counts failed requests too
-min_interval_s = 30                  # wait between section requests (free-tier per-minute limits); check RPM in AI Studio
+# min_interval_s = 30                # wait between section requests; default 30 for gemini (free-tier per-minute
+                                     # limits, check RPM in AI Studio), 0 for openai_compat; a set value wins
 quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
 
 [tts.prices]                         # USD per 1M tokens; the app warns when `checked` is over 60 days old
@@ -177,7 +184,7 @@ opened while the config loads; only their mode is checked (a warning when group 
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit skipped or stopped, brief trimmed), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit skipped or stopped, brief trimmed), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
 | `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description`, times in `timezone`; header lines start with `#` (feed errors and warnings included). Lines are left out (whole lines, lowest ranked of the largest sources first) when the brief is over its budget: for each of the `shortlist` and `digest` tasks, its `max_input_tokens` minus the estimated size (4 bytes per token) of everything else it sends (system prompt, schema, profile, history, feedback summary, the largest retry error block, and for `digest` up to `for_you_max` shortlist picks and articles of 4,000 characters), the smaller of the two; the brief is counted as the JSON rows the task input holds; `raw.json` keeps every item |
 | `articles.json` | read step | `aN` refs (in shortlist order): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
@@ -233,8 +240,10 @@ Rules (checked by `validate.py`):
   per field: overview 600, headline 140, summary 900, impact 400, action 300, basis 200, note 300, link label 60
   (shortlist reason 200).
 - `stats` (written by the app): `items` = items in `raw.json`; `feeds` = sources that are not Reddit (RSS/Atom,
-  Hacker News, Lobste.rs) and `reddit` = subreddits, both counted over the run's sources (`counts` keys, with or
-  without items) by their `source_types` (Daly, 2026-11-28, like the old digest); a `raw.json` without
+  Hacker News, Lobste.rs) and `reddit` = subreddits that were read, both counted over the run's sources (`counts`
+  keys, with or without items) by their `source_types` (Daly, 2026-11-28, like the old digest); a subreddit in
+  `not_read` is not counted, so a skipped Reddit gives 0 (a subreddit that gave a listing or its own error was
+  read; M8 fix); a `raw.json` without
   `source_types` counts every source as a feed and `reddit` as 0; `feed_errors` = entries in `errors`;
   `articles_read` = articles with status `ok`; `for_you_with_text` = "For you" stories with a link to an `ok`
   article or to the item it was read from (the share of stories written from article text is this over the
@@ -430,7 +439,8 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (scheduled runs skip the confirm but still respect the cap).
 5. **TTS** per section, in order. Each attempt is written to `tts_usage` before the request is sent. Stop at the
    first failure (no retry). Requests are spaced by `min_interval_s`. A 429 whose error details name a per-day quota sets that day's count to
-   the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. A new radio job on the same run reuses
+   the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. The error and the job's error event name the limits Google reports (quotaId, metric and limit from
+   the `google.rpc.QuotaFailure` details, before the provider's free text, which is cut). A new radio job on the same run reuses
    `script.json`, and finished sections stay cached, so "Try again" only redoes the missing ones. Only "Rewrite
    script" (`rewrite_script: true`) runs the script task again, and its estimate warns that all sections will be
    synthesized again.

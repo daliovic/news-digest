@@ -29,6 +29,7 @@
     "Sampleton news (Google News)": "rss",
     "r/examplehomelab": "reddit"
   },
+  "not_read": [],
   "errors": [
     "Example Broken Feed: HTTPError: HTTP Error 404: Not Found"
   ],

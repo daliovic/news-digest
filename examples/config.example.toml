@@ -38,6 +38,12 @@ max_budget_usd = 1.0                 # claude_cli only
 # api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
+# [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
+# checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
+# input = 0.00                       # copy the real prices of your model here; the app never guesses them
+# output = 0.00                      # without this table an API run shows "cost unknown (no [text.prices])"
+# A cost the provider reports (OpenRouter) wins. The prices belong to the model of the table that sets them, so a
+# run-page model or a [text.tasks.<task>] model without its own prices table shows "cost unknown".
 
 [text.tasks.radio_script]            # optional per-task override (any [text] key)
 model = "opus"
@@ -63,7 +69,8 @@ voice = "Aoede"
 style = "news broadcast"
 api_key_file = "~/.config/gemini/api-key"
 daily_request_cap = 10               # counts failed requests too
-min_interval_s = 30                  # wait between section requests (free-tier per-minute limits); check RPM in AI Studio
+# min_interval_s = 30                # wait between section requests; default 30 for gemini (free-tier per-minute
+                                     # limits, check RPM in AI Studio), 0 for openai_compat; a set value wins
 quota_reset = "America/Los_Angeles"  # Gemini resets at midnight Pacific
 
 [tts.prices]                         # USD per 1M tokens; the app warns when `checked` is over 60 days old

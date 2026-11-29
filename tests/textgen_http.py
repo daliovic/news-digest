@@ -1,11 +1,12 @@
 """Helpers for the API adapter tests: recorded responses and a fake transport (no network)."""
 
+import datetime as dt
 import json
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from news_digest.config import TextConfig
+from news_digest.config import TextConfig, TextPrices
 from news_digest.textgen.base import AdapterRequest
 from news_digest.textgen.http_api import HttpResponse
 
@@ -50,6 +51,10 @@ class FakeTransport:
         if isinstance(item, BaseException):
             raise item
         return item
+
+
+def prices_for(model: str, price_in: float, price_out: float) -> TextPrices:
+    return TextPrices(dt.date(2026, 11, 28), price_in, price_out, model)
 
 
 def text_cfg(method: str, **changes) -> TextConfig:

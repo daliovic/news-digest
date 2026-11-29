@@ -236,3 +236,12 @@ def test_no_radio_after_the_digest_when_radio_is_off_in_config(cfg, clock):
     clock.set(local(28, 8, 0))
     assert ended(runner, sched.tick()).status == "ok"
     assert sched.tick() is None and radio.calls == []
+
+
+def test_without_its_own_clock_the_scheduler_uses_the_runner_clock(cfg, clock):
+    runner = JobRunner(cfg, digest_job=FakeDigest(), now=clock)
+    sched = Scheduler(cfg, runner)  # no `now`: as serve builds it
+    set_prefs(cfg, schedule_enabled=True, schedule_time="05:30")
+    assert sched.due()  # 06:00 on the runner clock, whatever the computer's time is
+    set_prefs(cfg, schedule_enabled=True, schedule_time="06:30")
+    assert not sched.due()

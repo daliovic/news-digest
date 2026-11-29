@@ -258,7 +258,10 @@ neither, no key header is sent (local servers). A key must be printable ASCII wi
 retryable; network errors are retryable, a request that `http.client` refuses is not. The key (also in its escaped
 forms) is removed from every provider and network message. A `length` or `max_tokens` stop gives a warning event and
 the text goes on to validation; an empty answer at that limit is a `ProviderError` that says to raise
-`max_output_tokens`. OpenRouter's `usage.cost` is kept as `cost_usd`; other providers give `None`. The
+`max_output_tokens`. OpenRouter's `usage.cost` is kept as `cost_usd`. Otherwise, when `[text.prices]` is set for
+the model of the request, `cost_usd` = tokens times those prices (Anthropic cache tokens are priced as input, so
+that cost is approximate: cache writes cost more and cache reads less than input); else `None`, and the digest's `done` event and log line say "cost unknown (no
+[text.prices])". `claude_cli` keeps the cost it reports. Prices checked over 60 days ago give a run warning. The
 "Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
 
 API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 calls plus 1 retry each, times
@@ -333,7 +336,7 @@ the value.
 
 Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
 a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the
-job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s`, counted from the last attempt in `tts_usage`, so a
+job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s` (default 30 s for gemini, 0 for openai_compat), counted from the last attempt in `tts_usage`, so a
 "Try again" right after a job also waits; and the UI calls the number "local count" because
 other use of the same key is not seen), no automatic retry, a cost estimate before every job, prices in config with a "checked on" date.
 

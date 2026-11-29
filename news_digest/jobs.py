@@ -327,6 +327,8 @@ def event_text(event: dict) -> str:
         parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
         if isinstance(event.get("cost_usd"), int | float):
             parts.append(f"${event['cost_usd']:.2f}")
+        elif event.get("cost_note"):
+            parts.append(str(event["cost_note"]))
         return "Digest saved: " + ", ".join(parts)
     if kind == "end":
         status = event.get("status")
@@ -396,6 +398,10 @@ class JobRunner:
         self._mutex = threading.Lock()
         self._active: _Active | None = None
         self.stopping = threading.Event()  # set by `shutdown()`: no new job, and live logs end
+
+    def now(self) -> dt.datetime:
+        """The runner's clock (aware). The scheduler uses it too, so both agree on what "today" is."""
+        return self._now()
 
     # --- start and stop
 
