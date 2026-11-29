@@ -269,6 +269,18 @@ def test_source_stats_count_subreddits_apart_from_feeds():
     assert source_stats(raw) == {"feeds": 2, "reddit": 2}  # a subreddit with 0 items still counts
 
 
+def test_source_stats_count_only_subreddits_that_were_read():
+    """M8 live run: 'reddit: 7' with Reddit skipped. A subreddit in not_read is not counted."""
+    raw = {
+        "counts": {"Blog": 3, "r/one": 0, "r/two": 0, "r/three": 0},
+        "source_types": {"Blog": "rss", "r/one": "reddit", "r/two": "reddit", "r/three": "reddit"},
+        "not_read": ["r/one", "r/two", "r/three"],
+    }
+    assert source_stats(raw) == {"feeds": 1, "reddit": 0}  # Reddit skipped
+    raw["not_read"] = ["r/three"]  # Reddit stopped before r/three; r/one and r/two gave a listing or an error
+    assert source_stats(raw) == {"feeds": 1, "reddit": 2}
+
+
 def test_source_stats_without_source_types():
     assert source_stats({"counts": {"Blog": 3, "r/busy": 4}}) == {"feeds": 2, "reddit": 0}
     assert source_stats({}) == {"feeds": 0, "reddit": 0}

@@ -110,10 +110,12 @@ class SourceError(Exception):
 
 @dataclass
 class RedditResult:
-    """One entry per source, in order: (source, items, error or None)."""
+    """One entry per source, in order: (source, items, error or None). `not_read` names the sources that were not
+    read at all (Reddit skipped, or stopped before them): no listing and no per-source error."""
 
     results: list[tuple[Source, list[dict], str | None]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    not_read: list[str] = field(default_factory=list)
 
 
 def fetch_reddit(
@@ -133,11 +135,12 @@ def fetch_reddit(
         return RedditResult()
     skipped = f"Reddit: {len(sources)} subreddit(s) skipped"
     none_read = [(s, [], None) for s in sources]
+    names = [s.name for s in sources]
     if cfg is None:
-        return RedditResult(none_read, [f"{skipped}: no [reddit] table in config ({SETUP_HINT})"])
+        return RedditResult(none_read, [f"{skipped}: no [reddit] table in config ({SETUP_HINT})"], names)
     secret, why = read_secret(cfg, environ)
     if secret is None:
-        return RedditResult(none_read, [f"{skipped}: {why} ({SETUP_HINT})"])
+        return RedditResult(none_read, [f"{skipped}: {why} ({SETUP_HINT})"], names)
     client = _Client(cfg, secret, transport, sleep, clock, tokens if tokens is not None else TOKENS, cancel)
     result = RedditResult()
     for n, source in enumerate(sources):
@@ -151,6 +154,7 @@ def fetch_reddit(
         except RedditStop as e:
             rest = sources[n:]
             result.results += [(s, [], None) for s in rest]
+            result.not_read += [s.name for s in rest]
             result.warnings.append(f"Reddit stopped: {e}; {len(rest)} subreddit(s) not read")
             break
     return result

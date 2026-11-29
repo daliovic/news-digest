@@ -361,15 +361,19 @@ def for_you_with_text(for_you: list[dict], articles: list[dict]) -> int:
 
 
 def source_stats(raw: dict) -> dict[str, int]:
-    """`feeds`: sources that are not Reddit (RSS/Atom, Hacker News, Lobste.rs); `reddit`: subreddits (spec 4.2).
+    """`feeds`: sources that are not Reddit (RSS/Atom, Hacker News, Lobste.rs); `reddit`: subreddits that were
+    read (spec 4.2).
 
-    Both count the sources of the run (`counts` keys), with or without items. A raw.json without
-    `source_types` (older files) has no known types: every source counts as a feed and `reddit` is 0.
+    Both count the sources of the run (`counts` keys), with or without items. A subreddit in `not_read` (Reddit
+    skipped, or stopped before it) was not read, so it is not counted: a skipped Reddit gives 0. A subreddit that
+    gave a listing or a per-source error was read. A raw.json without `source_types` (older files) has no known
+    types: every source counts as a feed and `reddit` is 0.
     """
     counts = raw.get("counts", {})
     types = raw.get("source_types", {})
-    reddit = sum(1 for name in counts if types.get(name) == "reddit")
-    return {"feeds": len(counts) - reddit, "reddit": reddit}
+    not_read = set(raw.get("not_read", []))
+    subs = [name for name in counts if types.get(name) == "reddit"]
+    return {"feeds": len(counts) - len(subs), "reddit": sum(1 for name in subs if name not in not_read)}
 
 
 def _task_cfg(cfg: Config, task: str, model: str | None) -> TextConfig:

@@ -405,6 +405,20 @@ def test_source_types_name_every_active_source(fixtures, secret_file):
     assert set(raw["source_types"]) == set(raw["counts"])
 
 
+def test_not_read_lists_the_subreddits_of_a_skipped_reddit(fixtures):
+    raw = brief.collect(
+        fetch.load_sources(fixtures / "sources.json"),
+        now=NOW,
+        window_hours=24,
+        timezone="Africa/Tunis",
+        muted=set(),
+        reddit_cfg=None,
+        transport=FakeTransport(),
+    )
+    assert raw["not_read"] == ["r/examplehomelab"]
+    assert raw["counts"]["r/examplehomelab"] == 0 and raw["source_types"]["r/examplehomelab"] == "reddit"
+
+
 def test_zero_score_and_comments_are_kept(fixtures, secret_file):
     raw = collect(fixtures, FakeTransport(), secret_file)
     r3 = next(i for i in raw["items"] if i["ref"] == "r3")
@@ -428,6 +442,7 @@ def test_cancel_skips_feeds_and_reddit_but_writes_the_files(tmp_path, fixtures, 
     assert transport.requests == []
     assert load(tmp_path / "raw.json")["items"] == []
     assert warnings == ["Reddit stopped: cancelled; 1 subreddit(s) not read"]
+    assert load(tmp_path / "raw.json")["not_read"] == ["r/examplehomelab"]
     conn.close()
 
 
