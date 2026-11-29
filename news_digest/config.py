@@ -39,6 +39,7 @@ TTS_PROVIDERS = ("gemini", "openai_compat")
 # Default wait between section requests, per provider: the free AI Studio tier has per-minute limits, paid routes
 # (OpenRouter and other OpenAI-compatible servers) need no spacing. An explicit tts.min_interval_s always wins.
 DEFAULT_MIN_INTERVAL_S = {"gemini": 30.0, "openai_compat": 0.0}
+PRICES_MAX_AGE_DAYS = 60  # [tts.prices] and [text.prices] older than this give a warning
 RESERVED_SECTION_IDS = ("forums", "also")
 RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
@@ -94,6 +95,18 @@ class DigestConfig:
 
 
 @dataclass(frozen=True)
+class TextPrices:
+    """[text.prices]: USD per 1M tokens for openai_compat and anthropic_compat. They belong to `model`, the model
+    of the table that sets them, so they are never used for another model (a run-page choice or a task override
+    with its own model gives "cost unknown")."""
+
+    checked: dt.date
+    input: float  # USD per 1M input tokens
+    output: float  # USD per 1M output tokens
+    model: str
+
+
+@dataclass(frozen=True)
 class TextConfig:
     method: str = "claude_cli"
     model: str = "haiku"
@@ -107,6 +120,7 @@ class TextConfig:
     api_key_file: Path | None = None
     api_key_env: str | None = None
     token_param: str = "max_tokens"  # body field of the output limit (openai_compat)
+    prices: TextPrices | None = None  # API methods only; claude_cli reports its own cost
 
 
 @dataclass(frozen=True)
@@ -202,6 +216,7 @@ TEXT_KEYS = {
     "api_key_file",
     "api_key_env",
     "token_param",
+    "prices",
     "tasks",
 }
 TASK_KEYS = TEXT_KEYS - {"tasks"}
@@ -462,6 +477,10 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         c.error(p + "base_url", f"is required when method is {method!r}")
     if method == "anthropic_compat" and base_url and base_url.endswith("/v1"):
         c.error(p + "base_url", "must not end with /v1 for anthropic_compat (the app adds /v1/messages)")
+    prices = base.prices  # a task without its own table keeps [text.prices], still bound to the [text] model
+    if "prices" in t:
+        found = _parse_prices(c, t, p)
+        prices = TextPrices(*found, model=model) if found and isinstance(model, str) else None
     return TextConfig(
         method,
         model,
@@ -475,6 +494,7 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         key_file,
         key_env,
         token_param,
+        prices,
     )
 
 
@@ -518,7 +538,8 @@ def _parse_tts(c: "_Checker", t: dict) -> TtsConfig:
     default_reset = "America/Los_Angeles" if provider == "gemini" else "UTC"
     prices = None
     if "prices" in t:
-        prices = _parse_prices(c, c.table(t, "prices", p))
+        found = _parse_prices(c, t, p)
+        prices = TtsPrices(*found) if found else None
     return TtsConfig(
         provider=provider,
         model=c.get(t, "model", p, "str", d.model, check=_check_non_empty),
@@ -557,8 +578,12 @@ def _parse_reddit(c: "_Checker", t: dict) -> RedditConfig | None:
     return RedditConfig(client_id, secret_file, secret_env, user)
 
 
-def _parse_prices(c: "_Checker", t: dict) -> TtsPrices | None:
-    p = "tts.prices."
+def _parse_prices(c: "_Checker", parent: dict, prefix: str) -> tuple[dt.date, float, float] | None:
+    """The `prices` table of `parent` (`checked`, `input`, `output`), for [tts.prices] and [text.prices]."""
+    if not isinstance(parent["prices"], dict):
+        c.table(parent, "prices", prefix)  # reports "must be a table" once
+        return None
+    t, p = parent["prices"], prefix + "prices."
     c.unknown_keys(t, PRICE_KEYS, p)
     checked = t.get("checked", _MISSING)
     day: dt.date | None = None
@@ -577,7 +602,7 @@ def _parse_prices(c: "_Checker", t: dict) -> TtsPrices | None:
     price_out = c.get(t, "output", p, "float", _MISSING, check=_float_range(0.0, 10_000.0))
     if day is None or price_in is _MISSING or price_out is _MISSING:
         return None
-    return TtsPrices(day, float(price_in), float(price_out))
+    return day, float(price_in), float(price_out)
 
 
 def _expand_default(raw: str, c: "_Checker", key: str = "data_dir") -> Path:

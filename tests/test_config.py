@@ -308,6 +308,54 @@ def test_toml_date_for_prices_checked(tmp_path):
     assert cfg.tts.prices is not None and cfg.tts.prices.checked.isoformat() == "2026-11-28"
 
 
+API_TEXT = """
+[text]
+method = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "vendor/model-a"
+models = ["vendor/model-a", "vendor/model-b"]
+"""
+
+
+def test_text_prices_are_optional_and_bound_to_the_text_model(tmp_path):
+    assert load_config_file(write(tmp_path, API_TEXT)).text.prices is None
+    body = API_TEXT + "\n[text.prices]\nchecked = 2026-11-28\ninput = 0.3\noutput = 2.5\n"
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.prices == config.TextPrices(
+        checked=config.dt.date(2026, 11, 28), input=0.3, output=2.5, model="vendor/model-a"
+    )
+
+
+def test_a_task_keeps_text_prices_or_sets_its_own(tmp_path):
+    body = (
+        API_TEXT
+        + "\n[text.prices]\nchecked = '2026-11-28'\ninput = 0.3\noutput = 2.5\n"
+        + "\n[text.tasks.shortlist]\nmodel = 'vendor/model-b'\n"
+        + "\n[text.tasks.digest]\nmodel = 'vendor/model-b'\n"
+        + "[text.tasks.digest.prices]\nchecked = '2026-11-20'\ninput = 1\noutput = 4\n"
+    )
+    cfg = load_config_file(write(tmp_path, body))
+    # Kept, but still for model-a: the shortlist task on model-b gets no cost from it.
+    assert cfg.text_for("shortlist").prices.model == "vendor/model-a"
+    digest = cfg.text_for("digest").prices
+    assert (digest.model, digest.input, digest.output) == ("vendor/model-b", 1.0, 4.0)
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "message"),
+    [
+        ("[text.prices]\ninput = 1\noutput = 2\n", "text.prices.checked", "is required"),
+        ("[text.prices]\nchecked = 'soon'\ninput = 1\noutput = 2\n", "text.prices.checked", "YYYY-MM-DD"),
+        ("[text.prices]\nchecked = 2026-11-28\ninput = -1\noutput = 2\n", "text.prices.input", "between"),
+        ("[text.prices]\nchecked = 2026-11-28\ninput = 1\noutput = 2\nusd = 1\n", "text.prices.usd", "unknown"),
+        ("[text]\nprices = 3\n", "text.prices", "must be a table"),
+    ],
+)
+def test_bad_text_prices(tmp_path, body, key, message):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error and message in error
+
+
 def test_api_method_with_base_url(tmp_path):
     cfg = load_config_file(
         write(

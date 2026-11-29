@@ -15,7 +15,8 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
-`{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`.
+`{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`, plus `cost_note` ("cost unknown (no
+[text.prices])") when an API method has no cost.
 
 On invalid model output after the retry, the run fails (status `failed` in the `runs` table, an `error` event,
 InvalidOutput raised) and the raw outputs stay in `outputs/` of the run folder.
@@ -51,7 +52,9 @@ from news_digest.textgen.base import (
     TextGenError,
     Usage,
     generate,
+    old_prices_warning,
     retry_input,
+    unknown_cost_note,
 )
 from news_digest.textgen.tasks import DIGEST, SHORTLIST, brief_lines, data_line
 
@@ -115,6 +118,9 @@ def run_digest(
     runs.start_run(db, run_id, _iso(clock(), tz), digest_cfg.method, digest_cfg.model, hours)
     run = _Run(cfg, run_id, folder, steps, on_event, cancel, adapter)
     try:
+        prices_warning = old_prices_warning([shortlist_cfg, digest_cfg], clock().astimezone(tz).date())
+        if prices_warning:
+            run._warn([prices_warning])
         outcome = run.execute(hours, shortlist_cfg, digest_cfg, lambda: _iso(clock(), tz))
     except BaseException as e:
         status = "cancelled" if isinstance(e, Cancelled) else "failed"
@@ -143,7 +149,11 @@ def run_digest(
         output_tokens=usage.output_tokens,
         cost_usd=usage.cost_usd,
     )
-    on_event({"type": "done", "run_id": run_id, **usage.as_dict()})
+    done = {"type": "done", "run_id": run_id, **usage.as_dict()}
+    note = unknown_cost_note([shortlist_cfg, digest_cfg]) if usage.cost_usd is None else None
+    if note:
+        done["cost_note"] = note
+    on_event(done)
     return outcome
 
 

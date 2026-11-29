@@ -327,6 +327,8 @@ def event_text(event: dict) -> str:
         parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
         if isinstance(event.get("cost_usd"), int | float):
             parts.append(f"${event['cost_usd']:.2f}")
+        elif event.get("cost_note"):
+            parts.append(str(event["cost_note"]))
         return "Digest saved: " + ", ".join(parts)
     if kind == "end":
         status = event.get("status")

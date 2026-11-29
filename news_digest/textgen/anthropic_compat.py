@@ -17,7 +17,15 @@ from collections.abc import Mapping
 from typing import Any
 
 from news_digest.config import TextConfig
-from news_digest.textgen.base import AdapterRequest, AdapterResponse, ConfigError, OnEvent, ProviderError, Usage
+from news_digest.textgen.base import (
+    AdapterRequest,
+    AdapterResponse,
+    ConfigError,
+    OnEvent,
+    ProviderError,
+    Usage,
+    priced,
+)
 from news_digest.textgen.http_api import (
     CHECK_TIMEOUT_S,
     CheckResult,
@@ -96,7 +104,7 @@ class AnthropicCompat:
         raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
         data = parse_json(response, where, redact)
         text, stop = _answer_text(data, where, cfg.max_output_tokens)
-        usage = _usage(data)
+        usage = priced(_usage(data), cfg)
         warning = stop_warning(request.task, stop, cfg.max_output_tokens, "max_tokens", ("end_turn", None))
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
@@ -129,7 +137,8 @@ def _usage(data: dict) -> Usage:
     if not isinstance(usage, dict):
         return Usage()
     cached = int_or_zero(usage.get("cache_creation_input_tokens")) + int_or_zero(usage.get("cache_read_input_tokens"))
-    # The Messages API reports no cost, so cost_usd stays None.
+    # The Messages API reports no cost: cost_usd stays None here and comes from [text.prices] when set
+    # (cache tokens are priced at the input price, so that cost is an upper bound).
     return Usage(int_or_zero(usage.get("input_tokens")) + cached, int_or_zero(usage.get("output_tokens")), None)
 
 
