@@ -1,41 +1,234 @@
 # News Digest
 
-A personal news digest that ranks recent news by what it changes for you, with an optional radio bulletin.
+A daily news digest that ranks recent news by what it changes for you, not by what is popular.
 
-Work in progress. The design is in [docs/architecture.md](docs/architecture.md), [docs/spec.md](docs/spec.md)
-and [docs/plan.md](docs/plan.md).
+- It reads RSS feeds, Hacker News, Lobste.rs and Reddit, and a language model sorts the news into your own areas
+  (for example money, security, work and daily life), using a profile you write.
+- Each digest is a local web page, with an archive that follows stories over several days.
+- Optional: a short radio episode of the digest, in Arabic or English, with music.
+
+It is a small app for its author and a few friends. Everything runs on your own machine.
+
+## Quick start
+
+You need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg for the radio. uv
+installs Python 3.12 or newer when needed.
+
+```sh
+uv tool install "news-digest[radio] @ git+<repo url>"   # [radio] adds numpy; ffmpeg comes from your OS
+news-digest init --examples generic     # or --examples tunisia
+news-digest doctor                      # checks the config, keys, ffmpeg, the data folder and ports (no quota)
+news-digest serve                       # open http://127.0.0.1:8765
+news-digest install-service             # optional: shows a systemd user unit; add --yes to write it
+```
+
+- `init` writes `~/.config/news-digest/config.toml` and copies an example profile and sources into the data
+  folder. It never overwrites a file. `generic` gives a profile to fill in and international feeds; `tunisia`
+  gives the author's profile and Tunisia feeds (with an Arabic radio).
+- Then edit the config (time zone, `[text]`, `[radio]`) and your profile, and run `doctor` again.
+- `install-service --yes --enable` also starts the service. To keep it running after you log out, run
+  `loginctl enable-linger $USER` once.
+- Other commands: `news-digest run` makes one digest now (for cron), and `news-digest radio <run_id>` makes the
+  episode of a run (it shows the cost estimate and asks first). Every command has `--help`. Use
+  `news-digest --config <path> <command>` for another config file.
+- Upgrade with `uv tool upgrade news-digest`. Your config and data are outside the install.
+
+## Text model
+
+Set `[text] method` in the config. Each block below is a complete `[text]` table.
+
+**`claude_cli`**: uses Claude Code (`claude -p`) with your Claude subscription. Install Claude Code and log in
+once; the app never stores your Claude login. `max_budget_usd` is the most one call may spend.
+
+```toml
+[text]
+method = "claude_cli"
+model = "sonnet"
+models = ["haiku", "sonnet", "opus"]   # the choices on the run page
+max_budget_usd = 1.0
+```
+
+**`openai_compat`**: any OpenAI-compatible API, for example OpenRouter or a local server. `base_url` includes `/v1`.
+
+```toml
+[text]
+method = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "google/gemini-3-flash"
+api_key_file = "~/.config/openrouter/api-key"
+```
+
+**`anthropic_compat`**: the Anthropic Messages API, or a server that speaks it. `base_url` has no `/v1`.
+
+```toml
+[text]
+method = "anthropic_compat"
+base_url = "https://api.anthropic.com"
+model = "claude-sonnet-5-5"
+max_output_tokens = 8000
+api_key_file = "~/.config/anthropic/api-key"
+```
+
+`codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
+
+One task can use another model, for example a stronger one for the radio script:
+
+```toml
+[text.tasks.radio_script]
+model = "opus"
+max_output_tokens = 16000
+```
+
+### Where keys live
+
+Keys never go in the config: the app refuses to start if it finds one there. Put each key in its own file with
+mode 600 and point to it with `api_key_file`. The convention is `~/.config/<service>/api-key`:
+
+```sh
+mkdir -p ~/.config/openrouter
+install -m 600 /dev/null ~/.config/openrouter/api-key
+$EDITOR ~/.config/openrouter/api-key    # paste the key, save
+```
+
+The app warns when a key file can be read by group or others. `api_key_env` can name an environment variable
+instead (useful for tests; the systemd service does not see your shell variables). `doctor` checks that each key
+file exists, but never shows the key.
+
+## Radio
+
+The radio turns a digest into a short spoken episode (about 7 minutes by default), one TTS request per section,
+mixed with music. Turn it on in `[radio]`:
+
+```toml
+[radio]
+enabled = true
+language = "en"            # or "ar"
+script_rules = "plain"     # "msa-tunisia" for Modern Standard Arabic with full diacritics (needs language "ar")
+max_sections = 7           # one TTS request per section
+```
+
+Before each episode, the app shows the number of requests, the minutes, the cost and the quota left, and asks.
+It never retries a TTS request on its own, and it counts every request (failed ones too) against
+`[tts] daily_request_cap`.
+
+**Gemini direct** (`provider = "gemini"`): a key from Google AI Studio. Each section is first checked with
+`countTokens`, which is free and makes no audio, so a bad request fails before it uses quota.
+
+```toml
+[tts]
+provider = "gemini"
+model = "gemini-3.8-flash-tts"
+voice = "Aoede"
+api_key_file = "~/.config/gemini/api-key"
+daily_request_cap = 10              # the free tier allows only a few requests per day
+min_interval_s = 30                 # wait between sections (free-tier per-minute limit)
+quota_reset = "America/Los_Angeles" # Gemini resets at midnight Pacific
+```
+
+The free tier may be smaller than you expect: in our test (2026-11-28), the AI Studio free tier stopped after 4
+sections in one day. The app then stops and keeps the sections it has, but a full 7-section episode may need a
+paid key or the route below.
+
+**OpenAI-compatible route** (`provider = "openai_compat"`), for example OpenRouter, paid with its credits:
+
+```toml
+[tts]
+provider = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "google/gemini-3.8-flash-tts"
+voice = "Aoede"
+api_key_file = "~/.config/openrouter/api-key"
+```
+
+Add `[tts.prices]` (USD per 1M tokens, with the date you checked them) to see a cost in the estimate. The full
+list of keys, with comments, is in [examples/config.example.toml](examples/config.example.toml).
+
+## Reddit
+
+Reddit needs your own small Reddit app (free, a few minutes). Without it, Reddit sources are skipped with one
+warning and everything else works. See [docs/reddit-setup.md](docs/reddit-setup.md).
+
+```toml
+[reddit]
+client_id = "your-app-client-id"
+client_secret_file = "~/.config/reddit/client-secret"
+```
+
+## Remote access (phone)
+
+The app listens only on 127.0.0.1. To open it from your phone, use [Tailscale](https://tailscale.com):
+
+```toml
+[server]
+port = 8765
+local_port = 8766                    # for the browser on this machine
+remote_access = "tailscale"
+allowed_logins = ["you@example.com"] # empty: the owner of the tailnet
+```
+
+Then run `tailscale serve --bg 8765` and open the HTTPS MagicDNS name of the machine. Every request on `port` must
+come from an allowed Tailscale login. On the same machine, use `http://127.0.0.1:8766`. Details, and why tagged
+devices are refused: [docs/architecture.md, section 7](docs/architecture.md#7-security).
+
+## Import an old archive
+
+If you used the old news-digest skill, import its archive (it is only read, never changed):
+
+```sh
+news-digest import --archive ~/news-digests --profile <old-profile.md> --sources <old-sources.json>
+```
+
+`--profile` and `--sources` are the `profile.md` and `sources.json` the old skill used.
+
+It copies the runs, feedback, profile, sources and some settings, and never replaces what is already there, so you
+can run it again. The daily run stays off: turn it on in Settings.
+
+## Data
+
+`~/.config/news-digest/config.toml` holds the settings (key file paths, never keys). The data folder
+(`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`, `sources.json`, `runs/<run_id>/`
+(each digest and its radio episode) and `cache/`. To back up, copy those two places.
+
+## Privacy
+
+Everything stays on your machine: the digests, the archive, your profile and your feedback. Providers get only
+what each call needs: the text model gets the fetched news and your profile, the TTS provider gets the script of one
+section, and feeds, Reddit and the sites of the top stories get plain read requests. Keys go only in request headers. The model has no tools and
+gets no file paths, settings or keys.
+
+## Credits
+
+- Music: two tracks from Pixabay, by nastelbom and krasnoshchok. See [MUSIC.md](MUSIC.md).
+- Icons: [Lucide](https://lucide.dev) (ISC). See [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The bundled music is not under the MIT License: see [MUSIC.md](MUSIC.md).
 
 ## Development
 
 ```sh
 uv sync
-uv run news-digest --help
 uv run ruff check
 uv run pytest
-uv run news-digest --config <config.toml> serve   # web app on 127.0.0.1:<port> from [server]
-uv run news-digest --config <config.toml> run     # one digest now (for cron); --window 2d, --model <name>
+uv run news-digest --config <config.toml> serve
 ```
 
-The run page with a fake model (test only: `FakeText` never calls a model, and only this script can use it; the
-installed command has no setting that selects it). It serves a copy of the synthetic fixtures until Ctrl-C:
+A demo with a fake model and fake TTS (no provider, no quota). It serves a copy of the synthetic fixtures until
+Ctrl-C:
 
 ```sh
-uv run python scripts/fake_run.py serve                                    # open the printed address, then Run
-uv run --with playwright python scripts/fake_run.py screenshots <folder>   # run page during and after a run
+uv run python scripts/fake_run.py serve                                          # open the printed address, then Run
+uv run --with playwright python scripts/fake_run.py screenshots <folder>         # run page during and after a run
 uv run --with playwright python scripts/fake_run.py radio-screenshots <folder>   # a radio episode (FakeTTS)
 ```
 
-Radio jobs in that demo use `FakeTTS` (sine-wave sections, no provider). The radio needs ffmpeg on PATH and numpy
-(the `radio` extra; it is in the dev group too). `uv run news-digest --config <config.toml> radio <run_id>`
-prints the estimate, then asks before it sends anything (`--yes` to skip the question).
-
-Screenshots of Home, a digest and the archive on the synthetic fixtures (Playwright stays in the uv cache, it is
-not a project dependency):
+Screenshots of Home, a digest and the archive (Playwright stays in the uv cache, it is not a project dependency):
 
 ```sh
 uv run --with playwright playwright install chromium-headless-shell   # once, into ~/.cache/ms-playwright
 uv run --with playwright python scripts/screenshots.py <output folder>
 ```
 
-Third-party notices (Lucide icons) are in [THIRD_PARTY.md](THIRD_PARTY.md). The bundled music is not under the
-MIT License: see [MUSIC.md](MUSIC.md).
+The design is in [docs/spec.md](docs/spec.md), [docs/architecture.md](docs/architecture.md) and
+[docs/plan.md](docs/plan.md). See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
