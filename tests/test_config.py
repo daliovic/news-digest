@@ -359,6 +359,7 @@ def test_a_task_keeps_text_prices_or_sets_its_own(tmp_path):
         ("[text.prices]\nchecked = 2026-11-28\ninput = -1\noutput = 2\n", "text.prices.input", "between"),
         ("[text.prices]\nchecked = 2026-11-28\ninput = 1\noutput = 2\nusd = 1\n", "text.prices.usd", "unknown"),
         ("[text]\nprices = 3\n", "text.prices", "must be a table"),
+        ("[tts]\nprices = 3\n", "tts.prices", "must be a table"),
     ],
 )
 def test_bad_text_prices(tmp_path, body, key, message):
