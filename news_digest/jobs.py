@@ -399,6 +399,10 @@ class JobRunner:
         self._active: _Active | None = None
         self.stopping = threading.Event()  # set by `shutdown()`: no new job, and live logs end
 
+    def now(self) -> dt.datetime:
+        """The runner's clock (aware). The scheduler uses it too, so both agree on what "today" is."""
+        return self._now()
+
     # --- start and stop
 
     def start(

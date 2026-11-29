@@ -60,7 +60,7 @@ class Scheduler:
         self.runner = runner
         self.tz = ZoneInfo(cfg.timezone)
         self.interval_s = interval_s
-        self._now = now or (lambda: dt.datetime.now(dt.UTC))
+        self._now = now or runner.now  # one clock with the runner, whose jobs it compares against
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
