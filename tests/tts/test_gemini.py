@@ -279,6 +279,17 @@ def test_the_key_is_redacted_from_the_quota_fields_and_the_free_text(common, tmp
     assert "Id-[key]" in text and info.value.quota[0].startswith("Id-[key],")
 
 
+def test_a_key_across_the_quota_field_cut_leaves_no_piece(common, tmp_path):
+    """85 + 17 characters: the cut at QUOTA_FIELD_LIMIT (100) would keep "test-key-not". The quotaId is redacted
+    before the cut, so no piece is left."""
+    tts, _ = make(common, [rec.count_ok(), rec.quota_429_long(quota_id="q" * 85 + KEY)])
+    with pytest.raises(QuotaExceeded) as info:
+        tts.synthesize(request(SECTIONS[:1]), tmp_path / "out")
+    text = str(info.value)
+    assert KEY[:8] not in text and KEY[:8] not in info.value.quota[0]
+    assert "q" * 85 + "[key]" in text
+
+
 def test_count_tokens_429_also_names_the_quota(common, tmp_path):
     tts, _ = make(common, [rec.quota_429_long()])
     with pytest.raises(QuotaExceeded, match="no TTS request was sent") as info:

@@ -163,7 +163,7 @@ def _error(what: str, r: HttpResponse, key: str, *, count_tokens: bool = False) 
     status = str(err.get("status") or "")
     message = _cut(_redact(" ".join(str(err.get("message") or "").split()), key), MESSAGE_LIMIT)
     details = err.get("details") or []
-    quota = tuple(_redact(q, key) for q in quota_violations(details)) if r.status == 429 else ()
+    quota = tuple(quota_violations(details, key)) if r.status == 429 else ()
     text = f"Gemini {what}: HTTP {r.status}{' ' + status if status else ''}"
     if quota:
         text += f" (quota {'; '.join(quota)})"
@@ -198,11 +198,12 @@ def _cut(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 3] + "..."
 
 
-def quota_violations(details: Any) -> list[str]:
+def quota_violations(details: Any, key: str = "") -> list[str]:
     """One short line per google.rpc.QuotaFailure violation: quotaId, then the metric (without the
     "generativelanguage.googleapis.com/" service part) and the limit (quotaValue), for example
     "GenerateRequestsPerDayPerProjectPerModel-FreeTier, metric generate_requests_per_model_per_day, limit 10".
-    At most QUOTA_VIOLATIONS lines, each field cut to QUOTA_FIELD_LIMIT characters."""
+    At most QUOTA_VIOLATIONS lines, each field cut to QUOTA_FIELD_LIMIT characters. The key is removed from each
+    field before it is cut, so no piece of it is left by a cut."""
     lines = []
     for d in details if isinstance(details, list) else []:
         if not isinstance(d, dict) or not str(d.get("@type", "")).endswith("google.rpc.QuotaFailure"):
@@ -217,7 +218,7 @@ def quota_violations(details: Any) -> list[str]:
                 f"metric {metric}" if metric else "",
                 f"limit {limit}" if limit not in (None, "") else "",
             ]
-            line = ", ".join(_cut(" ".join(p.split()), QUOTA_FIELD_LIMIT) for p in parts if p)
+            line = ", ".join(_cut(_redact(" ".join(p.split()), key), QUOTA_FIELD_LIMIT) for p in parts if p)
             if line:
                 lines.append(line)
     return lines[:QUOTA_VIOLATIONS]
