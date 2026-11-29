@@ -5,17 +5,21 @@ A daily news digest that ranks recent news by what it changes for you, not by wh
 - It reads RSS feeds, Hacker News, Lobste.rs and Reddit, and a language model sorts the news into your own areas
   (for example money, security, work and daily life), using a profile you write.
 - Each digest is a local web page, with an archive that follows stories over several days.
-- Optional: a short radio episode of the digest, in Arabic or English, with music.
+- Optional: a short radio episode of the digest, in Arabic or English, with music. It needs a TTS key.
 
 It is a small app for its author and a few friends. Everything runs on your own machine.
+
+![A digest page, made from the synthetic test data](docs/screenshot.png)
 
 ## Quick start
 
 You need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg for the radio. uv
-installs Python 3.12 or newer when needed.
+installs Python 3.12 or newer when needed. There is no public repo yet: install from a checkout of this repo, or
+from the git URL the author gives you (`"news-digest[radio] @ git+<that URL>"`).
 
 ```sh
-uv tool install "news-digest[radio] @ git+<repo url>"   # [radio] adds numpy; ffmpeg comes from your OS
+cd news-digest-app                                    # your checkout
+uv tool install "news-digest[radio] @ file://$PWD"   # [radio] adds numpy; ffmpeg comes from your OS
 news-digest init --examples generic     # or --examples tunisia
 news-digest doctor                      # checks the config, keys, ffmpeg, the data folder and ports (no quota)
 news-digest serve                       # open http://127.0.0.1:8765
@@ -23,15 +27,17 @@ news-digest install-service             # optional: shows a systemd user unit; a
 ```
 
 - `init` writes `~/.config/news-digest/config.toml` and copies an example profile and sources into the data
-  folder. It never overwrites a file. `generic` gives a profile to fill in and international feeds; `tunisia`
-  gives the author's profile and Tunisia feeds (with an Arabic radio).
+  folder. It never overwrites a file. `generic` gives a profile to fill in and international feeds, with the
+  radio off; `tunisia` gives the author's profile and Tunisia feeds, with an Arabic radio turned on.
 - Then edit the config (time zone, `[text]`, `[radio]`) and your profile, and run `doctor` again.
-- `install-service --yes --enable` also starts the service. To keep it running after you log out, run
-  `loginctl enable-linger $USER` once.
+- `news-digest install-service --yes --enable` also starts the service. To keep it running after you log out,
+  run `loginctl enable-linger $USER` once.
 - Other commands: `news-digest run` makes one digest now (for cron), and `news-digest radio <run_id>` makes the
   episode of a run (it shows the cost estimate and asks first). Every command has `--help`. Use
   `news-digest --config <path> <command>` for another config file.
-- Upgrade with `uv tool upgrade news-digest`. Your config and data are outside the install.
+- Upgrade: for a `file://` install, pull the checkout, then run the same `uv tool install` line again with
+  `--reinstall`. For a git URL install, run `uv tool upgrade news-digest`. Your config and data are outside the
+  install.
 
 ## Text model
 
@@ -96,8 +102,9 @@ file exists, but never shows the key.
 
 ## Radio
 
-The radio turns a digest into a short spoken episode (about 7 minutes by default), one TTS request per section,
-mixed with music. Turn it on in `[radio]`:
+The radio is optional. It turns a digest into a short spoken episode (about 7 minutes by default), one TTS
+request per section, mixed with music. The generic example starts with it off: to use it, set
+`[radio] enabled = true` and add a TTS key (below). While it is off, `doctor` skips the radio checks.
 
 ```toml
 [radio]
@@ -107,9 +114,10 @@ script_rules = "plain"     # "msa-tunisia" for Modern Standard Arabic with full 
 max_sections = 7           # one TTS request per section
 ```
 
-Before each episode, the app shows the number of requests, the minutes, the cost and the quota left, and asks.
-It never retries a TTS request on its own, and it counts every request (failed ones too) against
-`[tts] daily_request_cap`.
+Before an episode you start (on a digest page or with `news-digest radio`), the app shows the number of
+requests, the minutes, the cost and the quota left, and asks. It never retries a TTS request on its own, and it
+counts every request (failed ones too) against `[tts] daily_request_cap`. The automatic episode after the daily
+digest (turned on in Settings) does not ask, but it has the same cap.
 
 **Gemini direct** (`provider = "gemini"`): a key from Google AI Studio. Each section is first checked with
 `countTokens`, which is free and makes no audio, so a bad request fails before it uses quota.
@@ -139,6 +147,9 @@ model = "google/gemini-3.8-flash-tts"
 voice = "Aoede"
 api_key_file = "~/.config/openrouter/api-key"
 ```
+
+The `[tts]` limits `daily_request_cap` (default 10) and `min_interval_s` (the wait between sections) still apply
+on this route. Raise the cap if your plan allows more, and set `min_interval_s = 0` if needed.
 
 Add `[tts.prices]` (USD per 1M tokens, with the date you checked them) to see a cost in the estimate. The full
 list of keys, with comments, is in [examples/config.example.toml](examples/config.example.toml).
@@ -192,9 +203,9 @@ can run it again. The daily run stays off: turn it on in Settings.
 ## Privacy
 
 Everything stays on your machine: the digests, the archive, your profile and your feedback. Providers get only
-what each call needs: the text model gets the fetched news and your profile, the TTS provider gets the script of one
-section, and feeds, Reddit and the sites of the top stories get plain read requests. Keys go only in request headers. The model has no tools and
-gets no file paths, settings or keys.
+what each call needs: the text model gets the fetched news and your profile, the TTS provider gets the script of
+one section, and feeds, Reddit and the sites of the top stories get plain read requests. Keys go only in request
+headers. The model has no tools and gets no file paths, settings or keys.
 
 ## Credits
 

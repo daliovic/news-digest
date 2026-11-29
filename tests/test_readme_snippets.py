@@ -1,6 +1,8 @@
-"""The README and MUSIC.md stay true to the code: every `toml` block loads with the config loader, and every
-`news-digest` command in a `sh` block parses with the CLI parser."""
+"""The README and MUSIC.md stay true to the code: every `toml` block loads with the config loader, every
+`news-digest` command in a `sh` block parses with the CLI parser, and every inline `news-digest ...` code span in
+the README names a real command and real flags."""
 
+import argparse
 import re
 import shlex
 import tomllib
@@ -45,6 +47,25 @@ COMMANDS = [
 ]
 
 
+# Inline spans such as `news-digest radio <run_id>`. A span can leave out required arguments (`news-digest radio`),
+# so it is not parsed in full: its command and each of its flags must exist. Spans with `<command>` are skipped.
+README_SPANS = [
+    span
+    for span in re.findall(r"`(news-digest(?: [^`]*)?)`", (ROOT / "README.md").read_text(encoding="utf-8"))
+    if "<command>" not in span
+]
+
+
+def flags_of(parser: argparse.ArgumentParser) -> set[str]:
+    return {flag for action in parser._actions for flag in action.option_strings}
+
+
+def subparsers(parser: argparse.ArgumentParser) -> dict[str, argparse.ArgumentParser]:
+    found = [a for a in parser._actions if isinstance(a, argparse._SubParsersAction)]
+    assert len(found) == 1
+    return found[0].choices
+
+
 def block_id(item: tuple[str, int, str]) -> str:
     return f"{item[0]}:{item[1]}"
 
@@ -76,3 +97,23 @@ def test_command_parses_with_the_cli(item):
     _, _, argv = item
     args = cli.build_parser().parse_args(argv[1:])
     assert args.command in cli.COMMANDS
+
+
+def test_readme_has_inline_command_spans():
+    assert len(README_SPANS) >= 4
+
+
+@pytest.mark.parametrize("span", README_SPANS)
+def test_inline_command_span_names_a_real_command_and_flags(span):
+    words = shlex.split(span)[1:]
+    parser = cli.build_parser()
+    top_flags = flags_of(parser)
+    while words and words[0].startswith("-"):  # global flags such as --config <path>
+        assert words.pop(0) in top_flags, span
+        if words and not words[0].startswith("-") and words[0] not in cli.COMMANDS:
+            words.pop(0)  # the flag's value
+    assert words and words[0] in cli.COMMANDS, span
+    command_flags = flags_of(subparsers(parser)[words[0]])
+    for word in words[1:]:
+        if word.startswith("-"):
+            assert word in command_flags, f"{span}: {word} is not a flag of {words[0]}"
