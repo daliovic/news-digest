@@ -1,7 +1,8 @@
 """`news-digest doctor`: check the install and the config without using any quota (plan T9.1).
 
 Checks: Python, uv, ffmpeg and numpy for radio, the config, key files, the data folder (profile and sources),
-the free check of each text method, the free TTS check, Tailscale (in tailscale mode) and the ports.
+the free check of each text method, the free TTS check, Tailscale (in tailscale mode) and the ports. With radio
+off, the radio checks (ffmpeg, numpy, the TTS key and the TTS check) are skipped with one info line.
 
 Rules:
 - It never calls a model and never sends a TTS request. The text checks are `ClaudeCli.auth_status()` (runs
@@ -29,6 +30,7 @@ MIN_PYTHON = (3, 12)
 SHOWN_ERRORS = 5  # sources.json errors shown before "and N more"
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
+RADIO_OFF = "radio is off ([radio] enabled): ffmpeg, numpy and the TTS key and check are skipped"
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,9 @@ def _check_tools(p: Probes) -> list[Check]:
 
 def _check_radio_tools(cfg: Config, p: Probes) -> list[Check]:
     if not cfg.radio.enabled:
-        return [Check(INFO, "radio", "off ([radio] enabled = false): ffmpeg and numpy are not needed")]
+        # Daly's decision of 2026-11-29: with radio off, ffmpeg, numpy, the TTS key and the TTS check are skipped,
+        # and this one line says so.
+        return [Check(INFO, "radio", RADIO_OFF)]
     out = []
     ffmpeg = p.which("ffmpeg")
     out.append(

@@ -7,8 +7,9 @@ Rules:
   already there). When that config does not load, nothing is copied and the errors are shown.
 - All example files are checked before anything is written, so a missing example writes nothing.
 - The config is the example config with a few keys changed for the chosen set (comments are kept): `timezone`
-  becomes the system time zone, and the generic set gets an English radio with the `plain` script rules instead
-  of the Tunisia values (Arabic, `msa-tunisia`).
+  becomes the system time zone, and the generic set gets the radio off (`[radio] enabled = false`, Daly's
+  decision of 2026-11-29: the radio needs a TTS key), in English with the `plain` script rules, instead of the
+  Tunisia values (on, Arabic, `msa-tunisia`).
 """
 
 import os
@@ -25,7 +26,11 @@ EXAMPLE_SETS = {
     "tunisia": ("profile.tunisia.md", "sources.tunisia.json"),
 }
 # Keys of the example config changed per set, as (table, key) -> value. "" is the top level.
-GENERIC_RADIO = {("radio", "language"): "en", ("radio", "script_rules"): "plain"}
+GENERIC_RADIO: dict[tuple[str, str], str | bool] = {
+    ("radio", "enabled"): False,
+    ("radio", "language"): "en",
+    ("radio", "script_rules"): "plain",
+}
 FILE_MODE = 0o600
 DIR_MODE = 0o700
 
@@ -62,7 +67,7 @@ def init_files(config_path: Path, example_set: str, examples: Path, timezone: st
     if missing:
         raise InitError([f"example file not found: {p}" for p in missing])
 
-    changes = {("", "timezone"): timezone or system_timezone()}
+    changes: dict[tuple[str, str], str | bool] = {("", "timezone"): timezone or system_timezone()}
     if example_set == "generic":
         changes.update(GENERIC_RADIO)
     config_text = set_keys(sources[CONFIG_EXAMPLE].read_text(encoding="utf-8"), changes)
@@ -86,8 +91,9 @@ def init_files(config_path: Path, example_set: str, examples: Path, timezone: st
 TABLE_LINE = re.compile(r"^\s*\[+\s*([A-Za-z0-9_.-]+)\s*\]+")
 
 
-def set_keys(text: str, changes: dict[tuple[str, str], str]) -> str:
-    """Set string values of `key = "..."` lines in their tables, keeping the rest of each line (its comment).
+def set_keys(text: str, changes: dict[tuple[str, str], str | bool]) -> str:
+    """Set the string or boolean value of `key = ...` lines in their tables, keeping the rest of each line (its
+    comment). A string replaces a `"..."` value and a boolean replaces `true` or `false`.
 
     Only active lines are changed (a commented-out example line is not). Raises InitError when a key is not found,
     so a changed example config cannot silently keep the old value.
@@ -103,9 +109,10 @@ def set_keys(text: str, changes: dict[tuple[str, str], str]) -> str:
         for (t, key), value in changes.items():
             if t != table or (t, key) in found:
                 continue
-            m = re.match(rf'^(\s*{re.escape(key)}\s*=\s*)"[^"\\]*"', line)
+            old = r"(true|false)\b" if isinstance(value, bool) else r'"[^"\\]*"'
+            m = re.match(rf"^(\s*{re.escape(key)}\s*=\s*){old}", line)
             if m:
-                lines[i] = m.group(1) + _toml_string(value) + line[m.end() :]
+                lines[i] = m.group(1) + _toml_value(value) + line[m.end() :]
                 found.add((t, key))
     missing = [f"{t + '.' if t else ''}{k}" for t, k in changes if (t, k) not in found]
     if missing:
@@ -113,7 +120,9 @@ def set_keys(text: str, changes: dict[tuple[str, str], str]) -> str:
     return "".join(lines)
 
 
-def _toml_string(value: str) -> str:
+def _toml_value(value: str | bool) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if not re.fullmatch(r"[A-Za-z0-9_+/.-]+", value):
         raise InitError([f"unexpected value {value!r} for the config"])
     return f'"{value}"'
