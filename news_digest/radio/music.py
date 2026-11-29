@@ -23,7 +23,7 @@ class Track:
     value: str  # the setting: "music/<file>" or an absolute path
     title: str
     author: str | None
-    source_url: str | None  # the track's page (None until it is known)
+    source_url: str | None  # the track's page (None for the user's own file)
     license: str | None
     bundled: bool
 
@@ -55,21 +55,21 @@ class Track:
         return {"file": self.file, **{k: data[k] for k in ("title", "author", "source_url", "license")}}
 
 
-# Titles and authors as in the Pixabay file names. The source links are added before release (MUSIC.md).
+# Titles, authors and pages as on Pixabay (Daly, 2026-11-29). Keep them the same as MUSIC.md.
 BUNDLED = (
     Track(
         "music/nastelbom-breaking-news-news-629327.mp3",
-        "Breaking News",
-        "nastelbom",
-        None,
+        "Breaking News - News",
+        "NastelBom",
+        "https://pixabay.com/music/main-title-breaking-news-news-629327/",
         PIXABAY_LICENSE,
         True,
     ),
     Track(
         "music/krasnoshchok-news-breaking-news-607255.mp3",
-        "News, Breaking News",
-        "krasnoshchok",
-        None,
+        "News - Breaking News",
+        "Krasnoshchok",
+        "https://pixabay.com/music/main-title-news-breaking-news-607255/",
         PIXABAY_LICENSE,
         True,
     ),

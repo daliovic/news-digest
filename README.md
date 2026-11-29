@@ -210,7 +210,7 @@ headers. The model has no tools and gets no file paths, settings or keys.
 
 ## Credits
 
-- Music: two tracks from Pixabay, by nastelbom and krasnoshchok. See [MUSIC.md](MUSIC.md).
+- Music: two tracks from Pixabay, by NastelBom and Krasnoshchok. See [MUSIC.md](MUSIC.md).
 - Icons: [Lucide](https://lucide.dev) (ISC). See [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License

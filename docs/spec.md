@@ -48,7 +48,7 @@ Answered by Daly later on 2026-11-28: spec approved; new repo `~/workspaces/misc
 `Daly <30472228+daliovic@users.noreply.github.com>`; SECURITY.md uses GitHub private vulnerability reporting; the
 M0.5 TTS test runs today with `gemini-3.8-flash-lite-tts` (20 free requests left on that model).
 
-Still open (Daly): the two Pixabay attribution links (needed in M7).
+The two Pixabay attribution links: given by Daly on 2026-11-29 (MUSIC.md).
 
 ## 2. Scope
 

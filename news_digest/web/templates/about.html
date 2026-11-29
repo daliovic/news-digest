@@ -25,7 +25,7 @@
               <span class="icon-tile">{{ icon("audio-lines") }}</span>
               <div class="row-main">
                 <div class="row-title">"{{ t.title }}" by {{ t.author }}</div>
-                <div class="row-meta"><span>{{ t.license }}</span>{% if t.source_url %}<a href="{{ t.source_url }}" target="_blank" rel="noopener noreferrer">Pixabay page</a>{% else %}<span>Pixabay page link to come</span>{% endif %}<span class="mono">{{ t.file }}</span></div>
+                <div class="row-meta"><span>{{ t.license }}</span><a href="{{ t.source_url }}" target="_blank" rel="noopener noreferrer">Pixabay page</a><span class="mono">{{ t.file }}</span></div>
               </div>
             </li>
             {% endfor %}

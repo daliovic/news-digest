@@ -150,13 +150,15 @@ def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(real_
     assert [s["start_s"] for s in episode["sections"]] == pytest.approx(starts, abs=0.001)
     assert [float(c["start_time"]) for c in info["chapters"]] == pytest.approx(starts, abs=0.001)
     assert [c["tags"]["title"] for c in info["chapters"]][:3] == ["Introduction", "Act now", "Security & privacy"]
-    assert info["format"]["tags"]["comment"] == 'Music: "Breaking News" by nastelbom (Pixabay Content License)'
+    assert info["format"]["tags"]["comment"] == (
+        'Music: "Breaking News - News" by NastelBom (Pixabay Content License), https://pixabay.com/music/main-title-breaking-news-news-629327/'
+    )
 
     assert episode["music"] == {
         "file": "nastelbom-breaking-news-news-629327.mp3",
-        "title": "Breaking News",
-        "author": "nastelbom",
-        "source_url": None,
+        "title": "Breaking News - News",
+        "author": "NastelBom",
+        "source_url": "https://pixabay.com/music/main-title-breaking-news-news-629327/",
         "license": "Pixabay Content License",
     }
     assert episode["tts"]["requests"] == 7 and episode["tts"]["provider"] == "fake"
@@ -185,8 +187,8 @@ def test_the_music_pref_picks_the_track(real_cfg):
         adapter=fake_text(cfg),
         music=other,
     )
-    assert episode["music"]["author"] == "krasnoshchok"
-    assert probe(radio_dir(cfg) / "episode.mp3")["format"]["tags"]["comment"].startswith('Music: "News, Breaking')
+    assert episode["music"]["author"] == "Krasnoshchok"
+    assert probe(radio_dir(cfg) / "episode.mp3")["format"]["tags"]["comment"].startswith('Music: "News - Breaking News"')
 
 
 # --- retry, rewrite and quota ----------------------------------------------------------------------------

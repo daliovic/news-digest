@@ -97,9 +97,9 @@ def write_episode(data_dir, *, language="en", dropped=False):
         },
         "music": {
             "file": "nastelbom-breaking-news-news-629327.mp3",
-            "title": "Breaking News",
-            "author": "nastelbom",
-            "source_url": None,
+            "title": "Breaking News - News",
+            "author": "NastelBom",
+            "source_url": "https://pixabay.com/music/main-title-breaking-news-news-629327/",
             "license": "Pixabay Content License",
         },
         "dropped": [{"index": 1, "id": "security", "ratio": 0.6}] if dropped else [],
@@ -133,7 +133,8 @@ def test_player_with_an_episode(data_dir):
     assert f'src="/media/{RUN}/episode.mp3"' in html and "controls" in html  # works without JS
     assert html.count('class="chip') == 3 and 'data-start="41.5"' in html and "<time>0:41</time>" in html
     assert "Arabic" not in html and "English · 7 min 12 s · 3 chapters" in html
-    assert "Music: &#34;Breaking News&#34; by nastelbom (Pixabay Content License)" in html
+    assert "Music: &#34;Breaking News - News&#34; by NastelBom (Pixabay Content License)" in html
+    assert 'href="https://pixabay.com/music/main-title-breaking-news-news-629327/"' in html
     assert "Voice: Aoede · fake-tts" in html and "3 requests · $0.04" in html
     assert "Rewrite script" in html and "all 3 sections are read again" not in html  # the plan has 7
     assert "Thank you for listening." in html
@@ -190,7 +191,8 @@ def test_home_radio_and_run_pages_link_the_episode(data_dir):
     digest = site.client.get(f"/r/{RUN}").text
     assert f'href="/r/{RUN}/radio"' in digest
     about = site.client.get("/about").text
-    assert '"Breaking News" by nastelbom' in about and '"News, Breaking News" by krasnoshchok' in about
+    assert '"Breaking News - News" by NastelBom' in about and '"News - Breaking News" by Krasnoshchok' in about
+    assert 'href="https://pixabay.com/music/main-title-news-breaking-news-607255/"' in about
 
 
 # --- episode audio ---------------------------------------------------------------------------------------
