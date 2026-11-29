@@ -39,6 +39,11 @@ line-length = 120
 target-version = "py312"
 extend-exclude = ["docs"]
 
+[tool.ruff.format]
+# tests/prototype_mix.py is a verbatim copy of the radio prototype's gain code (checked once against the prototype
+# script), so it keeps the prototype's formatting. It is still linted.
+exclude = ["tests/prototype_mix.py"]
+
 [tool.ruff.lint]
 select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
 
