@@ -56,18 +56,20 @@ def changed_lines(before: str, after: str) -> list[tuple[str, str]]:
     return [(x, y) for x, y in zip(a, b, strict=True) if x != y]
 
 
-def test_generic_config_gets_system_time_and_english_radio(paths):
+def test_generic_config_gets_system_time_and_english_radio_turned_off(paths):
     examples, config, _ = paths
     init_files(config, "generic", examples, timezone="America/Chicago")
     cfg = load_config_file(config)
     assert cfg.timezone == "America/Chicago"
+    assert cfg.radio.enabled is False  # Daly's decision of 2026-11-29: the generic set starts with radio off
     assert (cfg.radio.language, cfg.radio.script_rules) == ("en", "plain")
     changes = changed_lines((examples / CONFIG_EXAMPLE).read_text(), config.read_text())
     new = [after for _, after in changes]
-    assert len(new) == 3  # nothing else changed, the top-level digest language included
+    assert len(new) == 4  # nothing else changed, the top-level digest language included
     assert new[0] == 'timezone = "America/Chicago"            # IANA name; default: system time zone'
-    assert new[1].startswith('language = "en"') and new[1].endswith(changes[1][0].split('"ar"', 1)[1])
-    assert new[2].startswith('script_rules = "plain"') and "# prompt variant" in new[2]  # the comment is kept
+    assert changes[1] == ("enabled = true", "enabled = false")
+    assert new[2].startswith('language = "en"') and new[2].endswith(changes[2][0].split('"ar"', 1)[1])
+    assert new[3].startswith('script_rules = "plain"') and "# prompt variant" in new[3]  # the comment is kept
 
 
 def test_tunisia_config_keeps_the_arabic_radio(paths):
@@ -75,6 +77,7 @@ def test_tunisia_config_keeps_the_arabic_radio(paths):
     init_files(config, "tunisia", examples, timezone="Africa/Tunis")
     cfg = load_config_file(config)
     assert cfg.timezone == "Africa/Tunis"
+    assert cfg.radio.enabled is True
     assert (cfg.radio.language, cfg.radio.script_rules) == ("ar", "msa-tunisia")
     assert config.read_text() == (examples / CONFIG_EXAMPLE).read_text()  # the example already says Africa/Tunis
 
@@ -92,6 +95,17 @@ def test_set_keys_only_touches_active_lines_in_the_right_table():
     assert out == '# language = "ar"\nlanguage = "en"  # top\n[radio]\n# language = "x"\nlanguage = "en" # radio\n'
 
 
+def test_set_keys_sets_a_boolean_and_keeps_the_comment():
+    text = "[radio]\n# enabled = true\nenabled = true   # on\n[tts]\nenabled = true\n"
+    out = set_keys(text, {("radio", "enabled"): False})
+    assert out == "[radio]\n# enabled = true\nenabled = false   # on\n[tts]\nenabled = true\n"
+
+
+def test_set_keys_does_not_set_a_boolean_over_a_string():
+    with pytest.raises(InitError, match=r"no radio\.enabled line"):
+        set_keys('[radio]\nenabled = "true"\n', {("radio", "enabled"): False})
+
+
 def test_set_keys_refuses_a_missing_key(paths):
     examples, config, data_dir = paths
     with pytest.raises(InitError, match=r"no radio\.script_rules line"):
@@ -102,19 +116,26 @@ def test_set_keys_refuses_a_missing_key(paths):
     assert not config.exists()
 
 
-def test_real_tunisia_examples(tmp_path):
-    """`init --examples tunisia` with the repo's own files: config, profile and sources all load."""
+@pytest.mark.parametrize(
+    ("set_name", "radio"),
+    [("generic", (False, "en", "plain")), ("tunisia", (True, "ar", "msa-tunisia"))],
+)
+def test_real_examples(tmp_path, set_name, radio):
+    """`init --examples <set>` with the repo's own files: config, profile and sources all load, and only the
+    Tunisia set starts with the radio on (Daly's decision of 2026-11-29)."""
     config = tmp_path / "config.toml"
     data_dir = tmp_path / "data"
     examples = tmp_path / "examples"
     shutil.copytree(EXAMPLES, examples)
     text = (examples / CONFIG_EXAMPLE).read_text().replace('"~/.local/share/news-digest"', f'"{data_dir}"')
     (examples / CONFIG_EXAMPLE).write_text(text)
-    init_files(config, "tunisia", examples, timezone="Africa/Tunis")
-    assert (data_dir / "profile.md").read_bytes() == (EXAMPLES / "profile.tunisia.md").read_bytes()
-    assert (data_dir / "sources.json").read_bytes() == (EXAMPLES / "sources.tunisia.json").read_bytes()
+    init_files(config, set_name, examples, timezone="Africa/Tunis")
+    profile, sources = EXAMPLE_SETS[set_name]
+    assert (data_dir / "profile.md").read_bytes() == (EXAMPLES / profile).read_bytes()
+    assert (data_dir / "sources.json").read_bytes() == (EXAMPLES / sources).read_bytes()
     assert load_sources(data_dir / "sources.json").sources
-    assert load_config_file(config).radio.script_rules == "msa-tunisia"
+    r = load_config_file(config).radio
+    assert (r.enabled, r.language, r.script_rules) == radio
 
 
 def test_never_overwrites_existing_files(paths):

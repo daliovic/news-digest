@@ -249,6 +249,23 @@ def test_radio_tools_missing(tmp_path):
     assert by_name(checks, "numpy")[0].status == FAIL
 
 
+def test_radio_off_skips_every_radio_check_with_one_info_line(tmp_path):
+    calls = Calls()
+    body = '[radio]\nenabled = false\n[tts]\napi_key_file = "/nowhere/tts-key"\n'  # a missing key file
+    checks = run_doctor(
+        str(write_config(tmp_path, body)),
+        probes(calls, which=lambda name: "/x" if name in ("uv", "claude") else None, has_module=lambda name: False),
+    )
+    assert not doctor.failed(checks), output(checks)
+    radio = by_name(checks, "radio")
+    assert [(c.status, c.detail) for c in radio] == [(INFO, doctor.RADIO_OFF)]
+    assert "radio is off ([radio] enabled)" in radio[0].line()
+    names = {c.name for c in checks}
+    assert not names & {"ffmpeg", "numpy", "tts key"}
+    assert not any(n.startswith("tts (") for n in names)
+    assert calls.tts == []
+
+
 def test_old_python_and_no_uv(tmp_path):
     checks = run_doctor(
         str(write_config(tmp_path, "")),
