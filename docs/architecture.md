@@ -260,7 +260,7 @@ forms) is removed from every provider and network message. A `length` or `max_to
 the text goes on to validation; an empty answer at that limit is a `ProviderError` that says to raise
 `max_output_tokens`. OpenRouter's `usage.cost` is kept as `cost_usd`. Otherwise, when `[text.prices]` is set for
 the model of the request, `cost_usd` = tokens times those prices (Anthropic cache tokens are priced as input, so
-that cost is an upper bound); else `None`, and the digest's `done` event and log line say "cost unknown (no
+that cost is approximate: cache writes cost more and cache reads less than input); else `None`, and the digest's `done` event and log line say "cost unknown (no
 [text.prices])". `claude_cli` keeps the cost it reports. Prices checked over 60 days ago give a run warning. The
 "Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
 

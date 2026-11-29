@@ -47,7 +47,8 @@ ZERO_USAGE = Usage(0, 0, 0.0)
 def priced(usage: Usage, cfg: TextConfig) -> Usage:
     """An API usage with its cost: the cost the provider reported (OpenRouter), else one from [text.prices] when
     they belong to the model of this request, else None. Prices are never guessed. Anthropic cache tokens are
-    counted as input tokens, so with caching this cost is an upper bound."""
+    counted as input tokens, so with caching this cost is approximate (cache writes cost more and cache reads less
+    than input)."""
     prices = cfg.prices
     if usage.cost_usd is not None or prices is None or prices.model != cfg.model:
         return usage

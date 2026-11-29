@@ -138,7 +138,8 @@ def _usage(data: dict) -> Usage:
         return Usage()
     cached = int_or_zero(usage.get("cache_creation_input_tokens")) + int_or_zero(usage.get("cache_read_input_tokens"))
     # The Messages API reports no cost: cost_usd stays None here and comes from [text.prices] when set
-    # (cache tokens are priced at the input price, so that cost is an upper bound).
+    # (cache tokens are priced at the input price, so that cost is approximate: cache writes cost more and cache
+    # reads less than input).
     return Usage(int_or_zero(usage.get("input_tokens")) + cached, int_or_zero(usage.get("output_tokens")), None)
 
 
