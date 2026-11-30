@@ -24,6 +24,7 @@ from news_digest.pipeline import reddit
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
+from news_digest.store.source_failures import Failing
 from news_digest.textgen.base import MAX_ATTEMPTS
 
 MAX_PROFILE_CHARS = 100_000
@@ -168,6 +169,20 @@ def reddit_note(text: str | None, cfg: Config) -> str | None:
         return reddit.not_set_up_note(parse_sources(json.loads(text), "sources.json"), cfg.reddit)
     except (json.JSONDecodeError, SourcesError):
         return None
+
+
+def failing_sources(failing: list[Failing], text: str | None, muted: set[str]) -> list[Failing]:
+    """The sources that keep failing (store.source_failures) and are still fetched: in sources.json and not
+    muted. A source removed or muted since keeps its row in the table but is not shown. A sources file that does
+    not pass the checks shows none (its errors are shown instead)."""
+    if not failing or not text:
+        return []
+    try:
+        sources = parse_sources(json.loads(text), "sources.json")
+    except (json.JSONDecodeError, SourcesError):
+        return []
+    fetched = {s.name for s in sources.sources if s.name.lower() not in muted}
+    return [f for f in failing if f.source in fetched]
 
 
 def sources_summary(sources: Any) -> str:

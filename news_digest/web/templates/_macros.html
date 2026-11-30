@@ -8,6 +8,12 @@
 {% if status %}<span class="pill pill-{{ status }} pill-dot">{{ {"act": "Act", "watch": "Watch", "know": "Know"}[status] }}</span>{% endif %}
 {%- endmacro %}
 
+{#- One views.Stat: the text, then the note in brackets; `href` links the note (or the text without a note). The
+    inner span keeps the text and the link one flex item in `.stats`. -#}
+{% macro stat(s) -%}
+<span>{% if s.note %}{{ s.text }} ({% if s.href %}<a class="stat-link" href="{{ s.href }}">{{ s.note }}</a>{% else %}{{ s.note }}{% endif %}){% elif s.href %}<a class="stat-link" href="{{ s.href }}">{{ s.text }}</a>{% else %}{{ s.text }}{% endif %}</span>
+{%- endmacro %}
+
 {% macro feed_only_pill() -%}
 <span class="pill">{{ icon("file-text", "icon-sm") }}Feed text only</span>
 {%- endmacro %}

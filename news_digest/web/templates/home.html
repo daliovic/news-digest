@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, status_pill, feed_only_pill, done_count %}
+{% from "_macros.html" import icon, status_pill, feed_only_pill, done_count, stat %}
 {% from "_runs.html" import run_rows %}
 {% from "_player.html" import player_card %}
 {% block content %}
@@ -9,7 +9,7 @@
         {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         <div class="stats">
           <span>{{ icon("sparkles", "icon-sm") }}{{ digest.for_you|length }} for you</span>
-          {% for s in digest.stats[:2] %}<span>{{ s }}</span>{% endfor %}
+          {% for s in digest.stats[:2] %}<span>{{ stat(s) }}</span>{% endfor %}
           {% if digest.method %}<span>{{ digest.method }}</span>{% endif %}
           {% if digest.cost %}<span>{{ digest.cost }}</span>{% endif %}
         </div>

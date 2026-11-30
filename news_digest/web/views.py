@@ -35,6 +35,21 @@ NON_SLUG = re.compile(r"[^a-z0-9-]+")
 
 
 @dataclass(frozen=True)
+class Stat:
+    """One stat of a digest head or one meta entry of a run row: `text`, then `note` in brackets when set. With
+    `href`, the note is a link (or the text, when there is no note)."""
+
+    text: str
+    note: str = ""
+    href: str = ""
+
+
+def feed_errors_href(run_id: str) -> str:
+    """The page that lists the feed errors of a run."""
+    return f"/r/{run_id}/feed-errors"
+
+
+@dataclass(frozen=True)
 class Area:
     id: str
     title: str
@@ -132,7 +147,7 @@ class Digest:
     heading: str
     time: str  # "08:03"
     window: str  # "last 24 hours"
-    stats: tuple[str, ...]
+    stats: tuple[Stat, ...]
     overview: str
     for_you: tuple[Story, ...]
     sections: tuple[Section, ...]
@@ -208,13 +223,13 @@ class Builder:
         if version == 2:
             heading = day_heading(run_date)
             eyebrow = f"Digest · run {files.run_id}" + (f" · {window}" if window else "")
-            stats = self._stats_v2(d, method, cost)
+            stats = self._stats_v2(files.run_id, d, method, cost)
             footer = self._footer_v2(time, method, d, window)
             title = f"{heading} · News Digest"
         else:
             heading = _text(d.get("heading")) or day_heading(run_date)
             eyebrow = _text(d.get("eyebrow")) or f"Digest · run {files.run_id}"
-            stats = tuple(_texts(d.get("stats")))
+            stats = tuple(Stat(t) for t in _texts(d.get("stats")))
             footer = tuple(_texts(d.get("footer")))
             title = _text(d.get("title")) or f"{heading} · News Digest"
         return Digest(
@@ -350,25 +365,26 @@ class Builder:
         usage = d.get("usage") if isinstance(d.get("usage"), dict) else {}
         return method, money(usage.get("cost_usd"))
 
-    def _stats_v2(self, d: dict, method: str, cost: str) -> tuple[str, ...]:
+    def _stats_v2(self, run_id: str, d: dict, method: str, cost: str) -> tuple[Stat, ...]:
         st = d.get("stats") if isinstance(d.get("stats"), dict) else {}
         out = []
         if _num(st.get("items")) is not None:
-            out.append(plural(st["items"], "item"))
+            out.append(Stat(plural(st["items"], "item")))
         if _num(st.get("feeds")) is not None:
             errors = _num(st.get("feed_errors")) or 0
-            out.append(plural(st["feeds"], "feed") + (f" ({plural(errors, 'error')})" if errors else ""))
+            note = plural(errors, "error") if errors else ""
+            out.append(Stat(plural(st["feeds"], "feed"), note, feed_errors_href(run_id) if errors else ""))
         if _num(st.get("reddit")):
-            out.append(plural(st["reddit"], "subreddit"))
+            out.append(Stat(plural(st["reddit"], "subreddit")))
         if _num(st.get("articles_read")) is not None:
-            out.append(plural(st["articles_read"], "article") + " read")
+            out.append(Stat(plural(st["articles_read"], "article") + " read"))
         if method:
-            out.append(method)
+            out.append(Stat(method))
         usage = d.get("usage") if isinstance(d.get("usage"), dict) else {}
         tokens = (_num(usage.get("input_tokens")) or 0) + (_num(usage.get("output_tokens")) or 0)
         spend = " · ".join(x for x in (f"{short_number(tokens)} tokens" if tokens else "", cost) if x)
         if spend:
-            out.append(spend)
+            out.append(Stat(spend))
         return tuple(out)
 
     def _footer_v2(self, time: str, method: str, d: dict, window: str) -> tuple[str, ...]:

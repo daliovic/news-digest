@@ -18,6 +18,9 @@ Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "
 `{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`, plus `cost_note` ("cost unknown (no
 [text.prices])") when an API method has no cost.
 
+After a fetch that was not cancelled, the outcome of each source read goes to the `source_failures` table
+(failed runs in a row per source, for Settings > Sources), also when a later stage fails.
+
 On invalid model output after the retry, the run fails (status `failed` in the `runs` table, an `error` event,
 InvalidOutput raised) and the raw outputs stay in `outputs/` of the run folder.
 """
@@ -37,13 +40,13 @@ from zoneinfo import ZoneInfo
 from news_digest.config import Config, TextConfig
 from news_digest.pipeline import articles as article_step
 from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS, PUBLIC_WEB, Guard
-from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into
+from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into, source_outcomes
 from news_digest.pipeline.context import FeedbackSummary, HistoryEntry
 from news_digest.pipeline.feedback import feedback_step
 from news_digest.pipeline.fetch import Transport, urllib_transport
 from news_digest.pipeline.history import history_step
 from news_digest.pipeline.validate import TEXT_LIMITS, load_context
-from news_digest.store import runs
+from news_digest.store import runs, source_failures
 from news_digest.textgen.base import (
     MAX_ERRORS_SHOWN,
     Adapter,
@@ -116,7 +119,7 @@ def run_digest(
     digest_cfg = _task_cfg(cfg, "digest", model)
     folder = runs.create_run_dir(cfg.data_dir, run_id)
     runs.start_run(db, run_id, _iso(clock(), tz), digest_cfg.method, digest_cfg.model, hours)
-    run = _Run(cfg, run_id, folder, steps, on_event, cancel, adapter)
+    run = _Run(cfg, run_id, folder, steps, db, on_event, cancel, adapter)
     try:
         prices_warning = old_prices_warning([shortlist_cfg, digest_cfg], clock().astimezone(tz).date())
         if prices_warning:
@@ -160,11 +163,12 @@ def run_digest(
 class _Run:
     """The state of one run while it executes (what failed runs still record)."""
 
-    def __init__(self, cfg, run_id, folder, steps, on_event, cancel, adapter):
+    def __init__(self, cfg, run_id, folder, steps, db, on_event, cancel, adapter):
         self.cfg: Config = cfg
         self.run_id: str = run_id
         self.folder: Path = folder
         self.steps: DigestSteps = steps
+        self.db: sqlite3.Connection = db
         self.on_event: OnEvent = on_event
         self.cancel: threading.Event = cancel
         self.adapter = adapter
@@ -183,6 +187,8 @@ class _Run:
         self.feed_errors = len(raw.get("errors", []))
         self._warn(raw.get("errors", []))
         self._warn(fetch_warnings)
+        if not self.cancel.is_set():  # a cancelled fetch skips sources, which says nothing about them
+            source_failures.record(self.db, self.run_id, source_outcomes(raw))
 
         self._stage("context")
         profile = self._read_profile(cfg.data_dir / "profile.md")

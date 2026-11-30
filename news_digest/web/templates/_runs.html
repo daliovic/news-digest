@@ -1,12 +1,12 @@
 {#- Run rows for Home ("Recent runs") and the archive. -#}
-{% from "_macros.html" import icon %}
+{% from "_macros.html" import icon, stat %}
 {% macro run_rows(rows) -%}
 <ul class="list">
   {% for row in rows %}
   <li>
     <div class="row-main">
       {% if row.has_digest %}<a class="row-title" href="/r/{{ row.run_id }}">{{ row.title }}</a>{% else %}<div class="row-title">{{ row.title }}</div>{% endif %}
-      {% if row.meta %}<div class="row-meta">{% for m in row.meta %}<span>{{ m }}</span>{% endfor %}</div>{% endif %}
+      {% if row.meta %}<div class="row-meta">{% for m in row.meta %}<span>{{ stat(m) }}</span>{% endfor %}</div>{% endif %}
       {% if row.error %}<div class="row-error">{{ row.error }}</div>{% endif %}
     </div>
     <div class="row-end">

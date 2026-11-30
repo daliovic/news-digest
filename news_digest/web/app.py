@@ -50,13 +50,14 @@ from news_digest.jobs import (
     read_events,
     stage_states,
 )
+from news_digest.pipeline.brief import source_errors
 from news_digest.pipeline.reddit import SETUP_URL as REDDIT_SETUP_URL
 from news_digest.pipeline.refs import REF
 from news_digest.radio import RadioError
 from news_digest.radio import episode as radio
 from news_digest.radio import music as music_lib
 from news_digest.scheduler import Scheduler
-from news_digest.store import db
+from news_digest.store import db, source_failures
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
 from news_digest.tts.base import TtsError
@@ -288,6 +289,23 @@ class App:
             months.setdefault(row["month"], []).append(row)
         return self.render(request, "archive.html", "archive", "Archive", months=months, total=len(rows))
 
+    async def feed_errors(self, request: Request) -> Response:
+        """The feed errors of one run, from its raw.json (also for a run that failed before its digest)."""
+        run_id = check_run_id(request.path_params["run_id"])
+        if not self.store.run_dir(run_id).is_dir() and run_id not in self.store.db_runs():
+            raise HTTPException(404, "No such run")
+        raw = self.store.raw(run_id)
+        return self.render(
+            request,
+            "feed_errors.html",
+            "archive",
+            "Feed errors",
+            run_id=run_id,
+            run_title=views.run_title(run_id, self.tz),
+            errors=source_errors(raw) if raw is not None else None,
+            has_digest=self.store.digest(run_id) is not None,
+        )
+
     async def stories(self, request: Request) -> Response:
         return self.render(request, "stories.html", "stories", "Stories", stories=self.views.developing())
 
@@ -331,6 +349,8 @@ class App:
                 current = prefs_store.load_prefs(None, self.cfg)
             events = _safe(lambda: fb.recent(conn, RECENT_FEEDBACK), []) if conn else []
             quota = self._quota(conn)
+            failing = _safe(lambda: source_failures.failing(conn), []) if conn else []
+            muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
         profile_text = profile if profile is not None else profile_file
         sources_text = sources if sources is not None else sources_file
         profile_note = st.area_note(profile_file, self.cfg) if profile_file and form != "profile" else None
@@ -350,6 +370,8 @@ class App:
             profile_note=profile_note,
             sources_check=sources_check,
             reddit_note=st.reddit_note(sources_file, self.cfg),
+            failing_sources=st.failing_sources(failing, sources_file, muted),
+            failing_runs=source_failures.FAILING_RUNS,
             reddit_setup_url=REDDIT_SETUP_URL,
             saved=saved,
             form=form,
@@ -935,17 +957,19 @@ def window_choices(default: str) -> tuple[tuple[str, str], ...]:
     return (*WINDOW_CHOICES, (default, views.window_label(hours).capitalize()))
 
 
-def _run_meta(row: dict) -> list[str]:
+def _run_meta(row: dict) -> list[views.Stat]:
     meta = []
     method = " · ".join(str(x) for x in (row.get("method"), row.get("model")) if x)
     if method:
-        meta.append(method)
+        meta.append(views.Stat(method))
     if isinstance(row.get("items"), int):
-        meta.append(views.plural(row["items"], "item"))
+        meta.append(views.Stat(views.plural(row["items"], "item")))
     if row.get("feed_errors"):
-        meta.append(views.plural(row["feed_errors"], "feed error"))
+        meta.append(
+            views.Stat(views.plural(row["feed_errors"], "feed error"), href=views.feed_errors_href(row["run_id"]))
+        )
     if views.money(row.get("cost_usd")):
-        meta.append(views.money(row.get("cost_usd")))
+        meta.append(views.Stat(views.money(row.get("cost_usd"))))
     return meta
 
 
@@ -1086,6 +1110,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/archive", handlers.archive),
         Route("/r/{run_id}", handlers.digest),
         Route("/r/{run_id}/radio", handlers.player),
+        Route("/r/{run_id}/feed-errors", handlers.feed_errors),
         Route("/radio", handlers.radio_index),
         Route("/media/{run_id}/episode.mp3", handlers.media),
         Route("/api/radio/estimate", handlers.radio_estimate),

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="feed-errors-h">
+        <div class="eyebrow">Run {{ run_id }}</div>
+        <h1 class="page-title" id="feed-errors-h">Feed errors</h1>
+        <div class="stats"><span>{{ run_title }}</span>{% if errors %}<span>{{ errors|length }} source{{ "s" if errors|length != 1 }} failed</span>{% endif %}</div>
+        <div class="btn-row">
+          {% if has_digest %}<a class="btn btn-secondary" href="/r/{{ run_id }}">{{ icon("file-text", "icon-sm") }}Digest</a>{% endif %}
+          <a class="btn btn-secondary" href="/archive">{{ icon("archive", "icon-sm") }}Archive</a>
+        </div>
+      </section>
+      <div class="card">
+        {% if errors is none %}
+        <p class="empty">This run has no readable raw.json, so its feed errors are not known.</p>
+        {% elif errors %}
+        <ul class="list" data-feed-errors>
+          {% for e in errors %}
+          <li>
+            <span class="icon-tile">{{ icon("triangle-alert", "icon-sm") }}</span>
+            <div class="row-main">
+              <div class="row-title">{{ e.source or "Unknown source" }}</div>
+              <div class="row-error">{{ e.message }}</div>
+            </div>
+          </li>
+          {% endfor %}
+        </ul>
+        {% else %}
+        <p class="empty">Every source of this run was read without an error.</p>
+        {% endif %}
+      </div>
+{% endblock %}

@@ -269,7 +269,8 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 14px; margin-top: var(--space-3);
   font-size: 13px; color: var(--text-3); }
 .page-head.start .stats { justify-content: flex-start; }
-.stats span { display: inline-flex; align-items: center; gap: 5px; }
+.stats > span { display: inline-flex; align-items: center; gap: 5px; }
+.stat-link { text-decoration: underline; text-underline-offset: 3px; }
 .page-head .btn-row { justify-content: center; margin-top: var(--space-5); }
 .page-head.start .btn-row { justify-content: flex-start; }
 
@@ -459,6 +460,11 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .switch input:checked::after { inset-inline-start: 16px; background: var(--primary-text); }
 .form-foot { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-4); }
 .help a { text-decoration: underline; text-underline-offset: 3px; }
+.failing { margin-top: var(--space-4); font-size: 13px; }
+.failing ul { margin: var(--space-2) 0 0; padding-inline-start: 18px; color: var(--text-2); }
+.failing li + li { margin-top: var(--space-1); }
+.failing a { text-decoration: underline; text-underline-offset: 3px; }
+.failing-error { overflow-wrap: anywhere; }
 .valid { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ok-fg); }
 
 .provider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3) var(--space-4);

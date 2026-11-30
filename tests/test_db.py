@@ -5,7 +5,9 @@ import pytest
 
 from news_digest.store import db
 
-TABLES = {"runs", "jobs", "feedback", "tts_usage", "prefs", "schema_version"}
+TABLES = {"runs", "jobs", "feedback", "tts_usage", "prefs", "source_failures", "schema_version"}
+LATEST = len(db.load_migrations())  # the version of a new database
+NEXT = f"{LATEST + 1:04d}"  # the number of a test migration after the real ones
 
 
 def tables(conn: sqlite3.Connection) -> set[str]:
@@ -77,6 +79,7 @@ def test_tables_have_the_columns_of_spec_4_3(tmp_path):
         "kind",
     ]
     assert columns(conn, "prefs") == ["key", "value"]
+    assert columns(conn, "source_failures") == ["source", "streak", "last_error", "last_run"]
     assert columns(conn, "schema_version") == ["version"]
     conn.close()
 
@@ -100,7 +103,7 @@ def test_existing_db_keeps_data_and_does_not_rerun(tmp_path):
 
     conn = db.connect(path)
     assert conn.execute("SELECT value FROM prefs WHERE key = 'window'").fetchone()[0] == '"24h"'
-    assert db.schema_version(conn) == 1
+    assert db.schema_version(conn) == LATEST
     assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
     conn.close()
 
@@ -112,12 +115,12 @@ def test_existing_db_runs_only_new_migrations(tmp_path):
     conn.close()
 
     folder = copy_migrations(tmp_path)
-    (folder / "0002_add_note.sql").write_text(
+    (folder / f"{NEXT}_add_note.sql").write_text(
         "-- test migration\nALTER TABLE runs ADD COLUMN note TEXT;\nCREATE TABLE extra (id INTEGER PRIMARY KEY);\n",
         encoding="utf-8",
     )
     conn = db.connect(path, db.load_migrations(folder))
-    assert db.schema_version(conn) == 2
+    assert db.schema_version(conn) == LATEST + 1
     assert "note" in columns(conn, "runs")
     assert "extra" in tables(conn)
     assert conn.execute("SELECT status FROM runs").fetchone()[0] == "ok"
@@ -128,13 +131,13 @@ def test_failed_migration_rolls_back(tmp_path):
     path = tmp_path / db.DB_NAME
     db.connect(path).close()
     folder = copy_migrations(tmp_path)
-    (folder / "0002_broken.sql").write_text(
+    (folder / f"{NEXT}_broken.sql").write_text(
         "CREATE TABLE half_done (id INTEGER);\nINSERT INTO no_such_table VALUES (1);\n", encoding="utf-8"
     )
-    with pytest.raises(db.MigrationError, match=r"0002_broken\.sql"):
+    with pytest.raises(db.MigrationError, match=rf"{NEXT}_broken\.sql"):
         db.connect(path, db.load_migrations(folder))
     conn = db.connect(path)
-    assert db.schema_version(conn) == 1
+    assert db.schema_version(conn) == LATEST
     assert "half_done" not in tables(conn)
     conn.close()
 
@@ -150,7 +153,7 @@ def test_db_newer_than_app_is_refused(tmp_path):
 
 def test_migration_numbers_must_have_no_gap(tmp_path):
     folder = copy_migrations(tmp_path)
-    (folder / "0003_skip.sql").write_text("SELECT 1;\n", encoding="utf-8")
+    (folder / f"{LATEST + 2:04d}_skip.sql").write_text("SELECT 1;\n", encoding="utf-8")
     with pytest.raises(db.MigrationError, match="1, 2, 3"):
         db.load_migrations(folder)
 
@@ -184,7 +187,7 @@ def test_concurrent_first_open_does_not_rerun_migrations(tmp_path):
     conn = sqlite3.connect(path, isolation_level=None, factory=RacyConnection)
     RacyConnection.other_path = path
     try:
-        assert db.migrate(conn, db.load_migrations()) == 1
+        assert db.migrate(conn, db.load_migrations()) == LATEST
         assert RacyConnection.other_path is None  # the other connection did run first
         assert conn.execute("SELECT COUNT(*) FROM schema_version").fetchone()[0] == 1
         assert tables(conn) >= TABLES

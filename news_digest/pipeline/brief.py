@@ -19,6 +19,7 @@ import sqlite3
 import tempfile
 import threading
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -105,6 +106,49 @@ def collect(
         "warnings": list(reddit_result.warnings),
         "items": items,
     }
+
+
+# --- errors per source -------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class FeedError:
+    """One entry of raw["errors"]: the source it belongs to ("" when no source of the run matches) and the
+    error text without the source name."""
+
+    source: str
+    message: str
+
+
+def source_errors(raw: Mapping) -> list[FeedError]:
+    """The entries of raw["errors"] with their source. Every error starts with "<source name>: " (feed errors,
+    paced hosts that asked to wait, and subreddit errors are all built that way), so the source is the longest
+    name among the run's sources (`counts` keys) that the error starts with. An error that starts with none
+    keeps its whole text and the source "". Works on any raw.json (older and imported ones too)."""
+    errors = raw.get("errors")
+    counts = raw.get("counts")
+    names = sorted((n for n in counts if isinstance(n, str)), key=len, reverse=True) if isinstance(counts, dict) else []
+    out = []
+    for error in errors if isinstance(errors, list) else []:
+        if not isinstance(error, str):
+            continue
+        name = next((n for n in names if error.startswith(f"{n}: ")), "")
+        out.append(FeedError(name, error[len(name) + 2 :] if name else error))
+    return out
+
+
+def source_outcomes(raw: Mapping) -> dict[str, str | None]:
+    """Each source the run read (`counts` keys, without the subreddits in `not_read`): its error text, or None
+    when it gave no error. A source with several errors keeps the last one."""
+    counts = raw.get("counts")
+    not_read = set(raw.get("not_read") or [])
+    out: dict[str, str | None] = {
+        n: None for n in (counts if isinstance(counts, dict) else {}) if isinstance(n, str) and n not in not_read
+    }
+    for e in source_errors(raw):
+        if e.source in out:
+            out[e.source] = e.message
+    return out
 
 
 def _merge(results: list[tuple[Source, list[dict]]], muted: set[str], counts: dict[str, int]) -> list[dict]:
