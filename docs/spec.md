@@ -195,7 +195,7 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # model = "sonnet"
 # max_candidates = 10                # candidates asked from the model per search (1 to 20)
 # min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
-# search_max_uses = 5                # web searches per model call (claude_cli: turns; anthropic_compat: max_uses)
+# search_max_uses = 5                # web searches per model call (every method; claude_cli: extra turns)
 # search_max_results = 5             # results per search (OpenRouter only)
 # search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01)
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
@@ -736,15 +736,15 @@ search tool and nothing else:
 | Method | Web search | Not given |
 |---|---|---|
 | `claude_cli` | `--tools WebSearch --allowedTools WebSearch` (with `--json-schema`, the CLI adds its own `StructuredOutput`); the same isolation as every call: empty temp folder as cwd, `--setting-sources ""`, `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--permission-mode dontAsk`, no session. The call stops when the `init` event lists any other tool. `--max-turns` is `search_max_uses` + 3, so the searches are capped too. | file tools, WebFetch, Bash, MCP |
-| `anthropic_compat` | `tools: [{"type": "web_search_20250305", "name": "web_search", "max_uses": search_max_uses}]`. Later versions (`web_search_20260209` and up) filter results by running code on the server, so they are not used. A `pause_turn` stop is continued (the assistant content sent back as is), at most 3 times. | code execution, web fetch, any client tool |
-| `openai_compat` | OpenRouter only (`base_url` on `openrouter.ai`; another server is a config error): `tools: [{"type": "openrouter:web_search", "parameters": {"max_results": search_max_results}}]` on Chat Completions. OpenRouter's docs (read 2026-11-30) call the `web` plugin and the `:online` model suffix deprecated and name this server tool as the replacement, so it is the clean choice; the suffix would also change the model id that the prices belong to. | function tools, any other server tool |
+| `anthropic_compat` | `tools: [{"type": "web_search_20250305", "name": "web_search", "max_uses": search_max_uses}]`. Later versions (`web_search_20260209` and up) filter results by running code on the server, so they are not used. A `pause_turn` stop is continued (the assistant content sent back as is), at most 3 times; each continuation sets `max_uses` to the searches left of the call (`search_max_uses` minus the searches made so far), and with none left the call fails. Each continuation sends the whole context again. `structured` must be `none` (the default for this method; `json_schema` is a config error): web search always adds citations, and the Messages API answers 400 to citations with `output_config.format`. The app still checks the JSON answer against the schema. | code execution, web fetch, any client tool |
+| `openai_compat` | OpenRouter only (`base_url` on `openrouter.ai`; another server is a config error): `tools: [{"type": "openrouter:web_search", "parameters": {"max_results": search_max_results, "max_uses": search_max_uses}}]` on Chat Completions. OpenRouter's docs (read 2026-11-30) call the `web` plugin and the `:online` model suffix deprecated and name this server tool as the replacement, so it is the clean choice; the suffix would also change the model id that the prices belong to. | function tools, any other server tool |
 
 The "Test" button runs the free check of that method (as for `[text]`): no model call, no search.
 
 **Task `source_finder`** (`prompts/source_finder.md`, `schemas/source_finder.json`, validator). Input: the profile
 (`<reader_profile>`), the areas and the `sources.json` sections (system prompt), and in `<known_feeds>` the URLs
-of the current sources and of every proposal already made (pending, accepted or rejected), so they are not
-proposed again. Output: `{"candidates": [...]}`, at most `max_candidates` (default 10), each with `url` (the feed
+of the current sources and of every proposal already made (pending, accepted or rejected; both the candidate URL
+and the feed URL it led to), so they are not proposed again. Output: `{"candidates": [...]}`, at most `max_candidates` (default 10), each with `url` (the feed
 URL), `site_name`, `area` (an id of `[digest] areas`), `section` (an id of the `sources.json` sections),
 `language` (a code like `en`) and `reason` (one line). Checks: http or https URL of at most 500 characters,
 no URL twice (normalized), known area and section, a language code, `site_name` 1 to 80 characters, `reason` 1
@@ -768,7 +768,10 @@ request and is refused.
 5. Not paywall only: refused when none of the recent items has a summary of at least 80 characters and at least
    one recent item carries a paywall marker in its title or summary (the paywall phrases of the article reader,
    or `[$]`). Such a feed gives only headlines that cannot be read, so the digest gets nothing from it.
-6. Not a duplicate: the URL that answered (after redirects) is compared again with the current sources.
+6. Not a duplicate: the URL that answered (after redirects) is compared again with the current sources and with
+   the feed URLs of earlier proposals. One that leads to a rejected feed is skipped and not stored (a rejected
+   feed never comes back under another URL); one that leads to a pending or accepted feed is stored as `failed`
+   ("already proposed (after redirects)").
 
 A candidate that passes is stored as `proposed`; one that fails as `failed`, with the reason (it may be proposed
 and checked again later, because a feed can be down for a day). Candidates are checked one after the other; a
@@ -786,12 +789,13 @@ Worst case: 2 calls (one retry). `claude_cli`: 2 times `max_budget_usd`, a real 
 (`max_input_tokens` + `max_output_tokens`) tokens, priced with `[source_finder.prices]` when they are for its
 model, plus 2 times `search_max_uses` times `search_price_usd` when set; else "cost unknown". Search results
 come back as input tokens, so the page says the token count is the configured cap, not a limit the provider
-enforces. OpenRouter takes no search count cap on Chat Completions, so its estimate assumes `search_max_uses`
-searches per call and the real cost is the one OpenRouter reports.
+enforces; for `anthropic_compat` it also says that a paused search is continued and each continuation sends the
+whole context again. OpenRouter gets `max_uses` too, and the real cost is the one OpenRouter reports.
 
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
-`sources.json`. The section comes from the form (the model's suggestion is preselected; a section that no longer
+`sources.json`, after the last source of its section (at the end when the section has none), so a file grouped
+by hand stays grouped. The section comes from the form (the model's suggestion is preselected; a section that no longer
 exists must be chosen again); the name is the feed's title (else the site name), made unique with " (2)", " (3)".
 The new file must pass `parse_sources` and is written atomically (temp file and rename). It is written as JSON
-with each source on one line (the `_comment` key and the sections are kept); other formatting by hand is not
-kept. Reject marks the proposal `rejected`. Both are plain forms with the token, like the other settings forms.
+with each source on one line (the `_comment` key and the sections are kept); other formatting by hand (blank
+lines) is not kept. Reject marks the proposal `rejected`. Both are plain forms with the token, like the other settings forms.

@@ -1,8 +1,9 @@
 """Accept: add a proposed feed to sources.json (spec section 10).
 
 The file must pass `parse_sources` before and after the change. The new file is written at once (a temp file in
-the same folder, then rename). It is written as JSON with each source on one line; the top keys (`_comment`,
-`sections`) and their order are kept, other formatting by hand is not.
+the same folder, then rename). The new source goes after the last source of its section. The file is written as
+JSON with each source on one line; the top keys (`_comment`, `sections`) and their order are kept, other formatting
+by hand (blank lines) is not.
 """
 
 import json
@@ -40,7 +41,7 @@ def add_feed(path: Path, *, url: str, name: str, section: str) -> str:
             raise AcceptError(f"sources.json already has this feed (as {s.name})")
     name = unique_name(name, {s.name.lower() for s in sources.sources})
     entry = {"section": section, "name": name, "type": "rss", "limit": DEFAULT_LIMIT, "url": url}
-    data["sources"] = [*data["sources"], entry]
+    data["sources"] = insert_in_section(data["sources"], entry)
     text = dump_sources(data)
     try:
         parse_sources(json.loads(text), "sources.json")
@@ -48,6 +49,13 @@ def add_feed(path: Path, *, url: str, name: str, section: str) -> str:
         raise AcceptError(f"the new entry does not pass the checks ({e.errors[0]})") from None
     write_atomic(path, text)
     return name
+
+
+def insert_in_section(sources: list[dict], entry: dict) -> list[dict]:
+    """The list with `entry` after the last source of its section (at the end when the section has none), so a
+    file grouped by hand stays grouped."""
+    last = max((i for i, s in enumerate(sources) if s.get("section") == entry["section"]), default=len(sources) - 1)
+    return [*sources[: last + 1], entry, *sources[last + 1 :]]
 
 
 def unique_name(name: str, taken: set[str]) -> str:

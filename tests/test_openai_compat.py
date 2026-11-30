@@ -217,7 +217,7 @@ def search_request(cfg):
 
 def test_web_search_body_has_only_the_openrouter_server_tool():
     body = request_body(search_request(text_cfg("openai_compat", base_url=OPENROUTER)))
-    assert body["tools"] == [{"type": "openrouter:web_search", "parameters": {"max_results": 6}}]
+    assert body["tools"] == [{"type": "openrouter:web_search", "parameters": {"max_results": 6, "max_uses": 4}}]
     assert "plugins" not in body and ":online" not in body["model"]
     text = json.dumps(body)
     for word in ("function", "code_interpreter", "file_search", "web_fetch"):

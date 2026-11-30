@@ -711,6 +711,17 @@ def _parse_source_finder(c: "_Checker", t: dict) -> SourceFinderConfig:
             "must be an OpenRouter URL (https://openrouter.ai/api/v1): web search for openai_compat uses "
             "OpenRouter's openrouter:web_search tool",
         )
+    if text.method == "anthropic_compat":
+        # Web search always returns citations, and the Messages API refuses citations together with
+        # output_config.format (400): the answer is JSON text, checked by the app. An unset key means "none".
+        if t.get("structured") == "json_schema":
+            c.error(
+                p + "structured",
+                'must be "none" for anthropic_compat: web search adds citations, which the API refuses with '
+                "json_schema output (the app checks the JSON answer itself)",
+            )
+        elif "structured" not in t:
+            text = replace(text, structured="none")
     price = c.get(t, "search_price_usd", p, "float", None, check=_float_range(0.0, 100.0))
     return SourceFinderConfig(
         text=text,

@@ -220,6 +220,9 @@ api_key_file = "~/.config/openrouter/api-key"
 max_candidates = 10                     # feeds asked for per search
 ```
 
+With `anthropic_compat`, leave `structured` unset (it means `none` there): web search adds citations, which the
+Anthropic API refuses together with `json_schema` output. The app checks the JSON answer either way.
+
 This is the one place where a model gets a tool: its provider's web search, and nothing else (no files, no page
 fetch, no code). Web pages could try to steer it, so the app treats what it returns as untrusted: only URLs and
 short labels, checked before you see them and shown as plain text.

@@ -278,7 +278,10 @@ a `WebSearch` value in the `AdapterRequest`, and only a task marked `web_search=
 refuses it for any other task). With it, `claude_cli` adds `--tools WebSearch --allowedTools WebSearch` (and
 accepts `WebSearch` in the `init` event), `anthropic_compat` adds the `web_search_20250305` server tool, and
 `openai_compat` adds OpenRouter's `openrouter:web_search` server tool (OpenRouter only). Without it, every adapter
-sends what the table above says. No adapter ever adds file access, fetch or code execution.
+sends what the table above says. No adapter ever adds file access, fetch or code execution. For the source finder,
+`anthropic_compat` runs with `structured = "none"` (web search adds citations, which the API refuses with
+`output_config.format`), continues a `pause_turn` with only the searches left, and `openrouter:web_search` gets
+`max_results` and `max_uses`.
 
 Schemas use only the subset every provider accepts (types, enum, required, `additionalProperties: false`, nullable
 via `anyOf` with null). Lengths and counts are checked in app code.

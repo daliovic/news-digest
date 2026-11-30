@@ -64,10 +64,13 @@ def known(conn: sqlite3.Connection) -> dict[str, str]:
     return {r["url"]: r["status"] for r in conn.execute("SELECT url, status FROM source_proposals")}
 
 
-def known_feed_urls(conn: sqlite3.Connection) -> set[str]:
-    """The feed URLs (after redirects) of proposals that are pending or accepted, as stored."""
-    rows = conn.execute("SELECT feed_url FROM source_proposals WHERE status IN ('proposed', 'accepted')")
-    return {r["feed_url"] for r in rows if r["feed_url"]}
+def known_feed_urls(conn: sqlite3.Connection) -> dict[str, str]:
+    """The feed URLs (after redirects) of proposals that are pending, accepted or rejected, with their status. A
+    rejected feed must not come back under another candidate URL that leads to it."""
+    rows = conn.execute(
+        "SELECT feed_url, status FROM source_proposals WHERE status IN ('proposed', 'accepted', 'rejected')"
+    )
+    return {r["feed_url"]: r["status"] for r in rows if r["feed_url"]}
 
 
 def store(conn: sqlite3.Connection, p: NewProposal, *, job_id: int | None, now: str) -> str:

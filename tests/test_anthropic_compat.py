@@ -211,7 +211,8 @@ def test_pause_turn_is_continued_with_the_content_sent_back():
     assert response.usage.input_tokens == 1000 and response.usage.web_searches == 2
     second = transport.sent[1].json()
     assert second["messages"][-1] == {"role": "assistant", "content": first}
-    assert second["tools"] == transport.sent[0].json()["tools"]
+    # the continuation may use only the searches left: 4 minus the 1 already made
+    assert second["tools"] == [{"type": "web_search_20250305", "name": "web_search", "max_uses": 3}]
     assert any("paused" in e.get("detail", "") for e in events)
 
 
@@ -227,3 +228,10 @@ def test_without_web_search_pause_turn_is_not_continued():
     AnthropicCompat(transport, ENV).complete(adapter_request(text_cfg("anthropic_compat")), lambda e: None,
                                              threading.Event())  # fmt: skip
     assert len(transport.sent) == 1 and "tools" not in transport.sent[0].json()
+
+
+def test_pause_turn_with_no_searches_left_stops():
+    transport = FakeTransport([answer(SEARCH_BLOCKS, stop="pause_turn", searches=4)])
+    with pytest.raises(ProviderError, match="using all 4 searches"):
+        AnthropicCompat(transport, ENV).complete(search_request(), lambda e: None, threading.Event())
+    assert len(transport.sent) == 1

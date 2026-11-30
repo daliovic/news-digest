@@ -73,7 +73,8 @@ def run_finder(
     known = proposals.known(conn)
     # Failed ones are left out: a feed that was down may be proposed and checked again.
     kept = {url for url, status in known.items() if status in proposals.KEPT}
-    known_urls = sorted({s.url for s in sources.sources if s.url} | kept)
+    feeds = proposals.known_feed_urls(conn)  # pending, accepted and rejected feeds, after redirects
+    known_urls = sorted({s.url for s in sources.sources if s.url} | kept | set(feeds))
     on_event(
         {
             "type": "detail",
@@ -110,7 +111,7 @@ def run_finder(
         cfg.fetch, min_recent_items=finder.min_recent_items, now=clock(), cancel=cancel, guard=guard, sleep=sleep
     )
     checked: list[Checked] = []
-    feed_keys = {url_key(u) for u in proposals.known_feed_urls(conn)}  # pending and accepted, after redirects
+    feed_keys = {url_key(u): status for u, status in feeds.items()}
     for c in found:
         _check_cancel(cancel)
         item = _check_one(c, checker, source_keys, known, feed_keys)
@@ -130,10 +131,11 @@ def run_finder(
 
 
 def _check_one(
-    c: Candidate, checker: FeedChecker, source_keys: set[str], known: dict[str, str], feed_keys: set[str]
+    c: Candidate, checker: FeedChecker, source_keys: set[str], known: dict[str, str], feed_keys: dict[str, str]
 ) -> Checked:
-    """Check one candidate. `feed_keys` (the feed URLs of pending and accepted proposals) grows with each feed
-    that passes, so two candidate URLs that lead to the same feed give one proposal."""
+    """Check one candidate. `feed_keys` (the feed URLs of pending, accepted and rejected proposals, with their
+    status) grows with each feed that passes, so two candidate URLs that lead to the same feed give one proposal,
+    and a candidate that leads to a rejected feed is skipped (not stored)."""
     key = c.key
     if key in source_keys:
         return Checked(c, None, "skipped: already in sources.json")
@@ -143,10 +145,13 @@ def _check_one(
     if status in ("proposed", "accepted"):
         return Checked(c, None, f"skipped: already {status}")
     check = checker.check(c.url, source_keys)
-    if check.ok and check.feed_url and url_key(check.feed_url) in feed_keys:
+    feed_status = feed_keys.get(url_key(check.feed_url)) if check.feed_url else None
+    if feed_status == "rejected":
+        return Checked(c, None, "skipped: leads to a feed rejected before")
+    if check.ok and feed_status is not None:
         check = replace(check, ok=False, detail="already proposed (after redirects)")
     elif check.ok and check.feed_url:
-        feed_keys.add(url_key(check.feed_url))
+        feed_keys[url_key(check.feed_url)] = "proposed"
     found = proposals.NewProposal(
         url=key,
         feed_url=check.feed_url,

@@ -52,7 +52,12 @@ def estimate(finder: SourceFinderConfig) -> FinderEstimate:
     tokens_in, tokens_out = MAX_ATTEMPTS * t.max_input_tokens, MAX_ATTEMPTS * t.max_output_tokens
     notes = ["the token count is the configured limit; search results are input tokens the provider does not cap"]
     if t.method == "openai_compat":
-        notes.append("OpenRouter takes no search count cap on Chat Completions; the job log shows the cost it reports")
+        notes.append("the job log shows the cost OpenRouter reports")
+    if t.method == "anthropic_compat":
+        notes.append(
+            "a paused search is continued (at most 3 times) and each continuation sends the whole context again, "
+            "so one call can read its input several times"
+        )
     cost: float | None = None
     if t.prices is None:
         notes.append("cost unknown (no [source_finder.prices])")

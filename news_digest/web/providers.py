@@ -204,7 +204,13 @@ FINDER_FIELDS = (
     *(f for f in _text_fields(top=False) if f.key not in ("method", "model", "base_url")),
     Field("max_candidates", "Feeds asked for", kind="int", widget="number", help="1 to 20 per search."),
     Field("min_recent_items", "Recent items needed", kind="int", widget="number", help="In the last 14 days."),
-    Field("search_max_uses", "Searches per call", kind="int", widget="number", help="claude_cli and Anthropic."),
+    Field(
+        "search_max_uses",
+        "Searches per call",
+        kind="int",
+        widget="number",
+        help="Every method (claude_cli: extra turns).",
+    ),
     Field("search_max_results", "Results per search", kind="int", widget="number", help="OpenRouter only."),
     Field(
         "search_price_usd",

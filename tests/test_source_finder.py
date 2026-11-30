@@ -73,6 +73,14 @@ def test_config_errors_name_the_key(tmp_path, table, key):
     assert any(f"{key}:" in m for m in e.value.errors)
 
 
+def test_anthropic_structured_output_is_none(tmp_path):
+    base = {"method": "anthropic_compat", "base_url": "https://api.anthropic.com", "model": "m"}
+    assert finder_config(tmp_path, **base).source_finder.text.structured == "none"
+    with pytest.raises(ConfigError, match=r"source_finder\.structured: must be \"none\" for anthropic_compat"):
+        finder_config(tmp_path, **base, structured="json_schema")
+    assert finder_config(tmp_path).source_finder.text.structured == "json_schema"  # claude_cli keeps its schema
+
+
 def test_openrouter_is_accepted(tmp_path):
     cfg = finder_config(tmp_path, method="openai_compat", base_url="https://openrouter.ai/api/v1", model="a/b")
     assert cfg.source_finder.text.base_url == "https://openrouter.ai/api/v1"
@@ -352,14 +360,44 @@ def test_cancel_stops_before_the_next_candidate(data_dir, server):
 # --- accept, reject and sources.json ------------------------------------------------------------------------
 
 
+def test_a_candidate_that_leads_to_a_rejected_feed_is_skipped(data_dir, server):
+    cfg = finder_config(data_dir)
+    good = feed_url(server, "/good.xml")
+    run_job(cfg, server, [{"candidates": [candidate(good)]}])
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    try:
+        [p] = proposals.pending(conn)
+        assert proposals.decide(conn, p.id, "rejected", "2026-11-30T13:00:00+01:00")
+    finally:
+        conn.close()
+    moved = feed_url(server, "/moved")
+    events, rows, fake = run_job(cfg, server, [{"candidates": [candidate(moved, "Moved")]}], 2)
+    assert url_key(moved) not in rows  # skipped, not stored
+    assert rows[url_key(good)]["status"] == "rejected"
+    assert events[-1]["skipped"] == 1 and events[-1]["proposed"] == 0
+    assert any("feed rejected before" in e.get("detail", "") for e in events)
+    assert good in fake.requests[0].user  # the rejected feed URL is sent as known
+
+
+def test_add_feed_goes_after_the_last_source_of_its_section(data_dir):
+    path = data_dir / "sources.json"
+    add_feed(path, url="https://new.example/feed.xml", name="New Sec", section="security")
+    sources = json.loads(path.read_text())["sources"]
+    i = next(n for n, s in enumerate(sources) if s["name"] == "New Sec")
+    assert sources[i - 1]["section"] == "security"
+    assert all(s["section"] != "security" for s in sources[i + 1 :])
+    assert [s["section"] for s in sources].index("security") < i
+
+
 def test_add_feed_writes_valid_sources(data_dir):
     path = data_dir / "sources.json"
     before = json.loads(path.read_text())
     name = add_feed(path, url="https://new.example/feed.xml", name="Example Security Wire", section="money")
     data = json.loads(path.read_text())
     assert name == "Example Security Wire (2)"
-    assert data["sources"][:-1] == before["sources"] and data["sections"] == before["sections"]
-    assert data["sources"][-1] == {"section": "money", "name": name, "type": "rss", "limit": 10,
+    [added] = [x for x in data["sources"] if x not in before["sources"]]
+    assert [x for x in data["sources"] if x != added] == before["sources"] and data["sections"] == before["sections"]
+    assert added == {"section": "money", "name": name, "type": "rss", "limit": 10,
                                    "url": "https://new.example/feed.xml"}  # fmt: skip
     parse_sources(data)
     assert path.read_text().count("\n    {") == len(data["sources"])  # one source per line

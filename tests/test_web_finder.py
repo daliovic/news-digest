@@ -98,7 +98,8 @@ def test_accept_adds_the_feed_and_marks_it(data_dir):
                     headers=FORM, follow_redirects=False)  # fmt: skip
     assert r.status_code == 303 and r.headers["location"].startswith("/settings?saved=accepted")
     data = json.loads((data_dir / "sources.json").read_text())
-    assert data["sources"][-1] == {"section": "security", "name": "New Wire", "type": "rss", "limit": 10,
+    [added] = [x for x in data["sources"] if x["name"] == "New Wire"]
+    assert added == {"section": "security", "name": "New Wire", "type": "rss", "limit": 10,
                                    "url": "https://new.example/feed.xml"}  # fmt: skip
     assert status_of(data_dir, pid) == "accepted"
     assert "Feed added to sources.json" in client.get("/settings?saved=accepted").text

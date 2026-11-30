@@ -9,7 +9,8 @@ The body has `max_tokens` (required by the Messages API, from `max_output_tokens
 `tools`, except for a request with `web_search` (the source finder, spec section 10): then `tools` holds only the
 server tool `web_search_20250305` with `max_uses`. Later versions (`web_search_20260209` and up) run code on the
 server to filter results, so they are not used. The answer is the text after the last search result block, and a
-`pause_turn` stop is continued (the assistant content sent back as is), at most MAX_CONTINUES times. With no key
+`pause_turn` stop is continued (the assistant content sent back as is), at most MAX_CONTINUES times, each with
+`max_uses` set to the searches left (none left: the call fails). With no key
 configured (a local server), no `x-api-key` header is sent.
 
 The "Test" check never calls a model: `GET {base_url}/v1/models` with the key. Only `api.anthropic.com` is known to
@@ -121,9 +122,16 @@ class AnthropicCompat:
             if continues >= MAX_CONTINUES:
                 raise ProviderError(f"{where}: the search was still paused after {MAX_CONTINUES} continuations",
                                     retryable=False)  # fmt: skip
+            left = request.web_search.max_uses - raw_usage.web_searches
+            if left <= 0:
+                raise ProviderError(f"{where}: the search was paused after using all {request.web_search.max_uses} "
+                                    "searches (search_max_uses)", retryable=False)  # fmt: skip
             continues += 1
             on_event({"type": "detail", "task": request.task, "detail": f"search paused, continuing ({continues})"})
-            body = {**body, "messages": [*body["messages"], {"role": "assistant", "content": data.get("content")}]}
+            # The continuation may use only the searches left of this call's budget.
+            tools = [{**body["tools"][0], "max_uses": left}]
+            messages = [*body["messages"], {"role": "assistant", "content": data.get("content")}]
+            body = {**body, "tools": tools, "messages": messages}
             response = self.transport.request(
                 "POST",
                 f"{base}/v1/messages",

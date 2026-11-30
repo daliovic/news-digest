@@ -77,7 +77,10 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
     if request.web_search is not None:
         if host_of(cfg.base_url or "") != OPENROUTER_HOST:
             raise ConfigError("web search with openai_compat needs OpenRouter (base_url on openrouter.ai)")
-        body["tools"] = [{"type": WEB_SEARCH_TOOL, "parameters": {"max_results": request.web_search.max_results}}]
+        search = request.web_search
+        body["tools"] = [
+            {"type": WEB_SEARCH_TOOL, "parameters": {"max_results": search.max_results, "max_uses": search.max_uses}}
+        ]
     return body
 
 
