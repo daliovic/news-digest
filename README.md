@@ -134,8 +134,9 @@ quota_reset = "America/Los_Angeles" # Gemini resets at midnight Pacific
 ```
 
 The free tier may be smaller than you expect: in our test (2026-11-28), the AI Studio free tier stopped after 4
-sections in one day. The app then stops and keeps the sections it has, but a full 7-section episode may need a
-paid key or the route below.
+sections in one day. The app then stops and keeps the sections it has. For a daily 7-section episode we
+recommend the OpenAI-compatible route below (for example OpenRouter): in the same test it made all 7 sections in
+one run.
 
 **OpenAI-compatible route** (`provider = "openai_compat"`), for example OpenRouter, paid with its credits:
 
