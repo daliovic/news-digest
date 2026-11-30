@@ -222,6 +222,10 @@ The app does all data work in code. The model only judges and writes JSON, with 
 events. It gets the data steps as functions (`DigestSteps`): `fetch(run_dir, window_hours, cancel)` writes
 `raw.json` and `brief.txt`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `history(limit)` and
 `feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`).
+After a fetch that was not cancelled, `run_digest` counts each source it read in the `source_failures` table
+(`store/source_failures.py`): a source with an error gets one more failed run in a row, a source read without one
+loses its row. The source of an error is the run source whose name starts it (`brief.source_errors`): every feed,
+paced host and subreddit error is written as `<source name>: <error>`.
 `default_steps()` builds the real fetch and read steps. The
 model only sees refs of `brief.txt` lines (an item trimmed from the brief is an unknown ref) and `aN` refs whose
 source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
@@ -386,7 +390,8 @@ All user data lives in two places:
   .lock                                # lock for `news-digest run`
 ```
 
-SQLite tables: `runs`, `jobs`, `feedback`, `tts_usage` (quota counter), `prefs` (settings edited in the app). Full
+SQLite tables: `runs`, `jobs`, `feedback`, `tts_usage` (quota counter), `prefs` (settings edited in the app),
+`source_failures` (sources that failed in the last runs in a row). Full
 definitions are in [spec.md, section 4](spec.md#4-data-model). Run artifacts and audio are never stored in the
 database. Backup is one copy of the two folders.
 

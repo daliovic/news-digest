@@ -62,6 +62,10 @@ class RunStore:
         data = self._json(self.run_dir(run_id) / "digest.json")
         return data if isinstance(data, dict) else None
 
+    def raw(self, run_id: str) -> dict | None:
+        """The run's raw.json, or None when it is missing or broken."""
+        return _dict_or_none(self._json(self.run_dir(run_id) / "raw.json"))
+
     def files(self, run_id: str) -> RunFiles | None:
         """All files a digest page needs, or None when the run has no readable digest.json."""
         folder = self.run_dir(run_id)

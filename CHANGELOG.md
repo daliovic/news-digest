@@ -11,6 +11,10 @@ All notable changes to this project are listed here. The format follows
 - Feed pacing per host, `[fetch] min_interval_s` and `[fetch.host_min_interval_s]`: requests to Google News are
   2.5 s apart by default, other hosts are not spaced. A 429, or a 503 with Retry-After, is retried once, after
   Retry-After (at most 60 s) or 5 s. A paced host that still asks to wait gets no more requests in that run.
+- Feed errors you can see (W3): the "N feed errors" count on Home, the archive and the digest page links to a new
+  page per run, `/r/<run_id>/feed-errors`, with each failed source and its error. Settings > Sources flags a
+  source that failed in the last 3 or more runs in a row, with the count and its last error. Each run records this
+  in a new SQLite table, `source_failures` (migration `0002`).
 
 ### Changed
 

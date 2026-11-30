@@ -173,6 +173,16 @@
             {% if sources_missing %}<span class="help">No sources.json in the data folder yet.</span>{% endif %}
             {% if reddit_note %}<span class="help" data-reddit-note>{{ reddit_note }}. <a href="{{ reddit_setup_url }}" target="_blank" rel="noopener noreferrer">How to set up Reddit</a></span>{% endif %}
           </div>
+          {% if failing_sources %}
+          <div class="failing" data-failing-sources>
+            <span class="warn">{{ icon("circle-alert", "icon-sm") }}{{ failing_sources|length }} source{{ "s" if failing_sources|length != 1 }} failed in the last {{ failing_runs }} or more runs in a row</span>
+            <ul>
+              {% for f in failing_sources %}
+              <li><strong>{{ f.source }}</strong>: failed in the last {{ f.streak }} runs in a row. Last error (<a href="/r/{{ f.last_run }}/feed-errors">run {{ f.last_run }}</a>): <span class="failing-error">{{ f.last_error }}</span></li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
           <div class="form-foot">
             <button class="btn btn-primary" type="submit">Save sources</button>
             {% if sources_check %}

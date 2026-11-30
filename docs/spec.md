@@ -335,6 +335,8 @@ tts_usage(id INTEGER PK, provider TEXT, model TEXT, day TEXT, -- day in the prov
           job_id INT, ok INT, input_tokens INT, output_tokens INT, cost_usd REAL, created_at,
           kind TEXT)                                         -- request (one attempt) | day_exhausted (per-day 429)
 prefs    (key TEXT PK, value TEXT)                           -- JSON values, see 4.4
+source_failures(source TEXT PK, streak INT,                 -- failed runs in a row (fetch not cancelled)
+          last_error TEXT, last_run TEXT)                    -- a source read without an error has no row
 schema_version (version INT)
 ```
 
@@ -384,6 +386,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /` | latest digest (or a first-run page with next steps) |
 | `GET /archive` | archive: list of runs with status, method, cost, radio badge (the old `/runs` answers 308 to it, query kept) |
 | `GET /r/{run_id}` | one digest |
+| `GET /r/{run_id}/feed-errors` | the feed errors of one run (from its `raw.json`), also for a run that failed before its digest; 404 for an unknown run |
 | `GET /r/{run_id}/radio` | radio player page (also "Make radio", "Try again", "Rewrite script" and "Regenerate section", each with its estimate) |
 | `GET /radio` | list of episodes; `?run=<id>` opens that run's player (the run page's "Make radio") |
 | `GET /media/{run_id}/episode.mp3` | episode audio (HTTP Range supported) |
@@ -438,6 +441,13 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   Version 2 pages link only refs the app fetched; a `url` written in a version 2 digest is ignored (only
   version 1 digests carry written URLs).
 - **Archive**: runs by date, failed runs shown with their error.
+- **Feed errors** (`/r/{run_id}/feed-errors`): every failed source of the run with its error text (escaped), from
+  `raw.json` `errors`. The source is the run source (`counts` key) whose name starts the error, the longest one
+  when several do; an error that matches none is listed as "Unknown source". A paced host that kept asking to wait
+  ("<source>: news.google.com asked to wait, not sent") is a failure too. The "N feed errors" count of a run row
+  (Home "Recent runs", Archive) and the "N feeds (M errors)" stat of the digest page link to this page. A run
+  without a readable `raw.json` says its errors are not known. (W3, 2026-11-30: one page per run rather than an
+  anchor in the digest, because a run that failed before its digest has no digest page but has feed errors.)
 - **Story**: all runs of one story in order. A story can change its slug from one run to the next; the page
   follows `previous`, so every slug linked to it counts as the same story. The Stories page groups them the same way.
 - **Search**: results with run date and area.
@@ -456,6 +466,12 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
   table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the
   GitHub page of `docs/reddit-setup.md` (the app has no docs route).
+  The sources card also flags each source that failed in the last 3 or more runs in a row (`FAILING_RUNS` in
+  `store/source_failures.py`, a constant: one or two failures are often a short outage), with the number of runs
+  and its last error, linked to that run's feed errors page. The count comes from the `source_failures` table
+  (4.3), which each run updates after its fetch, so the page reads no run files and makes no network call. A
+  source read again without an error is no longer flagged and starts from 0. A cancelled fetch, a muted source and
+  a subreddit not read (Reddit skipped) change nothing. Only sources still in `sources.json` and not muted are shown.
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
@@ -604,7 +620,9 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   token checked on every POST; tailscale mode refuses missing or unknown logins on the main port and serves the
   local port without them; start fails in tailscale mode when no owner and no allowlist; off mode refuses Tailscale
   headers; path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; v1 and v2
-  digests render; RTL page has `dir="rtl"`.
+  digests render; RTL page has `dir="rtl"`; feed error counts link to the run's feed errors page, which lists each
+  failed source with its escaped error; Settings flags a source after 3 failed runs in a row and stops when it
+  works again (`tests/test_feed_errors.py`).
 - **Manual checks before release** (Daly approves each one that uses quota): one real run per MVP text method;
   the TTS test (M0.5); listening check of a full episode; install on a clean machine or user with
   `uv tool install`; phone access over Tailscale.
