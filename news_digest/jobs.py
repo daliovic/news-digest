@@ -363,6 +363,7 @@ class _Active:
     cancel: threading.Event
     finished: threading.Event
     emit: EventLog
+    cfg: Config  # the config when the job started: a reload later does not change a running job
 
 
 @dataclass(frozen=True)
@@ -424,6 +425,7 @@ class JobRunner:
             raise ValueError(f"unknown trigger: {trigger!r}")
         if kind not in JOB_KINDS:
             raise JobError(f"unknown job kind: {kind!r}", 400)
+        cfg = self.cfg
         if kind == "radio":
             options = self._radio_options(run_id, rewrite_script, section)
         else:
@@ -442,7 +444,7 @@ class JobRunner:
                 self.lock.release()
                 raise
             emit = EventLog(self._events(job), self._stamp, also=on_event)
-            active = _Active(job, threading.Event(), threading.Event(), emit)
+            active = _Active(job, threading.Event(), threading.Event(), emit, cfg)
             self._active = active
             thread = threading.Thread(
                 target=self._run, args=(active, options), name=f"news-digest-job-{job.id}", daemon=True
@@ -454,6 +456,14 @@ class JobRunner:
                 self.lock.release()
                 raise
         return job
+
+    def set_config(self, cfg: Config) -> None:
+        """Use a reloaded config for the next jobs (the settings provider form). A running job keeps its own.
+        `data_dir` and `timezone` must be the ones this runner started with (the caller keeps them)."""
+        if cfg.data_dir != self.cfg.data_dir or cfg.timezone != self.cfg.timezone:
+            raise ValueError("data_dir and timezone need a restart")
+        with self._mutex:
+            self.cfg = cfg
 
     def cancel(self, job_id: int) -> Job:
         """Ask the running job to stop. Raises JobError (404 unknown job, 409 not running here)."""
@@ -566,19 +576,19 @@ class JobRunner:
             try:
                 if job.kind == "radio":
                     self.radio_job(
-                        self.cfg,
+                        active.cfg,
                         job.run_id,
                         conn,
                         active.emit,
                         active.cancel,
-                        provider=self.tts_provider(self.cfg, conn),
+                        provider=self.tts_provider(active.cfg, conn),
                         job_id=job.id,
                         rewrite_script=options.rewrite_script,
                         section=options.section,
                     )
                 else:
                     self.digest_job(
-                        self.cfg,
+                        active.cfg,
                         job.run_id,
                         conn,
                         active.emit,

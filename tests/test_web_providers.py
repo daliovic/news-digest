@@ -1,0 +1,427 @@
+"""The Settings provider form (W12): edit the provider keys of config.toml, check, back up, write and reload."""
+
+import datetime as dt
+import os
+import re
+import stat
+import threading
+import tomllib
+from html import unescape
+from pathlib import Path
+
+import pytest
+from starlette.testclient import TestClient
+
+from news_digest import config_edit as ce
+from news_digest.config import load_config_file
+from news_digest.jobs import JobRunner
+from news_digest.scheduler import Scheduler
+from news_digest.web import app as web_app
+from news_digest.web import providers as pv
+from tests.textgen_http import FAKE_KEY
+
+BASE = "http://127.0.0.1:18790"
+FORM = {"Origin": BASE}
+WAIT_S = 10.0
+LEAK = "sk-or-v1-fake-provider-form-DO-NOT-LEAK-0a1b"
+
+CONFIG = """\
+# my news digest config
+data_dir = "{data_dir}"
+timezone = "Africa/Tunis"
+
+[server]
+port = 18790                         # the port I use
+
+[text]
+method = "openai_compat"             # the API route
+base_url = "https://openrouter.ai/api/v1"
+model = "google/gemini-3-flash"      # default model
+models = ["google/gemini-3-flash", "google/gemini-3-pro"]
+api_key_file = "{key_file}"          # mode 600
+timeout_s = 600
+
+# [text.prices] comes later
+
+[text.tasks.radio_script]            # longer output for Arabic
+max_output_tokens = 16000
+
+[radio]
+enabled = false
+
+[tts]
+provider = "gemini"                  # free tier
+voice = "Aoede"
+api_key_file = "{key_file}"
+daily_request_cap = 10               # counts failed requests too
+
+[tts.prices]                         # USD per 1M tokens
+checked = 2026-11-28
+input = 0.50
+output = 9.00
+"""
+
+
+@pytest.fixture
+def key_file(tmp_path):
+    path = tmp_path / "keys" / "api-key"
+    path.parent.mkdir()
+    path.write_text(FAKE_KEY + "\n")
+    path.chmod(0o600)
+    return path
+
+
+@pytest.fixture
+def config_path(tmp_path, key_file):
+    path = tmp_path / "conf" / "config.toml"
+    path.parent.mkdir()
+    path.write_text(CONFIG.format(data_dir=tmp_path / "data", key_file=key_file))
+    path.chmod(0o600)
+    return path
+
+
+def make_site(config_path, runner=None):
+    cfg = load_config_file(config_path)
+    [(_, app)] = web_app.listener_apps(cfg, "tok", runner=runner)
+    return TestClient(app, base_url=BASE), app.app.state.handlers
+
+
+@pytest.fixture
+def site(config_path):
+    return make_site(config_path)
+
+
+def form_of(html: str) -> dict[str, str]:
+    """The provider form as the page shows it (inputs, selects and textareas), like a browser would send it."""
+    start = html.index('action="/settings/providers"')
+    part = html[start : html.index("</form>", start)]
+    out = {}
+    for m in re.finditer(r'<input class="[^"]*" id="[^"]*" name="([^"]+)" value="([^"]*)"', part):
+        out[m[1]] = unescape(m[2])
+    for m in re.finditer(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', part):
+        out[m[1]] = unescape(m[2])
+    for m in re.finditer(r'<textarea [^>]*name="([^"]+)"[^>]*>(.*?)</textarea>', part, re.S):
+        out[m[1]] = unescape(m[2])
+    for m in re.finditer(r'<select [^>]*name="([^"]+)">(.*?)</select>', part, re.S):
+        chosen = re.search(r"<option selected>([^<]*)</option>", m[2])
+        out[m[1]] = unescape(chosen[1]) if chosen else ""
+    return out
+
+
+def page_form(client) -> dict[str, str]:
+    return form_of(client.get("/settings").text)
+
+
+def save(client, **changes):
+    data = page_form(client)
+    for key, value in changes.items():
+        data[key.replace("__", ".")] = value
+    return client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+
+
+# --- the page ---------------------------------------------------------------------------------------------
+
+
+def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file):
+    client, _ = site
+    html = client.get("/settings").text
+    data = form_of(html)
+    assert data["text.method"] == "openai_compat"
+    assert data["text.models"] == "google/gemini-3-flash\ngoogle/gemini-3-pro"
+    assert data["text.api_key_file"] == str(key_file)
+    assert data["text.tasks.radio_script.max_output_tokens"] == "16000"
+    assert data["tts.prices.checked"] == "2026-11-28"
+    assert data["text.structured"] == ""  # not set in the file: the default is the placeholder
+    assert "Default (json_schema)" in html
+    assert data["token"] == "tok" and data["config_sha"] == ce.file_sha(config_path.read_bytes())
+    assert FAKE_KEY not in html
+    # [server] and data_dir are shown read only, not as fields
+    assert not any(k.startswith("server.") or k == "data_dir" for k in data)
+    assert "Server and data folder (read only)" in html and "<b>18790</b>" in html
+    assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
+
+
+def test_key_file_mode_and_missing_file_warnings(site, config_path, key_file, tmp_path):
+    client, _ = site
+    assert "data-key-file-note" not in client.get("/settings").text
+    key_file.chmod(0o644)
+    html = client.get("/settings").text
+    assert "Group or others can access this file (mode 644)" in html and f"chmod 600 {key_file}" in html
+    key_file.chmod(0o600)
+    r = save(client, text__tasks__digest__api_key_file=str(tmp_path / "keys" / "none"))
+    assert r.status_code == 303
+    assert "No file at this path yet." in client.get("/settings").text
+    assert FAKE_KEY not in client.get("/settings").text
+
+
+def test_missing_config_file_shows_a_note_and_no_form_fields(config_path):
+    client, _ = make_site(config_path)
+    config_path.unlink()
+    html = client.get("/settings").text
+    assert "config file not found" in html and "The provider form needs this file" in html
+    assert 'name="text.model"' not in html and "Save providers" not in html
+
+
+# --- saving -----------------------------------------------------------------------------------------------
+
+
+def test_save_changes_only_the_changed_lines(site, config_path):
+    client, _ = site
+    before = config_path.read_text()
+    r = save(client, text__timeout_s="900", tts__voice="Kore", tts__style="calm news")
+    assert r.status_code == 303 and r.headers["location"] == "/settings?saved=providers#providers-h"
+    after = config_path.read_text()
+    assert after == before.replace("timeout_s = 600", "timeout_s = 900").replace(
+        'voice = "Aoede"', 'voice = "Kore"'
+    ).replace(
+        "daily_request_cap = 10               # counts failed requests too\n",
+        'daily_request_cap = 10               # counts failed requests too\nstyle = "calm news"\n',
+    )
+    assert "Providers saved and in use" in client.get("/settings?saved=providers").text
+
+
+def test_empty_fields_remove_keys_and_empty_tables(site, config_path):
+    client, _ = site
+    r = save(
+        client,
+        text__tasks__radio_script__max_output_tokens="",
+        tts__prices__checked="",
+        tts__prices__input="",
+        tts__prices__output="",
+        text__timeout_s="",
+    )
+    assert r.status_code == 303
+    text = config_path.read_text()
+    assert "[text.tasks" not in text and "[tts.prices]" not in text and "timeout_s" not in text
+    assert "# my news digest config" in text and "# [text.prices] comes later" in text
+    cfg = load_config_file(config_path)
+    assert cfg.text.timeout_s == 600 and cfg.tts.prices is None and not cfg.text_tasks
+
+
+def test_new_task_override_and_prices_table(site, config_path):
+    client, _ = site
+    r = save(
+        client,
+        text__tasks__digest__model="google/gemini-3-pro",
+        text__prices__checked="2026-11-30",
+        text__prices__input="0.3",
+        text__prices__output="2.5",
+        text__models="google/gemini-3-flash\r\ngoogle/gemini-3-pro\r\n\r\nother/model",
+    )
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.text_for("digest").model == "google/gemini-3-pro"
+    assert cfg.text_for("radio_script").max_output_tokens == 16000
+    assert cfg.text.prices.checked == dt.date(2026, 11, 30) and cfg.text.prices.output == 2.5
+    assert cfg.text.models == ("google/gemini-3-flash", "google/gemini-3-pro", "other/model")
+
+
+def test_unchanged_form_writes_nothing(site, config_path):
+    client, _ = site
+    before = config_path.stat().st_mtime_ns
+    r = save(client)
+    assert r.status_code == 303 and "providers-same" in r.headers["location"]
+    assert config_path.stat().st_mtime_ns == before and not ce.backups(config_path)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"text__model": "not/listed"}, "text.model: is not in text.models"),
+        ({"text__timeout_s": "ten"}, "text.timeout_s: must be a whole number"),
+        ({"text__timeout_s": "0"}, "text.timeout_s: must be between 1 and"),
+        ({"tts__min_interval_s": "nan"}, "tts.min_interval_s: must be a number"),
+        ({"tts__prices__checked": "yesterday"}, "tts.prices.checked: must be a date as YYYY-MM-DD"),
+        ({"tts__prices__input": ""}, "tts.prices.input: is required"),
+        ({"text__method": "telepathy"}, "text.method: must be one of"),
+        ({"text__base_url": "https://user:pw@example.com/v1"}, "text.base_url: must be an http or https URL"),
+        ({"text__api_key_env": "lower_case"}, "text.api_key_env: must be an environment variable name"),
+        ({"tts__quota_reset": "Mars/Base"}, "tts.quota_reset: must be an IANA time zone name"),
+    ],
+)
+def test_validation_error_writes_nothing(site, config_path, changes, message):
+    client, handlers = site
+    before = config_path.read_bytes()
+    r = save(client, **changes)
+    assert r.status_code == 400
+    assert "Not saved. Fix these first" in r.text and message in unescape(r.text)
+    assert config_path.read_bytes() == before and not ce.backups(config_path)
+    assert handlers.cfg.text.timeout_s == 600  # nothing reloaded
+    # the refused form keeps what was typed
+    shown = form_of(r.text)
+    for key, value in changes.items():
+        assert shown[key.replace("__", ".")] == value
+
+
+@pytest.mark.parametrize("field", ["tts.style", "text.api_key_file", "text.tasks.digest.model"])
+def test_a_key_value_is_refused_and_never_shown(site, config_path, field, caplog):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, **{field.replace(".", "__"): LEAK})
+    assert r.status_code == 400
+    assert f"{field}: key values are not allowed in config" in r.text
+    assert LEAK not in r.text and LEAK not in caplog.text
+    assert config_path.read_bytes() == before
+
+
+def test_stale_page_is_refused(site, config_path):
+    client, _ = site
+    data = page_form(client)
+    config_path.write_text(config_path.read_text() + "\n# a hand edit\n")
+    data["text.timeout_s"] = "900"
+    before = config_path.read_bytes()
+    r = client.post("/settings/providers", data=data, headers=FORM)
+    assert r.status_code == 400 and "changed on disk since this page was opened" in r.text
+    assert config_path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("headers", "drop_token"),
+    [({}, False), ({"Origin": "http://evil.example"}, False), (FORM, True)],
+)
+def test_origin_and_token_are_required(site, config_path, headers, drop_token):
+    client, _ = site
+    data = page_form(client)
+    data["text.timeout_s"] = "900"
+    if drop_token:
+        del data["token"]
+    before = config_path.read_bytes()
+    r = client.post("/settings/providers", data=data, headers=headers)
+    assert r.status_code == 403
+    assert config_path.read_bytes() == before
+
+
+def test_mode_600_is_kept_and_backups_rotate_to_5(site, config_path):
+    client, _ = site
+    config_path.chmod(0o640)
+    originals = []
+    for n in range(7):
+        originals.append(config_path.read_bytes())
+        assert save(client, text__timeout_s=str(700 + n)).status_code == 303
+        assert stat.S_IMODE(config_path.stat().st_mode) == 0o600
+    found = ce.backups(config_path)
+    assert len(found) == 5
+    assert [p.read_bytes() for p in found] == originals[-5:]
+    assert all(stat.S_IMODE(p.stat().st_mode) == 0o600 for p in found)
+    assert not list(config_path.parent.glob(".config.toml.*"))  # no temp file left
+
+
+def test_a_symlinked_config_writes_its_target(tmp_path, config_path):
+    link = tmp_path / "link.toml"
+    link.symlink_to(config_path)
+    client, _ = make_site(link)
+    assert save(client, text__timeout_s="900").status_code == 303
+    assert link.is_symlink() and "timeout_s = 900" in config_path.read_text()
+    assert len(ce.backups(config_path)) == 1
+
+
+# --- reload -----------------------------------------------------------------------------------------------
+
+
+class RecordingJob:
+    """A digest job that records its config and waits for `gate` (no pipeline, no model)."""
+
+    def __init__(self):
+        self.gate = threading.Event()
+        self.started = threading.Event()
+        self.configs = []
+
+    def __call__(self, cfg, run_id, conn, on_event, cancel, *, window_hours, model):
+        self.configs.append(cfg)
+        self.started.set()
+        self.gate.wait(WAIT_S)
+
+
+def test_save_reloads_the_app_and_a_running_job_keeps_its_config(config_path):
+    cfg = load_config_file(config_path)
+    job = RecordingJob()
+    runner = JobRunner(cfg, digest_job=job)
+    client, handlers = make_site(config_path, runner=runner)
+    scheduler = Scheduler(cfg, runner)
+    running = runner.start("digest", "manual")
+    assert job.started.wait(WAIT_S)
+
+    assert save(client, text__timeout_s="900", tts__voice="Kore").status_code == 303
+    assert handlers.cfg.text.timeout_s == 900 and handlers.checks.cfg.tts.voice == "Kore"
+    assert runner.cfg.text.timeout_s == 900 and scheduler.cfg.tts.voice == "Kore"
+    assert handlers.views.cfg is handlers.cfg
+    assert "<b>Kore</b>" in client.get("/settings").text
+
+    job.gate.set()
+    assert runner.wait(running.id, WAIT_S)
+    assert job.configs[0].text.timeout_s == 600  # the running job kept its config
+    job.gate.clear()
+    job.started.clear()
+    second = runner.start("digest", "manual", window="24h")
+    assert job.started.wait(WAIT_S)
+    job.gate.set()
+    assert runner.wait(second.id, WAIT_S)
+    assert job.configs[1].text.timeout_s == 900
+
+
+def test_restart_only_changes_are_kept_and_noted(site, config_path):
+    client, handlers = site
+    text = config_path.read_text().replace("port = 18790", "port = 18791")
+    config_path.write_text(text)
+    html = client.get("/settings").text
+    assert "Restart the app to use the new [server] from config.toml" in html
+    assert save(client, text__timeout_s="900").status_code == 303
+    assert handlers.cfg.server.port == 18790 and handlers.cfg.text.timeout_s == 900
+    assert "Restart the app to use the new [server]" in client.get("/settings").text
+
+
+def test_a_broken_file_on_disk_is_reported(site, config_path):
+    client, handlers = site
+    config_path.write_text(config_path.read_text() + "\n[surprise]\nx = 1\n")
+    html = client.get("/settings").text
+    assert "config.toml on disk has errors" in html and "surprise: unknown key" in html
+    assert save(client, text__timeout_s="900").status_code == 400
+    assert handlers.cfg.text.timeout_s == 600
+
+
+# --- config_edit --------------------------------------------------------------------------------------------
+
+
+def test_save_config_without_a_file_makes_no_backup(tmp_path):
+    path = tmp_path / "config.toml"
+    assert ce.save_config(path, 'language = "en"\n') is None
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600 and tomllib.loads(path.read_text()) == {"language": "en"}
+
+
+def test_prune_backups_ignores_other_files(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("")
+    for n in range(7):
+        (tmp_path / f"config.toml.bak-2026113{n % 10}T000000000000Z").write_text(str(n))
+    (tmp_path / "config.toml.bak-mine").write_text("keep")
+    gone = ce.prune_backups(path)
+    assert len(gone) == 2 and (tmp_path / "config.toml.bak-mine").exists()
+    assert [p.read_text() for p in ce.backups(path)] == ["2", "3", "4", "5", "6"]
+
+
+def test_every_form_field_is_a_known_config_key():
+    from news_digest.config import PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_KEYS
+
+    known = {"text": TEXT_KEYS, "text.prices": PRICE_KEYS, "tts": TTS_KEYS, "tts.prices": PRICE_KEYS}
+    for section, f in pv.all_fields():
+        keys = TASK_KEYS if section.id.startswith("text.tasks.") else known[section.id]
+        assert f.key in keys, section.name(f)
+
+
+def test_safe_to_show_drops_key_like_values():
+    assert pv.safe_to_show({"a": LEAK, "b": "Kore", "c": f"Bearer {LEAK}"}) == {"a": "", "b": "Kore", "c": ""}
+
+
+def test_key_file_note_never_opens_the_file(tmp_path, monkeypatch):
+    key = tmp_path / "k"
+    key.write_text("secret")
+    key.chmod(0o600)
+    opened = []
+    real_open = os.open
+    monkeypatch.setattr(os, "open", lambda p, *a, **k: opened.append(p) or real_open(p, *a, **k))
+    monkeypatch.setattr(Path, "open", lambda *a, **k: opened.append(a[0]))
+    assert pv.key_file_note(str(key)) is None
+    key.chmod(0o604)
+    assert "mode 604" in pv.key_file_note(str(key))
+    assert pv.key_file_note("") is None
+    assert not opened

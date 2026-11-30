@@ -54,6 +54,7 @@ agent CLIs and ffmpeg are subprocesses of that thread.
 news_digest/
   cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
   config.py         # load and check config.toml, paths, secrets
+  config_edit.py    # change keys of config.toml (tomlkit), atomic write with backups (Settings provider form)
   importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
   store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table),
                     # feedback.py (feedback events: toggle, undo, recent)
@@ -68,8 +69,8 @@ news_digest/
   jobs.py           # job runner, cancel, events
   scheduler.py      # daily run with catch-up
   web/              # app.py (routes), security.py, views.py (display data), settings.py (forms, "Test"),
-                    # templates/*.html, static/app.js, static/app.css, static/icons/ (app icons),
-                    # manifest.webmanifest (served at /manifest.webmanifest)
+                    # providers.py (provider form fields and checks), templates/*.html, static/app.js,
+                    # static/app.css, static/icons/ (app icons), manifest.webmanifest (served at /manifest.webmanifest)
 music/              # the two Pixabay tracks + README.md (license notice)
 examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (Daly's)
 tests/

@@ -218,7 +218,10 @@ run stays off: turn it on in Settings.
 
 ## Data
 
-`~/.config/news-digest/config.toml` holds the settings (key file paths, never keys). The data folder
+`~/.config/news-digest/config.toml` holds the settings (key file paths, never keys). You can edit the text and
+speech providers in Settings: the page takes key file paths, never keys, keeps the comments of the file, and keeps
+the last 5 versions as `config.toml.bak-<time>` next to it. Edit `[server]` and `data_dir` by hand, then restart
+the app. The data folder
 (`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`, `sources.json`, `runs/<run_id>/`
 (each digest and its radio episode) and `cache/`. To back up, copy those two places.
 

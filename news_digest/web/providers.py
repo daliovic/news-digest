@@ -1,0 +1,345 @@
+"""The Settings provider form: which config keys it edits, how it shows them and how a save is checked.
+
+Spec section 3 ("Edited in Settings") lists the keys. Each config table is a `Section` with a small list of
+`Field`s; the template and the parser both read that list, so a new provider table (a TTS fallback, a source
+finder) is one more `Section` here plus its keys in `config.py`.
+
+Safety rules (architecture sections 5 and 7):
+- Key fields hold a file path or an environment variable name. A key file is never opened: only its mode is read
+  (`key_file_note`).
+- The new file must pass `config.parse_config` (the load rules: unknown keys, key values refused, every value
+  check) before anything is written. Errors name the key, never the value.
+- A refused form is shown again with what was typed, except a value that looks like a key, which is dropped.
+"""
+
+import datetime as dt
+import math
+import stat
+import tomllib
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from news_digest import config_edit as ce
+from news_digest.config import (
+    SECRET_VALUE,
+    STRUCTURED_MODES,
+    TEXT_METHODS,
+    TEXT_TASKS,
+    TOKEN_PARAMS,
+    TTS_PROVIDERS,
+    Config,
+    ConfigError,
+    parse_config,
+)
+
+SHA_FIELD = "config_sha"
+
+
+@dataclass(frozen=True)
+class Field:
+    """One config key in the form. `kind` sets how the text is read: str, int, float, lines (one per line, a list
+    of strings) or date (YYYY-MM-DD). `widget` sets the HTML control: text, select, number, textarea, date, path
+    (a key file path) or env (a key environment variable name)."""
+
+    key: str
+    label: str
+    kind: str = "str"
+    widget: str = "text"
+    choices: tuple[str, ...] = ()
+    help: str = ""
+
+
+@dataclass(frozen=True)
+class Section:
+    """One config table. `id` is its dotted path ("text", "text.tasks.digest", "tts.prices"). `defaults` gives the
+    object whose attribute of the same name is shown as the placeholder of an empty field (what applies when the
+    key is not set). `test` is the kind of the provider "Test" button that belongs to it, if any."""
+
+    id: str
+    title: str
+    fields: tuple[Field, ...]
+    defaults: Callable[[Config], Any] = field(default=lambda cfg: None)
+    note: str = ""
+    test: str | None = None
+    empty_label: str = "Default"  # the empty choice of a select ("Same as [text]" in a task override)
+
+    @property
+    def path(self) -> tuple[str, ...]:
+        return tuple(self.id.split("."))
+
+    def name(self, f: Field) -> str:
+        """The form field name: the dotted config key."""
+        return f"{self.id}.{f.key}"
+
+
+def _key_fields(env_example: str) -> tuple[Field, ...]:
+    return (
+        Field("api_key_file", "Key file", widget="path", help="Path to a file that holds the key (mode 600)."),
+        Field(
+            "api_key_env",
+            "Key variable",
+            widget="env",
+            help=f"Optional: an environment variable that holds the key, like {env_example}. It wins over the file.",
+        ),
+    )
+
+
+def _text_fields(*, top: bool) -> tuple[Field, ...]:
+    blank = "" if top else "Empty: same as [text]."
+    fields = [
+        Field("method", "Method", widget="select", choices=TEXT_METHODS, help=blank),
+        Field("model", "Model", help="Must be one of the models below." if top else blank),
+    ]
+    if top:
+        fields.append(
+            Field("models", "Models", kind="lines", widget="textarea", help="One per line. The run page offers these.")
+        )
+    fields += [
+        Field("base_url", "Server URL", help="API methods only. OpenAI-compatible URLs end with /v1."),
+        Field("structured", "Structured output", widget="select", choices=STRUCTURED_MODES),
+        Field("token_param", "Output limit field", widget="select", choices=TOKEN_PARAMS, help="openai_compat only."),
+        Field("timeout_s", "Timeout (s)", kind="int", widget="number"),
+        Field("max_input_tokens", "Max input tokens", kind="int", widget="number"),
+        Field("max_output_tokens", "Max output tokens", kind="int", widget="number"),
+        Field("max_budget_usd", "Max budget (USD)", kind="float", widget="number", help="claude_cli only."),
+        *_key_fields("OPENROUTER_API_KEY"),
+    ]
+    return tuple(fields)
+
+
+PRICE_FIELDS = (
+    Field(
+        "checked", "Checked on", kind="date", widget="date", help="The day you read the prices on the provider's page."
+    ),
+    Field("input", "Input (USD per 1M tokens)", kind="float", widget="number"),
+    Field("output", "Output (USD per 1M tokens)", kind="float", widget="number"),
+)
+
+TTS_FIELDS = (
+    Field("provider", "Provider", widget="select", choices=TTS_PROVIDERS),
+    Field("model", "Model"),
+    Field("voice", "Voice"),
+    Field("style", "Style"),
+    Field("base_url", "Server URL", help="openai_compat only (for example OpenRouter)."),
+    *_key_fields("GEMINI_API_KEY"),
+    Field("daily_request_cap", "Daily request cap", kind="int", widget="number", help="Counts failed requests too."),
+    Field("min_interval_s", "Wait between sections (s)", kind="float", widget="number"),
+    Field("quota_reset", "Quota resets in time zone", help="An IANA name, like America/Los_Angeles."),
+)
+
+TEXT_SECTIONS = (
+    Section("text", "Text", _text_fields(top=True), defaults=lambda cfg: cfg.text, test="text"),
+    Section(
+        "text.prices",
+        "Text prices",
+        PRICE_FIELDS,
+        note="API methods only. They belong to the [text] model. Leave all three empty to remove them.",
+    ),
+    *(
+        Section(
+            f"text.tasks.{task}",
+            f"Task override: {task}",
+            _text_fields(top=False),
+            defaults=lambda cfg: cfg.text,
+            note="Empty fields use the [text] value.",
+            empty_label="Same as [text]",
+        )
+        for task in TEXT_TASKS
+    ),
+)
+TTS_SECTIONS = (
+    Section("tts", "Speech", TTS_FIELDS, defaults=lambda cfg: cfg.tts, test="tts"),
+    Section("tts.prices", "Speech prices", PRICE_FIELDS, note="Leave all three empty to remove them."),
+)
+SECTIONS = TEXT_SECTIONS + TTS_SECTIONS
+
+
+def all_fields() -> list[tuple[Section, Field]]:
+    return [(s, f) for s in SECTIONS for f in s.fields]
+
+
+# --- showing ----------------------------------------------------------------------------------------------
+
+
+def form_text(value: Any) -> str:
+    """A config value as the form shows it ("" for a key that is not set)."""
+    if value is ce.MISSING or value is None:
+        return ""
+    if isinstance(value, list | tuple):
+        return "\n".join(str(v) for v in value)
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)
+
+
+def file_values(doc: Any) -> dict[str, str]:
+    """Every form field filled from the file as written."""
+    return {s.name(f): form_text(ce.get_value(doc, (*s.path, f.key))) for s, f in all_fields()}
+
+
+def placeholders(cfg: Config) -> dict[str, str]:
+    """What applies to an empty field: the default, or for a task the [text] value."""
+    out = {}
+    for s, f in all_fields():
+        source = s.defaults(cfg)
+        value = getattr(source, f.key, None) if source is not None else None
+        out[s.name(f)] = form_text(value)
+    return out
+
+
+def safe_to_show(values: Mapping[str, str]) -> dict[str, str]:
+    """Submitted values to show again in a refused form, without any value that looks like a key."""
+    return {k: ("" if SECRET_VALUE.match(v) else v) for k, v in values.items()}
+
+
+def filled(values: Mapping[str, str]) -> set[str]:
+    """Ids of the sections with at least one value (their folded block starts open)."""
+    return {s.id for s, f in all_fields() if values.get(s.name(f), "").strip()}
+
+
+def key_file_note(raw: str) -> str | None:
+    """A warning for a key file path: missing, not a file, or open to group or others. The file is never opened."""
+    if not raw.strip():
+        return None
+    try:
+        path = Path(raw.strip()).expanduser()
+    except RuntimeError:
+        return None
+    if not path.is_absolute():
+        return None  # the config check reports it
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return "No file at this path yet."
+    except OSError as e:
+        return f"Cannot check this file ({e.strerror})."
+    if not stat.S_ISREG(st.st_mode):
+        return "This path is not a regular file."
+    mode = stat.S_IMODE(st.st_mode)
+    if mode & 0o077:
+        return f"Group or others can access this file (mode {mode:03o}). Run: chmod 600 {path}"
+    return None
+
+
+def key_file_notes(values: Mapping[str, str]) -> dict[str, str]:
+    notes = {}
+    for s, f in all_fields():
+        if f.widget == "path":
+            note = key_file_note(values.get(s.name(f), ""))
+            if note:
+                notes[s.name(f)] = note
+    return notes
+
+
+# --- saving -----------------------------------------------------------------------------------------------
+
+
+@dataclass
+class SaveResult:
+    errors: list[str] = field(default_factory=list)
+    text: str | None = None  # the new file, when it passed every check
+    changed: list[str] = field(default_factory=list)  # dotted keys that changed
+
+
+def submitted(form: Mapping[str, list[str]]) -> dict[str, str]:
+    """The form's provider fields as text (CRLF made LF). A field sent more than once counts as missing."""
+    out = {}
+    for s, f in all_fields():
+        values = form.get(s.name(f)) or []
+        out[s.name(f)] = values[0].replace("\r\n", "\n") if len(values) == 1 else ""
+    return out
+
+
+def build(doc: Any, values: Mapping[str, str], config_path: Path) -> SaveResult:
+    """Apply the submitted values to `doc` (changed in place) and check the result with the load rules."""
+    result = SaveResult()
+    for s, f in all_fields():
+        name = s.name(f)
+        key = (*s.path, f.key)
+        text = _normal(values.get(name, ""), f)
+        if text == _normal(form_text(ce.get_value(doc, key)), f):
+            continue  # unchanged: the line stays as written
+        try:
+            if text == "":
+                ce.remove_value(doc, key)
+            else:
+                ce.set_value(doc, key, ce.toml_value(_read(f, text, name)))
+        except _FieldError as e:
+            result.errors.append(str(e))
+            continue
+        except ce.EditError as e:
+            result.errors.append(str(e))
+            continue
+        result.changed.append(name)
+    if result.errors:
+        return result
+    new_text = ce.dumps(doc)
+    try:
+        parse_config(tomllib.loads(new_text), config_path)
+    except ConfigError as e:
+        result.errors = [short_error(m, config_path) for m in e.errors]
+        return result
+    except tomllib.TOMLDecodeError as e:  # tomlkit wrote something tomllib cannot read: never write it
+        result.errors = [f"the new file would not be valid TOML ({e}); edit it by hand"]
+        return result
+    result.text = new_text
+    return result
+
+
+class _FieldError(ValueError):
+    pass
+
+
+def _normal(text: str, f: Field) -> str:
+    """The text that counts for "did it change": stripped, and for lists one clean entry per line."""
+    if f.kind == "lines":
+        return "\n".join(line.strip() for line in text.splitlines() if line.strip())
+    return text.strip()
+
+
+def _read(f: Field, text: str, name: str) -> Any:
+    if f.kind == "str":
+        return text
+    if f.kind == "lines":
+        return text.split("\n")
+    if f.kind == "int":
+        try:
+            return int(text)
+        except ValueError:
+            raise _FieldError(f"{name}: must be a whole number") from None
+    if f.kind == "float":
+        try:
+            number = float(text)
+        except ValueError:
+            raise _FieldError(f"{name}: must be a number") from None
+        if not math.isfinite(number):
+            raise _FieldError(f"{name}: must be a number")
+        return number
+    if f.kind == "date":
+        try:
+            return dt.date.fromisoformat(text)
+        except ValueError:
+            raise _FieldError(f"{name}: must be a date as YYYY-MM-DD") from None
+    raise ValueError(f.kind)
+
+
+def short_error(message: str, config_path: Path) -> str:
+    """A config error without the file name (the page says which file)."""
+    prefix = f"{config_path}: "
+    return message[len(prefix) :] if message.startswith(prefix) else message
+
+
+def restart_keys(running: Config, loaded: Config) -> list[str]:
+    """Parts read only at start that differ between the running config and the file."""
+    out = []
+    if running.server != loaded.server:
+        out.append("[server]")
+    if running.data_dir != loaded.data_dir:
+        out.append("data_dir")
+    if running.timezone != loaded.timezone:
+        out.append("timezone")
+    return out

@@ -232,12 +232,12 @@ def test_other_pages_render(site, path):
     assert site.get(path).status_code == 200
 
 
-def test_settings_shows_files_and_config_read_only(site):
+def test_settings_shows_files_and_providers(site):
     html = site.get("/settings").text
     assert "Synthetic" in html or "profile" in html
     assert "Text: claude_cli" in html and "<b>sonnet</b>" in html
     assert '<button class="btn btn-primary" type="submit">Save preferences' in html  # the forms work (T3.2)
-    assert "from config.toml, read only" in html
+    assert "Server and data folder (read only)" in html  # the provider form is in test_web_providers.py
 
 
 def test_not_found_page_is_html(site):

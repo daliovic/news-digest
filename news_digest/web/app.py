@@ -12,6 +12,7 @@ one `Scheduler` exist and every listener shares them.
 
 import asyncio
 import contextlib
+import dataclasses
 import datetime as dt
 import json
 import logging
@@ -37,7 +38,8 @@ from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
-from news_digest.config import Config, ensure_data_dir
+from news_digest import config_edit as ce
+from news_digest.config import Config, ConfigError, ensure_data_dir, load_config_file
 from news_digest.jobs import (
     SHUTDOWN_WAIT_S,
     EventReader,
@@ -59,6 +61,7 @@ from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
 from news_digest.tts.base import TtsError
 from news_digest.tts.quota import QuotaCounter
+from news_digest.web import providers as pv
 from news_digest.web import settings as st
 from news_digest.web import views
 from news_digest.web.runs import RunStore
@@ -85,7 +88,13 @@ RECENT_RUNS = 5
 RECENT_JOB_RUNS = 20  # runs offered by the run page's "Make radio"
 RECENT_FEEDBACK = 60
 MAX_JSON_BODY = 16 * 1024
-SAVED_NOTES = {"prefs": "Preferences saved", "profile": "Profile saved", "sources": "Sources saved"}
+SAVED_NOTES = {
+    "prefs": "Preferences saved",
+    "profile": "Profile saved",
+    "sources": "Sources saved",
+    "providers": "Providers saved and in use (a running job keeps the config it started with)",
+    "providers-same": "No provider setting changed, nothing was written",
+}
 SSE_POLL_S = 0.4
 SSE_KEEPALIVE_S = 15.0
 
@@ -128,6 +137,17 @@ class App:
             lstrip_blocks=True,
         )
         self.templates = Jinja2Templates(env=env)
+
+    def apply_config(self, cfg: Config) -> list[str]:
+        """Use a reloaded config from now on: pages, provider checks and the job runner (the scheduler reads the
+        runner's). `[server]`, `data_dir` and `timezone` are kept from the start; returns those that differ."""
+        restart = pv.restart_keys(self.cfg, cfg)
+        cfg = dataclasses.replace(cfg, server=self.cfg.server, data_dir=self.cfg.data_dir, timezone=self.cfg.timezone)
+        self.runner.set_config(cfg)
+        self.cfg = cfg
+        self.views = views.Builder(cfg, self.store)
+        self.checks = st.ProviderChecks(cfg)
+        return restart
 
     # --- helpers
 
@@ -298,6 +318,8 @@ class App:
         prefs: prefs_store.Prefs | None = None,
         profile: str | None = None,
         sources: str | None = None,
+        provider_values: dict[str, str] | None = None,
+        config_sha: str | None = None,
     ) -> Response:
         """The settings page. After a refused form, `form` names it and its fields keep the submitted values."""
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
@@ -335,7 +357,37 @@ class App:
             quota=quota,
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
+            providers=self._provider_form(provider_values, config_sha),
         )
+
+    def _provider_form(self, values: dict[str, str] | None, sha: str | None) -> dict:
+        """The provider form: fields from the file as written (or the refused form's values), placeholders from
+        the running config, key file warnings, and what needs a restart."""
+        out: dict[str, Any] = {
+            "sections": pv.SECTIONS,
+            "text_sections": pv.TEXT_SECTIONS,
+            "tts_sections": pv.TTS_SECTIONS,
+            "placeholders": pv.placeholders(self.cfg),
+            "sha_field": pv.SHA_FIELD,
+            "path": self.cfg.path,
+            "error": None,
+            "restart": [],
+            "file_errors": [],
+        }
+        try:
+            raw, doc = ce.read_document(self.cfg.path)
+        except ce.EditError as e:
+            out.update(error=str(e), values={}, notes={}, sha="", open=set())
+            return out
+        shown = values if values is not None else pv.file_values(doc)
+        out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
+        try:
+            loaded = load_config_file(self.cfg.path)
+        except ConfigError as e:
+            out["file_errors"] = [pv.short_error(m, self.cfg.path) for m in e.errors]
+        else:
+            out["restart"] = pv.restart_keys(self.cfg, loaded)
+        return out
 
     def _event_row(self, e: fb.Event) -> dict:
         return {
@@ -446,6 +498,52 @@ class App:
             return self._settings_page(request, status=400, form="sources", errors=result.errors, sources=text)
         st.write_text(self.cfg.data_dir / "sources.json", text)
         return RedirectResponse("/settings?saved=sources#sources-h", status_code=303)
+
+    async def save_providers(self, request: Request) -> Response:
+        """The provider form (spec section 3, "Edited in Settings"): check the new file with the load rules, back
+        up and write it, then reload the config. Nothing is written when a check fails."""
+        form = await _form(request)
+        values = pv.submitted(form)
+        sha = (form.get(pv.SHA_FIELD) or [""])[0]
+
+        def refuse(errors: list[str]) -> Response:
+            return self._settings_page(
+                request,
+                status=400,
+                form="providers",
+                errors=tuple(errors),
+                provider_values=pv.safe_to_show(values),
+                config_sha=sha,
+            )
+
+        path = self.cfg.path
+        try:
+            raw, doc = ce.read_document(path)
+        except ce.EditError as e:
+            return refuse([str(e)])
+        if not sha or sha != ce.file_sha(raw):
+            return refuse([f"{path.name} changed on disk since this page was opened; reload the page"])
+        result = pv.build(doc, values, path)
+        if result.errors or result.text is None:
+            return refuse(result.errors)
+        if not result.changed:
+            return RedirectResponse("/settings?saved=providers-same#providers-h", status_code=303)
+        try:
+            # no await between the hash check and the write, so two saves cannot both pass the check
+            backup = ce.save_config(path, result.text)
+            loaded = load_config_file(path)
+        except (OSError, ce.EditError) as e:
+            log.warning("saving the provider settings failed: %s", type(e).__name__)
+            return refuse([f"{path.name} could not be written ({getattr(e, 'strerror', None) or e})"])
+        except ConfigError as e:  # changed between the check and the reload (a hand edit): it is on disk now
+            return refuse([pv.short_error(m, path) for m in e.errors])
+        self.apply_config(loaded)
+        log.info(
+            "provider settings saved (%s); backup %s",
+            ", ".join(result.changed),
+            backup.name if backup else "none",
+        )
+        return RedirectResponse("/settings?saved=providers#providers-h", status_code=303)
 
     def _current_prefs(self) -> prefs_store.Prefs:
         with self._read_db() as conn:
@@ -989,6 +1087,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/settings/prefs", handlers.save_prefs, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
+        Route("/settings/providers", handlers.save_providers, methods=["POST"]),
         Route("/api/feedback", handlers.feedback, methods=["POST"]),
         Route("/api/feedback/{event_id}/undo", handlers.feedback_undo, methods=["POST"]),
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),
