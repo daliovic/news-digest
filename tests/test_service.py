@@ -26,13 +26,20 @@ def FREE(port):
     return True
 
 
+def free_port() -> int:
+    """A port that is free now. The CLI tests use the real port check, so a fixed port fails when it is taken."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     """A temp HOME with a valid config, so nothing can land in the real ~/.config/systemd/user."""
     home = tmp_path / "home"
     (home / ".config" / "news-digest").mkdir(parents=True)
     (home / ".config" / "news-digest" / "config.toml").write_text(
-        f'data_dir = "{tmp_path / "data"}"\ntimezone = "UTC"\n[server]\nport = 18010\n'
+        f'data_dir = "{tmp_path / "data"}"\ntimezone = "UTC"\n[server]\nport = {free_port()}\n'
     )
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
@@ -125,7 +132,8 @@ def test_enable_runs_systemctl_through_the_runner(home):
         ["systemctl", "--user", "enable", "--now", DEFAULT_UNIT],
     ]
     assert unit_path(home).is_file()
-    assert any("http://127.0.0.1:18010" in line for line in lines)
+    port = plan.ports[0][1]
+    assert any(f"http://127.0.0.1:{port}" in line for line in lines)
 
 
 def test_enable_failure_is_reported(home):
@@ -189,7 +197,7 @@ def test_environment_quote():
 def test_keys_from_environment_variables_give_warnings(home, no_systemctl, capsys):
     write_config(
         home,
-        '[server]\nport = 18010\n[text]\nmethod = "openai_compat"\nbase_url = "https://api.example.test/v1"\n'
+        f'[server]\nport = {free_port()}\n[text]\nmethod = "openai_compat"\nbase_url = "https://api.example.test/v1"\n'
         'model = "m"\nmodels = ["m"]\napi_key_env = "ND_TEXT_KEY"\n[tts]\napi_key_env = "ND_TTS_KEY"\n'
         '[reddit]\nclient_id = "abcdefgh12"\nclient_secret_env = "ND_REDDIT"\n',
     )

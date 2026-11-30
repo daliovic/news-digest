@@ -1,0 +1,45 @@
+# CI: lint, tests and a secret scan on pushes to main and on every pull request.
+# Actions are pinned to commit SHAs (the tag is in the comment); gitleaks is a pinned release checked by SHA-256.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Install ffmpeg (the radio mix tests need ffmpeg and ffprobe)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run ruff format --check
+      - run: uv run pytest -q
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    env:
+      GITLEAKS_VERSION: 8.30.1
+      GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # scan the whole history, not only the last commit
+      - name: Install gitleaks
+        run: |
+          cd "$RUNNER_TEMP" # outside the checkout, so the scan of the tree does not see the download
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSLO "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/${file}"
+          echo "${GITLEAKS_SHA256}  ${file}" | sha256sum -c -
+          tar -xzf "${file}" gitleaks
+      - name: Scan the history and the tree (.gitleaks.toml allowlists the fake test keys)
+        run: |
+          "$RUNNER_TEMP/gitleaks" git . --no-banner --redact --config .gitleaks.toml
+          "$RUNNER_TEMP/gitleaks" dir . --no-banner --redact --config .gitleaks.toml
