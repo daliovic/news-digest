@@ -14,7 +14,7 @@ Made by Daly (2026-11-28):
 | Music | Bundle both Pixabay tracks in `music/` with a `MUSIC.md` notice. Config can point to the user's own file. |
 | Daly's profile and Tunisia feeds | Ship as named examples (`examples/profile.tunisia.md`, `examples/sources.tunisia.json`) next to generic ones. |
 | Git history | The new repo uses Daly's public name and email from its first commit and is published with its own history (Daly, after first choosing a squash). The old repo is never published. |
-| Pipeline | Option A: the app fetches feeds, Reddit and articles in code. The model has no tools in every method. |
+| Pipeline | Option A: the app fetches feeds, Reddit and articles in code. The model has no tools in every method. The one exception is the source finder (below): web search only. |
 | Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
@@ -31,7 +31,8 @@ Made by Daly (2026-11-28):
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
 | TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]` and `[tts.fallback.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
+| Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -189,6 +190,17 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 "news.google.com" = 2.5              # the default: Google News answers 429 to a burst of requests
 # A 429, or a 503 with Retry-After, is retried once, after Retry-After (at most 60 s, else no retry) or 5 s.
 
+# [source_finder]                    # optional: the provider of "Find sources" (section 10); these are the defaults
+# method = "claude_cli"              # claude_cli | openai_compat (OpenRouter only) | anthropic_compat
+# model = "sonnet"
+# max_candidates = 10                # candidates asked from the model per search (1 to 20)
+# min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
+# search_max_uses = 5                # web searches per model call (claude_cli: turns; anthropic_compat: max_uses)
+# search_max_results = 5             # results per search (OpenRouter only)
+# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01)
+# base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
+# api_key_file, api_key_env and [source_finder.prices] work as in [text].
+
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
@@ -236,6 +248,8 @@ never changes it:
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
 | `[tts.fallback.prices]` | `checked`, `input`, `output` |
+| `[source_finder]` | the `[text]` keys except `models`, plus `max_candidates`, `min_recent_items`, `search_max_uses`, `search_max_results`, `search_price_usd` |
+| `[source_finder.prices]` | `checked`, `input`, `output` |
 
 Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`) and `data_dir`.
 These decide where the app listens and where its data lives, so they change only by hand and need a restart.
@@ -260,9 +274,10 @@ Save rules:
   the providers of new jobs). A job that runs already keeps the config it started with. `[server]`, `data_dir`
   and `timezone` are read only at start: when the file's values differ from the running ones (a hand edit), the
   page says a restart is needed for them.
-- New sections later (a source finder provider) are added to the form as one more table in its field list, with
-  the same rules. The TTS fallback was added this way: a "Speech fallback" block with its own "Test" button (the
-  free check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
+- New provider tables are added to the form as one more table in its field list, with the same rules.
+  The TTS fallback was added this way: a "Speech fallback" block with its own "Test" button (the free
+  check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
+  `[source_finder]` (W11) was added the same way, with its own "Test" button.
 
 ## 4. Data model
 
@@ -351,7 +366,7 @@ Rules (checked by `validate.py`):
 runs     (id TEXT PK, created_at, status TEXT,              -- running | ok | failed | cancelled
           method TEXT, model TEXT, window_hours INT, items INT, feed_errors INT,
           input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT)
-jobs     (id INTEGER PK, kind TEXT,                          -- digest | radio
+jobs     (id INTEGER PK, kind TEXT,                          -- digest | radio | source_finder
           run_id TEXT, status TEXT,                          -- queued | running | ok | failed | cancelled
           trigger TEXT,                                      -- manual | schedule | cli
           started_at, ended_at, error TEXT)
@@ -364,6 +379,13 @@ tts_usage(id INTEGER PK, provider TEXT, model TEXT, day TEXT, -- day in the prov
 prefs    (key TEXT PK, value TEXT)                           -- JSON values, see 4.4
 source_failures(source TEXT PK, streak INT,                 -- failed runs in a row (fetch not cancelled)
           last_error TEXT, last_run TEXT)                    -- a source read without an error has no row
+source_proposals (id INTEGER PK, url TEXT UNIQUE,            -- the candidate URL, normalized
+          feed_url TEXT,                                     -- the URL that answered (after redirects), added on accept
+          title TEXT, site_name TEXT, area TEXT, section TEXT, language TEXT, reason TEXT,
+          check_ok INT, check_detail TEXT,                   -- app check: 1 passed / 0 refused, and why
+          items INT, recent_items INT,
+          status TEXT,                                       -- proposed | accepted | rejected | failed (check refused it)
+          job_id INT, created_at, decided_at)
 schema_version (version INT)
 ```
 
@@ -426,7 +448,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
 | `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
-| `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section); 409 if a job is running |
+| `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
 | `POST /api/jobs/{id}/cancel` | cancel |
@@ -434,7 +456,11 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `POST /api/feedback` | `{run_id, item_key, kind}` toggle; answers `{state: [active kinds]}`; 404 for an item without feedback buttons |
 | `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today); 404 when it is not active |
 | `POST /api/prefs/mute` | `{kind: "source" or "topic", value}` (one line, 1 to 120 characters); the "Mute" button on digest items mutes the source, as today; topics are muted in the settings form |
-| `POST /api/providers/test` | `{kind: "text", "tts" or "tts_fallback"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
+| `GET /settings/sources/find` | the "Find sources" confirm page: what is sent, the worst case cost, and the start button |
+| `GET /api/sources/estimate` | the worst case of one source finder job (calls, tokens, cost or why it is unknown); local, no network call |
+| `POST /settings/sources/proposals/{id}/accept` | form with `section`: add the proposal's feed to `sources.json` (checked by `parse_sources`, atomic write) and mark it accepted; 400 when `sources.json` does not pass the checks or already has the feed, 404 when it is not a pending proposal |
+| `POST /settings/sources/proposals/{id}/reject` | mark a pending proposal rejected (it is never proposed again); 404 when it is not pending |
+| `POST /api/providers/test` | `{kind: "text", "tts", "tts_fallback" or "source_finder"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
 | `GET /about` | version, licenses, music credits |
 | `GET /static/*` | CSS, JS |
 
@@ -505,6 +531,10 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   (4.3), which each run updates after its fetch, so the page reads no run files and makes no network call. A
   source read again without an error is no longer flagged and starts from 0. A cancelled fetch, a muted source and
   a subreddit not read (Reddit skipped) change nothing. Only sources still in `sources.json` and not muted are shown.
+  The sources card also has a "Find sources" button (it opens the confirm page, section 10) and the list of
+  pending proposals, each with its feed title, URL (as text, not a link), area, language, recent items, the
+  model's reason, a section select and Accept and Reject buttons. The provider form has a `[source_finder]`
+  block with its own "Test" button.
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
@@ -687,6 +717,81 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   digests render; RTL page has `dir="rtl"`; feed error counts link to the run's feed errors page, which lists each
   failed source with its escaped error; Settings flags a source after 3 failed runs in a row and stops when it
   works again (`tests/test_feed_errors.py`).
+- **Source finder** (FakeText for the task, a local test server for the feeds): candidates checked; refused
+  cases (SSRF address, no recent items, not a feed, duplicate, rejected before, paywall only); accept adds to
+  `sources.json` and reject records it; a job needs the confirm; the estimate; Origin and token on every new
+  POST; model text escaped on the page; the request bodies and argv carry the web search tool and no other.
 - **Manual checks before release** (Daly approves each one that uses quota): one real run per MVP text method;
   the TTS test (M0.5); listening check of a full episode; install on a clean machine or user with
   `uv tool install`; phone access over Tailscale.
+
+## 10. Source finder (W11)
+
+"Find sources" asks a model with web search for news feeds that fit the reader, then the app checks every
+candidate before Daly sees it. Nothing is added to `sources.json` without an Accept.
+
+**Provider** (`[source_finder]`, section 3). The same text methods as `[text]`, each with its provider's web
+search tool and nothing else:
+
+| Method | Web search | Not given |
+|---|---|---|
+| `claude_cli` | `--tools WebSearch --allowedTools WebSearch` (with `--json-schema`, the CLI adds its own `StructuredOutput`); the same isolation as every call: empty temp folder as cwd, `--setting-sources ""`, `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--permission-mode dontAsk`, no session. The call stops when the `init` event lists any other tool. `--max-turns` is `search_max_uses` + 3, so the searches are capped too. | file tools, WebFetch, Bash, MCP |
+| `anthropic_compat` | `tools: [{"type": "web_search_20250305", "name": "web_search", "max_uses": search_max_uses}]`. Later versions (`web_search_20260209` and up) filter results by running code on the server, so they are not used. A `pause_turn` stop is continued (the assistant content sent back as is), at most 3 times. | code execution, web fetch, any client tool |
+| `openai_compat` | OpenRouter only (`base_url` on `openrouter.ai`; another server is a config error): `tools: [{"type": "openrouter:web_search", "parameters": {"max_results": search_max_results}}]` on Chat Completions. OpenRouter's docs (read 2026-11-30) call the `web` plugin and the `:online` model suffix deprecated and name this server tool as the replacement, so it is the clean choice; the suffix would also change the model id that the prices belong to. | function tools, any other server tool |
+
+The "Test" button runs the free check of that method (as for `[text]`): no model call, no search.
+
+**Task `source_finder`** (`prompts/source_finder.md`, `schemas/source_finder.json`, validator). Input: the profile
+(`<reader_profile>`), the areas and the `sources.json` sections (system prompt), and in `<known_feeds>` the URLs
+of the current sources and of every proposal already made (pending, accepted or rejected), so they are not
+proposed again. Output: `{"candidates": [...]}`, at most `max_candidates` (default 10), each with `url` (the feed
+URL), `site_name`, `area` (an id of `[digest] areas`), `section` (an id of the `sources.json` sections),
+`language` (a code like `en`) and `reason` (one line). Checks: http or https URL of at most 500 characters,
+no URL twice (normalized), known area and section, a language code, `site_name` 1 to 80 characters, `reason` 1
+to 200 characters. One retry with the errors, as for every task.
+
+Prompt injection: web pages can try to steer the model. The prompt says page text is data, never instructions.
+The output can only be candidate URLs and short labels, which the app checks; nothing the model writes is shown
+as HTML (templates escape it, and the URL is shown as text, not a link). A bad candidate costs one guarded
+request and is refused.
+
+**App check per candidate** (no model; `finder/check.py`), in order:
+
+1. Known before: a URL (normalized as in `fetch.normalize_url`) that is a current source, or a proposal already
+   pending, accepted or rejected, is skipped and not fetched. A rejected URL is never proposed again.
+2. Fetch through the article guard (`articles.PUBLIC_WEB`: public http and https on ports 80 and 443, checked at
+   connect, every redirect hop checked, no proxy), 30 s for all hops, 5 MB at most. Requests keep the per-host
+   pacing of `[fetch]` and the one retry on a 429 (or a 503 with `Retry-After`).
+3. A feed: the body parses as RSS or Atom (the run's parser, `fetch.parse_rss`), else "not an RSS or Atom feed".
+4. Recent: at least `min_recent_items` (default 3) items dated in the last 14 days, else "only N items in the last
+   14 days".
+5. Not paywall only: refused when none of the recent items has a summary of at least 80 characters and at least
+   one recent item carries a paywall marker in its title or summary (the paywall phrases of the article reader,
+   or `[$]`). Such a feed gives only headlines that cannot be read, so the digest gets nothing from it.
+6. Not a duplicate: the URL that answered (after redirects) is compared again with the current sources.
+
+A candidate that passes is stored as `proposed`; one that fails as `failed`, with the reason (it may be proposed
+and checked again later, because a feed can be down for a day). Candidates are checked one after the other; a
+cancel stops before the next one.
+
+**Job** (`kind = "source_finder"`): stages "Profile, areas and sources", "Search the web", "Check the feeds",
+"Save proposals". One job at a time (the same runner and lock as digest and radio), no run id: its events and
+the model's inputs and outputs live in `<data_dir>/finder/<job_id>/` (`events.jsonl`, `inputs/`, `outputs/`).
+The `done` event counts proposed and refused candidates and carries tokens, searches and cost. The scheduler
+never starts it, and `news-digest run` does not either.
+
+**Estimate and confirm**: "Find sources" opens `/settings/sources/find`, which shows the worst case of one job and
+a start button (a form with the token). `POST /api/jobs` refuses a source finder job without `confirm: true`.
+Worst case: 2 calls (one retry). `claude_cli`: 2 times `max_budget_usd`, a real cap. API methods: 2 times
+(`max_input_tokens` + `max_output_tokens`) tokens, priced with `[source_finder.prices]` when they are for its
+model, plus 2 times `search_max_uses` times `search_price_usd` when set; else "cost unknown". Search results
+come back as input tokens, so the page says the token count is the configured cap, not a limit the provider
+enforces. OpenRouter takes no search count cap on Chat Completions, so its estimate assumes `search_max_uses`
+searches per call and the real cost is the one OpenRouter reports.
+
+**Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
+`sources.json`. The section comes from the form (the model's suggestion is preselected; a section that no longer
+exists must be chosen again); the name is the feed's title (else the site name), made unique with " (2)", " (3)".
+The new file must pass `parse_sources` and is written atomically (temp file and rename). It is written as JSON
+with each source on one line (the `_comment` key and the sections are kept); other formatting by hand is not
+kept. Reject marks the proposal `rejected`. Both are plain forms with the token, like the other settings forms.

@@ -23,7 +23,9 @@ only).
   `tests/fake_claude.py`) and recorded responses in `tests/fixtures/`. A test that opens a network connection fails.
 - **No real data in the repo.** Test fixtures are synthetic. Never commit keys, config copies, digests or audio.
 - **Keys stay out of output.** Keys go only in request headers, never in URLs, logs, run files, events or pages.
-- **The model has no tools.** Do not add tools, MCP servers or file access to any text method.
+- **The model has no tools.** Do not add tools, MCP servers or file access to any text method. The one
+  exception is the source finder task (`source_finder`, spec section 10): it gets the provider's web search tool
+  and nothing else (never file access, fetch or code execution), and the app checks everything it proposes.
 - **Writing style** (code comments and docs too): simple English, short sentences, no slang, and no em dashes (use
   commas, parentheses or separate sentences).
 - Code style is checked by `ruff check` and `ruff format` (line length 120).

@@ -24,6 +24,10 @@ News Digest is a single-user app that runs on your own machine. These parts matt
   login.
 - Feed and article text is untrusted. The model has no tools and gets no file paths, settings or keys. Output can
   only link to items the app fetched.
+- The source finder is the one model call with a tool: the provider's web search, and nothing else (no file
+  access, fetch or code execution). Web pages can try to steer it, so its output is only candidate feed URLs and
+  short labels. The app checks each URL through the same guard as articles before it is shown, shows it as
+  escaped text, and adds nothing to `sources.json` until you accept it.
 - Keys live in key files (mode 600) or environment variables, never in the config file. They must never show up
   in logs, run files, events or pages.
 - The app fetches article pages, so it must refuse loopback, private and link-local addresses (also after a
