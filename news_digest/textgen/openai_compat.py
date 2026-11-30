@@ -7,8 +7,12 @@
 - `none`: no `response_format` (prompt and validation only).
 The body has `max_tokens` (from `max_output_tokens` of the task config) and no `tools`, except for a request with
 `web_search` (the source finder, spec section 10): then `tools` holds only OpenRouter's server tool
-`openrouter:web_search` (OpenRouter only; the `web` plugin and the `:online` suffix are deprecated). The key goes in
-`Authorization: Bearer`; with no key configured (a local server), no Authorization header is sent.
+`openrouter:web_search` (OpenRouter only; the `web` plugin and the `:online` suffix are deprecated). Its engine is
+always `exa`, never `auto` or `native`: OpenRouter enforces `max_uses` only for searches it runs itself (with a
+provider's native search it forwards `max_uses` to Anthropic only, so a Gemini model searched 37 times with
+`max_uses` 3). `stop_server_tools_when` stops OpenRouter's tool loop after `max_uses` steps, so one request makes at
+most `max_uses` + 1 model turns (`model_turns`). The key goes in `Authorization: Bearer`; with no key configured (a
+local server), no Authorization header is sent.
 
 The "Test" check never calls a model: OpenRouter `GET /key` checks the key; any other server gets
 `GET {base_url}/models`, which checks the server only ("key not checked").
@@ -48,6 +52,12 @@ from news_digest.textgen.http_api import (
 
 OPENROUTER_HOST = "openrouter.ai"
 WEB_SEARCH_TOOL = "openrouter:web_search"
+# OpenRouter runs Exa searches itself, so it enforces max_uses; "auto" picks the provider's native search when the
+# model has one, and native search ignores max_uses (but for Anthropic). Exa "auto" mode: 0.007 USD per search.
+WEB_SEARCH_ENGINE = "exa"
+EXA_SEARCH_USD = 0.007  # one search in Exa "auto" mode, with up to EXA_RESULTS_INCLUDED results
+EXA_RESULTS_INCLUDED = 10
+EXA_EXTRA_RESULT_USD = 0.001  # each result above EXA_RESULTS_INCLUDED
 HINT_400 = "if this server does not support json_schema, set structured to json_object or none"
 
 
@@ -78,10 +88,24 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         if host_of(cfg.base_url or "") != OPENROUTER_HOST:
             raise ConfigError("web search with openai_compat needs OpenRouter (base_url on openrouter.ai)")
         search = request.web_search
-        body["tools"] = [
-            {"type": WEB_SEARCH_TOOL, "parameters": {"max_results": search.max_results, "max_uses": search.max_uses}}
-        ]
+        params = {"engine": WEB_SEARCH_ENGINE, "max_results": search.max_results, "max_uses": search.max_uses}
+        body["tools"] = [{"type": WEB_SEARCH_TOOL, "parameters": params}]
+        # After max_uses searches, a further search call only returns an error to the model, but it still takes a
+        # step of the tool loop (30 by default). This stops the loop after max_uses steps; OpenRouter then makes
+        # one last turn with tools off, so the request makes at most model_turns(max_uses) model turns.
+        body["stop_server_tools_when"] = [{"type": "step_count_is", "step_count": search.max_uses}]
     return body
+
+
+def exa_search_price(max_results: int) -> float:
+    """USD per search with the Exa engine (OpenRouter's price list, read 2026-11-30)."""
+    return EXA_SEARCH_USD + EXA_EXTRA_RESULT_USD * max(0, max_results - EXA_RESULTS_INCLUDED)
+
+
+def model_turns(max_uses: int) -> int:
+    """Model turns of one web search request at most: one per step of OpenRouter's tool loop, plus the last one.
+    Each turn reads the whole context again and may write up to `max_tokens` (reasoning tokens included)."""
+    return max_uses + 1
 
 
 def _headers(key: str | None) -> dict[str, str]:

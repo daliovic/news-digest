@@ -16,6 +16,7 @@ from news_digest.config import Config
 from news_digest.finder import proposals
 from news_digest.finder.candidates import Candidate, candidates_of, url_key
 from news_digest.finder.check import FeedChecker
+from news_digest.finder.estimate import estimate, overruns
 from news_digest.pipeline.articles import PUBLIC_WEB, Guard
 from news_digest.pipeline.fetch import SourcesError, load_sources
 from news_digest.textgen.base import Adapter, Cancelled, OnEvent, Usage, WebSearch, generate, get_task
@@ -207,4 +208,9 @@ def _done(on_event: OnEvent, finder, usage: Usage, counts: dict[str, int]) -> No
     }
     if cost is None:
         event["cost_note"] = "cost unknown (no [source_finder.prices])"
+    over = overruns(estimate(finder), usage, cost, finder.text.max_output_tokens)
+    if over:
+        message = "the job went past the worst case shown before it started: " + "; ".join(over)
+        on_event({"type": "warning", "task": "source_finder", "message": message})
+        event["warnings"] = over
     on_event(event)

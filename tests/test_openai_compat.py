@@ -7,7 +7,7 @@ import pytest
 
 from news_digest.textgen.base import AdapterRequest, AuthError, ConfigError, ProviderError, Timeout, Usage, WebSearch
 from news_digest.textgen.http_api import HttpResponse
-from news_digest.textgen.openai_compat import OpenAICompat, check_connection, request_body
+from news_digest.textgen.openai_compat import OpenAICompat, check_connection, model_turns, request_body
 from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
 ENV = {"TEST_API_KEY": FAKE_KEY}
@@ -217,7 +217,9 @@ def search_request(cfg):
 
 def test_web_search_body_has_only_the_openrouter_server_tool():
     body = request_body(search_request(text_cfg("openai_compat", base_url=OPENROUTER)))
-    assert body["tools"] == [{"type": "openrouter:web_search", "parameters": {"max_results": 6, "max_uses": 4}}]
+    assert body["tools"] == [
+        {"type": "openrouter:web_search", "parameters": {"engine": "exa", "max_results": 6, "max_uses": 4}}
+    ]
     assert "plugins" not in body and ":online" not in body["model"]
     text = json.dumps(body)
     for word in ("function", "code_interpreter", "file_search", "web_fetch"):
@@ -239,3 +241,28 @@ def test_web_search_usage_counts_searches():
     cfg = text_cfg("openai_compat", base_url=OPENROUTER)
     response = OpenAICompat(transport, ENV).complete(search_request(cfg), lambda e: None, threading.Event())
     assert response.usage == Usage(900, 30, 0.021, 3)
+
+
+def test_web_search_caps_are_the_ones_openrouter_enforces():
+    """Native search (engine auto or native) ignores max_uses for every provider but Anthropic: a Gemini model made
+    37 searches with max_uses 3. Exa searches run in OpenRouter's own loop, which enforces max_uses, and the stop
+    condition ends that loop after max_uses steps, so a call makes at most max_uses + 1 model turns."""
+    body = request_body(search_request(text_cfg("openai_compat", base_url=OPENROUTER)))
+    assert body["tools"][0]["parameters"]["engine"] not in ("auto", "native")
+    assert body["stop_server_tools_when"] == [{"type": "step_count_is", "step_count": 4}]
+    assert "reasoning" not in body
+    assert model_turns(SEARCH.max_uses) == 5
+
+
+def test_body_without_web_search_has_no_tool_loop_fields():
+    body = request_body(adapter_request(text_cfg("openai_compat", base_url=OPENROUTER)))
+    assert "tools" not in body and "stop_server_tools_when" not in body
+
+
+def test_recorded_exa_search_answer_keeps_tokens_searches_and_cost():
+    """Reasoning tokens are part of completion_tokens, so they are counted as output (and priced as output)."""
+    transport = FakeTransport([recorded("openrouter_web_search_exa.json")])
+    cfg = text_cfg("openai_compat", base_url=OPENROUTER)
+    response = OpenAICompat(transport, ENV).complete(search_request(cfg), lambda e: None, threading.Event())
+    assert response.usage == Usage(14_200, 3_100, 0.0458, 3)
+    assert transport.sent[0].json()["stop_server_tools_when"][0]["step_count"] == 4

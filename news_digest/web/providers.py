@@ -217,7 +217,7 @@ FINDER_FIELDS = (
         "Price per search (USD)",
         kind="float",
         widget="number",
-        help="For the estimate and the cost, for example 0.01 for Anthropic.",
+        help="For the estimate and the cost, for example 0.01 for Anthropic. Empty with OpenRouter: Exa's price.",
     ),
 )
 FINDER_SECTIONS = (
