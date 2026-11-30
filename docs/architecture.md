@@ -80,6 +80,9 @@ tests/
   buttons; see [spec.md, section 6.1](spec.md#61-visual-design)). A small vanilla `app.js` for feedback buttons, the live job log (Server-Sent Events) and
   the audio player chapters. No build step. htmx is not used in the MVP.
 - Pages read from SQLite and run folders, and render digests on request from `digest.json` (no static HTML files).
+- Page URLs (spec section 5): `/` Home, `/archive`, `/run` (the run page), `/r/{run_id}`, `/radio`, `/stories`,
+  `/settings`. Renamed pages keep a permanent redirect (308, query string kept) from the old URL, so bookmarks
+  still work: `/runs` to `/archive` and `/jobs` to `/run`. API paths (`/api/...`) did not change.
 - Security layer (kept from today's `app/server.py`, see section 7): per-start token on every write, same-origin
   check, security headers, Tailscale login allowlist.
 - Writes: `app.js` sends JSON (`Content-Type: application/json`, at most 16 KB) with the token in `X-ND-Token` for

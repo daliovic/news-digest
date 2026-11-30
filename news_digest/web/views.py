@@ -644,7 +644,6 @@ def _num(value: Any) -> float | None:
 
 # Public names for the archive rows in app.py, which read the same untrusted files.
 text = _text
-texts = _texts
 
 
 def count(value: Any) -> int | None:

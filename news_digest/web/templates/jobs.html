@@ -122,7 +122,7 @@
             {% for row in jobs %}
             <li>
               <div class="row-main">
-                <a class="row-title" href="/jobs?job={{ row.job.id }}">{{ row.title }}</a>
+                <a class="row-title" href="/run?job={{ row.job.id }}">{{ row.title }}</a>
                 <div class="row-meta">{% for m in row.meta %}<span>{{ m }}</span>{% endfor %}</div>
                 {% if row.job.error and row.job.status != "ok" %}<div class="row-error">{{ row.job.error }}</div>{% endif %}
               </div>
@@ -138,6 +138,6 @@
 
       <footer class="foot">
         <span>Times in {{ timezone }}</span>
-        <span><a href="/runs">All runs</a></span>
+        <span><a href="/archive">All runs</a></span>
       </footer>
 {% endblock %}

@@ -27,3 +27,19 @@ The first release: the redesign of the personal news digest as an app you instal
 - Open-source files: `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY.md` and this changelog.
 - CI workflow (ruff, pytest, and a gitleaks scan of the history and the tree) and `.gitleaks.toml`, which allowlists
   the fake keys in the tests.
+
+### Changed
+
+- Page URLs: the archive is `/archive` and the run page is `/run`. The old `/runs` and `/jobs` redirect (308)
+  with their query string, so bookmarks still work. API paths are the same.
+- Home: without an episode, the radio card has a "Make radio episode" button and the radio tile is "Make radio";
+  both open the radio page with the estimate and the confirm button. With radio off there is no such button.
+- Home: with the sidebar visible, the tiles are only Listen (or Make radio) and Run now; a phone keeps Archive,
+  Stories and Settings too. "Run now" shows once (the form in "Recent runs" is replaced by an "All runs" link).
+- Home and the digest page show "2 of 4 done" next to "For you"; the digest page updates it when Done is pressed.
+
+### Fixed
+
+- Archive and Home showed the numbers of an imported run twice ("5 items · 1 feed error · 5 items · 4 feeds,
+  1 error"). The import stores the numbers correctly; the row also added the old digest's own stats text. A
+  row now shows each number once.

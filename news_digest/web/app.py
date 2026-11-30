@@ -101,10 +101,10 @@ class NavLink:
 
 NAV = (
     NavLink("home", "Home", "/", "house"),
-    NavLink("archive", "Archive", "/runs", "archive"),
+    NavLink("archive", "Archive", "/archive", "archive"),
     NavLink("stories", "Stories", "/stories", "layers"),
     NavLink("radio", "Radio", "/radio", "radio"),
-    NavLink("run", "Run", "/jobs", "zap"),
+    NavLink("run", "Run", "/run", "zap"),
     NavLink("settings", "Settings", "/settings", "settings"),
 )
 
@@ -201,10 +201,9 @@ class App:
                 "error": None,
                 "has_radio": (self.store.run_dir(run_id) / "radio" / "episode.json").is_file(),
                 "has_digest": True,
-                "v1_stats": [] if v2 else views.texts(d.get("stats"))[:2],
             }
         for run_id, row in self.store.db_runs().items():
-            base = rows.get(run_id, {"run_id": run_id, "has_digest": False, "v1_stats": [], "has_radio": False})
+            base = rows.get(run_id, {"run_id": run_id, "has_digest": False, "has_radio": False})
             merged = {**base}
             for key in ("status", "method", "model", "items", "feed_errors", "cost_usd", "error"):
                 if row.get(key) is not None:
@@ -226,12 +225,15 @@ class App:
         digest = self._latest_digest()
         if digest is None:
             return self.render(request, "first_run.html", "home", "Home")
+        with self._read_db() as conn:
+            state = _safe(lambda: fb.run_state(conn, digest.run_id), {}) if conn else {}
         return self.render(
             request,
             "home.html",
             "home",
             "Home",
             digest=digest,
+            done=_done_count(digest, state),
             episode=self._episode(digest.run_id),
             runs=self._archive_rows()[:RECENT_RUNS],
         )
@@ -252,6 +254,7 @@ class App:
             "Digest",
             digest=digest,
             doc_title=digest.title,
+            done=_done_count(digest, state),
             fb_state=state,
             muted_sources=muted,
         )
@@ -626,7 +629,7 @@ class App:
                 return await self.jobs_page(request, error=str(e), status=e.status)
             return JSONResponse({"error": str(e)}, status_code=e.status)
         if form:
-            return RedirectResponse(f"/jobs?job={job.id}", status_code=303)
+            return RedirectResponse(f"/run?job={job.id}", status_code=303)
         return JSONResponse(self._job_json(job), status_code=201)
 
     async def job_state(self, request: Request) -> Response:
@@ -643,7 +646,7 @@ class App:
                 return await self.jobs_page(request, error=str(e), status=e.status)
             return JSONResponse({"error": str(e)}, status_code=e.status)
         if form:
-            return RedirectResponse(f"/jobs?job={job.id}", status_code=303)
+            return RedirectResponse(f"/run?job={job.id}", status_code=303)
         return JSONResponse(self._job_json(job), status_code=202)
 
     async def job_events(self, request: Request) -> Response:
@@ -833,7 +836,6 @@ def _run_meta(row: dict) -> list[str]:
         meta.append(views.plural(row["feed_errors"], "feed error"))
     if views.money(row.get("cost_usd")):
         meta.append(views.money(row.get("cost_usd")))
-    meta.extend(row.get("v1_stats") or [])
     return meta
 
 
@@ -910,6 +912,11 @@ def _submitted_prefs(form: dict[str, list[str]], current: prefs_store.Prefs) -> 
     )
 
 
+def _done_count(digest: views.Digest, state: dict) -> int:
+    """How many "For you" stories are marked Done (the "2 of 4 done" next to the heading)."""
+    return sum(1 for story in digest.for_you if "done" in state.get(story.feedback_key, ()))
+
+
 def _find_item(digest: views.Digest, key: str) -> tuple[str, str, str] | None:
     """(area id, headline, source) of the story or area item with this feedback key. Forum and "Also
     happening" items have no feedback buttons, so they are not found."""
@@ -932,6 +939,20 @@ def _read_text(path: Path) -> str | None:
         return None
 
 
+# Page URLs that were renamed: the old ones answer with a permanent redirect, so phone bookmarks still work.
+MOVED_PAGES = {"/runs": "/archive", "/jobs": "/run"}
+
+
+def _moved(new: str) -> Callable[[Request], Any]:
+    """A handler that sends a renamed page to its new URL with the same query string (308, permanent)."""
+
+    async def redirect(request: Request) -> Response:
+        query = request.url.query
+        return RedirectResponse(new + (f"?{query}" if query else ""), status_code=308)
+
+    return redirect
+
+
 def static_dir() -> Path:
     return Path(str(resources.files("news_digest.web") / "static"))
 
@@ -941,7 +962,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
     handlers = App(cfg, token, runner)
     routes = [
         Route("/", handlers.home),
-        Route("/runs", handlers.archive),
+        Route("/archive", handlers.archive),
         Route("/r/{run_id}", handlers.digest),
         Route("/r/{run_id}/radio", handlers.player),
         Route("/radio", handlers.radio_index),
@@ -959,12 +980,13 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),
         Route("/api/providers/test", handlers.provider_test, methods=["POST"]),
         Route("/about", handlers.about),
-        Route("/jobs", handlers.jobs_page),
+        Route("/run", handlers.jobs_page),
         Route("/api/jobs", handlers.start_job, methods=["POST"]),
         Route("/api/jobs/{job_id}", handlers.job_state),
         Route("/api/jobs/{job_id}/events", handlers.job_events),
         Route("/api/jobs/{job_id}/cancel", handlers.cancel_job, methods=["POST"]),
         Mount("/static", app=StaticFiles(directory=static_dir()), name="static"),
+        *(Route(old, _moved(new)) for old, new in MOVED_PAGES.items()),
     ]
     app = Starlette(routes=routes, exception_handlers={HTTPException: handlers.error, Exception: handlers.error})
     app.state.handlers = handlers

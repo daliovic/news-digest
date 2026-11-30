@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, status_pill, feed_only_pill %}
+{% from "_macros.html" import icon, status_pill, feed_only_pill, done_count %}
 {% from "_runs.html" import run_rows %}
 {% from "_player.html" import player_card %}
 {% block content %}
@@ -15,16 +15,20 @@
         </div>
       </section>
 
+      {#- Quick actions. Archive, Stories and Settings repeat the sidebar, so they show only on a phone, where the
+          sidebar is a drawer (tile-nav, see app.css). Without an episode, the radio tile opens the radio page of this
+          run, which shows the estimate and asks to confirm; it is left out when no episode can be made. -#}
+      {% set can_make_radio = radio_enabled and digest.version == 2 %}
       <nav class="tiles" aria-label="Quick actions">
-        {% if digest.has_radio %}
-        <a class="tile is-primary" href="/r/{{ digest.run_id }}/radio"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</a>
-        {% else %}
-        <button class="tile is-primary" type="button" disabled title="No radio episode for this digest yet"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</button>
+        {% if episode %}
+        <a class="tile is-primary" href="/r/{{ digest.run_id }}/radio" data-tile="listen"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</a>
+        {% elif can_make_radio %}
+        <a class="tile is-primary" href="/r/{{ digest.run_id }}/radio" data-tile="make-radio"><span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>Make radio</a>
         {% endif %}
-        <a class="tile" href="/jobs"><span class="icon-tile">{{ icon("zap", "icon-lg") }}</span>Run now</a>
-        <a class="tile" href="/runs"><span class="icon-tile">{{ icon("archive", "icon-lg") }}</span>Archive</a>
-        <a class="tile" href="/stories"><span class="icon-tile">{{ icon("layers", "icon-lg") }}</span>Stories</a>
-        <a class="tile" href="/settings"><span class="icon-tile">{{ icon("settings", "icon-lg") }}</span>Settings</a>
+        <a class="tile" href="/run" data-tile="run"><span class="icon-tile">{{ icon("zap", "icon-lg") }}</span>Run now</a>
+        <a class="tile tile-nav" href="/archive" data-tile="archive"><span class="icon-tile">{{ icon("archive", "icon-lg") }}</span>Archive</a>
+        <a class="tile tile-nav" href="/stories" data-tile="stories"><span class="icon-tile">{{ icon("layers", "icon-lg") }}</span>Stories</a>
+        <a class="tile tile-nav" href="/settings" data-tile="settings"><span class="icon-tile">{{ icon("settings", "icon-lg") }}</span>Settings</a>
       </nav>
 
       {% if episode %}
@@ -34,8 +38,11 @@
         <span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>
         <div class="player-info">
           <div class="player-title">No radio episode yet</div>
-          <div class="player-sub">{% if not radio_enabled %}Radio is off in config ([radio] enabled).{% elif digest.version == 2 %}<a href="/r/{{ digest.run_id }}/radio">Make one from this digest</a>. It is read with one request per section, and the cost is shown first.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
+          <div class="player-sub">{% if not radio_enabled %}Radio is off in config ([radio] enabled).{% elif digest.version == 2 %}It is read with one request per section. The next page shows the requests, cost and quota left before anything is sent.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
         </div>
+        {% if can_make_radio %}
+        <a class="btn btn-primary player-action" href="/r/{{ digest.run_id }}/radio" data-make-radio>{{ icon("radio", "icon-sm") }}Make radio episode</a>
+        {% endif %}
       </section>
       {% endif %}
 
@@ -43,6 +50,7 @@
         <div class="section-head">
           <h2 id="foryou-h">For you</h2>
           <span class="count">{{ digest.for_you|length }} {{ "story" if digest.for_you|length == 1 else "stories" }}</span>
+          {{ done_count(done, digest.for_you|length) }}
           <span class="spacer"></span>
           <a class="btn btn-secondary btn-sm" href="/r/{{ digest.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>
         </div>
@@ -69,14 +77,7 @@
         <div class="section-head">
           <h2 id="runs-h">Recent runs</h2>
           <span class="spacer"></span>
-          <form class="btn-row" action="/api/jobs" method="post">
-            <input type="hidden" name="token" value="{{ token }}">
-            <input type="hidden" name="kind" value="digest">
-            <select class="select select-pill" name="window" aria-label="Time window">
-              {% for value, label in window_choices %}<option value="{{ value }}"{% if value == default_window %} selected{% endif %}>{{ label }}</option>{% endfor %}
-            </select>
-            <button class="btn btn-primary btn-sm" type="submit">{{ icon("zap", "icon-sm") }}Run now</button>
-          </form>
+          <a class="btn btn-secondary btn-sm" href="/archive">All runs {{ icon("chevron-right", "icon-sm") }}</a>
         </div>
         <div class="card">
           {{ run_rows(runs) }}
@@ -85,6 +86,5 @@
 
       <footer class="foot">
         <span>Times in {{ timezone }}</span>
-        <span><a href="/runs">All runs</a></span>
       </footer>
 {% endblock %}

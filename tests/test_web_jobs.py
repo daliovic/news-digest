@@ -118,7 +118,7 @@ def test_the_run_page_form_starts_a_job_without_js(data_dir, clock):
     site = Site(data_dir, clock)
     form = {"token": TOKEN, "kind": "digest", "window": "7d", "model": "haiku"}
     r = site.client.post("/api/jobs", headers={"Origin": BASE}, data=form, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/jobs?job=1"
+    assert r.status_code == 303 and r.headers["location"] == "/run?job=1"
     assert site.wait(1).status == "ok"
     assert site.runner.digest_job.calls[0][1:] == (168, "haiku")
 
@@ -155,7 +155,7 @@ def test_cancel_form_redirects_to_the_job(data_dir, clock):
     r = site.client.post(
         f"/api/jobs/{job['id']}/cancel", headers={"Origin": BASE}, data={"token": TOKEN}, follow_redirects=False
     )
-    assert r.status_code == 303 and r.headers["location"] == f"/jobs?job={job['id']}"
+    assert r.status_code == 303 and r.headers["location"] == f"/run?job={job['id']}"
     assert site.wait(job["id"]).status == "cancelled"
 
 
@@ -167,8 +167,8 @@ def test_unknown_or_bad_job_ids_are_404(data_dir, clock, path):
 
 def test_unknown_job_on_the_run_page_is_404(data_dir, clock):
     site = Site(data_dir, clock)
-    assert site.client.get("/jobs?job=5").status_code == 404
-    assert site.client.get("/jobs?job=../x").status_code == 404
+    assert site.client.get("/run?job=5").status_code == 404
+    assert site.client.get("/run?job=../x").status_code == 404
 
 
 def test_sse_replays_the_event_file_and_ends_with_the_job_state(data_dir, clock):
@@ -211,7 +211,7 @@ def test_sse_streams_a_running_job_live(data_dir, clock):
 
 
 def test_run_page_without_jobs(data_dir, clock):
-    r = Site(data_dir, clock).client.get("/jobs")
+    r = Site(data_dir, clock).client.get("/run")
     assert r.status_code == 200
     assert "No jobs yet" in r.text
     assert re.search(r'<button class="btn btn-primary" type="submit" data-run-now>', r.text)
@@ -225,7 +225,7 @@ def test_run_page_shows_a_finished_job_with_stages_and_log(data_dir, clock):
     site = Site(data_dir, clock)
     job = site.start().json()
     site.wait(job["id"])
-    html = site.client.get("/jobs").text
+    html = site.client.get("/run").text
     assert html.count('class="stage is-done"') == 6
     assert "Fetch feeds" in html and "Job finished" in html
     assert 'href="/r/2026-11-28-0900" data-open-digest>Open digest' in html
@@ -238,7 +238,7 @@ def test_run_page_shows_a_running_job_with_cancel(data_dir, clock):
     site = Site(data_dir, clock, fake)
     job = site.start().json()
     assert fake.fetching.wait(WAIT_S)
-    html = site.client.get("/jobs").text
+    html = site.client.get("/run").text
     assert "Current job" in html and 'data-status="running"' in html
     assert 'class="stage is-current" data-stage="fetch"' in html
     assert f'action="/api/jobs/{job["id"]}/cancel"' in html
@@ -251,7 +251,7 @@ def test_a_failed_job_shows_its_error(data_dir, clock):
     site = Site(data_dir, clock, FakeDigest(answers={"shortlist": ["bad", "bad"]}))
     job = site.start().json()
     site.wait(job["id"])
-    html = site.client.get(f"/jobs?job={job['id']}").text
+    html = site.client.get(f"/run?job={job['id']}").text
     assert 'class="stage is-failed" data-stage="shortlist"' in html
     assert "Job failed" in html and f'class="pill pill-act pill-dot" data-job-pill="{job["id"]}">Failed' in html
 
@@ -259,14 +259,16 @@ def test_a_failed_job_shows_its_error(data_dir, clock):
 def test_run_link_and_run_now_are_enabled(data_dir, clock):
     site = Site(data_dir, clock)
     home = site.client.get("/").text
-    assert '<a href="/jobs">' in home
-    assert '<a class="tile" href="/jobs">' in home
-    assert re.search(r'<form class="btn-row" action="/api/jobs" method="post">', home)
+    assert '<a href="/run">' in home
+    assert '<a class="tile" href="/run" data-tile="run">' in home
+    # "Run now" shows once on Home: the tile (the run page starts the job), no second form in "Recent runs"
+    assert home.count(">Run now<") == 1
+    assert 'action="/api/jobs"' not in home
     assert "Starting a run from the app comes with the run page" not in home
 
 
 def test_run_page_has_no_inline_script(data_dir, clock):
-    html = Site(data_dir, clock).client.get("/jobs").text
+    html = Site(data_dir, clock).client.get("/run").text
     assert re.findall(r"<script[^>]*>", html) == ['<script src="/static/app.js?v=0.1.0.dev0">']
     assert " on" + "click=" not in html and "style=" not in html
 
@@ -283,7 +285,7 @@ def test_a_stale_cli_row_shows_failed_and_run_now_is_enabled(data_dir, clock):
         "VALUES ('digest', '2026-11-28-0830', 'running', 'cli', '2026-11-28T08:30:00+01:00')"
     )
     conn.close()
-    html = site.client.get("/jobs").text
+    html = site.client.get("/run").text
     assert 'data-status="failed"' in html and "app restarted" in html
     assert re.search(r'<button class="btn btn-primary" type="submit" data-run-now>', html)
     assert site.runner.get(1).status == "failed"
@@ -297,7 +299,7 @@ def test_a_cli_row_stays_running_while_its_process_holds_the_lock(data_dir, cloc
     other = JobLock(data_dir / LOCK_NAME)
     assert other.acquire()
     try:
-        html = site.client.get("/jobs").text
+        html = site.client.get("/run").text
         assert 'data-status="running"' in html and re.search(r"data-run-now disabled", html)
     finally:
         other.release()

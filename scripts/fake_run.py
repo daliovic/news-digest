@@ -213,9 +213,9 @@ def cmd_screenshots(out_dir: Path) -> None:
                         ctx = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
                         pages[(width_name, scheme)] = (ctx.new_page(), height)
                 first, _ = pages[("desktop", "light")]
-                first.goto(base + "/jobs", wait_until="networkidle")
+                first.goto(base + "/run", wait_until="networkidle")
                 first.click("[data-run-now]")
-                first.wait_for_url("**/jobs?job=*")
+                first.wait_for_url("**/run?job=*")
                 job_url = first.url
                 for page, _ in pages.values():
                     if page is not first:
@@ -270,7 +270,7 @@ def cmd_radio_screenshots(out_dir: Path) -> None:
                     shot(page, out_dir / f"radio-before-{width_name}-{scheme}.png", height)
                 first, _ = pages[("desktop", "light")]
                 first.click("form[action='/api/jobs'] button[type=submit]")
-                first.wait_for_url("**/jobs?job=*")
+                first.wait_for_url("**/run?job=*")
                 first.wait_for_selector('[data-job][data-status="ok"]', timeout=120_000)
                 job_url = first.url
                 for (width_name, scheme), (page, height) in pages.items():
