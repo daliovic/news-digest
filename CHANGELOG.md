@@ -42,4 +42,5 @@ The first release: the redesign of the personal news digest as an app you instal
 
 - Archive and Home showed the numbers of an imported run twice ("5 items · 1 feed error · 5 items · 4 feeds,
   1 error"). The import stores the numbers correctly; the row also added the old digest's own stats text. A
-  row now shows each number once.
+  row now shows each number once. An imported run whose old folder had no `raw.json` shows no item or feed
+  error numbers (the old stats text is not parsed).
