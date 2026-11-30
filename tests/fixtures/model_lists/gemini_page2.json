@@ -1,0 +1,37 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "models": [
+      {
+        "name": "models/gemini-3.8-flash-lite-tts",
+        "version": "3.8-flash-lite-tts",
+        "displayName": "Gemini 3.8 Flash Lite TTS",
+        "supportedGenerationMethods": [
+          "generateContent",
+          "countTokens",
+          "batchGenerateContent"
+        ]
+      },
+      {
+        "name": "models/gemini-2.5-flash-native-audio-latest",
+        "version": "Gemini 2.5 Flash Native Audio Latest",
+        "displayName": "Gemini 2.5 Flash Native Audio Latest",
+        "supportedGenerationMethods": [
+          "countTokens",
+          "bidiGenerateContent"
+        ]
+      },
+      {
+        "name": "models/gemini-3.1-flash-live-preview",
+        "version": "3.1-flash-live-03-2026",
+        "displayName": "Gemini 3.1 Flash Live Preview",
+        "supportedGenerationMethods": [
+          "bidiGenerateContent"
+        ]
+      }
+    ]
+  }
+}

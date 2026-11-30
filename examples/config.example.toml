@@ -32,7 +32,7 @@ max_budget_usd = 1.0                 # claude_cli only
 # [text]                             # API example
 # method = "openai_compat"
 # base_url = "https://openrouter.ai/api/v1"
-# model = "google/gemini-3-flash"
+# model = "google/gemini-3.8-flash"     # real ids: Settings > "Fetch models", or `news-digest doctor` checks them
 # structured = "json_schema"         # json_schema | json_object | none
 # token_param = "max_tokens"         # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 # api_key_file = "~/.config/openrouter/api-key"

@@ -1,0 +1,5 @@
+{
+  "status": 400,
+  "headers": {"content-type": "application/json"},
+  "body": {"error": {"code": 400, "message": "API key not valid: {{key}}. Please pass a valid API key.", "status": "INVALID_ARGUMENT"}}
+}

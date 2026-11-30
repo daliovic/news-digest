@@ -293,7 +293,7 @@ class _Call:
             self._check_isolation(proc, event)
             if event.get("type") == "result":
                 result = event
-            self.on_event(_detail(task, event))
+            self.on_event(_detail(task, event, self.request.cfg.model))
             self._check_key_source(event)
 
     def _check_isolation(self, proc: subprocess.Popen, event: dict) -> None:
@@ -391,15 +391,21 @@ def _parse_line(line: str) -> dict | None:
     return event if isinstance(event, dict) else None
 
 
-def _detail(task: str, event: dict) -> dict:
-    """A short `detail` event for the job log. Model text is never copied, only its kind and size."""
+def _detail(task: str, event: dict, requested_model: str = "") -> dict:
+    """A short `detail` event for the job log. Model text is never copied, only its kind and size. The init
+    event's detail also carries `requested_model` (the `--model` value, often an alias) and `resolved_model` (the
+    id the CLI resolved it to), which Settings shows next to the alias choices (spec section 3, "Model lists")."""
     kind = str(event.get("type") or "unknown")
     subtype = event.get("subtype")
     out: dict[str, Any] = {"type": "detail", "task": task, "source": "claude_cli", "event": kind}
     if subtype:
         out["subtype"] = str(subtype)
     if kind == "system" and subtype == "init":
-        out["detail"] = f"claude started (model {event.get('model', 'unknown')})"
+        resolved = event.get("model")
+        out["detail"] = f"claude started (model {resolved or 'unknown'})"
+        if isinstance(resolved, str) and resolved and requested_model:
+            out["requested_model"] = requested_model
+            out["resolved_model"] = resolved
         out["api_key_source"] = str(event.get("apiKeySource", "unknown"))
     elif kind == "assistant":
         blocks = _blocks(event)

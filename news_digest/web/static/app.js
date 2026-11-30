@@ -219,12 +219,50 @@
     }).then(function () { busy(button, false); });
   }
 
+  // "Fetch models": the free model list of a provider block's saved settings fills the model field's datalist.
+  // Ids come from the server and are set as text and attribute values only. Free text stays allowed.
+  function fetchModels(button) {
+    var section = button.getAttribute("data-fetch-models");
+    var result = document.querySelector('[data-models-result="' + section + '"]');
+    var list = document.querySelector('[data-model-choices="' + section + '"]');
+    busy(button, true);
+    if (result) { result.className = "help"; result.textContent = "Fetching the model list..."; }
+    post("/api/providers/models", { section: section }).then(function (data) {
+      if (!result) return;
+      if (!data.ok) { result.className = "warn"; result.textContent = data.message; return; }
+      if (list) {
+        while (list.firstChild) list.removeChild(list.firstChild);
+        data.models.forEach(function (id) {
+          var option = document.createElement("option");
+          option.value = id;
+          list.appendChild(option);
+        });
+      }
+      var text = data.listed
+        ? data.models.length + " models from " + data.source + " (" + data.fetched_at + "), offered as choices."
+        : data.source + " offered as choices: " + data.models.join(", ") + ". The CLI resolves them itself.";
+      Object.keys(data.resolved || {}).forEach(function (alias) {
+        text += " Last run: " + alias + " is " + data.resolved[alias] + ".";
+      });
+      if (data.unknown && data.unknown.length) {
+        text += " Saved but not in this list: " + data.unknown.join(", ") + ". Lists can be incomplete: check the id.";
+      }
+      result.className = data.unknown && data.unknown.length ? "warn" : "help";
+      result.textContent = text;
+    }).catch(function (err) {
+      if (result) { result.className = "warn"; result.textContent = err.message; }
+    }).then(function () { busy(button, false); });
+  }
+
   document.addEventListener("click", function (event) {
-    var el = event.target.closest(".fb button[data-kind], [data-mute-source], [data-undo], [data-provider-test]");
+    var el = event.target.closest(
+      ".fb button[data-kind], [data-mute-source], [data-undo], [data-provider-test], [data-fetch-models]"
+    );
     if (!el || el.disabled) return;
     if (el.matches(".fb button[data-kind]")) pressFeedback(el);
     else if (el.hasAttribute("data-mute-source")) muteSource(el);
     else if (el.hasAttribute("data-undo")) undoFeedback(el);
+    else if (el.hasAttribute("data-fetch-models")) fetchModels(el);
     else testProvider(el);
   });
 

@@ -21,7 +21,7 @@ from the git URL the author gives you (`"news-digest[radio] @ git+<that URL>"`).
 cd news-digest-app                                    # your checkout
 uv tool install "news-digest[radio] @ file://$PWD"   # [radio] adds numpy; ffmpeg comes from your OS
 news-digest init --examples generic     # or --examples tunisia
-news-digest doctor                      # checks the config, keys, ffmpeg, the data folder and ports (no quota)
+news-digest doctor                      # checks the config, keys, models, ffmpeg, the data folder and ports (no quota)
 news-digest serve                       # open http://127.0.0.1:8765
 news-digest install-service             # optional: shows a systemd user unit; add --yes to write it
 ```
@@ -60,7 +60,7 @@ max_budget_usd = 1.0
 [text]
 method = "openai_compat"
 base_url = "https://openrouter.ai/api/v1"
-model = "google/gemini-3-flash"
+model = "google/gemini-3.8-flash"
 api_key_file = "~/.config/openrouter/api-key"
 ```
 
@@ -76,6 +76,12 @@ api_key_file = "~/.config/anthropic/api-key"
 ```
 
 `codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
+
+Model ids change often, so do not guess them. In Settings > Providers, **Fetch models** (next to each model field)
+asks the provider for its list of models (free: no model call) and offers the ids as choices. A saved model that
+the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For
+`claude_cli` the choices are the Claude Code aliases (`fable`, `opus`, `sonnet`, `haiku`), which the CLI resolves
+itself; after a run, the button also shows which full model id an alias meant.
 
 One task can use another model, for example a stronger one for the radio script:
 
@@ -215,7 +221,7 @@ Providers, with a free "Test" button):
 [source_finder]
 method = "openai_compat"                # or claude_cli (the default) or anthropic_compat
 base_url = "https://openrouter.ai/api/v1"   # openai_compat works with OpenRouter only (its web search tool)
-model = "anthropic/claude-sonnet-5-5"
+model = "anthropic/claude-sonnet-5.5"
 api_key_file = "~/.config/openrouter/api-key"
 max_candidates = 10                     # feeds asked for per search
 ```

@@ -1,13 +1,15 @@
 """`news-digest doctor`: check the install and the config without using any quota (plan T9.1).
 
 Checks: Python, uv, ffmpeg and numpy for radio, the config, key files, the data folder (profile and sources),
-the free check of each text method, the free TTS check, Tailscale (in tailscale mode) and the ports. With radio
-off, the radio checks (ffmpeg, numpy, the TTS key and the TTS check) are skipped with one info line.
+the free check of each text method, the free TTS check, every configured model against its provider's free model
+list (spec section 3, "Model lists"), Tailscale (in tailscale mode) and the ports. With radio off, the radio checks
+(ffmpeg, numpy, the TTS key, the TTS check and the TTS models) are skipped with one info line.
 
 Rules:
 - It never calls a model and never sends a TTS request. The text checks are `ClaudeCli.auth_status()` (runs
   `claude auth status`) and the API adapters' `check_connection()` (one GET). The TTS check is
-  `news_digest.tts.connection.check_connection()` (one GET).
+  `news_digest.tts.connection.check_connection()` (one GET). The model lists are `model_lists.fetch()` (one GET,
+  or a few for a paged list), once per distinct provider.
 - It never prints a key. Key files are read only to see that they are not empty; messages name the file or the
   environment variable, never the value. Provider messages are already redacted by the adapters.
 - It writes nothing: a missing data folder is reported, not created.
@@ -63,6 +65,12 @@ def _tts_check(cfg: TtsConfig, table: str) -> Any:
     return check_connection(cfg, table=table)
 
 
+def _model_list(target: Any) -> Any:
+    from news_digest import model_lists
+
+    return model_lists.fetch(target)
+
+
 def _tailscale(port: int) -> Any:
     from news_digest.web.security import detect_tailscale
 
@@ -79,6 +87,7 @@ class Probes:
     claude_auth: Callable[[], Any] = _claude_auth
     text_check: Callable[[TextConfig], Any] = _text_check
     tts_check: Callable[[TtsConfig, str], Any] = _tts_check
+    model_list: Callable[[Any], Any] = _model_list
     port_free: Callable[[int], bool] = port_free
     tailscale: Callable[[int], Any] = _tailscale
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
@@ -100,6 +109,7 @@ def run_doctor(config_arg: str | None, probes: Probes | None = None) -> list[Che
     checks += _check_data(cfg)
     checks += _check_text(cfg, p)
     checks += _check_tts(cfg, p)
+    checks += _check_models(cfg, p)
     checks += _check_server(cfg, p)
     return checks
 
@@ -326,6 +336,60 @@ def _check_tts(cfg: Config, p: Probes) -> list[Check]:
             out.append(Check(FAIL, name, str(e)))
         else:
             out.append(Check(OK, name, result.message))
+    return out
+
+
+def _check_models(cfg: Config, p: Probes) -> list[Check]:
+    """Every configured model against its provider's free list: one line per provider block. A model that the
+    list does not name is a warning (lists can be incomplete), never a failure."""
+    from news_digest import model_lists as ml
+
+    out = []
+    lists: dict[Any, Any] = {}  # target -> ModelList or ListError, so each provider is asked once
+    seen = set()
+    for section in ml.SECTIONS:
+        if section.startswith("tts") and not cfg.radio.enabled:
+            continue
+        found = ml.section_target(cfg, section)
+        if found is None or not found[1] or found in seen:
+            continue
+        seen.add(found)
+        target, models = found
+        name = f"{section} model"
+        if target.method == "claude_cli":
+            other = [m for m in models if m not in ml.CLAUDE_ALIASES]
+            out.append(
+                Check(
+                    INFO,
+                    name,
+                    f"{', '.join(other)} is not a Claude Code alias ({', '.join(ml.CLAUDE_ALIASES)}); "
+                    "claude_cli has no model list, so the CLI checks it at the first call",
+                )
+                if other
+                else Check(OK, name, f"{', '.join(models)}: Claude Code alias, the CLI resolves it")
+            )
+            continue
+        if target not in lists:
+            try:
+                lists[target] = p.model_list(target)
+            except ml.ListError as e:
+                lists[target] = e
+        result = lists[target]
+        if isinstance(result, ml.ListError):
+            out.append(Check(WARN, name, f"could not fetch the model list ({result}); the models are not checked"))
+            continue
+        missing = ml.unknown(models, result)
+        if missing:
+            out.append(
+                Check(
+                    WARN,
+                    name,
+                    f"{', '.join(missing)} not in the list of {result.source} ({len(result.ids)} "
+                    "models); lists can be incomplete, so check the id",
+                )
+            )
+        else:
+            out.append(Check(OK, name, f"{', '.join(models)} listed by {result.source}"))
     return out
 
 

@@ -10,6 +10,7 @@ import pytest
 
 from news_digest import cli, doctor
 from news_digest.doctor import FAIL, INFO, OK, WARN, Probes, run_doctor
+from news_digest.model_lists import ModelList
 from news_digest.ports import port_free
 from news_digest.textgen import openai_compat
 from news_digest.textgen.base import AuthError
@@ -63,6 +64,8 @@ def probes(calls: Calls, **changes) -> Probes:
         "claude_auth": claude_auth,
         "text_check": text_check,
         "tts_check": tts_check,
+        # no network: a list that names no model and gives no warning (tests/test_model_lists.py checks the lines)
+        "model_list": lambda target: ModelList((), "fake", listed=False),
         "port_free": port_free,
         "tailscale": lambda port: pytest.fail("tailscale is only checked in tailscale mode"),
         "environ": {},

@@ -8,6 +8,10 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Model ids in the docs and examples come from the providers' model lists now. `google/gemini-3-flash` (spec,
+  README and example config) does not exist on OpenRouter and is now `google/gemini-3.8-flash`; the source finder
+  example `anthropic/claude-sonnet-5-5` is now `anthropic/claude-sonnet-5.5`. `google/gemini-3.8-flash-tts` is
+  real: OpenRouter lists it with its speech models (`output_modalities=speech`), not in the default text list.
 - Source finder with `openai_compat` (OpenRouter): the search cap and the worst case are real now. The web search
   tool always uses the Exa engine, because OpenRouter ignores `max_uses` for a model's native search (a Gemini job
   made 37 searches with `search_max_uses = 3` and cost 0.54 USD against a 0.17 USD estimate). The request also
@@ -19,6 +23,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Model lists (W13): a "Fetch models" button on each provider block of Settings (text, each task override, TTS,
+  TTS fallback, source finder) fetches the provider's free model list for the saved settings and offers the ids
+  as choices of the model field (free text still works). A saved model that a fetched list does not name gets a
+  warning. `news-digest doctor` checks every configured model against its list. `claude_cli` offers the aliases
+  `fable`, `opus`, `sonnet` and `haiku`, and shows the id the last run resolved (now in the init event's job log
+  detail). Lists are kept in memory for 10 minutes; no model call, no quota.
 - Source finder (W11): "Find sources" in Settings > Sources asks a model with web search for news feeds that fit
   the profile and decision areas. The app checks each one (SSRF guard, a real RSS or Atom feed, at least 3 items in
   14 days, not paywall only, not a duplicate) before it is shown; Accept adds it to `sources.json`, Reject means it
