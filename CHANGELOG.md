@@ -8,6 +8,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Source finder (W11): "Find sources" in Settings > Sources asks a model with web search for news feeds that fit
+  the profile and decision areas. The app checks each one (SSRF guard, a real RSS or Atom feed, at least 3 items in
+  14 days, not paywall only, not a duplicate) before it is shown; Accept adds it to `sources.json`, Reject means it
+  is never proposed again. It runs only on demand, after the worst case cost is confirmed. New config table
+  `[source_finder]` (also in the provider form, with a "Test" button) and a `source_proposals` table. The model gets
+  its provider's web search tool and no other tool: the one exception to the "no tools" rule.
 - Feed pacing per host, `[fetch] min_interval_s` and `[fetch.host_min_interval_s]`: requests to Google News are
   2.5 s apart by default, other hosts are not spaced. A 429, or a 503 with Retry-After, is retried once, after
   Retry-After (at most 60 s) or 5 s. A paced host that still asks to wait gets no more requests in that run.

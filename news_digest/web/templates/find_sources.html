@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{#- The "Find sources" confirm page (spec section 10): what is sent, the worst case, and the start form. The job
+    starts only from this form (POST /api/jobs with confirm), never on its own. -#}
+{% block content %}
+      <section class="page-head start" aria-labelledby="find-h">
+        <div class="eyebrow">Settings · Sources</div>
+        <h1 class="page-title" id="find-h">Find sources</h1>
+        <p class="lede">A model with web search looks for news feeds that fit your profile and decision areas. The app then
+          checks every feed it names (a public RSS or Atom feed, with recent items, not paywall only, not one you
+          have). You accept or reject each proposal in Settings; nothing is added on its own.</p>
+      </section>
+
+      {% if profile_missing %}
+      <div class="callout" role="alert" data-finder-blocked>{{ icon("triangle-alert") }}<div>Write your profile in Settings first: the search is based on it.</div></div>
+      {% elif sources_check is none or sources_check.errors %}
+      <div class="callout" role="alert" data-finder-blocked>{{ icon("triangle-alert") }}<div>Fix sources.json in Settings first: the search needs its sections and current feeds.</div></div>
+      {% endif %}
+
+      <section class="card card-pad" aria-labelledby="sent-h">
+        <div class="card-head"><span class="icon-tile">{{ icon("info") }}</span><h2 id="sent-h">What is sent</h2></div>
+        <ul class="estimate">
+          <li>Provider <strong>{{ finder.text.method }}</strong> · model <strong>{{ finder.text.model }}</strong>, with its web search tool and no other tool</li>
+          <li>Your profile, your decision areas and the sections of sources.json</li>
+          <li>The URLs of your current sources and of {{ known_proposals }} earlier proposal{{ "s" if known_proposals != 1 }}, so they are not proposed again</li>
+          <li>At most {{ finder.max_candidates }} feeds are asked for; each needs {{ finder.min_recent_items }} items in the last 14 days</li>
+        </ul>
+      </section>
+
+      <section class="card card-pad" aria-labelledby="cost-h">
+        <div class="card-head"><span class="icon-tile">{{ icon("triangle-alert") }}</span><h2 id="cost-h">Worst case</h2></div>
+        <ul class="estimate" data-finder-estimate>
+          <li><strong>{{ estimate.calls }}</strong> model calls (one retry if the answer is not valid)</li>
+          {% if estimate.tokens is not none %}<li>At most {{ "{:,}".format(estimate.tokens) }} tokens</li>{% endif %}
+          <li>Up to {{ estimate.searches }} web searches</li>
+          <li>{% if estimate.cost_usd is not none %}At most ${{ "%.2f"|format(estimate.cost_usd) }}{% else %}Cost not known{% endif %}</li>
+        </ul>
+        {% if estimate.notes %}
+        <ul class="estimate-warnings">{% for n in estimate.notes %}<li>{{ icon("triangle-alert", "icon-sm") }}{{ n }}</li>{% endfor %}</ul>
+        {% endif %}
+        <form action="/api/jobs" method="post" class="btn-row">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="kind" value="source_finder">
+          <input type="hidden" name="confirm" value="1">
+          <button class="btn btn-primary" type="submit" data-start-finder{% if running %} disabled title="A job is running"{% elif profile_missing or sources_check is none or sources_check.errors %} disabled title="Fix the problem above first"{% endif %}>{{ icon("search", "icon-sm") }}Find sources</button>
+          <a class="btn btn-secondary" href="/settings#proposals">Cancel</a>
+        </form>
+      </section>
+{% endblock %}

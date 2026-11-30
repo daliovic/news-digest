@@ -97,6 +97,17 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 "news.google.com" = 2.5              # the default: Google News answers 429 to a burst of requests
 # A 429, or a 503 with Retry-After, is retried once, after Retry-After (at most 60 s, else no retry) or 5 s.
 
+# [source_finder]                    # optional: the provider of "Find sources" (section 10); these are the defaults
+# method = "claude_cli"              # claude_cli | openai_compat (OpenRouter only) | anthropic_compat
+# model = "sonnet"
+# max_candidates = 10                # candidates asked from the model per search (1 to 20)
+# min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
+# search_max_uses = 5                # web searches per model call (every method; claude_cli: extra turns)
+# search_max_results = 5             # results per search (OpenRouter only)
+# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01)
+# base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
+# api_key_file, api_key_env and [source_finder.prices] work as in [text].
+
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600

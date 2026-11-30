@@ -5,7 +5,7 @@ import pytest
 
 from news_digest.store import db
 
-TABLES = {"runs", "jobs", "feedback", "tts_usage", "prefs", "source_failures", "schema_version"}
+TABLES = {"runs", "jobs", "feedback", "tts_usage", "prefs", "source_failures", "source_proposals", "schema_version"}
 LATEST = len(db.load_migrations())  # the version of a new database
 NEXT = f"{LATEST + 1:04d}"  # the number of a test migration after the real ones
 
@@ -80,6 +80,10 @@ def test_tables_have_the_columns_of_spec_4_3(tmp_path):
     ]
     assert columns(conn, "prefs") == ["key", "value"]
     assert columns(conn, "source_failures") == ["source", "streak", "last_error", "last_run"]
+    assert columns(conn, "source_proposals") == [
+        "id", "url", "feed_url", "title", "site_name", "area", "section", "language", "reason", "check_ok",
+        "check_detail", "items", "recent_items", "status", "job_id", "created_at", "decided_at",
+    ]  # fmt: skip
     assert columns(conn, "schema_version") == ["version"]
     conn.close()
 

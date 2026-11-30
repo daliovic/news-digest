@@ -16,6 +16,8 @@ Inputs of the `radio_script` task (a dict):
 - `run_date`: the `datetime.date` of the digest;
 - `section_limit`: the per-section TTS limit check (`radio.script.provider_section_limit`).
 
+Inputs of the `source_finder` task: see `finder/candidates.py`.
+
 Fetched content goes inside `<untrusted_data>` as JSON lines. `<`, `>` and `&` are escaped in those lines, so
 an item can never close the block or open a new one.
 """
@@ -26,6 +28,7 @@ from functools import cache
 from importlib import resources
 from typing import Any
 
+from news_digest.finder.candidates import check_candidates
 from news_digest.pipeline.validate import check_digest, check_shortlist
 from news_digest.radio.script import WORDS_PER_MINUTE, check_script
 from news_digest.textgen.base import Task
@@ -151,6 +154,29 @@ def radio_check(data: Any, inputs: dict) -> list[str]:
     )
 
 
+def finder_system_prompt(inputs: dict) -> str:
+    areas, sections = inputs["areas"], inputs["sections"]
+    return render(
+        load_prompt("source_finder"),
+        {
+            "language": language_name(inputs["language"]),
+            "max_candidates": str(inputs["max_candidates"]),
+            "areas": "\n".join(f"- `{a.id}`: {a.title}" for a in areas),
+            "area_ids": ", ".join(f"`{a.id}`" for a in areas),
+            "sections": "\n".join(f"- `{k}`: {v}" for k, v in sections.items()),
+            "section_ids": ", ".join(f"`{k}`" for k in sections),
+        },
+    )
+
+
+def finder_user_input(inputs: dict) -> str:
+    """The profile and the known feed URLs (escaped JSON lines, like untrusted data, so no URL can close the
+    block). The section titles come from sources.json and are in the system prompt."""
+    profile = inputs["profile"].strip() or "(no profile)"
+    known = "\n".join(data_line({"url": url}) for url in inputs["known_urls"])
+    return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<known_feeds>\n{known}\n</known_feeds>\n"
+
+
 SHORTLIST = Task(
     name="shortlist",
     schema=load_schema("shortlist"),
@@ -175,4 +201,13 @@ RADIO_SCRIPT = Task(
     check=radio_check,
 )
 
-TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST, RADIO_SCRIPT)}
+SOURCE_FINDER = Task(
+    name="source_finder",
+    schema=load_schema("source_finder"),
+    system=finder_system_prompt,
+    user=finder_user_input,
+    check=check_candidates,
+    web_search=True,  # the one task that may get the provider's web search tool (spec section 10)
+)
+
+TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST, RADIO_SCRIPT, SOURCE_FINDER)}

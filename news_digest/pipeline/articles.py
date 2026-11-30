@@ -323,15 +323,21 @@ class Page:
 
 
 def get_page(
-    url: str, transport: Transport, guard: Guard = PUBLIC_WEB, *, deadline_s: float = ARTICLE_DEADLINE_S
+    url: str,
+    transport: Transport,
+    guard: Guard = PUBLIC_WEB,
+    *,
+    deadline_s: float = ARTICLE_DEADLINE_S,
+    accept: str = ACCEPT,
 ) -> Page:
     """GET a page and follow at most MAX_REDIRECTS redirects, checking every hop's URL with the guard (the
     guarded transport also checks every hop's addresses). All hops and the body share one deadline,
-    `deadline_s` from now. Raises Blocked, Paywall (HTTP 402), HTTPError, TimeoutError or a network error."""
+    `deadline_s` from now. `accept` is the Accept header (the source finder asks for feeds). Raises Blocked,
+    Paywall (HTTP 402), HTTPError, TimeoutError or a network error."""
     deadline = time.monotonic() + deadline_s
     for _ in range(MAX_REDIRECTS + 1):
         guard.check_url(url)
-        req = Request(url, headers={"Accept": ACCEPT}, follow_redirects=False, deadline=deadline)
+        req = Request(url, headers={"Accept": accept}, follow_redirects=False, deadline=deadline)
         try:
             return Page(url, transport(req))
         except urllib.error.HTTPError as e:

@@ -32,10 +32,16 @@ class Usage:
     input_tokens: int = 0
     output_tokens: int = 0
     cost_usd: float | None = None  # None when the method does not report a cost
+    web_searches: int = 0  # web searches the provider reports (source finder only)
 
     def __add__(self, other: "Usage") -> "Usage":
         cost = None if self.cost_usd is None or other.cost_usd is None else self.cost_usd + other.cost_usd
-        return Usage(self.input_tokens + other.input_tokens, self.output_tokens + other.output_tokens, cost)
+        return Usage(
+            self.input_tokens + other.input_tokens,
+            self.output_tokens + other.output_tokens,
+            cost,
+            self.web_searches + other.web_searches,
+        )
 
     def as_dict(self) -> dict[str, Any]:
         return {"input_tokens": self.input_tokens, "output_tokens": self.output_tokens, "cost_usd": self.cost_usd}
@@ -55,7 +61,7 @@ def priced(usage: Usage, cfg: TextConfig) -> Usage:
     if usage.input_tokens == 0 and usage.output_tokens == 0:
         return usage  # no token counts in the answer: a cost of 0 would be wrong
     cost = (usage.input_tokens * prices.input + usage.output_tokens * prices.output) / 1_000_000
-    return Usage(usage.input_tokens, usage.output_tokens, cost)
+    return Usage(usage.input_tokens, usage.output_tokens, cost, usage.web_searches)
 
 
 def unknown_cost_note(cfgs: list[TextConfig]) -> str | None:
@@ -128,8 +134,20 @@ class InvalidOutput(TextGenError):
 
 
 @dataclass(frozen=True)
+class WebSearch:
+    """The provider's web search tool, the one tool a model may get (the source finder, spec section 10).
+
+    `max_uses`: searches per call (claude_cli: extra turns; anthropic_compat: `max_uses`). `max_results`: results
+    per search (OpenRouter). Never file access, fetch or code execution."""
+
+    max_uses: int
+    max_results: int
+
+
+@dataclass(frozen=True)
 class AdapterRequest:
-    """What an adapter sends to the model. The adapter must not add tools, files or settings."""
+    """What an adapter sends to the model. The adapter must not add tools, files or settings. The one exception
+    is `web_search`: when it is set, the adapter adds its provider's web search tool, and nothing else."""
 
     task: str
     system: str
@@ -137,6 +155,7 @@ class AdapterRequest:
     schema: dict
     cfg: TextConfig
     attempt: int
+    web_search: WebSearch | None = None
 
 
 @dataclass(frozen=True)
@@ -155,6 +174,7 @@ class Task:
 
     `system(inputs)` returns the system prompt, `user(inputs)` the user input, and `check(data, inputs)` the
     list of rule errors (empty when the data is valid). The schema uses only the subset every provider accepts.
+    `web_search`: only a task marked True may be called with web search (the source finder).
     """
 
     name: str
@@ -162,6 +182,7 @@ class Task:
     system: Callable[[dict], str]
     user: Callable[[dict], str]
     check: Callable[[Any, dict], list[str]]
+    web_search: bool = False
 
 
 @dataclass(frozen=True)
@@ -182,13 +203,17 @@ def generate(
     *,
     adapter: Adapter | None = None,
     run_dir: Path | None = None,
+    web_search: WebSearch | None = None,
 ) -> TextResult:
     """Run one task: prompt, call, parse, validate, and one retry with the error list.
 
-    Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes adapter errors
-    (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry.
+    `web_search` gives the model its provider's web search tool; only a task marked `web_search=True` may get it
+    (a ValueError otherwise). Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes
+    adapter errors (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry.
     """
     spec = task if isinstance(task, Task) else get_task(task)
+    if web_search is not None and not spec.web_search:
+        raise ValueError(f"task {spec.name} may not use web search")
     if adapter is None:
         adapter = adapter_for(cfg)
     system = spec.system(inputs)
@@ -206,7 +231,7 @@ def generate(
             if run_dir is not None:
                 _write_inputs(run_dir, spec.name, cfg, system, users)
             on_event({"type": "detail", "task": spec.name, "detail": f"calling the model (attempt {attempt})"})
-            request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt)
+            request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt, web_search)
             response = adapter.complete(request, on_event, cancel)
             usage = usage + response.usage
             raw_path = _write_output(run_dir, spec.name, attempt, response.text) if run_dir is not None else None
@@ -331,6 +356,7 @@ __all__ = [
     "TextResult",
     "Timeout",
     "Usage",
+    "WebSearch",
     "adapter_for",
     "generate",
     "get_task",

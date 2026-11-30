@@ -5,7 +5,9 @@
 - `json_schema`: `response_format: {type: "json_schema", json_schema: {name, strict: true, schema}}`;
 - `json_object`: `response_format: {type: "json_object"}` (valid JSON, the schema is only in the prompt);
 - `none`: no `response_format` (prompt and validation only).
-The body has `max_tokens` (from `max_output_tokens` of the task config) and never has `tools`. The key goes in
+The body has `max_tokens` (from `max_output_tokens` of the task config) and no `tools`, except for a request with
+`web_search` (the source finder, spec section 10): then `tools` holds only OpenRouter's server tool
+`openrouter:web_search` (OpenRouter only; the `web` plugin and the `:online` suffix are deprecated). The key goes in
 `Authorization: Bearer`; with no key configured (a local server), no Authorization header is sent.
 
 The "Test" check never calls a model: OpenRouter `GET /key` checks the key; any other server gets
@@ -45,11 +47,13 @@ from news_digest.textgen.http_api import (
 )
 
 OPENROUTER_HOST = "openrouter.ai"
+WEB_SEARCH_TOOL = "openrouter:web_search"
 HINT_400 = "if this server does not support json_schema, set structured to json_object or none"
 
 
 def request_body(request: AdapterRequest) -> dict[str, Any]:
-    """The Chat Completions body. Only these keys are ever sent: no tools, no files, no other settings."""
+    """The Chat Completions body. Only these keys are ever sent: no tools (but OpenRouter's web search server tool
+    for a request with `web_search`), no files, no other settings."""
     cfg = request.cfg
     if cfg.token_param not in TOKEN_PARAMS:
         raise ConfigError(f"unknown token_param {cfg.token_param!r} for openai_compat")
@@ -70,6 +74,13 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         body["response_format"] = {"type": "json_object"}
     elif cfg.structured != "none":
         raise ConfigError(f"unknown structured mode {cfg.structured!r} for openai_compat")
+    if request.web_search is not None:
+        if host_of(cfg.base_url or "") != OPENROUTER_HOST:
+            raise ConfigError("web search with openai_compat needs OpenRouter (base_url on openrouter.ai)")
+        search = request.web_search
+        body["tools"] = [
+            {"type": WEB_SEARCH_TOOL, "parameters": {"max_results": search.max_results, "max_uses": search.max_uses}}
+        ]
     return body
 
 
@@ -151,7 +162,11 @@ def _usage(data: dict) -> Usage:
         return Usage()
     cost = usage.get("cost")  # OpenRouter reports the cost in USD credits; it wins over [text.prices]
     cost_usd = float(cost) if isinstance(cost, int | float) and not isinstance(cost, bool) else None
-    return Usage(int_or_zero(usage.get("prompt_tokens")), int_or_zero(usage.get("completion_tokens")), cost_usd)
+    server = usage.get("server_tool_use_details")
+    searches = int_or_zero(server.get("web_search_requests")) if isinstance(server, dict) else 0
+    return Usage(
+        int_or_zero(usage.get("prompt_tokens")), int_or_zero(usage.get("completion_tokens")), cost_usd, searches
+    )
 
 
 def check_connection(

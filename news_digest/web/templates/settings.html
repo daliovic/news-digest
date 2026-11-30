@@ -191,6 +191,49 @@
             {% endif %}
           </div>
         </form>
+        {#- Source finder (spec section 10): the model's text is shown escaped, and its URL as text, never a link. -#}
+        <div class="card" id="proposals" data-proposals>
+          <div class="card-head pad">
+            <span class="icon-tile">{{ icon("search") }}</span>
+            <div class="row-main">
+              <div class="row-title">Find new sources</div>
+              <div class="row-meta"><span>A model with web search proposes feeds for your profile and areas; the app checks each one first.</span></div>
+            </div>
+            <a class="btn btn-secondary btn-sm" href="/settings/sources/find" data-find-sources>{{ icon("search", "icon-sm") }}Find sources</a>
+          </div>
+          {% if form == "proposals" and errors %}<div class="card-pad">{{ form_errors("proposals") }}</div>{% endif %}
+          {% if proposals %}
+          <ul class="list">
+            {% for p in proposals %}
+            <li data-proposal="{{ p.id }}">
+              <div class="row-main">
+                <div class="row-title">{{ p.name }}</div>
+                <div class="row-meta"><span class="mono">{{ p.feed_url }}</span></div>
+                <div class="row-meta"><span>{{ p.area }}</span><span>{{ p.language }}</span><span>{{ p.check_detail }}</span></div>
+                <p class="muted">{{ p.reason }}</p>
+              </div>
+              <div class="row-end proposal-actions">
+                <form action="/settings/sources/proposals/{{ p.id }}/accept" method="post">
+                  <input type="hidden" name="token" value="{{ token }}">
+                  <label class="sr-only" for="section-{{ p.id }}">Section</label>
+                  <select class="select" id="section-{{ p.id }}" name="section"{% if not source_sections %} disabled{% endif %}>
+                    {% if p.section not in source_sections %}<option value="" selected>Choose a section</option>{% endif %}
+                    {% for sid, title in source_sections.items() %}<option value="{{ sid }}"{% if sid == p.section %} selected{% endif %}>{{ title }}</option>{% endfor %}
+                  </select>
+                  <button class="btn btn-primary btn-sm" type="submit"{% if not source_sections %} disabled title="Fix sources.json first"{% endif %}>{{ icon("check", "icon-sm") }}Accept</button>
+                </form>
+                <form action="/settings/sources/proposals/{{ p.id }}/reject" method="post">
+                  <input type="hidden" name="token" value="{{ token }}">
+                  <button class="btn btn-secondary btn-sm" type="submit">{{ icon("x", "icon-sm") }}Reject</button>
+                </form>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No proposals waiting. Find sources asks for new feeds; it runs only when you start it.</p>
+          {% endif %}
+        </div>
       </section>
 
       <section aria-labelledby="providers-h">
@@ -268,6 +311,23 @@
           </div>
           {% if not providers.error %}
           {{ provider_sections(providers.tts_fallback_sections, fold_first=true) }}
+          {% endif %}
+          <div class="provider" data-provider-block="source_finder">
+            <span class="icon-tile">{{ icon("search") }}</span>
+            <div>
+              <div class="row-title">Source finder: {{ cfg.source_finder.text.method }}</div>
+              <div class="kv">
+                <span>Model <b>{{ cfg.source_finder.text.model }}</b></span>
+                <span>Feeds asked <b>{{ cfg.source_finder.max_candidates }}</b></span>
+                {% if cfg.source_finder.text.base_url %}<span>Server <b>{{ cfg.source_finder.text.base_url }}</b></span>{% endif %}
+                {% if cfg.source_finder.text.api_key_file %}<span>Key <b>{{ cfg.source_finder.text.api_key_file }}</b></span>{% endif %}
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" data-provider-test="source_finder">Test</button>
+            <div class="result muted" data-test-result="source_finder" role="status">Not tested since the app started. The test calls no model and makes no search. It checks the saved settings.</div>
+          </div>
+          {% if not providers.error %}
+          {{ provider_sections(providers.finder_sections) }}
           {% if not providers.read_only %}
           <div class="form-foot card-pad">
             <button class="btn btn-primary" type="submit">Save providers</button>

@@ -17,8 +17,9 @@ import os
 import re
 import stat
 import tomllib
+import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -36,6 +37,8 @@ API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
 TEXT_TASKS = ("shortlist", "digest", "radio_script")
+FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
+OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
 REMOTE_ACCESS_MODES = ("off", "tailscale")
 SCRIPT_RULES = ("msa-tunisia", "plain")
 TTS_PROVIDERS = ("gemini", "openai_compat")
@@ -192,6 +195,23 @@ class FetchConfig:
         return self.host_min_interval_s.get(host or "", self.min_interval_s)
 
 
+def _finder_text() -> TextConfig:
+    return TextConfig(model="sonnet", models=("sonnet",))
+
+
+@dataclass(frozen=True)
+class SourceFinderConfig:
+    """[source_finder]: the provider of "Find sources" (spec section 10). `text` holds the method, model, limits,
+    key and prices, read like a [text] table. The model gets the provider's web search tool and nothing else."""
+
+    text: TextConfig = field(default_factory=_finder_text)
+    max_candidates: int = 10  # candidates asked from the model per job
+    min_recent_items: int = 3  # items a feed needs in the last 14 days
+    search_max_uses: int = 5  # web searches per call (claude_cli: extra turns; anthropic_compat: max_uses)
+    search_max_results: int = 5  # results per search (OpenRouter)
+    search_price_usd: float | None = None  # USD per web search, for the estimate and the cost
+
+
 @dataclass(frozen=True)
 class Config:
     path: Path
@@ -206,6 +226,7 @@ class Config:
     reddit: RedditConfig | None = None  # None: no [reddit] table, so reddit sources are skipped
     fetch: FetchConfig = field(default_factory=FetchConfig)
     text_tasks: Mapping[str, TextConfig] = field(default_factory=dict)
+    source_finder: SourceFinderConfig = field(default_factory=SourceFinderConfig)
     warnings: tuple[str, ...] = ()
 
     def text_for(self, task: str) -> TextConfig:
@@ -222,7 +243,19 @@ DEFAULT_AREAS = (
     Area("life", "Daily life"),
 )
 
-TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts", "reddit", "fetch"}
+TOP_KEYS = {
+    "data_dir",
+    "timezone",
+    "language",
+    "server",
+    "digest",
+    "text",
+    "radio",
+    "tts",
+    "reddit",
+    "fetch",
+    "source_finder",
+}
 SERVER_KEYS = {"port", "local_port", "remote_access", "allowed_logins", "hosts"}
 DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
 AREA_KEYS = {"id", "title"}
@@ -274,6 +307,7 @@ TTS_FALLBACK_KEYS = TTS_KEYS - {"fallback"}
 PRICE_KEYS = {"checked", "input", "output"}
 REDDIT_KEYS = {"client_id", "client_secret_file", "client_secret_env", "user_agent_user"}
 FETCH_KEYS = {"min_interval_s", "host_min_interval_s"}
+FINDER_KEYS = {"max_candidates", "min_recent_items", "search_max_uses", "search_max_results", "search_price_usd"}
 
 _MISSING = object()
 
@@ -349,6 +383,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         reddit_table = c.table(data, "reddit", "")
         reddit = _parse_reddit(c, reddit_table) if isinstance(data["reddit"], dict) else None
     fetch = _parse_fetch(c, c.table(data, "fetch", ""))
+    finder = _parse_source_finder(c, c.table(data, "source_finder", ""))
 
     if c.errors:
         raise ConfigError(c.errors)
@@ -356,6 +391,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if tts.fallback is not None:
         key_files.append(("tts.fallback.api_key_file", tts.fallback.api_key_file))
     key_files += [(f"text.tasks.{t}.api_key_file", tc.api_key_file) for t, tc in tasks.items()]
+    key_files.append(("source_finder.api_key_file", finder.text.api_key_file))
     if reddit is not None:
         key_files.append(("reddit.client_secret_file", reddit.client_secret_file))
     warnings = _key_file_warnings(path, key_files)
@@ -372,6 +408,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         reddit=reddit,
         fetch=fetch,
         text_tasks=tasks,
+        source_finder=finder,
         warnings=tuple(warnings),
     )
 
@@ -420,7 +457,7 @@ def ensure_data_dir(cfg: Config) -> Path:
     `mkdir(parents=True)` gives the mode only to the last folder, so each sub-folder is made on its own.
     """
     cfg.data_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-    for sub in ("runs", "cache", "cache/tts"):
+    for sub in ("runs", "cache", "cache/tts", "finder"):
         (cfg.data_dir / sub).mkdir(mode=0o700, exist_ok=True)
     return cfg.data_dir
 
@@ -654,6 +691,50 @@ def _parse_fetch(c: "_Checker", t: dict) -> FetchConfig:
             continue
         hosts[host] = float(value)
     return FetchConfig(default, hosts)
+
+
+def _parse_source_finder(c: "_Checker", t: dict) -> SourceFinderConfig:
+    """[source_finder]: the [text] keys (but `models`) for the provider, plus the finder's own keys."""
+    p = "source_finder."
+    d = SourceFinderConfig()
+    if "models" in t:
+        c.error(p + "models", "unknown key (the source finder uses one model: set model)")
+    text_part = {k: v for k, v in t.items() if k not in FINDER_KEYS and k != "models"}
+    text = _parse_text(c, text_part, p, d.text, top=False)
+    if isinstance(text.model, str):
+        text = replace(text, models=(text.model,))
+    if "method" in t and text.method not in FINDER_METHODS:
+        c.error(p + "method", f"must be one of: {', '.join(FINDER_METHODS)} (codex_cli comes later)")
+    if text.method == "openai_compat" and text.base_url and _url_host(text.base_url) != OPENROUTER_HOST:
+        c.error(
+            p + "base_url",
+            "must be an OpenRouter URL (https://openrouter.ai/api/v1): web search for openai_compat uses "
+            "OpenRouter's openrouter:web_search tool",
+        )
+    if text.method == "anthropic_compat":
+        # Web search always returns citations, and the Messages API refuses citations together with
+        # output_config.format (400): the answer is JSON text, checked by the app. An unset key means "none".
+        if t.get("structured") == "json_schema":
+            c.error(
+                p + "structured",
+                'must be "none" for anthropic_compat: web search adds citations, which the API refuses with '
+                "json_schema output (the app checks the JSON answer itself)",
+            )
+        elif "structured" not in t:
+            text = replace(text, structured="none")
+    price = c.get(t, "search_price_usd", p, "float", None, check=_float_range(0.0, 100.0))
+    return SourceFinderConfig(
+        text=text,
+        max_candidates=c.get(t, "max_candidates", p, "int", d.max_candidates, check=_int_range(1, 20)),
+        min_recent_items=c.get(t, "min_recent_items", p, "int", d.min_recent_items, check=_int_range(1, 50)),
+        search_max_uses=c.get(t, "search_max_uses", p, "int", d.search_max_uses, check=_int_range(1, 20)),
+        search_max_results=c.get(t, "search_max_results", p, "int", d.search_max_results, check=_int_range(1, 25)),
+        search_price_usd=float(price) if price is not None else None,
+    )
+
+
+def _url_host(url: str) -> str:
+    return (urllib.parse.urlsplit(url).hostname or "").lower()
 
 
 def _parse_prices(c: "_Checker", parent: dict, prefix: str) -> tuple[dt.date, float, float] | None:
@@ -968,6 +1049,7 @@ __all__ = [
     "RadioConfig",
     "RedditConfig",
     "ServerConfig",
+    "SourceFinderConfig",
     "TextConfig",
     "TtsConfig",
     "TtsPrices",

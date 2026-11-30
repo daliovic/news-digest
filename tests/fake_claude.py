@@ -13,6 +13,8 @@ The tests copy it to `<tmp>/bin/claude` and put that folder first on PATH. Envir
 - FAKE_CLAUDE_MARKER: a text put in an assistant text block and in the tool_use input (success mode).
 - FAKE_CLAUDE_API_KEY_SOURCE: the `apiKeySource` of the init event ("none" by default).
 - FAKE_CLAUDE_AUTH: "in" (default) or "out", the answer of `claude auth status --json`.
+- FAKE_CLAUDE_TOOLS: the tools of the init event, comma separated ("StructuredOutput" by default).
+- FAKE_CLAUDE_WEB_SEARCHES: a number put in the result's `usage.server_tool_use.web_search_requests`.
 """
 
 import json
@@ -64,6 +66,9 @@ def result(**fields):
             "output_tokens": 40,
         },
     }
+    searches = os.environ.get("FAKE_CLAUDE_WEB_SEARCHES")
+    if searches:
+        base["usage"]["server_tool_use"] = {"web_search_requests": int(searches)}
     base.update(fields)
     emit(base)
 
@@ -114,7 +119,7 @@ def main():
         init(tools=("Bash", "StructuredOutput"))
         time.sleep(30)
         return 0
-    init()
+    init(tools=tuple(os.environ.get("FAKE_CLAUDE_TOOLS", "StructuredOutput").split(",")))
     if MODE == "logged_out":
         result(is_error=True, result="Not logged in · Please run /login", total_cost_usd=0, usage={})
         return 1

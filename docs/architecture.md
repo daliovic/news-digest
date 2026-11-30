@@ -14,7 +14,7 @@ Goals:
 - Daly and a few friends. Each friend runs their own copy on their own machine, with their own agent or API keys.
 - Simple and boring: Python, server-rendered HTML, files plus SQLite, one install command.
 - The same pipeline for every text method: Claude Code, Codex, OpenAI-compatible APIs, Anthropic-compatible APIs.
-- Fetched content is untrusted. No model ever gets tools.
+- Fetched content is untrusted. No model ever gets tools, except web search for the source finder (3.8).
 
 Non-goals (for now):
 
@@ -66,6 +66,8 @@ news_digest/
                     # quota.py, cache.py, check.py (dropped text), audio.py (WAV), http.py, fake.py,
                     # connection.py (the no-quota "Test" check)
   radio/            # script.py (radio_script task + checks), assemble.py (join sections), mix.py (music)
+  finder/           # source finder (3.8): check.py (feed checks), proposals.py (table), job.py (the job),
+                    # sources_edit.py (accept: add a feed to sources.json), estimate.py (worst case)
   jobs.py           # job runner, cancel, events
   scheduler.py      # daily run with catch-up
   web/              # app.py (routes), security.py, views.py (display data), settings.py (forms, "Test"),
@@ -120,7 +122,7 @@ tests/
 
 ### 3.3 Jobs and scheduler
 
-- `jobs.py` runs one job at a time (`digest` or `radio`). A job row in SQLite holds its state. Each job writes its
+- `jobs.py` runs one job at a time (`digest`, `radio` or `source_finder`). A job row in SQLite holds its state. Each job writes its
   own event file `runs/<run_id>/jobs/<job_id>.jsonl`: `stage`, `detail`, `warning`, `error`, `done` (with tokens and
   cost when known).
 - The app runs as one uvicorn process with one worker (the job runner lives in that process).
@@ -147,6 +149,8 @@ tests/
   spends quota on its own. A `radio` job (T7.1) works on an existing run (`run_id`, with `rewrite_script` or
   `section`) and gets its TTS provider from `JobRunner(tts_provider=...)` in the job thread; it holds the same
   lock and follows the same cancel and `shutdown()` rules (the TTS wait, the stages and the mix check the flag).
+  A `source_finder` job (3.8) has no run: its event file is `<data_dir>/finder/<job_id>/events.jsonl`, next to
+  the model's `inputs/` and `outputs/`. It holds the same lock, and nothing starts it but a confirmed request.
 - `scheduler.py`: one scheduled attempt per day (in `timezone`), whatever its result. A failed scheduled run is not
   retried automatically, so a broken config cannot loop or spend quota on every restart. At the configured time,
   start a digest run if there is no job with `trigger = schedule` today (in `timezone`). A manual run earlier that
@@ -267,7 +271,17 @@ user input, JSON schema) into text plus usage:
 | `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt> --max-turns 3 --setting-sources ""`, input on stdin. `--setting-sources ""` keeps the user's CLAUDE.md, memory and hooks out while a subscription login still works; `--safe-mode` is the fallback (confirmed in the T2.2 pre-check with Claude Code 2.1.331). The answer is the `structured_output` field of the `result` event; when it is missing, the result text goes to `generate()`, which retries once and then raises `InvalidOutput`. The call stops (`ConfigError`) when the `init` event lists any tool except `StructuredOutput`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment, so it always uses the subscription login (Daly, 2026-11-28); an `apiKeySource` other than "none" in the `init` event gives a warning | empty temp folder as cwd (the system prompt file sits outside it), own process group, no tools, no MCP, no user settings |
 | `openai_compat` | `POST {base_url}/chat/completions` with `response_format` json_schema (or json_object, or none) | no `tools` field |
 | `anthropic_compat` | `POST {base_url}/v1/messages` with `output_config.format` when supported | no `tools` field |
-| `codex_cli` (after MVP) | `codex exec --sandbox read-only -a never --skip-git-repo-check --ephemeral --json --output-schema ... -C <temp>` with web search off | read-only sandbox, temp folder |
+| `codex_cli` (after MVP, also for the source finder with M12) | `codex exec --sandbox read-only -a never --skip-git-repo-check --ephemeral --json --output-schema ... -C <temp>` with web search off | read-only sandbox, temp folder |
+
+The source finder task (3.8) is the one exception to "no tools": `generate(..., web_search=WebSearch(...))` puts
+a `WebSearch` value in the `AdapterRequest`, and only a task marked `web_search=True` may get it (`generate()`
+refuses it for any other task). With it, `claude_cli` adds `--tools WebSearch --allowedTools WebSearch` (and
+accepts `WebSearch` in the `init` event), `anthropic_compat` adds the `web_search_20250305` server tool, and
+`openai_compat` adds OpenRouter's `openrouter:web_search` server tool (OpenRouter only). Without it, every adapter
+sends what the table above says. No adapter ever adds file access, fetch or code execution. For the source finder,
+`anthropic_compat` runs with `structured = "none"` (web search adds citations, which the API refuses with
+`output_config.format`), continues a `pause_turn` with only the searches left, and `openrouter:web_search` gets
+`max_results` and `max_uses`.
 
 Schemas use only the subset every provider accepts (types, enum, required, `additionalProperties: false`, nullable
 via `anyOf` with null). Lengths and counts are checked in app code.
@@ -397,6 +411,27 @@ job with "try again in a minute"; section requests are spaced by `[tts] min_inte
 "Try again" right after a job also waits; and the UI calls the number "local count" because
 other use of the same key is not seen), no automatic retry, a cost estimate before every job, prices in config with a "checked on" date.
 
+### 3.8 Source finder (W11)
+
+Spec section 10 has the rules. The flow of one job (`finder/job.py`, `run_finder`):
+
+1. **Context**: the profile, `[digest] areas`, the sections and source URLs of `sources.json`, and every URL in
+   `source_proposals` that is pending, accepted or rejected (so they are not asked for again).
+2. **Search**: the `source_finder` task with `[source_finder]` (`cfg.source_finder.text`, a `TextConfig`) and
+   `web_search`, through `generate()` (one retry on invalid output). Inputs and outputs go to
+   `<data_dir>/finder/<job_id>/`.
+3. **Check** (`finder/check.py`): each candidate in turn, without a model: known URL, then a GET through
+   `articles.guarded_transport(PUBLIC_WEB)` with `articles.get_page` (every hop checked, 30 s, 5 MB), paced per
+   host with `fetch.HostGate` and `fetch.send_with_retry`, parsed with `fetch.parse_rss`, then the recent items,
+   paywall and duplicate rules. The guard is a value, so tests pass one that allows their 127.0.0.1 server.
+4. **Save** (`finder/proposals.py`): one row per candidate in `source_proposals` (migration 0003): `proposed`
+   or `failed` with the reason. A URL that was `rejected` or is `proposed` or `accepted` is never stored twice.
+
+The pages: Settings > Sources lists the pending proposals; Accept (`finder/sources_edit.py`) adds the feed to
+`sources.json` after `parse_sources` passes and writes it with a temp file and rename; Reject marks the row.
+"Find sources" opens a confirm page with the worst case (`finder/estimate.py`, no network call), and the job API
+refuses a source finder job without `confirm: true`.
+
 ## 4. Storage
 
 All user data lives in two places:
@@ -405,6 +440,7 @@ All user data lives in two places:
 ~/.config/news-digest/config.toml      # settings and provider config (no secrets, only key file paths)
 ~/.local/share/news-digest/            # data_dir (configurable)
   app.db                               # SQLite, WAL mode
+  finder/<job_id>/                     # source finder jobs: events.jsonl, inputs/, outputs/
   profile.md                           # the reader profile (editable in the app)
   sources.json                         # feeds (editable in the app)
   runs/<run_id>/                       # run_id = YYYY-MM-DD-HHMM in the configured time zone
@@ -416,7 +452,7 @@ All user data lives in two places:
 ```
 
 SQLite tables: `runs`, `jobs`, `feedback`, `tts_usage` (quota counter), `prefs` (settings edited in the app),
-`source_failures` (sources that failed in the last runs in a row). Full
+`source_failures` (sources that failed in the last runs in a row), `source_proposals` (source finder). Full
 definitions are in [spec.md, section 4](spec.md#4-data-model). Run artifacts and audio are never stored in the
 database. Backup is one copy of the two folders.
 
@@ -519,7 +555,11 @@ Model: one install per friend, single user, no accounts, no passwords.
   returns key file contents.
 - **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
   today), so `/media/{run_id}` cannot read outside the data folder.
-- **Untrusted content**: no model has tools. Agent CLIs run in an empty temp folder with tools and MCP off. Data is
+- **Untrusted content**: no model has tools, with one exception: the source finder gets its provider's web
+  search and nothing else (no file access, no fetch, no code execution; spec section 10). Web pages can try to
+  steer it, so its output is only candidate URLs and short labels, which the app checks through the SSRF guard
+  before they are shown (as escaped text; the URL is not a link) and which change nothing until Daly accepts one.
+  Agent CLIs run in an empty temp folder with tools and MCP off. Data is
   sent inside `<untrusted_data>` as JSON lines, and the prompt says it is data, never instructions. Output can only
   link refs the app fetched. Templates escape all text. The model gets no file paths, settings or keys.
 - **Spend**: Claude `--max-budget-usd`, per-call timeouts, TTS quota counter and no auto-retry, cost estimate shown

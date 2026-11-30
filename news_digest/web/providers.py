@@ -1,8 +1,8 @@
 """The Settings provider form: which config keys it edits, how it shows them and how a save is checked.
 
 Spec section 3 ("Edited in Settings") lists the keys. Each config table is a `Section` with a small list of
-`Field`s; the template and the parser both read that list, so a new provider table (like the TTS fallback, or a
-source finder later) is one more `Section` here plus its keys in `config.py`.
+`Field`s; the template and the parser both read that list, so a new provider table is one more `Section`
+here plus its keys in `config.py`. The TTS fallback and `[source_finder]` (W11) were added this way.
 
 Safety rules (architecture sections 5 and 7):
 - Key fields hold a file path or an environment variable name. A key file is never opened: only its mode is read
@@ -23,6 +23,7 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
+    FINDER_METHODS,
     SECRET_VALUE,
     STRUCTURED_MODES,
     TEXT_METHODS,
@@ -182,7 +183,60 @@ TTS_FALLBACK_SECTIONS = (
         note="Prices of the fallback model. Leave all three empty to remove them.",
     ),
 )
-SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS
+
+
+class _FinderDefaults:
+    """The placeholders of the [source_finder] block: its own keys, else the keys of its `text` part."""
+
+    def __init__(self, cfg: Config):
+        self._finder = cfg.source_finder
+
+    def __getattr__(self, name: str) -> Any:
+        if hasattr(self._finder, name):
+            return getattr(self._finder, name)
+        return getattr(self._finder.text, name)
+
+
+FINDER_FIELDS = (
+    Field("method", "Method", widget="select", choices=FINDER_METHODS, help="Each with its web search tool only."),
+    Field("model", "Model"),
+    Field("base_url", "Server URL", help="openai_compat: OpenRouter only (https://openrouter.ai/api/v1)."),
+    *(f for f in _text_fields(top=False) if f.key not in ("method", "model", "base_url")),
+    Field("max_candidates", "Feeds asked for", kind="int", widget="number", help="1 to 20 per search."),
+    Field("min_recent_items", "Recent items needed", kind="int", widget="number", help="In the last 14 days."),
+    Field(
+        "search_max_uses",
+        "Searches per call",
+        kind="int",
+        widget="number",
+        help="Every method (claude_cli: extra turns).",
+    ),
+    Field("search_max_results", "Results per search", kind="int", widget="number", help="OpenRouter only."),
+    Field(
+        "search_price_usd",
+        "Price per search (USD)",
+        kind="float",
+        widget="number",
+        help="For the estimate and the cost, for example 0.01 for Anthropic.",
+    ),
+)
+FINDER_SECTIONS = (
+    Section(
+        "source_finder",
+        "Source finder",
+        FINDER_FIELDS,
+        defaults=_FinderDefaults,
+        test="source_finder",
+        note="The model of Find sources. It gets web search and no other tool.",
+    ),
+    Section(
+        "source_finder.prices",
+        "Source finder prices",
+        PRICE_FIELDS,
+        note="API methods only. They belong to the [source_finder] model. Leave all three empty to remove them.",
+    ),
+)
+SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTIONS
 
 
 def all_fields() -> list[tuple[Section, Field]]:

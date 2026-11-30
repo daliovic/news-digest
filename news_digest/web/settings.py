@@ -185,6 +185,16 @@ def failing_sources(failing: list[Failing], text: str | None, muted: set[str]) -
     return [f for f in failing if f.source in fetched]
 
 
+def source_sections(text: str | None) -> dict[str, str]:
+    """The sections of sources.json (id to title) for the Accept select, or none when it does not pass the checks."""
+    if not text:
+        return {}
+    try:
+        return dict(parse_sources(json.loads(text), "sources.json").sections)
+    except (json.JSONDecodeError, SourcesError):
+        return {}
+
+
 def sources_summary(sources: Any) -> str:
     reddit = sum(1 for s in sources.sources if s.type == "reddit")
     feeds = len(sources.sources) - reddit
@@ -235,17 +245,22 @@ class ProviderChecks:
         self.environ = environ
 
     def run(self, kind: str) -> ProviderResult:
+        """`kind`: text, tts, tts_fallback or source_finder (the free text check, on `[source_finder]`)."""
         checks: dict[str, Callable[[], ProviderResult]] = {
             "text": self.text,
             "tts": self.tts,
             "tts_fallback": self.tts_fallback,
+            "source_finder": lambda: self.text_check(self.cfg.source_finder.text),
         }
         return checks[kind]()
 
     def text(self) -> ProviderResult:
+        return self.text_check(self.cfg.text)
+
+    def text_check(self, cfg: Any) -> ProviderResult:
+        """The free check of one text config (a `TextConfig`): no model call, no search, no quota."""
         from news_digest.textgen.base import TextGenError
 
-        cfg = self.cfg.text
         try:
             if cfg.method == "claude_cli":
                 from news_digest.textgen.claude_cli import ClaudeCli

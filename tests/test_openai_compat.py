@@ -5,7 +5,8 @@ import threading
 
 import pytest
 
-from news_digest.textgen.base import AuthError, ConfigError, ProviderError, Timeout, Usage
+from news_digest.textgen.base import AdapterRequest, AuthError, ConfigError, ProviderError, Timeout, Usage, WebSearch
+from news_digest.textgen.http_api import HttpResponse
 from news_digest.textgen.openai_compat import OpenAICompat, check_connection, request_body
 from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
@@ -202,3 +203,39 @@ def test_check_other_server_lists_models_and_says_key_not_checked():
     assert transport.sent[0].timeout_s == 30
     assert result.key_checked is False
     assert result.message == "api.example.test answered GET /models, 2 models listed (key not checked)"
+
+
+# web search (the source finder only, spec section 10)
+
+SEARCH = WebSearch(max_uses=4, max_results=6)
+OPENROUTER = "https://openrouter.ai/api/v1"
+
+
+def search_request(cfg):
+    return AdapterRequest("source_finder", "system prompt", "user input", SCHEMA, cfg, 1, SEARCH)
+
+
+def test_web_search_body_has_only_the_openrouter_server_tool():
+    body = request_body(search_request(text_cfg("openai_compat", base_url=OPENROUTER)))
+    assert body["tools"] == [{"type": "openrouter:web_search", "parameters": {"max_results": 6, "max_uses": 4}}]
+    assert "plugins" not in body and ":online" not in body["model"]
+    text = json.dumps(body)
+    for word in ("function", "code_interpreter", "file_search", "web_fetch"):
+        assert word not in text
+
+
+def test_web_search_needs_openrouter():
+    with pytest.raises(ConfigError, match="OpenRouter"):
+        request_body(search_request(text_cfg("openai_compat")))
+
+
+def test_web_search_usage_counts_searches():
+    data = {
+        "choices": [{"message": {"role": "assistant", "content": '{"for_you": []}'}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 900, "completion_tokens": 30, "cost": 0.021,
+                  "server_tool_use_details": {"web_search_requests": 3}},
+    }  # fmt: skip
+    transport = FakeTransport([HttpResponse(200, json.dumps(data).encode(), {})])
+    cfg = text_cfg("openai_compat", base_url=OPENROUTER)
+    response = OpenAICompat(transport, ENV).complete(search_request(cfg), lambda e: None, threading.Event())
+    assert response.usage == Usage(900, 30, 0.021, 3)
