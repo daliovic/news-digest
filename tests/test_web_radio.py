@@ -5,6 +5,7 @@ import datetime as dt
 import json
 import os
 import re
+import shutil
 
 import pytest
 from starlette.testclient import TestClient
@@ -16,7 +17,7 @@ from news_digest.tts import create_provider
 from news_digest.web import app as web_app
 from tests.job_helpers import WAIT_S, Clock
 from tests.radio_helpers import RUN, TtsFactory, fake_text, has_ffmpeg
-from tests.web_data import V1_RUNS, make_config, make_data_dir
+from tests.web_data import V1_RUNS, V2_EARLIER, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 TOKEN = "tok"
@@ -186,13 +187,51 @@ def test_home_radio_and_run_pages_link_the_episode(data_dir):
     assert f'href="/r/{RUN}/radio"' in radio
     r = site.client.get(f"/radio?run={RUN}", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == f"/r/{RUN}/radio"
-    jobs = site.client.get("/jobs").text
+    jobs = site.client.get("/run").text
     assert 'action="/radio" method="get"' in jobs and f'<option value="{RUN}">' in jobs
     digest = site.client.get(f"/r/{RUN}").text
     assert f'href="/r/{RUN}/radio"' in digest
     about = site.client.get("/about").text
     assert '"Breaking News - News" by NastelBom' in about and '"News - Breaking News" by Krasnoshchok' in about
     assert 'href="https://pixabay.com/music/main-title-news-breaking-news-607255/"' in about
+
+
+def test_home_without_an_episode_offers_make_radio_through_the_confirm_step(data_dir):
+    """W5: the radio card and the radio tile open the run's radio page (estimate and confirm), never a job."""
+    site = Site(data_dir)
+    home = site.client.get("/").text
+    assert f'<a class="btn btn-primary player-action" href="/r/{RUN}/radio" data-make-radio>' in home
+    assert "Make radio episode</a>" in home
+    tile = home.split('data-tile="make-radio"', 1)[0].rsplit("<a ", 1)[1]
+    assert f'href="/r/{RUN}/radio"' in tile
+    assert 'data-tile="listen"' not in home and "disabled" not in home.split('class="tiles"', 1)[1].split("</nav>")[0]
+    assert 'name="kind" value="radio"' not in home  # Home never starts a radio job itself
+    assert not site.runner.recent()
+
+
+def test_home_with_an_episode_has_listen_and_no_make_radio(data_dir):
+    write_episode(data_dir)
+    home = Site(data_dir).client.get("/").text
+    assert f'<a class="tile is-primary" href="/r/{RUN}/radio" data-tile="listen">' in home
+    assert "data-make-radio" not in home and 'data-tile="make-radio"' not in home
+
+
+def test_home_with_radio_off_has_no_radio_buttons(data_dir):
+    home = Site(data_dir, enabled=False).client.get("/").text
+    assert "data-make-radio" not in home and 'data-tile="make-radio"' not in home
+    assert 'data-tile="listen"' not in home and f'href="/r/{RUN}/radio"' not in home
+    assert "Radio is off in config ([radio] enabled)." in home
+    write_episode(data_dir)  # an episode made before still plays (spec 1, radio switch)
+    home = Site(data_dir, enabled=False).client.get("/").text
+    assert 'data-tile="listen"' in home and "data-make-radio" not in home
+
+
+def test_home_of_a_v1_digest_has_no_make_radio(data_dir):
+    shutil.rmtree(data_dir / "runs" / RUN)
+    shutil.rmtree(data_dir / "runs" / V2_EARLIER)
+    home = Site(data_dir).client.get("/").text
+    assert "Radio episodes need a version 2 digest." in home
+    assert "data-make-radio" not in home and 'data-tile="make-radio"' not in home and 'data-tile="listen"' not in home
 
 
 # --- episode audio ---------------------------------------------------------------------------------------
@@ -275,7 +314,7 @@ def test_the_confirm_form_starts_the_job_and_the_player_shows_the_episode(data_d
     assert (job.kind, job.run_id) == ("radio", RUN)
     html = site.client.get(f"/r/{RUN}/radio").text
     assert "7 chapters" in html and f'src="/media/{RUN}/episode.mp3"' in html
-    page = site.client.get(f"/jobs?job={job_id}").text
+    page = site.client.get(f"/run?job={job_id}").text
     assert "data-open-episode" in page and "Mix with the music" in page and "Episode saved:" in page
     assert site.client.get(f"/media/{RUN}/episode.mp3", headers={"Range": "bytes=0-9"}).status_code == 206
 
@@ -332,7 +371,7 @@ def test_radio_off_hides_every_job_form_and_refuses_jobs(data_dir):
     assert "data-radio-off" in html and f'src="/media/{RUN}/episode.mp3"' in html  # old episodes still play
     assert 'name="kind" value="radio"' not in html
     assert "Regenerate section" not in html and "Rewrite script" not in html and "data-try-again" not in html
-    jobs = site.client.get("/jobs").text
+    jobs = site.client.get("/run").text
     assert "data-radio-off" in jobs and 'action="/radio"' not in jobs
     digest = site.client.get(f"/r/{RUN}").text
     assert "Listen</a>" in digest  # the episode still plays

@@ -10,7 +10,7 @@
         <p class="lede">From the digest of {{ digest.heading }}. One voice request per section, joined and mixed with the music.</p>
         <div class="btn-row">
           <a class="btn btn-secondary" href="/r/{{ digest.run_id }}">{{ icon("newspaper", "icon-sm") }}Open digest</a>
-          {% if running %}<a class="btn btn-secondary" href="/jobs?job={{ running.id }}">{{ icon("loader", "icon-sm spin") }}A job is running</a>{% endif %}
+          {% if running %}<a class="btn btn-secondary" href="/run?job={{ running.id }}">{{ icon("loader", "icon-sm spin") }}A job is running</a>{% endif %}
         </div>
       </section>
 

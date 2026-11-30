@@ -96,3 +96,9 @@
   {% endif %}
 </li>
 {%- endmacro %}
+
+{#- "2 of 4 done" next to the "For you" heading: For you stories marked Done by feedback. On the digest page,
+    static/app.js counts again when a Done button is pressed. -#}
+{% macro done_count(done, total) -%}
+{% if total %}<span class="pill pill-outline done-count" data-done-count>{{ icon("check", "icon-sm") }}<span data-done-text>{{ done }} of {{ total }} done</span></span>{% endif %}
+{%- endmacro %}

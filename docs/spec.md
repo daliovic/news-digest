@@ -323,7 +323,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | Method and path | Purpose |
 |---|---|
 | `GET /` | latest digest (or a first-run page with next steps) |
-| `GET /runs` | archive: list of runs with status, method, cost, radio badge |
+| `GET /archive` | archive: list of runs with status, method, cost, radio badge (the old `/runs` answers 308 to it, query kept) |
 | `GET /r/{run_id}` | one digest |
 | `GET /r/{run_id}/radio` | radio player page (also "Make radio", "Try again", "Rewrite script" and "Regenerate section", each with its estimate) |
 | `GET /radio` | list of episodes; `?run=<id>` opens that run's player (the run page's "Make radio") |
@@ -332,7 +332,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
-| `GET /jobs` | run page: start, current job, last jobs |
+| `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
@@ -352,7 +352,19 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 
 - **Home**: heading for the day, overview, quick action tiles, the radio player card for the latest episode, a
   compact "For you" list (status pill, headline, area, "Developing" or "Feed text only" badge; each row links to
-  the story card in the digest), and the recent runs with "Run now". No full story cards on Home.
+  the story card in the digest) with the Done count, and the recent runs with an "All runs" link. No full story
+  cards on Home. "Run now" shows once, as a tile that opens the run page.
+  Tiles: "Listen" when the latest run has an episode; without one, "Make radio" (radio on and a version 2 digest)
+  opens the run's radio page, which shows the estimate and asks to confirm, so a tile never starts a job; with
+  no episode that can be made, there is no radio tile (a grey tile that does nothing is not shown). Then "Run
+  now", and on a phone (960 px and less, where the sidebar is a drawer) also Archive, Stories and Settings; with
+  the sidebar visible those three are left out, because they repeat it.
+  Radio card without an episode: a "Make radio episode" button to the same radio page (radio on and a version 2
+  digest), else a short note why there is none. With `[radio] enabled = false` Home has no button that makes
+  radio; an episode made before still has its "Listen" tile and player.
+  **Done count**: "2 of 4 done" next to the "For you" heading on Home and on the digest page: the "For you"
+  stories with an active Done feedback, out of all "For you" stories (hidden when there are none). On the digest
+  page `app.js` counts again when a Done button is pressed.
 - **Digest**: eyebrow, heading, stats, overview, "For you" cards (status pill, developing badge with a link to the
   story, summary, impact, action, links, basis, and for a developing story its earlier runs as a timeline,
   collapsed by default), area sections, forums, also happening, warnings, footer. Feedback buttons as in the
@@ -397,7 +409,8 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
   and a rounded search field in the middle ("Search digests..."). On a phone the sidebar becomes a drawer opened
   from a button in the top bar.
 - **Home**: a centered heading for the day (for example "Saturday, 28 November") with the overview under it, a row
-  of round-cornered icon tiles for quick actions (Listen, Run now, Archive, Stories, Settings), the radio player
+  of round-cornered icon tiles for quick actions (Listen or Make radio, Run now, and on a phone Archive, Stories,
+  Settings; section 6), the radio player
   card, a compact "For you" list (one row per story, not full cards; Daly, 2026-11-28), and the recent runs.
 - **Feedback buttons** (Daly, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
   Done; on area section items the same three as icon-only buttons (forum and "Also happening" items have none,

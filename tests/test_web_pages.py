@@ -11,6 +11,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from news_digest.store import db
+from news_digest.store import feedback as fb
 from news_digest.web import app as web_app
 from tests.web_data import V1_RUNS, V2_EARLIER, V2_RUN, make_config, make_data_dir
 
@@ -122,18 +123,18 @@ def test_home_without_digests_shows_first_steps(tmp_path):
     site = client_for(make_config(tmp_path / "empty"))
     r = site.get("/")
     assert r.status_code == 200 and "No digest yet" in r.text
-    assert site.get("/runs").status_code == 200
+    assert site.get("/archive").status_code == 200
 
 
 def test_sidebar_lists_areas_with_counts(site):
-    html = site.get("/runs").text
+    html = site.get("/archive").text
     assert f'href="/r/{V2_RUN}#area-security">' in html
     assert re.search(r"Security &amp; privacy<span class=\"count\">3</span>", html)
-    assert '<a href="/runs" aria-current="page">' in html
+    assert '<a href="/archive" aria-current="page">' in html
 
 
 def test_archive_lists_runs_newest_first(site):
-    text = text_of(site.get("/runs").text)
+    text = text_of(site.get("/archive").text)
     assert "4 runs" in text
     order = [text.index(t) for t in ("Sat 28 Nov", "Fri 27 Nov", "Mon 23 Nov", "Sun 22 Nov")]
     assert order == sorted(order)
@@ -157,7 +158,7 @@ def test_archive_shows_failed_runs_with_their_error(data_dir):
         (V2_RUN, "2026-11-28T08:00:00+01:00", "ok", 0.5, 1),
     )
     conn.close()
-    html = client_for(make_config(data_dir)).get("/runs").text
+    html = client_for(make_config(data_dir)).get("/archive").text
     assert "Fri 27 Nov, 19:42" in html and "failed validation twice" in html
     assert 'class="pill pill-act pill-dot">Failed' in html
     assert "$0.50" in html and "Radio</span>" in html
@@ -253,7 +254,7 @@ def test_new_run_shows_up_without_restart(data_dir):
 
 def test_database_is_read_only_for_pages(data_dir):
     db.connect(data_dir / db.DB_NAME).close()
-    client_for(make_config(data_dir)).get("/runs")
+    client_for(make_config(data_dir)).get("/archive")
     conn = sqlite3.connect(data_dir / db.DB_NAME)
     assert conn.execute("SELECT COUNT(*) FROM runs").fetchone()[0] == 0
     conn.close()
@@ -289,7 +290,7 @@ def test_malformed_digest_fields_never_break_pages(data_dir, run_id, bad):
     """Every field of the latest digest (v2) or a v1 digest set to a wrong type: pages still render."""
     path = data_dir / "runs" / run_id / "digest.json"
     original = json.loads(path.read_text(encoding="utf-8"))
-    pages = ["/", f"/r/{run_id}", "/runs", "/stories", "/search?q=bank", "/about"]
+    pages = ["/", f"/r/{run_id}", "/archive", "/stories", "/search?q=bank", "/about"]
     site = client_for(make_config(data_dir))
     stamp = 10**18
     for field in _field_paths(original):
@@ -377,3 +378,64 @@ def test_stories_page_lists_a_story_whose_slug_changed_every_run(tmp_path):
     assert html.count('class="row-title" href="/story/') == 1
     assert 'href="/story/examplia-bank-skimming"' in html  # the latest slug
     assert "2 runs" in text_of(html)
+
+
+# --- Home tiles, renamed pages and the Done count (W7, W8, W9) ----------------------------------------------
+
+
+def test_home_tiles_that_repeat_the_sidebar_are_for_the_phone_only(site):
+    html = site.get("/").text
+    tiles = html.split('<nav class="tiles"', 1)[1].split("</nav>", 1)[0]
+    for name in ("archive", "stories", "settings"):
+        assert re.search(rf'<a class="tile tile-nav" href="[^"]+" data-tile="{name}">', tiles)
+    assert '<a class="tile" href="/run" data-tile="run">' in tiles  # Run now stays on every screen
+    assert html.count(">Run now<") == 1
+    css = (web_app.static_dir() / "app.css").read_text(encoding="utf-8")
+    wide = css.split("@media (min-width: 961px) {", 1)[1].split("\n}", 1)[0]
+    assert ".tile-nav { display: none; }" in wide  # the sidebar shows above 960 px (see the max-width: 960px rule)
+    assert "@media (max-width: 960px)" in css
+
+
+@pytest.mark.parametrize(("old", "new"), [("/runs", "/archive"), ("/jobs", "/run")])
+def test_renamed_pages_redirect_with_the_query_string(site, old, new):
+    r = site.get(old, follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == new
+    r = site.get(f"{old}?job=3&x=a%20b", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == f"{new}?job=3&x=a%20b"
+    assert site.get(old).status_code == 200  # the client follows it to the page
+
+
+def test_sidebar_links_use_the_new_page_urls(site):
+    html = site.get("/").text
+    assert '<a href="/archive">' in html and '<a href="/run">' in html
+    assert 'href="/runs"' not in html and 'href="/jobs' not in html
+
+
+def _mark_done(data_dir, *keys):
+    conn = db.connect(data_dir / db.DB_NAME)
+    try:
+        for key in keys:
+            fb.toggle(conn, V2_RUN, key, "done", area="security", headline="x", source=None)
+        fb.toggle(conn, V2_RUN, "1", "done", area="money", headline="x", source=None)  # an area item, not For you
+    finally:
+        conn.close()
+
+
+def test_done_count_shows_on_home_and_the_digest(data_dir):
+    site = client_for(make_config(data_dir))
+    assert "0 of 3 done" in text_of(site.get("/").text)
+    _mark_done(data_dir, "examplia-bank-skimming", "made-up-text-editor")
+    for path in ("/", f"/r/{V2_RUN}"):
+        html = site.get(path).text
+        head = html.split('id="foryou-h"', 1)[1].split("</div>", 1)[0]
+        assert "data-done-count" in head and "2 of 3 done" in text_of(head)
+    assert 'class="stories" data-for-you' in site.get(f"/r/{V2_RUN}").text  # app.js counts these cards again
+
+
+def test_done_count_is_hidden_without_for_you_stories(data_dir):
+    path = data_dir / "runs" / V2_RUN / "digest.json"
+    d = json.loads(path.read_text(encoding="utf-8"))
+    d["for_you"] = []
+    path.write_text(json.dumps(d), encoding="utf-8")
+    site = client_for(make_config(data_dir))
+    assert "data-done-count" not in site.get("/").text and "data-done-count" not in site.get(f"/r/{V2_RUN}").text

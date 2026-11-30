@@ -429,13 +429,19 @@ def test_the_archive_page_lists_the_imported_runs(tmp_path):
     [(_, app)] = web_app.listener_apps(cfg, "tok")
     site = TestClient(app, base_url="http://127.0.0.1:8790")
 
-    r = site.get("/runs")
+    r = site.get("/archive")
     assert r.status_code == 200
     text = " ".join(r.text.split())
     assert "2 runs" in text
     assert text.index("Mon 23 Nov") < text.index("Sun 22 Nov")
     assert 'href="/r/2026-11-23-0800"' in r.text and 'href="/r/2026-11-22-0800"' in r.text
     assert "claude_cli" in text  # the method comes from the imported runs row
+    # W6: each number shows once, from the imported runs row (raw.json: 5 items, 1 feed error); the v1 digest's
+    # own stats strings ("5 items", "4 feeds, 1 error") are not added to the row again
+    assert text.count("5 items") == 1 and text.count("1 feed error") == 1 and "4 feeds, 1 error" not in text
+    home = " ".join(site.get("/").text.split())
+    recent = home.split('id="runs-h"', 1)[1]
+    assert recent.count("5 items") == 1 and "4 feeds, 1 error" not in recent
 
     page = site.get("/r/2026-11-23-0800")
     assert page.status_code == 200

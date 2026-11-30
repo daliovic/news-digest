@@ -316,7 +316,7 @@ def test_static_files_cannot_leave_the_static_folder(site):
 # --- headers ----------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/", "/r/2026-11-28-0800", "/runs", "/nope", "/static/app.css"])
+@pytest.mark.parametrize("path", ["/", "/r/2026-11-28-0800", "/archive", "/nope", "/static/app.css"])
 def test_security_headers_are_present(site, path):
     r = site.get(path)
     assert r.headers["content-security-policy"] == CSP
@@ -336,7 +336,7 @@ def test_csp_has_no_inline_scripts_or_styles():
     assert "frame-ancestors 'none'" in CSP
 
 
-@pytest.mark.parametrize("path", ["/", "/r/2026-11-28-0800", "/r/2026-11-23-0800", "/runs", "/settings", "/about"])
+@pytest.mark.parametrize("path", ["/", "/r/2026-11-28-0800", "/r/2026-11-23-0800", "/archive", "/settings", "/about"])
 def test_pages_have_no_inline_script_or_style(site, path):
     html = site.get(path).text
     assert "<script>" not in html and "style=" not in html and "<style" not in html

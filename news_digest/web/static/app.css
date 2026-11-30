@@ -278,9 +278,12 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .section-head .icon-tile { width: 32px; height: 32px; }
 .section-head .count { color: var(--text-3); font-size: 14px; font-weight: 500; }
 .section-head .spacer { flex: 1; }
+.section-head .done-count { color: var(--text-2); }
 
 /* ---------- Quick action tiles ---------- */
-.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); }
+/* One equal column per tile. Archive, Stories and Settings (.tile-nav) repeat the sidebar, so they show only
+   when the sidebar is a drawer (960 px and less); a wide screen keeps Listen and Run now, centered. */
+.tiles { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-3); }
 .tile {
   display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
   padding: var(--space-4) var(--space-2); border-radius: var(--radius-lg);
@@ -293,6 +296,10 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
   background: var(--surface-2); border: 1px solid var(--border); color: var(--text);
 }
 .tile.is-primary .icon-tile { background: var(--primary); color: var(--primary-text); border-color: var(--primary); }
+@media (min-width: 961px) {
+  .tiles { grid-auto-columns: 132px; justify-content: center; }
+  .tile-nav { display: none; }
+}
 
 /* ---------- Cards ---------- */
 .card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); }
@@ -315,6 +322,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .player-info { min-width: 0; }
 .player-title { font-weight: 600; }
 .player-sub { font-size: 13px; color: var(--text-3); }
+.player-action { grid-column: 2; justify-self: start; }
 .wave-row { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
 .wave-row time { font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .wave { flex: 1; min-width: 0; display: flex; align-items: center; gap: 2px; height: 36px; overflow: hidden; }
@@ -497,7 +505,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
   .page > * + * { margin-top: var(--space-6); }
   .page-title { font-size: 27px; }
   .lede { font-size: 15px; }
-  .tiles { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-1); }
+  .tiles { gap: var(--space-1); }
   .tile { padding: var(--space-2) 0; font-size: 12px; }
   .icon-tile { width: 46px; height: 46px; }
   .card-pad, .story { padding: var(--space-4); }

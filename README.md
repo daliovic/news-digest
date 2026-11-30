@@ -183,6 +183,9 @@ Then run `tailscale serve --bg 8765` and open the HTTPS MagicDNS name of the mac
 come from an allowed Tailscale login. On the same machine, use `http://127.0.0.1:8766`. Details, and why tagged
 devices are refused: [docs/architecture.md, section 7](docs/architecture.md#7-security).
 
+The archive is at `/archive` and the run page at `/run`. Bookmarks of the old `/runs` and `/jobs` still work
+(they redirect).
+
 ## Import an old archive
 
 If you used the old news-digest skill, import its archive (it is only read, never changed):

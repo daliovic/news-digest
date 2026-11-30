@@ -30,7 +30,7 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 
 from tests.web_data import V2_RUN, make_data_dir  # noqa: E402
 
-PAGES = {"home": "/", "digest": f"/r/{V2_RUN}", "archive": "/runs", "settings": "/settings"}
+PAGES = {"home": "/", "digest": f"/r/{V2_RUN}", "archive": "/archive", "settings": "/settings"}
 DEFAULT_PAGES = ("home", "digest", "archive")
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 SCHEMES = ("light", "dark")
