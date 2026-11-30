@@ -293,7 +293,7 @@ model, never searches and uses no quota.
 | `openai_compat` TTS on OpenRouter | `GET {base_url}/models?output_modalities=speech` | none (the speech models, served by `/audio/speech`) |
 | `openai_compat` on another server | `GET {base_url}/models` | none (no common filter: a TTS list can hold text models) |
 | `anthropic_compat` | `GET {base_url}/v1/models?limit=1000`, then `after_id` while `has_more` (at most 10 pages) | none |
-| `gemini` TTS | `GET {base_url}/models?pageSize=1000`, then `pageToken` (at most 10 pages) | models with both `generateContent` and `countTokens`; `models/` is dropped. Gemini has no output field, so text models stay in the list |
+| `gemini` TTS | `GET {base_url}/models?pageSize=1000`, then `pageToken` (at most 10 pages) | models with both `generateContent` and `countTokens`; `models/` is dropped. Gemini has no output field, so text models stay in the list; the doctor line and the "Fetch models" result say "this list does not tell TTS models from text models" |
 | `claude_cli` | none: the CLI has no list command | the aliases `fable`, `opus`, `sonnet`, `haiku`, which the CLI resolves itself |
 | `codex_cli` | none | none |
 
@@ -499,7 +499,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /api/sources/estimate` | the worst case of one source finder job (calls, tokens, cost or why it is unknown); local, no network call |
 | `POST /settings/sources/proposals/{id}/accept` | form with `section`: add the proposal's feed to `sources.json` (checked by `parse_sources`, atomic write) and mark it accepted; 400 when `sources.json` does not pass the checks or already has the feed, 404 when it is not a pending proposal |
 | `POST /settings/sources/proposals/{id}/reject` | mark a pending proposal rejected (it is never proposed again); 404 when it is not pending |
-| `POST /api/providers/models` | `{section: "text", "text.tasks.<task>", "tts", "tts.fallback" or "source_finder"}`: the free model list of that block's saved provider (section 3, "Model lists"); answers `{ok, models, source, listed, resolved, fetched_at}` or `{ok: false, message}`; 400 for another section |
+| `POST /api/providers/models` | `{section: "text", "text.tasks.<task>", "tts", "tts.fallback" or "source_finder"}`: the free model list of that block's saved provider (section 3, "Model lists"); answers `{ok, models, source, listed, unknown, note, resolved, fetched_at}` (`unknown`: the block's saved models that the list does not name; `note`: a limit of the list, for Gemini TTS that it does not tell TTS models from text models) or `{ok: false, message}`; 400 for another section |
 | `POST /api/providers/test` | `{kind: "text", "tts", "tts_fallback" or "source_finder"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
 | `GET /about` | version, licenses, music credits |
 | `GET /static/*` | CSS, JS |

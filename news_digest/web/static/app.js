@@ -241,6 +241,7 @@
       var text = data.listed
         ? data.models.length + " models from " + data.source + " (" + data.fetched_at + "), offered as choices."
         : data.source + " offered as choices: " + data.models.join(", ") + ". The CLI resolves them itself.";
+      if (data.note) text += " Note: " + data.note + ".";
       Object.keys(data.resolved || {}).forEach(function (alias) {
         text += " Last run: " + alias + " is " + data.resolved[alias] + ".";
       });

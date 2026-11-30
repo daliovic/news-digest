@@ -30,6 +30,7 @@ LIST_TIMEOUT_S = 30.0
 OPENROUTER_HOST = "openrouter.ai"
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_METHODS = ("generateContent", "countTokens")
+GEMINI_TTS_NOTE = "this list does not tell TTS models from text models"
 # The provider form blocks that have a model field, in page order.
 SECTIONS = ("text", "text.tasks.shortlist", "text.tasks.digest", "text.tasks.radio_script", "tts", "tts.fallback",
             "source_finder")  # fmt: skip
@@ -68,6 +69,7 @@ class ModelList:
     source: str  # where the list comes from, for the page ("openrouter.ai", "Claude Code aliases")
     listed: bool
     fetched_at: float = 0.0  # time.time() of the fetch
+    note: str = ""  # a limit of this list, said wherever it is used (Gemini: TTS and text models look the same)
 
     def knows(self, model: str) -> bool:
         return model in self.ids
@@ -131,7 +133,8 @@ def fetch(target: Target, transport: Any = None, environ: Mapping[str, str] | No
             raise ListError(f"{target.table}: no model list for {target.method}")
     except (TextGenError, TtsError) as e:
         raise ListError(str(e) or type(e).__name__) from None
-    return ModelList(tuple(sorted(set(ids))), target.host, listed=True, fetched_at=time.time())
+    note = GEMINI_TTS_NOTE if target.kind == "tts" and target.method == "gemini" else ""
+    return ModelList(tuple(sorted(set(ids))), target.host, listed=True, fetched_at=time.time(), note=note)
 
 
 def _key(target: Target, environ: Mapping[str, str] | None) -> str | None:

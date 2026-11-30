@@ -376,3 +376,41 @@ def test_doctor_model_lines_for_claude_cli_and_radio_off(tmp_path):
     assert line.status == INFO and "claude-made-up-1 is not a Claude Code alias" in line.detail
     assert not [c for c in checks if c.name.startswith("tts")]  # radio off: no TTS model check
     assert lists.calls == []
+
+
+def test_fetch_models_on_the_tailscale_listener(tmp_path):
+    from tests.test_web_providers import tailscale_sites
+
+    _, main, _ = tailscale_sites(tmp_path, key_file(tmp_path, "web"))
+    handlers = main.app.app.state.handlers
+    transport = FakeTransport([recorded("openrouter_text.json")])
+    handlers.model_lists = ml.ModelLists(transport, ENV)
+    html = main.get("/settings").text
+    assert "data-providers-read-only" in html and 'data-fetch-models="text"' in html  # read only, still listable
+    assert main.post("/api/providers/models", json={"section": "text"}).status_code == 403  # no Origin, no token
+    r = main.post("/api/providers/models", json={"section": "text"}, headers=WRITE)
+    assert r.status_code == 200 and r.json()["ok"] and "google/gemini-3.8-flash" in r.json()["models"]
+    assert len(transport.sent) == 1 and FAKE_KEY not in r.text
+
+
+def test_gemini_tts_list_says_it_mixes_text_models(site):
+    client, _, transport, _ = site
+    transport.responses += [recorded("gemini_page1.json"), recorded("gemini_page2.json")]
+    data = client.post("/api/providers/models", json={"section": "tts"}, headers=WRITE).json()
+    assert data["ok"] and data["note"] == ml.GEMINI_TTS_NOTE
+    result, _ = fetch(text_target(), recorded("openrouter_text.json"))
+    assert result.note == ""
+
+
+def test_doctor_says_the_gemini_list_mixes_text_models(tmp_path):
+    key = key_file(tmp_path, "k")
+    body = f'[radio]\nenabled = true\n[tts]\napi_key_file = "{key}"\nmodel = "gemini-3.8-flash"\n'
+    gemini = ml.ModelList(("gemini-3.8-flash", "gemini-3.8-flash-tts"), "generativelanguage.googleapis.com",
+                          listed=True, note=ml.GEMINI_TTS_NOTE)  # fmt: skip
+    checks = doctor.run_doctor(str(write_config(tmp_path, body)), probes(Calls(), model_list=lambda t: gemini))
+    line = by_name(checks, "tts model")[0]
+    assert line.status == OK
+    assert line.detail == (
+        "gemini-3.8-flash listed by generativelanguage.googleapis.com "
+        "(this list does not tell TTS models from text models)"
+    )

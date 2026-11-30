@@ -153,7 +153,7 @@ Rules for all methods:
 ```toml
 [text]
 method = "openai_compat"      # claude_cli | codex_cli | openai_compat | anthropic_compat
-model = "google/gemini-3-flash"
+model = "google/gemini-3.8-flash"
 timeout_s = 600
 max_input_tokens = 100000
 structured = "json_schema"    # json_schema | json_object | none (API methods)
@@ -161,7 +161,7 @@ base_url = "https://openrouter.ai/api/v1"
 api_key_env = "OPENROUTER_API_KEY"   # the key itself never goes in this file
 max_budget_usd = 1.0          # claude_cli only
 [text.radio_script]
-model = "anthropic/claude-sonnet-5-5"   # optional per-task override
+model = "anthropic/claude-sonnet-5.5"   # optional per-task override
 ```
 
 - A free "Test" button: `claude auth status`, `codex login status`, or `GET {base}/models` for APIs. No model call, no quota used.

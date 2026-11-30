@@ -389,7 +389,8 @@ def _check_models(cfg: Config, p: Probes) -> list[Check]:
                 )
             )
         else:
-            out.append(Check(OK, name, f"{', '.join(models)} listed by {result.source}"))
+            note = f" ({result.note})" if result.note else ""
+            out.append(Check(OK, name, f"{', '.join(models)} listed by {result.source}{note}"))
     return out
 
 

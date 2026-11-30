@@ -578,6 +578,7 @@ class App:
                 "models": list(result.ids),
                 "source": result.source,
                 "listed": result.listed,
+                "note": result.note,
                 "unknown": ml.unknown(models, result),
                 "resolved": resolved,
                 "fetched_at": dt.datetime.fromtimestamp(result.fetched_at, self.tz).strftime("%H:%M"),
