@@ -33,6 +33,7 @@ Made by Daly (2026-11-28):
 | TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
 | Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Fetch models" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
+| Radio script and digest relevance | Radio (Daly, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (Daly: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", Daly, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
 | Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
@@ -635,17 +636,26 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 
 ## 7. Radio pipeline (detail)
 
-1. **Section plan** (app): `intro` (greeting, date, overview), `act` (only if there are `act` stories), one section
-   per area with content, `world` (also happening, if any), `outro`. Each entry has the digest text it may use.
-   If there are more than `max_sections` (default 7), the app merges the smallest neighbouring area sections until
-   the count fits, as the prototype did (its 7: intro, act, Tunisia life, money, work + security + stack,
-   life + world, outro). The M0.5 test uses exactly that 7-section plan.
-   The merge candidates are the neighbouring content sections (areas and `world`); `act` is merged only when no
-   other pair is left. A merged section has the id `<id>+<id>`. Forum posts are not part of the radio.
-2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + rules. Rules for
-   `msa-tunisia` (from the approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names
-   (ماي، أفريل), numbers written as words, facts only from the digest, attribute claims to sources, about
-   `target_minutes` long. `plain` rules: same without the Arabic-specific parts.
+1. **Section plan** (app): `intro` (greeting, date, overview), one section per area with content, `world` (also
+   happening, if any), `outro`. Each entry has the digest text it may use. A "For you" story with status `act`
+   stays in its area section with the other stories of that area (same order rules); there is no separate act
+   section, and the script says its action in one short sentence (Daly, 2026-12-01).
+   If there are more than `max_sections` (default 7), the app merges the smallest neighbouring content sections
+   (areas and `world`) until the count fits. A merged section has the id `<id>+<id>`. Forum posts are not part of
+   the radio. Scripts written before 2026-12-01 can still have an `act` section: "Try again" reuses them as they
+   are, and their chapter is still called "Act now".
+2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + the reader profile
+   (in `<reader_profile>`, so the script knows who the listener is) + rules. Rules for `msa-tunisia` (from the
+   approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names (ماي، أفريل), numbers
+   written as words, facts only from the digest, attribute claims to sources. `plain` rules: same without the
+   Arabic-specific parts. Both share the main prompt (Daly, 2026-12-01): a calm news broadcast style; a neutral
+   greeting (no morning or evening); an intro that previews the main stories without judging urgency (the only
+   section that may use the other sections' lines); every story told completely (what happened, why it matters
+   to the listener, the action in one sentence if any), with `target_minutes` as a guide, not a goal (longer when
+   the stories need it, never padded, no code check on length); no numbers the listener does not need (exact
+   versions, ids, counts), only prices, fees, rates, dates and deadlines; the original source named (not "discussed
+   on Hacker News", no view counts; a forum only when it is the only source, as one user's report); short, varied
+   transitions; `world` in a few short sentences, also when merged.
 3. **Checks**: section ids and order match the plan; no digits (`0-9`, `٠-٩`); for Arabic, at least 60% of Arabic
    letters carry a diacritic (threshold `[radio] min_diacritics_ratio`, tuned in M6; checked per section with
    the `msa-tunisia` rules); each section fits the provider limit (Gemini: 8,192 input tokens via countTokens;

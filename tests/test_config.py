@@ -261,7 +261,7 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[digest]\nareas = [{ id = 'Money', title = 'M' }]\n", "digest.areas[0].id", "a to z"),
         ("[digest]\nareas = [{ id = 'forums', title = 'F' }]\n", "digest.areas[0].id", "reserved"),
         ("[digest]\nareas = [{ id = 'world', title = 'W' }]\n", "digest.areas[0].id", "reserved for a radio section"),
-        ("[digest]\nareas = [{ id = 'act', title = 'A' }]\n", "digest.areas[0].id", "reserved for a radio section"),
+        ("[digest]\nareas = [{ id = 'world', title = 'A' }]\n", "digest.areas[0].id", "reserved for a radio section"),
         (
             "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
             "digest.areas[1].id",

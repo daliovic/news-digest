@@ -36,26 +36,35 @@ ref once). Then, for each story:
 2. **Status**:
    - `act`: the reader may need to do something within days.
    - `watch`: likely to affect them in the coming weeks.
-   - `know`: changes their context or field, no action needed.
+   - `know`: no action needed, but it touches the reader directly: where they live, their money, the tools
+     they use, or a big shift in their whole field.
    - not for the reader: no effect on where they live, their money, their tools or their work.
-3. Signals that raise a story: it names a tool, service, bank or device from the profile; it happens where the
-   reader lives; a patch, deadline, price, fee or date is involved; several outlets cover it; high Hacker News
-   or Reddit scores in their field.
-4. Never stretch a story to make it look relevant. A quiet day can have 1 or 2 "For you" stories, or none.
-5. For security stories, look in the article for the affected products and versions, and whether a fix
+3. **Products and tools**: a story about a product, tool, library, app, store, game or service counts only when
+   it names something in the profile's "What I use", or it is a big shift for the whole field (for example a
+   major new model, a price change across AI coding tools, a GitHub-wide outage), or it is a security problem
+   that reaches the reader anyway (their OS, browser, phone or router). Otherwise it is not for the reader,
+   however popular it is.
+4. Signals that raise a story: it names a tool, service, bank or device from the profile; it happens where the
+   reader lives; a patch, deadline, price, fee or date is involved; several outlets cover it. Hacker News or
+   Reddit scores only break a tie between stories that pass the checks above; a high score is never a reason
+   alone.
+5. Never stretch a story to make it look relevant. A quiet day can have 1 or 2 "For you" stories, or none.
+6. For security stories, look in the article for the affected products and versions, and whether a fix
    exists: that is what the reader needs to act.
 
 Then pick:
 
 - **For you** (`for_you`): 0 to {{for_you_max}} stories with status `act` or `watch` (or a strong `know`),
   `act` first. With no story, say in the overview that it is a quiet day.
-- **Area sections**: one section per area that has real items, up to 8 items each, best first, each with a
-  status when it has one.
+- **Area sections**: one section per area, with only the items that pass the checks above, up to 8 items
+  each, best first, each with a status when it has one. A short or empty area section (or none for an area)
+  is fine and better than filler.
 - **Forums** (section id `forums`): up to 6 posts per forum source (Hacker News, Lobste.rs, each subreddit)
-  that matter to the reader and are not already used.
+  that pass the same checks and are not already used.
 - **Also happening** (section id `also`): up to 8 one-line headlines of very big news that is not for the
-  reader (major world events people will talk about). Everything else is dropped: far-away disasters, crime,
-  sport results, celebrity, shopping deals, opinion pieces.
+  reader (major world events people will talk about). A product, app or game story goes here only when it is
+  very big world news. Everything else is dropped: far-away disasters, crime, sport results, celebrity,
+  shopping deals, opinion pieces.
 
 ## Developing stories
 

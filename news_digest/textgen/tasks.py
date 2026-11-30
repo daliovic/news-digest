@@ -14,6 +14,7 @@ Inputs of the `radio_script` task (a dict):
 - `plan`: the section plan, a list of `radio.script.PlanSection` (`build_plan`);
 - `radio`: the `config.RadioConfig` (`script_rules`, `language`, `target_minutes`, `min_diacritics_ratio`);
 - `run_date`: the `datetime.date` of the digest;
+- `profile`: the reader profile (Markdown, may be empty), so the script knows who the listener is;
 - `section_limit`: the per-section TTS limit check (`radio.script.provider_section_limit`).
 
 Inputs of the `source_finder` task: see `finder/candidates.py`.
@@ -140,7 +141,8 @@ def radio_user_input(inputs: dict) -> str:
     for p in inputs["plan"]:
         rows += [{**entry, "section": p.id} for entry in p.entries]
     data = "\n".join(data_line(r) for r in rows)
-    return f"<untrusted_data>\n{data}\n</untrusted_data>\n"
+    profile = inputs["profile"].strip() or "(no profile)"
+    return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<untrusted_data>\n{data}\n</untrusted_data>\n"
 
 
 def radio_check(data: Any, inputs: dict) -> list[str]:

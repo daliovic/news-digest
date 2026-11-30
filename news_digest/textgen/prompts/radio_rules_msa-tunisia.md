@@ -1,6 +1,5 @@
-- **Language**: write every line in Modern Standard Arabic (الفصحى), in a calm news broadcast style. Translate
-  everything from other languages. Write names of people, companies and products in Arabic letters, as they are
-  said (for example غِيت هَاب).
+- **Language**: write every line in Modern Standard Arabic (الفصحى). Translate everything from other languages.
+  Write names of people, companies and products in Arabic letters, as they are said (for example غِيت هَاب).
 - **Full diacritics**: write the full diacritics (الشَّكْل) on every word: the short vowels, shadda, sukun and
   tanween, and the case endings. The voice reads exactly what you write, so a missing diacritic is a wrong
   word.

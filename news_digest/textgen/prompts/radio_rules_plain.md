@@ -1,2 +1,1 @@
-- **Language**: write every line in simple {{language}}, in a calm news broadcast style. Translate everything
-  from other languages.
+- **Language**: write every line in simple {{language}}. Translate everything from other languages.

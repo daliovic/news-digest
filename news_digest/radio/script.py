@@ -2,17 +2,15 @@
 
 Section plan (`build_plan`), in this order:
 - `intro`: greeting, date and overview (the digest overview);
-- `act`: only when "For you" has stories with status `act`;
-- one section per configured area with content (its "For you" stories that are not `act`, then its section
-  items), in the order of the areas in config;
+- one section per configured area with content (its "For you" stories, then its section items), in the order of
+  the areas in config. A story with status `act` stays in its area with the other stories (Daly, 2026-12-01):
+  there is no separate act section;
 - `world`: the "Also happening" headlines, if any;
 - `outro`.
 Forum posts (section `forums`) are not part of the radio: they are discussions, not news to read out.
 
 When the plan has more than `max_sections` sections, the two neighbouring content sections (areas and `world`)
-with the smallest digest text together are merged, again and again, until the count fits. This gives the
-prototype's 7 sections (intro, act, Tunisia life, money, work + security + stack, life + world, outro). Only when
-no content pair is left (a very small `max_sections`) is `act` merged with its neighbour too. A merged section
+with the smallest digest text together are merged, again and again, until the count fits. A merged section
 keeps the order of its parts and has the id `<id>+<id>`.
 
 Checks on the script (`check_script`), each error naming the section:
@@ -33,10 +31,9 @@ from news_digest.config import Area
 from news_digest.tts.base import TooLong, TtsProvider, TtsRequest
 
 INTRO = "intro"
-ACT = "act"
 WORLD = "world"
 OUTRO = "outro"
-FIXED_IDS = (INTRO, ACT, WORLD, OUTRO)  # config.RADIO_SECTION_IDS refuses these as area ids
+FIXED_IDS = (INTRO, WORLD, OUTRO)  # config.RADIO_SECTION_IDS refuses these as area ids
 MERGE_JOIN = "+"
 MIN_SECTIONS = 3  # intro, one middle section, outro
 
@@ -63,8 +60,8 @@ class PlanSection:
     """One section of the plan: what the script must say there, and the digest text it may use."""
 
     id: str
-    kind: str  # "intro", "act", "area", "world", "outro", or "merged"
-    titles: tuple[str, ...]  # area titles ("act now", "also happening" for the fixed ones)
+    kind: str  # "intro", "area", "world", "outro", or "merged"
+    titles: tuple[str, ...]  # area titles ("introduction", "also happening" and "closing" for the fixed ones)
     entries: tuple[dict[str, Any], ...] = ()  # digest text: stories and items, without refs or URLs
 
     @property
@@ -82,11 +79,8 @@ def build_plan(digest: Mapping[str, Any], areas: Sequence[Area], max_sections: i
 
     overview = digest.get("overview") or ""
     plan = [PlanSection(INTRO, INTRO, ("introduction",), ({"type": "overview", "text": overview},) if overview else ())]
-    act = [_story(s) for s in for_you if s.get("status") == "act"]
-    if act:
-        plan.append(PlanSection(ACT, ACT, ("act now",), tuple(act)))
     for area in areas:
-        entries = [_story(s) for s in for_you if s.get("area") == area.id and s.get("status") != "act"]
+        entries = [_story(s) for s in for_you if s.get("area") == area.id]
         entries += [_item(i) for i in items_by_area.get(area.id, [])]
         if entries:
             plan.append(PlanSection(area.id, "area", (area.title,), tuple(entries)))
@@ -101,9 +95,7 @@ def merge_to_fit(plan: Sequence[PlanSection], max_sections: int) -> list[PlanSec
     """Merge the smallest neighbouring middle sections until the plan has at most `max_sections`."""
     plan = list(plan)
     while len(plan) > max_sections:
-        pairs = [i for i in range(1, len(plan) - 2) if ACT not in (plan[i].id, plan[i + 1].id)]
-        if not pairs:  # only act and one content section are left between intro and outro
-            pairs = list(range(1, len(plan) - 2))
+        pairs = range(1, len(plan) - 2)  # neighbouring middle sections: never intro or outro
         if not pairs:
             raise ValueError(f"the plan cannot have fewer than {len(plan)} sections")
         i = min(pairs, key=lambda k: plan[k].size + plan[k + 1].size)  # the first pair wins a tie

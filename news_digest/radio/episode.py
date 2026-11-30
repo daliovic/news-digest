@@ -40,7 +40,6 @@ from news_digest.radio import SECTION_ID, RadioError, retention
 from news_digest.radio import music as music_lib
 from news_digest.radio.assemble import join_sections
 from news_digest.radio.script import (
-    ACT,
     INTRO,
     MERGE_JOIN,
     OUTRO,
@@ -62,7 +61,9 @@ RADIO_STAGES = (
     ("save", "Save the episode"),
 )
 RADIO_OFF = "radio is off in config ([radio] enabled)"
-FIXED_TITLES = {INTRO: "Introduction", ACT: "Act now", WORLD: "Also happening", OUTRO: "Closing"}
+FIXED_TITLES = {INTRO: "Introduction", WORLD: "Also happening", OUTRO: "Closing"}
+# Scripts written before 2026-12-01 have an `act` section; "Try again" on such a run reuses its script.json.
+OLD_TITLES = {"act": "Act now"}
 
 TtsFactory = Callable[[Config, sqlite3.Connection], SectionTts]
 
@@ -154,7 +155,9 @@ def read_script(folder: Path) -> dict | None:
 def section_title(section_id: str, cfg: Config) -> str:
     """A title for a section id: the fixed titles, the area titles from config, merged parts joined by " + "."""
     areas = {a.id: a.title for a in cfg.digest.areas}
-    return " + ".join(FIXED_TITLES.get(p) or areas.get(p) or p for p in section_id.split(MERGE_JOIN))
+    return " + ".join(
+        FIXED_TITLES.get(p) or areas.get(p) or OLD_TITLES.get(p) or p for p in section_id.split(MERGE_JOIN)
+    )
 
 
 def tts_request(cfg: Config, script: dict) -> TtsRequest:
@@ -505,6 +508,7 @@ class _Radio:
             "plan": plan,
             "radio": self.cfg.radio,
             "run_date": _run_date(self.run_id),
+            "profile": _read_profile(self.cfg.data_dir / "profile.md"),
             "section_limit": provider_section_limit(
                 self.provider, language=self.cfg.radio.language, voice=voice, style=style
             ),
@@ -560,6 +564,14 @@ def _run_date(run_id: str) -> dt.date:
 
 def _iso(moment: dt.datetime, cfg: Config) -> str:
     return moment.astimezone(ZoneInfo(cfg.timezone)).isoformat(timespec="seconds")
+
+
+def _read_profile(path: Path) -> str:
+    """The reader profile for the script (who the listener is). Without one, the script is still written."""
+    try:
+        return path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return ""
 
 
 def _when(moment: dt.datetime, cfg: Config) -> str:

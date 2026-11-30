@@ -131,7 +131,7 @@ def test_player_without_episode_shows_the_estimate_and_a_confirm_form(data_dir):
     html = site.client.get(f"/r/{RUN}/radio").text
     assert "Make the radio episode" in html
     assert (
-        "<strong>7</strong> TTS requests" in html
+        "<strong>6</strong> TTS requests" in html
         and "10 of 10 requests left today on fake · fake-tts (local count" in html
     )
     assert 'name="kind" value="radio"' in html and f'name="run_id" value="{RUN}"' in html
@@ -148,7 +148,7 @@ def test_player_with_an_episode(data_dir):
     assert "Music: &#34;Breaking News - News&#34; by NastelBom (Pixabay Content License)" in html
     assert 'href="https://pixabay.com/music/main-title-breaking-news-news-629327/"' in html
     assert "Voice: Aoede · fake-tts" in html and "3 requests · $0.04" in html
-    assert "Rewrite script" in html and "all 3 sections are read again" not in html  # the plan has 7
+    assert "Rewrite script" in html and "all 3 sections are read again" not in html  # the plan has 6
     assert "Thank you for listening." in html
     assert 'class="lv-' in html and 'style="' not in html  # no inline styles (CSP)
     assert "Regenerate section" not in html
@@ -281,7 +281,7 @@ def test_estimate_api(data_dir):
     r = client.get(f"/api/radio/estimate?run_id={RUN}")
     assert r.status_code == 200
     data = r.json()
-    assert (data["script"], data["requests"], data["quota_left"], data["fits"]) == ("write", 7, 10, True)
+    assert (data["script"], data["requests"], data["quota_left"], data["fits"]) == ("write", 6, 10, True)
     assert client.get("/api/radio/estimate?run_id=x").status_code == 400
     assert client.get("/api/radio/estimate?run_id=2026-01-01-0000").status_code == 404
     v1 = client.get(f"/api/radio/estimate?run_id={V1_RUNS[0]}")
@@ -324,7 +324,7 @@ def test_the_confirm_form_starts_the_job_and_the_player_shows_the_episode(data_d
     assert job.status == "ok", job.error
     assert (job.kind, job.run_id) == ("radio", RUN)
     html = site.client.get(f"/r/{RUN}/radio").text
-    assert "7 chapters" in html and f'src="/media/{RUN}/episode.mp3"' in html
+    assert "6 chapters" in html and f'src="/media/{RUN}/episode.mp3"' in html
     page = site.client.get(f"/run?job={job_id}").text
     assert "data-open-episode" in page and "Mix with the music" in page and "Episode saved:" in page
     assert site.client.get(f"/media/{RUN}/episode.mp3", headers={"Range": "bytes=0-9"}).status_code == 206
