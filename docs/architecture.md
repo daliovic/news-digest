@@ -99,6 +99,23 @@ tests/
   kept), by a temp file and rename. The profile must be non-empty; area ids that differ from `[digest] areas` give
   a warning, not an error. The model list is `[text] models`; a saved model or window that is no longer valid
   falls back to the config.
+- Provider form (`web/providers.py`, `config_edit.py`; spec section 3, "Edited in Settings"): a small field list
+  per config table (`Section` with `Field`s: name, kind, label, choices) drives both the HTML and the parsing, so a
+  new table (a `[tts.fallback]` provider, a `[source_finder]` provider) is one more `Section` plus its keys in
+  `config.py`. Field names in the form are the dotted keys (`text.model`, `text.tasks.digest.model`,
+  `tts.prices.input`). The form is filled from the file as written (not from defaults): an empty field means the
+  key is not set, and the default is shown as the placeholder. A save reads the file with `tomlkit`, changes only
+  the keys whose value changed, removes keys left empty and tables left without keys, then checks the result with
+  `parse_config` (the load rules). Only then `config_edit.save_config` writes it: backup
+  `config.toml.bak-<UTC time>` (last 5 kept, mode 600), temp file in the same folder, `fsync`, rename, `fsync` of
+  the folder. A form hash (`config_sha`, SHA-256 of the file shown) refuses a save over a file that changed on
+  disk. The "Test" buttons check the running (saved) config.
+- Config reload: after a save, `App.apply_config` loads the file again and hands the new `Config` to the page
+  handlers (views, provider checks) and to `JobRunner.set_config`; the scheduler reads the runner's config, so it
+  follows. `JobRunner.start` takes the config once and the job thread uses that copy, so a running job keeps the
+  config it started with. `[server]`, `data_dir` and `timezone` are kept from the start (listeners, data folder
+  and time zone objects are built once); when the file differs there, the settings page says a restart is
+  needed.
 
 ### 3.3 Jobs and scheduler
 
@@ -374,9 +391,15 @@ database. Backup is one copy of the two folders.
 
 ## 5. Configuration and secrets
 
-- `config.toml` is written by hand (with `examples/config.example.toml` as the start). It holds providers, paths,
-  server and auth settings. The app shows it read-only, with a "Test" button per provider. This keeps the web page
-  from pointing key paths at random files.
+- `config.toml` is written by `init` and by hand (with `examples/config.example.toml` as the start). It holds
+  providers, paths, server and auth settings. The provider tables (`[text]`, `[text.prices]`,
+  `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`) can also be edited in Settings (spec section 3, "Edited in
+  Settings"), with a "Test" button per provider. `[server]` and `data_dir` stay file-only (shown read-only):
+  they decide who can reach the app and where it writes.
+- The form takes key file paths and key environment variable names, never key values. It never opens a key file:
+  it only checks that the file exists and its mode, and warns next to the field when the file is missing or group
+  or others can read it. A value that looks like a key in any field is refused by the config rules (the error
+  names the key, never the value), and such a value is not shown back in the refused form.
 - Preferences the user changes often (window, muted topics and sources, schedule time, radio on/off) are edited in
   the app and stored in the `prefs` table.
 - Secrets: config holds `api_key_file` paths (default convention `~/.config/<service>/api-key`, mode 600). An
@@ -450,6 +473,13 @@ Model: one install per friend, single user, no accounts, no passwords.
   must be present on every write and equal to the request's `Host`, which is itself in the allowlist (today a
   missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
   inline scripts; `default-src 'none'`, so the web app manifest needs `manifest-src 'self'`), and `Referrer-Policy: same-origin` (kept from today).
+- **Config writes**: only `POST /settings/providers` writes `config.toml`, with the same Host, Origin and token
+  checks as every write. It can change only the provider keys (spec section 3), never `[server]` (listeners,
+  Tailscale logins, hosts) or `data_dir`, so a page cannot open the app to more people or move its data. The
+  new file must pass the config load rules before it is written (key values refused). Writes are atomic, keep
+  mode 600, and keep the last 5 backups (mode 600). Key file paths can point anywhere the user can read, as in a
+  hand-edited file: the app sends a key only to the provider's `base_url` in a header, and never shows, logs or
+  returns key file contents.
 - **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
   today), so `/media/{run_id}` cannot read outside the data folder.
 - **Untrusted content**: no model has tools. Agent CLIs run in an empty temp folder with tools and MCP off. Data is

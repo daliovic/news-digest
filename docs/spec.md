@@ -30,6 +30,7 @@ Made by Daly (2026-11-28):
 | Reddit not set up | Keep the subreddits in the example sources. Without a `[reddit]` table, the digest carries no Reddit warning: Settings (sources card) and `news-digest doctor` (an info line) show one quiet note that the subreddits are skipped, with a link to [reddit-setup.md](reddit-setup.md). A `[reddit]` table without a secret, and real Reddit errors (login failed, 403, 429), still give a warning. (Daly, 2026-11-30) |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]` and `[tts.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -199,6 +200,39 @@ the host interval. Never more than one retry. When a paced host still asks to wa
 `Retry-After`, after the retry or with a `Retry-After` over 60 s), its other sources are not sent in this run and
 each gets the error "`<host>` asked to wait, not sent". Reddit keeps its own spacing (architecture 3.4).
 
+**Edited in Settings** (the Providers form, section 6). Only these keys; every other key is file-only and the form
+never changes it:
+
+| Table | Keys |
+|---|---|
+| `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_file`, `api_key_env` |
+| `[text.prices]` | `checked`, `input`, `output` |
+| `[text.tasks.<task>]` (`shortlist`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
+| `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
+| `[tts.prices]` | `checked`, `input`, `output` |
+
+Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`) and `data_dir`.
+These decide where the app listens and where its data lives, so they change only by hand and need a restart.
+
+Save rules:
+
+- An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
+  prices table left with no keys is removed. A field that did not change leaves its line as it was.
+- The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
+  check). On any error the page shows the errors and nothing is written. Errors name the key, never the value.
+- The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
+- The page carries a hash of the file it showed. When the file changed on disk since (a hand edit), the save is
+  refused with "config.toml changed on disk, reload the page".
+- Before each write the current file is copied to `config.toml.bak-<UTC time>` (mode 600) next to it; only the
+  last 5 backups are kept. The write is atomic: a temp file in the same folder, `fsync`, then rename. The file
+  keeps mode 600. When `config.toml` is a symbolic link, its target is written.
+- After the write the app loads the file again and uses it at once (the pages, the job runner, the scheduler and
+  the providers of new jobs). A job that runs already keeps the config it started with. `[server]`, `data_dir`
+  and `timezone` are read only at start: when the file's values differ from the running ones (a hand edit), the
+  page says a restart is needed for them.
+- New sections later (a TTS fallback provider, a source finder provider) are added to the form as one more table
+  in its field list, with the same rules.
+
 ## 4. Data model
 
 ### 4.1 Run folder
@@ -353,6 +387,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
+| `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
@@ -407,11 +442,14 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Radio player**: native `<audio>`, chapter buttons from `episode.json`, the script text (RTL for Arabic), the
   music credit, cost and voice info.
 - **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
-  sources and topics one per line), recent feedback with Undo per event, profile and sources editors, read-only
-  provider summary from config with "Test" buttons (key file paths are shown, keys never), TTS quota left today
-  (local count), and for API text methods the worst case of one run. When `sources.json` has subreddits and config
-  has no `[reddit]` table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up")
-  with a link to the GitHub page of `docs/reddit-setup.md` (the app has no docs route).
+  sources and topics one per line), recent feedback with Undo per event, profile and sources editors, the
+  provider form (text, text task overrides, TTS and their prices; section 3) with a "Test" button per provider
+  (it checks the saved config, free: no model call, no quota), TTS quota left today (local count), and for API
+  text methods the worst case of one run. Key fields take a file path or an environment variable name, never a
+  key; a key file that does not exist, or that group or others can read, shows a warning next to its field.
+  `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. When `sources.json` has subreddits and
+  config has no `[reddit]` table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set
+  up") with a link to the GitHub page of `docs/reddit-setup.md` (the app has no docs route).
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
