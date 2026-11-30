@@ -475,6 +475,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .provider .kv { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--text-3); }
 .provider .kv b { color: var(--text-2); font-weight: 500; }
 .provider .result { grid-column: 2 / -1; font-size: 13px; }
+.model-fetch { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
 .quota { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-2); }
 .quota .progress { width: 120px; margin: 0; }
 .provider-fields { border-top: 1px solid var(--border); }

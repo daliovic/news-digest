@@ -1,0 +1,82 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "data": [
+      {
+        "id": "google/gemini-3.8-flash-tts",
+        "canonical_slug": "google/gemini-3.8-flash-tts-20260922",
+        "name": "Google: Gemini 3.8 Flash TTS",
+        "architecture": {
+          "modality": "text->speech",
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "speech"
+          ],
+          "tokenizer": "Gemini",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/audio/speech"
+        ],
+        "supported_voices": [
+          "Zephyr",
+          "Puck",
+          "Charon"
+        ]
+      },
+      {
+        "id": "google/gemini-3.8-flash-lite-tts",
+        "canonical_slug": "google/gemini-3.8-flash-lite-tts-20260922",
+        "name": "Google: Gemini 3.8 Flash Lite TTS",
+        "architecture": {
+          "modality": "text->speech",
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "speech"
+          ],
+          "tokenizer": "Gemini",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/audio/speech"
+        ],
+        "supported_voices": [
+          "Zephyr",
+          "Puck",
+          "Charon"
+        ]
+      },
+      {
+        "id": "elevenlabs/eleven-v4",
+        "canonical_slug": "elevenlabs/eleven-v4-20260930",
+        "name": "ElevenLabs: Eleven v4",
+        "architecture": {
+          "modality": "text->speech",
+          "input_modalities": [
+            "text"
+          ],
+          "output_modalities": [
+            "speech"
+          ],
+          "tokenizer": "Other",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/audio/speech"
+        ],
+        "supported_voices": [
+          "george",
+          "sarah",
+          "adam"
+        ]
+      }
+    ]
+  }
+}

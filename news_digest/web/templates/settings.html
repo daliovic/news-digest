@@ -24,9 +24,15 @@
   {% elif f.widget == "textarea" %}
   <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
   {% else %}
-  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
+  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if f.key == "model" %} list="models-{{ section.id|replace('.', '-') }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
   {% endif %}
   {% if f.help %}<span class="help">{{ f.help }}</span>{% endif %}
+  {% if f.key == "model" %}{% set lid = "models-" ~ section.id|replace(".", "-") %}
+  <datalist id="{{ lid }}" data-model-choices="{{ section.id }}">{% for m in providers.model_choices.get(section.id, ()) %}<option value="{{ m }}">{% endfor %}</datalist>
+  <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">Fetch models</button>
+  <span class="help" data-models-result="{{ section.id }}" role="status">{% if providers.model_choices.get(section.id) %}{{ providers.model_choices[section.id]|length }} models offered as choices.{% else %}Lists the models of the saved settings. Free: no model call.{% endif %}</span></span>
+  {% endif %}
+  {% if providers.model_notes.get(name) %}<span class="warn" data-model-note="{{ name }}">{{ icon("circle-alert", "icon-sm") }}{{ providers.model_notes[name] }}</span>{% endif %}
   {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
 </div>
 {%- endmacro %}

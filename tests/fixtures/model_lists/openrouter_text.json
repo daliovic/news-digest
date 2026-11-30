@@ -1,0 +1,111 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "data": [
+      {
+        "id": "google/gemini-3.8-flash",
+        "canonical_slug": "google/gemini-3.8-flash-20260902",
+        "name": "Google: Gemini 3.8 Flash",
+        "architecture": {
+          "modality": "text+image+file+audio+video->text",
+          "input_modalities": [
+            "text",
+            "image",
+            "video",
+            "file",
+            "audio"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "Gemini",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses"
+        ],
+        "supported_voices": null
+      },
+      {
+        "id": "google/gemini-3-flash-preview",
+        "canonical_slug": "google/gemini-3-flash-preview-20251217",
+        "name": "Google: Gemini 3 Flash Preview",
+        "architecture": {
+          "modality": "text+image+file+audio+video->text",
+          "input_modalities": [
+            "text",
+            "image",
+            "file",
+            "audio",
+            "video"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "Gemini",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses"
+        ],
+        "supported_voices": null
+      },
+      {
+        "id": "anthropic/claude-sonnet-5.5",
+        "canonical_slug": "anthropic/claude-sonnet-5.5-20260928",
+        "name": "Anthropic: Claude Sonnet 5.5",
+        "architecture": {
+          "modality": "text+image+file->text",
+          "input_modalities": [
+            "text",
+            "image",
+            "file"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "Claude",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses"
+        ],
+        "supported_voices": null
+      },
+      {
+        "id": "anthropic/claude-sonnet-5.5:batch",
+        "canonical_slug": "anthropic/claude-sonnet-5.5-20260928",
+        "name": "Anthropic: Claude Sonnet 5.5 (batch)",
+        "architecture": {
+          "modality": "text+image+file->text",
+          "input_modalities": [
+            "text",
+            "image",
+            "file"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "Claude",
+          "instruct_type": null
+        },
+        "endpoints": [
+          "/api/v1/batches"
+        ],
+        "supported_voices": null
+      }
+    ]
+  }
+}

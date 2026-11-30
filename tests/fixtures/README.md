@@ -30,6 +30,10 @@ New format (one run, 2026-11-28-0800):
   (`openai_error_401.json` echoes the key as `{{key}}`, so tests can check it is removed), `openrouter_*` the
   OpenRouter `GET /key` check, `anthropic_*` Messages answers, errors (including 529 overloaded) and
   `GET /v1/models`, and `gateway_502.html.json` an HTML error page from a proxy.
+- `model_lists/`: recorded model list answers (W13), cut from real free list calls of 2026-11-30 to a few entries:
+  OpenRouter `GET /models` (text) and `?output_modalities=speech`, Anthropic `GET /v1/models` in two pages, and
+  Gemini `GET v1beta/models` in two pages (with live and native audio models that the filter drops). The two
+  error answers echo the key as `{{key}}`, so tests can check it is removed. Model ids are public data.
 
 Old format (today's `~/news-digests` archive, for the v1 renderer and `news-digest import`):
 

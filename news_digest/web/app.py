@@ -39,6 +39,7 @@ from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
 from news_digest import config_edit as ce
+from news_digest import model_lists as ml
 from news_digest.config import Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
 from news_digest.finder import estimate as finder_estimate
 from news_digest.finder import proposals as finder_proposals
@@ -94,6 +95,7 @@ MAX_TERMS = 10
 RECENT_RUNS = 5
 RECENT_JOB_RUNS = 20  # runs offered by the run page's "Make radio"
 RECENT_FEEDBACK = 60
+RESOLVED_JOBS = 10  # jobs searched for the model the Claude CLI resolved (Fetch models of a claude_cli block)
 MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {
     "prefs": "Preferences saved",
@@ -138,6 +140,7 @@ class App:
         self.store = RunStore(cfg.data_dir)
         self.views = views.Builder(cfg, self.store)
         self.checks = st.ProviderChecks(cfg)
+        self.model_lists = ml.ModelLists()  # kept across config reloads: the cache is keyed by provider target
         self.tz = ZoneInfo(cfg.timezone)
         env = Environment(
             loader=PackageLoader("news_digest.web", "templates"),
@@ -414,6 +417,8 @@ class App:
             "file_errors": [],
             "read_only": read_only,
             "local_port": self.cfg.server.local_port,
+            "model_notes": {},
+            "model_choices": {},
         }
         try:
             raw, doc = ce.read_document(self.cfg.path)
@@ -422,6 +427,7 @@ class App:
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
+        out["model_choices"], out["model_notes"] = self._model_hints(shown)
         try:
             loaded = load_config_file(self.cfg.path)
         except ConfigError as e:
@@ -429,6 +435,43 @@ class App:
         else:
             out["restart"] = pv.restart_keys(self.cfg, loaded)
         return out
+
+    def _model_hints(self, shown: dict[str, str]) -> tuple[dict[str, tuple[str, ...]], dict[str, str]]:
+        """From the lists fetched in the last minutes (no network call): the choices of each model field, and a
+        warning for a saved model that its list does not name (spec section 3, "Model lists"). Only fields that
+        hold a value get a warning; an empty task field uses [text], which has its own."""
+        choices: dict[str, tuple[str, ...]] = {}
+        notes: dict[str, str] = {}
+        for section in ml.SECTIONS:
+            found = ml.section_target(self.cfg, section)
+            cached = self.model_lists.get(found[0]) if found else None
+            if found is None or cached is None:
+                continue
+            choices[section] = cached.ids
+            missing = ml.unknown(found[1], cached)
+            when = dt.datetime.fromtimestamp(cached.fetched_at, self.tz).strftime("%H:%M")
+            fields = [f"{section}.model"] + (["text.models"] if section == "text" else [])
+            for name in fields:
+                typed = {line.strip() for line in shown.get(name, "").splitlines() if line.strip()}
+                bad = [m for m in missing if m in typed]
+                if bad:
+                    notes[name] = (
+                        f"Not in the list of {cached.source} fetched at {when}: {', '.join(bad)}. "
+                        "Lists can be incomplete, so this is only a warning: check the id."
+                    )
+        return choices, notes
+
+    def _claude_resolved(self) -> dict[str, str]:
+        """What the CLI resolved each requested model to, from the newest job that called it (its init event)."""
+        for job in _safe(lambda: self.runner.recent(RESOLVED_JOBS), []):
+            try:
+                events = read_events(self.cfg.data_dir, job)
+            except (OSError, ValueError):
+                continue
+            found = ml.claude_resolved(event for _, event in events)
+            if found:
+                return found
+        return {}
 
     def _event_row(self, e: fb.Event) -> dict:
         return {
@@ -512,6 +555,35 @@ class App:
             raise HTTPException(400, "kind must be text, tts, tts_fallback or source_finder")
         result = await run_in_threadpool(self.checks.run, kind)
         return JSONResponse({"ok": result.ok, "message": result.message, "checked_at": st.checked_at(self.tz)})
+
+    async def provider_models(self, request: Request) -> Response:
+        """`{section}`: the free model list of one provider block's saved config (spec section 3, "Model lists").
+        No model call, no quota. The key goes only in a request header and never in the answer."""
+        body = await _json_body(request)
+        section = body.get("section")
+        if section not in ml.SECTIONS:
+            raise HTTPException(400, "section must be one of " + ", ".join(ml.SECTIONS))
+        found = ml.section_target(self.cfg, section)
+        if found is None:
+            return JSONResponse({"ok": False, "message": f"No [{section}] table in the saved config"})
+        target, models = found
+        try:
+            result = await run_in_threadpool(self.model_lists.fetch, target)
+        except ml.ListError as e:
+            return JSONResponse({"ok": False, "message": str(e)})
+        resolved = await run_in_threadpool(self._claude_resolved) if target.method == "claude_cli" else {}
+        return JSONResponse(
+            {
+                "ok": True,
+                "models": list(result.ids),
+                "source": result.source,
+                "listed": result.listed,
+                "note": result.note,
+                "unknown": ml.unknown(models, result),
+                "resolved": resolved,
+                "fetched_at": dt.datetime.fromtimestamp(result.fetched_at, self.tz).strftime("%H:%M"),
+            }
+        )
 
     async def save_prefs(self, request: Request) -> Response:
         form = await _form(request)
@@ -1202,6 +1274,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/api/feedback/{event_id}/undo", handlers.feedback_undo, methods=["POST"]),
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),
         Route("/api/providers/test", handlers.provider_test, methods=["POST"]),
+        Route("/api/providers/models", handlers.provider_models, methods=["POST"]),
         Route("/about", handlers.about),
         Route("/run", handlers.jobs_page),
         Route("/api/jobs", handlers.start_job, methods=["POST"]),

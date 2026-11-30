@@ -2,7 +2,7 @@
 
 Status: draft for Daly's review, 2026-11-28. Read with [architecture.md](architecture.md). Research:
 [text generation](research/text-generation.md), [TTS](research/tts.md), [stack](research/stack.md),
-[open source](research/open-source.md).
+[open source](research/open-source.md), [model lists](research/model-lists.md).
 
 ## 1. Decisions
 
@@ -32,6 +32,7 @@ Made by Daly (2026-11-28):
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
 | TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
+| Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Fetch models" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
@@ -125,7 +126,7 @@ max_budget_usd = 1.0                 # claude_cli only
 # [text]                             # API example
 # method = "openai_compat"
 # base_url = "https://openrouter.ai/api/v1"
-# model = "google/gemini-3-flash"
+# model = "google/gemini-3.8-flash"     # real ids: Settings > "Fetch models", or `news-digest doctor` checks them
 # structured = "json_schema"         # json_schema | json_object | none
 # token_param = "max_tokens"         # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 # api_key_file = "~/.config/openrouter/api-key"
@@ -278,6 +279,44 @@ Save rules:
   The TTS fallback was added this way: a "Speech fallback" block with its own "Test" button (the free
   check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
   `[source_finder]` (W11) was added the same way, with its own "Test" button.
+
+**Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
+model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Fetch
+models" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
+`base_url` and key source, as the "Test" button does; a task without its own table uses `[text]`) and offers
+the ids as choices of the model field (a `datalist`: any text can still be typed). A model list never calls a
+model, never searches and uses no quota.
+
+| Method or provider | List call | Filter |
+|---|---|---|
+| `openai_compat` text on OpenRouter | `GET {base_url}/models` | none (OpenRouter lists text output models by default) |
+| `openai_compat` TTS on OpenRouter | `GET {base_url}/models?output_modalities=speech` | none (the speech models, served by `/audio/speech`) |
+| `openai_compat` on another server | `GET {base_url}/models` | none (no common filter: a TTS list can hold text models) |
+| `anthropic_compat` | `GET {base_url}/v1/models?limit=1000`, then `after_id` while `has_more` (at most 10 pages) | none |
+| `gemini` TTS | `GET {base_url}/models?pageSize=1000`, then `pageToken` (at most 10 pages) | models with both `generateContent` and `countTokens`; `models/` is dropped. Gemini has no output field, so text models stay in the list; the doctor line and the "Fetch models" result say "this list does not tell TTS models from text models" |
+| `claude_cli` | none: the CLI has no list command | the aliases `fable`, `opus`, `sonnet`, `haiku`, which the CLI resolves itself |
+| `codex_cli` | none | none |
+
+- The key goes only in a header (`Authorization`, `x-api-key` or `x-goog-api-key`, as for the "Test"), never in
+  the URL, the page, the answer or a log line; error messages are redacted. The key is read as for the "Test":
+  a text block without a key source sends none (local servers), except to the Anthropic API, which needs one; a
+  TTS block always needs its key.
+- The request goes only to the saved `base_url` (the provider form, which alone changes it, saves only on the
+  local listener), never follows a redirect, waits at most 30 s and reads at most 16 MB. The button works on both
+  listeners, like "Test", because it uses only the saved config.
+- Each list is kept in memory for 10 minutes per (kind, method, `base_url`, key file, key variable), so a second
+  click or a save does not ask again. A failed call is not kept.
+- After a list was fetched, a saved model of that block that is not in it shows a warning next to its field
+  ("not in the list of openrouter.ai fetched at 14:02; lists can be incomplete, check the id"). `[text] models`
+  entries are checked too. It is a warning, never an error: the save goes through.
+- `claude_cli`: the choices are the aliases, with no warning (there is no list). Each call writes the model the
+  CLI resolved (from its `init` event) into the job log, next to the model it was asked for; the block then shows
+  "last run: `haiku` is `<id>`" from the newest job that called the CLI.
+- `news-digest doctor` checks every configured model where a free list exists: `[text] model` and `models`, each
+  task override, `[source_finder]`, and with radio on `[tts]` and `[tts.fallback]`. One list call per distinct
+  provider. A model in the list is `ok`; one not in it is a `warn` that names it; a list that cannot be fetched is
+  a `warn` with the reason. For `claude_cli` a model that is not an alias gets an `info` line (the CLI checks it
+  at the first call).
 
 ## 4. Data model
 
@@ -460,6 +499,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /api/sources/estimate` | the worst case of one source finder job (calls, tokens, cost or why it is unknown); local, no network call |
 | `POST /settings/sources/proposals/{id}/accept` | form with `section`: add the proposal's feed to `sources.json` (checked by `parse_sources`, atomic write) and mark it accepted; 400 when `sources.json` does not pass the checks or already has the feed, 404 when it is not a pending proposal |
 | `POST /settings/sources/proposals/{id}/reject` | mark a pending proposal rejected (it is never proposed again); 404 when it is not pending |
+| `POST /api/providers/models` | `{section: "text", "text.tasks.<task>", "tts", "tts.fallback" or "source_finder"}`: the free model list of that block's saved provider (section 3, "Model lists"); answers `{ok, models, source, listed, unknown, note, resolved, fetched_at}` (`unknown`: the block's saved models that the list does not name; `note`: a limit of the list, for Gemini TTS that it does not tell TTS models from text models) or `{ok: false, message}`; 400 for another section |
 | `POST /api/providers/test` | `{kind: "text", "tts", "tts_fallback" or "source_finder"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
 | `GET /about` | version, licenses, music credits |
 | `GET /static/*` | CSS, JS |
@@ -534,7 +574,8 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   The sources card also has a "Find sources" button (it opens the confirm page, section 10) and the list of
   pending proposals, each with its feed title, URL (as text, not a link), area, language, recent items, the
   model's reason, a section select and Accept and Reject buttons. The provider form has a `[source_finder]`
-  block with its own "Test" button.
+  block with its own "Test" button. Every block with a model field has a "Fetch models" button (section 3,
+  "Model lists").
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
@@ -690,6 +731,8 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   - validators: one test per rule (bad ref, repeated ref, URL in text, em dash, bad slug, bad `previous`, too long).
   - section plan: never more than `max_sections`; merging keeps order.
   - SSRF guard: loopback, private, CGNAT and redirect-to-private URLs are refused.
+  - model lists (recorded answers): each provider parser, paging, the Gemini method filter, the form button,
+    the warning for a model that is not listed, the doctor lines, and no key in any answer or message.
   - `radio_script` checks: digits, diacritics ratio, section order.
   - config loading: unknown key, key value in config, bad paths, file mode warning.
   - quota counter: counts failures, resets at the right zone midnight, refuses over the cap, a per-day 429 sets it to the cap, a per-minute 429 does not (recorded responses of both kinds).

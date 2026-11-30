@@ -55,6 +55,7 @@ news_digest/
   cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
   config.py         # load and check config.toml, paths, secrets
   config_edit.py    # change keys of config.toml (tomlkit), atomic write with backups (Settings provider form)
+  model_lists.py    # the free model list of each provider (Settings "Fetch models", doctor), cached in memory
   importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
   store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table),
                     # feedback.py (feedback events: toggle, undo, recent)
@@ -291,6 +292,14 @@ via `anyOf` with null). Lengths and counts are checked in app code.
 A "Test" button per method never calls a model and never uses quota: `claude auth status`, `codex login status`,
 OpenRouter `GET /api/v1/key`, Anthropic `GET /v1/models` (needs the key), Gemini `GET v1beta/models/<model>`. For
 other OpenAI-compatible servers, `GET {base_url}/models` checks the server only, and the page says "key not checked".
+
+The model lists (spec section 3, "Model lists"; `model_lists.py`) use the same transport, key rules and redaction
+as these checks: OpenRouter `GET /models` (text) and `GET /models?output_modalities=speech` (TTS), other
+OpenAI-compatible servers `GET /models`, Anthropic `GET /v1/models` with paging, Gemini `GET v1beta/models` with
+paging, kept when a model has both `generateContent` and `countTokens`. `claude_cli` has no list: its choices are
+the CLI aliases, and the `detail` event of each call's `init` event carries `requested_model` and
+`resolved_model`, so Settings can show what an alias meant in the last run. A `ModelLists` object in the web app
+keeps each list 10 minutes per provider target; doctor fetches each distinct target once.
 
 The API adapters (`textgen/openai_compat.py`, `textgen/anthropic_compat.py`, shared code in `textgen/http_api.py`)
 use the standard library (`http.client`), no HTTP package. A request runs in a helper thread, so cancel and the
