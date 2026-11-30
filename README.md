@@ -220,6 +220,10 @@ api_key_file = "~/.config/openrouter/api-key"
 max_candidates = 10                     # feeds asked for per search
 ```
 
+With `openai_compat`, OpenRouter searches with Exa (0.007 USD per search, so set `search_price_usd = 0.007`), not
+the model's own search: only then does OpenRouter stop at `search_max_uses` searches. One call can then make up to
+`search_max_uses` + 1 model turns, and the confirm page counts the token limits once per turn.
+
 With `anthropic_compat`, leave `structured` unset (it means `none` there): web search adds citations, which the
 Anthropic API refuses together with `json_schema` output. The app checks the JSON answer either way.
 

@@ -6,6 +6,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Source finder with `openai_compat` (OpenRouter): the search cap and the worst case are real now. The web search
+  tool always uses the Exa engine, because OpenRouter ignores `max_uses` for a model's native search (a Gemini job
+  made 37 searches with `search_max_uses = 3` and cost 0.54 USD against a 0.17 USD estimate). The request also
+  stops OpenRouter's tool loop after `search_max_uses` steps, and the confirm page counts the token limits once
+  per model turn (up to `search_max_uses` + 1 turns per call, reasoning tokens included in the output).
+
 ### Added
 
 - Source finder (W11): "Find sources" in Settings > Sources asks a model with web search for news feeds that fit

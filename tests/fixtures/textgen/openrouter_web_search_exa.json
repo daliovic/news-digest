@@ -1,0 +1,38 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "id": "gen-test0003",
+    "object": "chat.completion",
+    "created": 1795852800,
+    "model": "google/gemini-3.8-flash",
+    "provider": "Google",
+    "choices": [
+      {
+        "index": 0,
+        "message": {
+          "role": "assistant",
+          "content": "{\"candidates\": [{\"url\": \"https://feeds.example.test/news.xml\", \"site_name\": \"Example News\", \"area\": \"work\", \"section\": \"tech\", \"language\": \"en\", \"reason\": \"Daily tech news\"}]}"
+        },
+        "finish_reason": "stop",
+        "native_finish_reason": "STOP"
+      }
+    ],
+    "usage": {
+      "prompt_tokens": 14200,
+      "completion_tokens": 3100,
+      "completion_tokens_details": {
+        "reasoning_tokens": 2600
+      },
+      "total_tokens": 17300,
+      "cost": 0.0458,
+      "server_tool_use_details": {
+        "web_search_requests": 3,
+        "tool_calls_requested": 4,
+        "tool_calls_executed": 3
+      }
+    }
+  }
+}

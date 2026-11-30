@@ -471,6 +471,34 @@ def test_estimate_api_with_prices_and_searches(tmp_path):
     assert est.cost_usd == pytest.approx((20_000 * 3 + 4_000 * 15) / 1e6 + 0.1)
 
 
+def test_estimate_openrouter_counts_every_turn_of_the_tool_loop(tmp_path):
+    """The live job of 2026-11-30 (Gemini on OpenRouter): 1 call, 2722 input and 6115 output tokens, 37 searches,
+    0.543 USD, against a page that said 6 searches and 0.17 USD. With the Exa engine max_uses is enforced, and each
+    of the up to max_uses + 1 turns of a call counts its own token limits."""
+    cfg = finder_config(
+        tmp_path,
+        method="openai_compat",
+        base_url="https://openrouter.ai/api/v1",
+        model="google/gemini-3.8-flash",
+        max_input_tokens=30_000,
+        max_output_tokens=4_000,
+        search_max_uses=3,
+        search_price_usd=0.007,
+        prices={"checked": "2026-11-30", "input": 0.825, "output": 4.125},
+    )
+    est = estimate(cfg.source_finder)
+    assert (est.calls, est.turns_per_call, est.searches) == (2, 4, 6)
+    assert est.tokens == 2 * 4 * (30_000 + 4_000)
+    assert est.cost_usd == pytest.approx((240_000 * 0.825 + 32_000 * 4.125) / 1e6 + 6 * 0.007)
+    assert any("4 model turns" in n and "reasoning" in n for n in est.notes)
+    assert est.as_dict()["turns_per_call"] == 4
+
+
+def test_estimate_other_api_methods_have_one_turn_per_call(tmp_path):
+    cfg = finder_config(tmp_path, method="anthropic_compat", base_url="https://api.anthropic.com", model="m")
+    assert estimate(cfg.source_finder).turns_per_call == 1
+
+
 def test_estimate_without_prices_is_unknown(tmp_path):
     cfg = finder_config(tmp_path, method="openai_compat", base_url="https://openrouter.ai/api/v1", model="a/b")
     est = estimate(cfg.source_finder)

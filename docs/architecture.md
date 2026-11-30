@@ -281,7 +281,9 @@ accepts `WebSearch` in the `init` event), `anthropic_compat` adds the `web_searc
 sends what the table above says. No adapter ever adds file access, fetch or code execution. For the source finder,
 `anthropic_compat` runs with `structured = "none"` (web search adds citations, which the API refuses with
 `output_config.format`), continues a `pause_turn` with only the searches left, and `openrouter:web_search` gets
-`max_results` and `max_uses`.
+`engine: "exa"`, `max_results` and `max_uses`, with `stop_server_tools_when` set to `max_uses` steps (spec section
+10: native search ignores `max_uses`, so the engine is never `auto` or `native`). One such call is up to
+`max_uses` + 1 model turns, which `finder/estimate.py` counts.
 
 Schemas use only the subset every provider accepts (types, enum, required, `additionalProperties: false`, nullable
 via `anyOf` with null). Lengths and counts are checked in app code.

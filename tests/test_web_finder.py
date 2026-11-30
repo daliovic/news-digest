@@ -177,7 +177,15 @@ def test_estimate_api(data_dir):
     client, _, _ = site_for(cfg)
     data = client.get("/api/sources/estimate").json()
     assert data["method"] == "openai_compat" and data["calls"] == 2 and data["cost_usd"] is None
-    assert data["tokens"] == 2 * (100_000 + 8000)
+    assert data["turns_per_call"] == 6  # the default search_max_uses (5) plus the answer
+    assert data["tokens"] == 2 * 6 * (100_000 + 8000)
+
+
+def test_find_page_shows_the_model_turns_of_openrouter(data_dir):
+    cfg = finder_config(data_dir, method="openai_compat", base_url="https://openrouter.ai/api/v1", model="a/b")
+    client, _, _ = site_for(cfg)
+    html = client.get("/settings/sources/find").text
+    assert "each with up to 6 model turns" in html and "reasoning tokens included" in html
 
 
 def test_a_finder_job_needs_the_confirm(data_dir):

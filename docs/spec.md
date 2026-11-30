@@ -197,7 +197,7 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
 # search_max_uses = 5                # web searches per model call (every method; claude_cli: extra turns)
 # search_max_results = 5             # results per search (OpenRouter only)
-# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01)
+# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01, OpenRouter Exa: 0.007)
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
 
@@ -737,7 +737,7 @@ search tool and nothing else:
 |---|---|---|
 | `claude_cli` | `--tools WebSearch --allowedTools WebSearch` (with `--json-schema`, the CLI adds its own `StructuredOutput`); the same isolation as every call: empty temp folder as cwd, `--setting-sources ""`, `--strict-mcp-config`, `--disallowedTools "mcp__*"`, `--permission-mode dontAsk`, no session. The call stops when the `init` event lists any other tool. `--max-turns` is `search_max_uses` + 3, so the searches are capped too. | file tools, WebFetch, Bash, MCP |
 | `anthropic_compat` | `tools: [{"type": "web_search_20250305", "name": "web_search", "max_uses": search_max_uses}]`. Later versions (`web_search_20260209` and up) filter results by running code on the server, so they are not used. A `pause_turn` stop is continued (the assistant content sent back as is), at most 3 times; each continuation sets `max_uses` to the searches left of the call (`search_max_uses` minus the searches made so far), and with none left the call fails. Each continuation sends the whole context again. `structured` must be `none` (the default for this method; `json_schema` is a config error): web search always adds citations, and the Messages API answers 400 to citations with `output_config.format`. The app still checks the JSON answer against the schema. | code execution, web fetch, any client tool |
-| `openai_compat` | OpenRouter only (`base_url` on `openrouter.ai`; another server is a config error): `tools: [{"type": "openrouter:web_search", "parameters": {"max_results": search_max_results, "max_uses": search_max_uses}}]` on Chat Completions. OpenRouter's docs (read 2026-11-30) call the `web` plugin and the `:online` model suffix deprecated and name this server tool as the replacement, so it is the clean choice; the suffix would also change the model id that the prices belong to. | function tools, any other server tool |
+| `openai_compat` | OpenRouter only (`base_url` on `openrouter.ai`; another server is a config error): `tools: [{"type": "openrouter:web_search", "parameters": {"engine": "exa", "max_results": search_max_results, "max_uses": search_max_uses}}]` and `stop_server_tools_when: [{"type": "step_count_is", "step_count": search_max_uses}]` on Chat Completions. The engine is always `exa`: OpenRouter enforces `max_uses` only for searches it runs itself; with the default engine `auto`, a model with native search (Gemini, OpenAI, and others) uses it, and native search ignores `max_uses` except for Anthropic (a live job with Gemini made 37 searches with `max_uses` 3). After `max_uses` searches, a further search call only returns an error to the model but still takes a step of OpenRouter's tool loop (30 steps by default), so the stop condition ends the loop after `search_max_uses` steps; OpenRouter then makes one last turn with tools off. One call is thus at most `search_max_uses` + 1 model turns. Exa costs 0.007 USD per search (`auto` mode, up to 10 results included, then 0.001 USD per result). OpenRouter's docs (read 2026-11-30) call the `web` plugin and the `:online` model suffix deprecated and name this server tool as the replacement, so it is the clean choice; the suffix would also change the model id that the prices belong to. | function tools, any other server tool |
 
 The "Test" button runs the free check of that method (as for `[text]`): no model call, no search.
 
@@ -787,10 +787,14 @@ never starts it, and `news-digest run` does not either.
 a start button (a form with the token). `POST /api/jobs` refuses a source finder job without `confirm: true`.
 Worst case: 2 calls (one retry). `claude_cli`: 2 times `max_budget_usd`, a real cap. API methods: 2 times
 (`max_input_tokens` + `max_output_tokens`) tokens, priced with `[source_finder.prices]` when they are for its
-model, plus 2 times `search_max_uses` times `search_price_usd` when set; else "cost unknown". Search results
+model, plus 2 times `search_max_uses` times `search_price_usd` when set; else "cost unknown". For `openai_compat`
+the token limits count once per model turn: 2 times (`search_max_uses` + 1) times (`max_input_tokens` +
+`max_output_tokens`), because each turn of OpenRouter's tool loop reads the whole context again and may write up
+to `max_tokens`. Reasoning tokens are output tokens: OpenRouter counts them in `completion_tokens`, prices them as
+output, and says `max_tokens` covers reasoning and visible text together on most providers. Search results
 come back as input tokens, so the page says the token count is the configured cap, not a limit the provider
 enforces; for `anthropic_compat` it also says that a paused search is continued and each continuation sends the
-whole context again. OpenRouter gets `max_uses` too, and the real cost is the one OpenRouter reports.
+whole context again. OpenRouter enforces `max_uses` (Exa engine), and the real cost is the one OpenRouter reports.
 
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
 `sources.json`, after the last source of its section (at the end when the section has none), so a file grouped
