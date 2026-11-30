@@ -50,7 +50,7 @@ PRICES_MAX_AGE_DAYS = 60  # [tts.prices] and [text.prices] older than this give 
 DEFAULT_HOST_MIN_INTERVAL_S = {gnews.HOST: gnews.MIN_INTERVAL_S}
 MAX_FETCH_INTERVAL_S = 60.0
 RESERVED_SECTION_IDS = ("forums", "also")
-RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
+RADIO_SECTION_IDS = ("intro", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
 # `_file` and `_env`.

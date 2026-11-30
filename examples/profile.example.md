@@ -35,3 +35,7 @@ The ids in backticks are the area ids in `[digest] areas` of config.toml. Keep t
 - **Not for me**: disasters, crime and politics far away with no effect on my country, my money or my tools;
   celebrity news, sport results, shopping deals, opinion pieces. These go only to "Also happening" if they are very
   big news, otherwise they are dropped.
+- **Not for me (tools)**: news about software, libraries, apps, stores, games and services I do not use (not in
+  "What I use"), however popular. The exceptions: a big shift for my whole field (for example a price change
+  across the main tools of my work, or an outage of a service everyone in my field uses) or a security problem
+  that reaches me anyway (my OS, browser, phone or router).

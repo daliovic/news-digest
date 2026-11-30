@@ -52,6 +52,23 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Radio: no separate "act now" section. A "For you" story with status `act` is read in its area section with the
+  other stories of that area, and its action is one short sentence. `act` is no longer a reserved area id.
+  Old scripts that still have an `act` section are reused as they are by "Try again".
+- Radio script prompt: a neutral greeting (no "good evening" on a morning run), an intro that previews the main
+  stories without judging urgency, every story told completely with the length target as a guide (longer when
+  needed, never padded), no exact versions, ids or counts that a listener does not need, the original source
+  named (not "discussed on Hacker News", no view counts), varied short transitions, a short "How to write a
+  story for radio" block with an example, and a shorter data part. The script task now gets the reader profile
+  in `<reader_profile>`, so it knows who the listener is. "Calm news broadcast style" is said once, in the main
+  prompt.
+- Digest relevance ("profile + big shifts"): in the shortlist and the digest, a story about a product, tool,
+  library, app, store, game or service counts only when it names something in the profile's "What I use", is a
+  big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone,
+  router). This applies to "For you", the area sections and forums; short or empty area sections are fine.
+  `know` now means it touches the reader directly. Hacker News and Reddit scores only break ties. The example
+  profiles have a matching "Not for me (tools)" line.
+
 - Reddit without a `[reddit]` table no longer adds a warning to each digest. Settings and `news-digest doctor`
   show one quiet note instead, with a link to the Reddit setup page. Real Reddit errors still show as warnings.
 

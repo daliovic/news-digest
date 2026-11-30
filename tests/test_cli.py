@@ -61,7 +61,7 @@ def test_radio_prints_the_estimate_and_needs_yes_without_a_terminal(tmp_path, ca
     monkeypatch.setattr("sys.stdin", io.StringIO(""))
     assert cli.main(["--config", str(config), "radio", "2026-11-28-0800"]) == 1
     err = capsys.readouterr().err
-    assert "7 TTS request(s), 0 from the cache" in err and "10 of 10 left today (local count" in err
+    assert "6 TTS request(s), 0 from the cache" in err and "10 of 10 left today (local count" in err
     assert "add --yes" in err
 
 

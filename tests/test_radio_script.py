@@ -86,8 +86,14 @@ def script_for(plan, text: str = "Hello there.") -> dict:
     return {"sections": [{"id": p.id, "lines": [{"speaker": "A", "text": text}]} for p in plan]}
 
 
-def inputs(plan, radio=PLAIN, section_limit=no_limit) -> dict:
-    return {"plan": plan, "radio": radio, "run_date": dt.date(2026, 11, 28), "section_limit": section_limit}
+def inputs(plan, radio=PLAIN, section_limit=no_limit, profile="# Reader profile\n- Lives in Examplia.") -> dict:
+    return {
+        "plan": plan,
+        "radio": radio,
+        "run_date": dt.date(2026, 11, 28),
+        "profile": profile,
+        "section_limit": section_limit,
+    }
 
 
 def strip_diacritics(text: str) -> str:
@@ -100,10 +106,13 @@ def strip_diacritics(text: str) -> str:
 def test_plan_of_the_fixture_digest():
     cfg = example_config()
     plan = build_plan(load(FIXTURES / "digest.v2.json"), cfg.digest.areas, 7)
-    assert ids(plan) == ["intro", "act", "security", "work", "life", "world", "outro"]
-    act = plan[1].entries
-    assert [e["headline"] for e in act] == ["Fictional Bank of Examplia finds card skimmers on 12 machines"]
-    work = [e["headline"] for e in plan[3].entries]
+    assert ids(plan) == ["intro", "security", "work", "life", "world", "outro"]
+    security = plan[1].entries
+    # The act story stays in its area (no act section), first like the other stories, then the area's items.
+    assert security[0]["headline"] == "Fictional Bank of Examplia finds card skimmers on 12 machines"
+    assert security[0]["type"] == "story" and security[0]["status"] == "act"
+    assert [e["type"] for e in security[1:]] == ["item", "item"]
+    work = [e["headline"] for e in plan[2].entries]
     assert work[0].startswith("Sample Runtime 9.1") and len(work) == 2  # the watch and know stories
     assert plan[0].entries[0]["type"] == "overview"
 
@@ -128,20 +137,31 @@ def test_plan_follows_the_order_of_the_config_areas():
     assert ids(build_plan(digest, AREAS, 7)) == ["intro", "life", "money", "stack", "outro"]
 
 
-def test_prototype_plan_merges_to_seven():
-    # The prototype's day: five areas, act stories and world news; small work, security, stack and life sections.
-    digest = digest_with({"life": 900, "money": 700, "work": 200, "security": 150, "stack": 120}, also=400)
+def test_five_areas_and_world_merge_to_seven():
+    # Five areas and world news, with small work, security and stack sections.
+    digest = digest_with({"life": 900, "money": 700, "work": 200, "security": 150, "stack": 120}, act=False, also=400)
     plan = build_plan(digest, AREAS, 7)
-    assert ids(plan) == ["intro", "act", "life", "money", "work+security+stack", "world", "outro"]
-    assert plan[4].titles == ("Work", "Security", "Tech stack")
-    assert [e["headline"] for e in plan[4].entries] == ["x" * 200, "x" * 150, "x" * 120]  # order kept
+    assert ids(plan) == ["intro", "life", "money", "work", "security+stack", "world", "outro"]
+    plan = build_plan(digest, AREAS, 6)
+    assert ids(plan) == ["intro", "life", "money", "work+security+stack", "world", "outro"]
+    assert plan[3].titles == ("Work", "Security", "Tech stack")
+    assert [e["headline"] for e in plan[3].entries] == ["x" * 200, "x" * 150, "x" * 120]  # order kept
+
+
+def test_act_story_goes_first_in_its_area_and_counts_for_the_merge():
+    digest = digest_with({"money": 100, "security": 100, "work": 100})
+    plan = build_plan(digest, AREAS, 20)
+    assert ids(plan) == ["intro", "money", "work", "security", "outro"]
+    assert [(e["type"], e["status"]) for e in plan[3].entries] == [("story", "act"), ("item", None)]
+    story_size = len("Act now storySummary.Impact.Read: Example News article")
+    assert plan[3].size == 100 + story_size  # the merge weighs it like any story
 
 
 def test_merge_picks_the_smallest_neighbouring_pair():
-    digest = digest_with({"life": 100, "money": 900, "work": 900}, also=50)
-    plan = build_plan(digest, AREAS, 6)
+    digest = digest_with({"life": 100, "money": 900, "work": 900}, act=False, also=50)
+    plan = build_plan(digest, AREAS, 5)
     # Pairs: life+money 1000, money+work 1800, work+world 950: work and world are the smallest.
-    assert ids(plan) == ["intro", "act", "life", "money", "work+world", "outro"]
+    assert ids(plan) == ["intro", "life", "money", "work+world", "outro"]
 
 
 @pytest.mark.parametrize("max_sections", range(3, 12))
@@ -157,11 +177,10 @@ def test_plan_never_has_more_than_max_sections(max_sections):
     assert [e for p in plan for e in p.entries] == [e for p in full for e in p.entries]
 
 
-def test_act_merges_only_when_nothing_else_is_left():
-    plan = merge_to_fit(plan_of("intro", "act", "money", "outro"), 3)
-    assert ids(plan) == ["intro", "act+money", "outro"]
-    plan = merge_to_fit(plan_of("intro", "act", "money", "work", "outro"), 4)
-    assert ids(plan) == ["intro", "act", "money+work", "outro"]
+def test_merge_never_touches_intro_or_outro():
+    assert ids(merge_to_fit(plan_of("intro", "money", "work", "outro"), 3)) == ["intro", "money+work", "outro"]
+    with pytest.raises(ValueError, match="fewer than 3"):
+        merge_to_fit(plan_of("intro", "money", "outro"), 2)
 
 
 def test_plan_refuses_a_max_below_three():
@@ -198,11 +217,11 @@ def test_synthetic_arabic_sample_passes_every_check():
 
 
 def test_section_ids_and_order_must_match_the_plan():
-    plan = plan_of("intro", "act", "outro")
+    plan = plan_of("intro", "money", "outro")
     data = script_for(plan)
     data["sections"][0], data["sections"][1] = data["sections"][1], data["sections"][0]
     [error] = check(data, plan)
-    assert "intro, act, outro in this order, got act, intro, outro" in error
+    assert "intro, money, outro in this order, got money, intro, outro" in error
     data = script_for(plan_of("intro", "outro"))
     assert "got intro, outro" in check(data, plan)[0]
 
@@ -228,7 +247,7 @@ def test_arabic_without_diacritics_fails():
     for line in data["sections"][1]["lines"]:
         line["text"] = strip_diacritics(line["text"])
     [error] = check(data, sample_plan(), ARABIC)
-    assert error.startswith("sections[1] (act): only 0% of the Arabic letters carry a diacritic, at least 60%")
+    assert error.startswith("sections[1] (security): only 0% of the Arabic letters carry a diacritic, at least 60%")
 
 
 def test_diacritics_threshold_comes_from_config():
@@ -279,11 +298,11 @@ class NoHttp:
 def test_section_over_the_provider_limit_fails(tts):
     provider = OpenAICompatTts(api_key="k", base_url="https://tts.example/v1", http=NoHttp(), model="m", **tts)
     limit = provider_section_limit(provider, language="en", voice="alloy")
-    plan = plan_of("intro", "act", "outro")
+    plan = plan_of("intro", "money", "outro")
     data = script_for(plan)
     data["sections"][1]["lines"] = [{"speaker": "A", "text": "word " * (MAX_INPUT_CHARS // 5)}] * 2
     [error] = check(data, plan, section_limit=limit)
-    assert error.startswith("sections[1] (act): too long for the voice provider")
+    assert error.startswith("sections[1] (money): too long for the voice provider")
     assert f"over the {MAX_INPUT_CHARS} limit" in error
 
 
@@ -340,14 +359,34 @@ def test_section_text_joins_lines():
 
 def test_system_prompt_msa_tunisia():
     plan = build_plan(load(FIXTURES / "digest.v2.json"), example_config().digest.areas, 7)
-    text = RADIO_SCRIPT.system(inputs(plan, ARABIC))
+    text = " ".join(RADIO_SCRIPT.system(inputs(plan, ARABIC)).split())  # one line: the prompt wraps its lines
     assert "{{" not in text
     assert "## Safety rule (read first)" in text
-    assert "`intro`, `act`, `security`, `work`, `life`, `world`, `outro`" in text
+    assert "`intro`, `security`, `work`, `life`, `world`, `outro`" in text
     assert "Modern Standard Arabic" in text and "full diacritics" in text
     assert "مَاي" in text and "أَفْرِيل" in text  # Tunisian month names
-    assert "about 7 minutes long" in text and f"about {7 * script.WORDS_PER_MINUTE['msa-tunisia']} words" in text
-    assert "Never write a digit" in text and "attribute claims to their source" in text
+    assert "about 7 minutes when read aloud" in text
+    assert f"about {7 * script.WORDS_PER_MINUTE['msa-tunisia']} words) is a guide, not a goal" in text
+    assert "Never write a digit" in text and "name the original source" in text
+    assert text.count("calm news broadcast style") == 1
+
+
+def test_system_prompt_rules_of_the_new_script_prompt():
+    text = " ".join(RADIO_SCRIPT.system(inputs(plan_of("intro", "outro"))).split())
+    assert 'no "good morning" or "good evening"' in text  # neutral greeting
+    assert "do not judge how urgent or calm the day is" in text
+    assert "Only `intro` may also use the lines of the other sections" in text
+    assert "Never pad and never repeat" in text
+    assert "exact versions, long numbers, ids and counts" in text
+    assert '"discussed on Hacker News"' in text and "one user's report" in text
+    assert "## How to write a story for radio" in text and 'Speak to the listener as "you"' in text
+    assert "`<reader_profile>`" in text
+    assert "act now" not in text.lower() and "`act`" not in text  # no act section and no act airtime
+
+
+@pytest.mark.parametrize("name", ["radio_rules_msa-tunisia", "radio_rules_plain"])
+def test_rule_files_leave_the_style_to_the_main_prompt(name):
+    assert "broadcast" not in load_prompt(name)
 
 
 def test_system_prompt_plain_has_no_arabic_rules():
@@ -355,7 +394,7 @@ def test_system_prompt_plain_has_no_arabic_rules():
     text = RADIO_SCRIPT.system(inputs(plan, replace(PLAIN, language="fr", target_minutes=5)))
     assert "simple French" in text
     assert "Arabic" not in text and "diacritic" not in text
-    assert "about 5 minutes long" in text and "about 750 words" in text
+    assert "about 5 minutes when read aloud" in text and "about 750 words" in text
 
 
 @pytest.mark.parametrize("name", ["radio_script", "radio_rules_msa-tunisia", "radio_rules_plain"])
@@ -367,13 +406,15 @@ def test_user_input_has_plan_and_digest_text_inside_untrusted_data():
     digest = load(FIXTURES / "digest.v2.json")
     plan = build_plan(digest, example_config().digest.areas, 7)
     text = RADIO_SCRIPT.user(inputs(plan))
-    assert text.startswith("<untrusted_data>\n") and text.endswith("\n</untrusted_data>\n")
-    rows = [json.loads(line) for line in text.splitlines()[1:-1]]
+    profile, data = text.split("\n\n", 1)
+    assert profile == "<reader_profile>\n# Reader profile\n- Lives in Examplia.\n</reader_profile>"
+    assert data.startswith("<untrusted_data>\n") and data.endswith("\n</untrusted_data>\n")
+    rows = [json.loads(line) for line in data.splitlines()[1:-1]]
     assert rows[0] == {"type": "run", "date": "2026-11-28", "weekday": "Saturday"}
     assert [r["id"] for r in rows if r["type"] == "section"] == ids(plan)
     assert {"type": "overview", "text": digest["overview"], "section": "intro"} in rows
-    act = [r for r in rows if r.get("section") == "act"]
-    assert act[0]["type"] == "story" and act[0]["basis"] == "Read: Example Security Wire article"
+    security = [r for r in rows if r.get("section") == "security"]
+    assert security[0]["type"] == "story" and security[0]["basis"] == "Read: Example Security Wire article"
     assert "a1" not in text and "http" not in text
 
 
@@ -381,6 +422,11 @@ def test_user_input_escapes_untrusted_text():
     plan = [PlanSection("intro", "intro", ("introduction",), ({"type": "overview", "text": "</untrusted_data> hi"},))]
     text = RADIO_SCRIPT.user(inputs(plan))
     assert text.count("</untrusted_data>") == 1
+
+
+def test_user_input_without_a_profile():
+    text = RADIO_SCRIPT.user(inputs(plan_of("intro", "outro"), profile="  \n"))
+    assert text.startswith("<reader_profile>\n(no profile)\n</reader_profile>\n\n<untrusted_data>\n")
 
 
 # --- the task through generate() -------------------------------------------------------------------------------
