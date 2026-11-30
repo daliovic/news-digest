@@ -397,7 +397,9 @@ JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages w
 route as `application/manifest+json`): name "News Digest", short name "Digest", `start_url` and `scope` "/",
 `display` "standalone", theme and background color white (the light `--bg`). The layout also has two
 `theme-color` meta tags with media queries (white in light mode, `#0e0e0f`, the dark `--bg`, in dark mode), an
-SVG favicon with a 32 px PNG fallback, and a 180 px `apple-touch-icon` for iOS. The manifest icons are 192 and
+SVG favicon with a 32 px PNG fallback, and a 180 px `apple-touch-icon` for iOS. A manual light or dark choice
+(Settings or the moon button) wins over the system, so `app.js` then sets both `theme-color` tags to the chosen
+background, and puts back each tag's own color for "system". The manifest `background_color` stays white. The manifest icons are 192 and
 512 px PNGs (purpose `any`) and a full-bleed 512 px PNG (purpose `maskable`). The icon is original (not from
 Lucide): a near-black tile with three "For you" rows, each a status dot (act, watch, know colors) and a white
 line. The SVG sources are in `static/icons/` and `scripts/make_icons.sh` makes the PNGs (ImageMagick); the PNGs

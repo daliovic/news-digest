@@ -125,3 +125,10 @@ def test_no_service_worker(site):
     assert "serviceworker" not in manifest
     for path in PAGES:
         assert "serviceWorker" not in site.get(path).text
+
+
+def test_theme_color_metas_come_before_app_js(site):
+    # app.js runs in <head> and reads the theme-color metas at once, to follow a manual light or dark choice.
+    head = site.get("/").text.split("</head>", 1)[0]
+    assert head.rindex('name="theme-color"') < head.index('<script src="/static/app.js')
+    assert 'meta[name="theme-color"]' in (web_app.static_dir() / "app.js").read_text(encoding="utf-8")
