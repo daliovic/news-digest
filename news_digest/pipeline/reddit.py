@@ -16,7 +16,10 @@ Rules:
   second 401, a 429, a used-up rate limit with a far reset, a 5xx or a network error. The posts already read
   are kept, the other subreddits are not asked, and one warning is recorded.
 - A cancel stops Reddit between requests the same way (the waits end at once with `sleep=cancel.wait`).
-- No [reddit] table or no secret: reddit sources are skipped with one warning.
+- No [reddit] table: reddit sources are skipped quietly (no warning in the digest). Reddit is simply not set
+  up, and Settings and `news-digest doctor` say so once, with a link to SETUP_URL (W2, Daly 2026-11-30).
+- A [reddit] table without a secret: reddit sources are skipped with one warning, since Reddit is set up but
+  cannot be used.
 """
 
 import base64
@@ -34,7 +37,7 @@ from typing import Any
 
 from news_digest import __version__
 from news_digest.config import RedditConfig
-from news_digest.pipeline.fetch import Request, Response, Source, Transport, clean, keep_fresh, make_item
+from news_digest.pipeline.fetch import Request, Response, Source, Sources, Transport, clean, keep_fresh, make_item
 
 TOKEN_URL = "https://www.reddit.com/api/v1/access_token"
 API_URL = "https://oauth.reddit.com"
@@ -44,8 +47,18 @@ MAX_RESET_WAIT_S = 60.0  # when the rate limit is used up, wait for its reset on
 TOKEN_MARGIN_S = 60.0  # get a new token this long before the old one expires
 EXTRA_POSTS = 5  # ask for a few more posts than `limit`, since pinned and NSFW posts are dropped
 SETUP_HINT = "see docs/reddit-setup.md"
+SETUP_URL = "https://github.com/daliovic/news-digest/blob/main/docs/reddit-setup.md"
 # Listing errors that belong to one subreddit (the other subreddits go on). Any 3xx is one too ("redirected").
 SOURCE_REASONS = {403: "private or quarantined subreddit", 404: "no such subreddit, or banned"}
+
+
+def not_set_up_note(sources: Sources, cfg: RedditConfig | None) -> str | None:
+    """The one quiet note of Settings and doctor when sources.json has subreddits but config has no [reddit]
+    table, else None. The digest itself has no warning for this."""
+    count = sum(1 for s in sources.sources if s.type == "reddit")
+    if cfg is not None or not count:
+        return None
+    return f"{count} subreddit{'' if count == 1 else 's'} skipped: Reddit is not set up (no [reddit] table in config)"
 
 
 def user_agent(cfg: RedditConfig) -> str:
@@ -136,8 +149,8 @@ def fetch_reddit(
     skipped = f"Reddit: {len(sources)} subreddit(s) skipped"
     none_read = [(s, [], None) for s in sources]
     names = [s.name for s in sources]
-    if cfg is None:
-        return RedditResult(none_read, [f"{skipped}: no [reddit] table in config ({SETUP_HINT})"], names)
+    if cfg is None:  # not set up: no warning (Settings and doctor show one note instead)
+        return RedditResult(none_read, [], names)
     secret, why = read_secret(cfg, environ)
     if secret is None:
         return RedditResult(none_read, [f"{skipped}: {why} ({SETUP_HINT})"], names)

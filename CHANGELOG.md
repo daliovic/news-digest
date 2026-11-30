@@ -4,6 +4,19 @@ All notable changes to this project are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Feed pacing per host, `[fetch] min_interval_s` and `[fetch.host_min_interval_s]`: requests to Google News are
+  2.5 s apart by default, other hosts are not spaced. A 429, or a 503 with Retry-After, is retried once, after
+  Retry-After (at most 60 s) or 5 s.
+
+### Changed
+
+- Reddit without a `[reddit]` table no longer adds a warning to each digest. Settings and `news-digest doctor`
+  show one quiet note instead, with a link to the Reddit setup page. Real Reddit errors still show as warnings.
+
 ## [0.1.0] - unreleased
 
 The first release: the redesign of the personal news digest as an app you install.

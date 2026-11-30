@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
-from news_digest.config import parse_config
+from news_digest.config import RedditConfig, parse_config
 from news_digest.store import db
 from news_digest.store.prefs import get_pref, load_prefs
 from news_digest.web import app as web_app
@@ -166,6 +166,26 @@ def test_profile_area_ids():
 
 def test_sources_summary_is_shown(site):
     assert re.search(r"Valid JSON, \d+ feeds, \d+ subreddit", site.get("/settings").text)
+
+
+SETUP_URL = "https://github.com/daliovic/news-digest/blob/main/docs/reddit-setup.md"
+
+
+def test_reddit_not_set_up_shows_one_quiet_note(site):
+    page = site.get("/settings").text
+    [note] = re.findall(r"<span class=\"help\" data-reddit-note>(.*?)</span>", page)
+    assert note.startswith("1 subreddit skipped: Reddit is not set up (no [reddit] table in config).")
+    assert f'href="{SETUP_URL}"' in note and 'rel="noopener noreferrer"' in note
+
+
+def test_no_reddit_note_when_reddit_is_set_up_or_unused(data_dir, tmp_path):
+    cfg = make_config(data_dir)
+    with_reddit = dataclasses.replace(cfg, reddit=RedditConfig("abcdefgh1234", tmp_path / "reddit-secret"))
+    assert "data-reddit-note" not in client(with_reddit)[0].get("/settings").text
+    (data_dir / "sources.json").write_text('{"sections": {"tech": "Tech"}, "sources": []}', encoding="utf-8")
+    assert "data-reddit-note" not in client(cfg)[0].get("/settings").text
+    (data_dir / "sources.json").write_text("{not json", encoding="utf-8")
+    assert "data-reddit-note" not in client(cfg)[0].get("/settings").text
 
 
 def test_invalid_sources_json_is_refused_and_the_file_is_unchanged(site, data_dir):

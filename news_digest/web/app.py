@@ -48,6 +48,7 @@ from news_digest.jobs import (
     read_events,
     stage_states,
 )
+from news_digest.pipeline.reddit import SETUP_URL as REDDIT_SETUP_URL
 from news_digest.pipeline.refs import REF
 from news_digest.radio import RadioError
 from news_digest.radio import episode as radio
@@ -322,6 +323,8 @@ class App:
             sources_missing=sources_file is None,
             profile_note=profile_note,
             sources_check=sources_check,
+            reddit_note=st.reddit_note(sources_file, self.cfg),
+            reddit_setup_url=REDDIT_SETUP_URL,
             saved=saved,
             form=form,
             errors=errors,

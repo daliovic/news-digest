@@ -366,9 +366,24 @@ def test_fetch_into_returns_warnings_not_feed_errors(tmp_path, fixtures, secret_
     cfg = dataclasses.replace(cfg, reddit=None)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     warnings = brief.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
-    assert warnings == ["Reddit: 1 subreddit(s) skipped: no [reddit] table in config (see docs/reddit-setup.md)"]
+    assert warnings == []  # Reddit not set up: no warning in the digest (W2)
     assert load(tmp_path / "raw.json")["errors"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found"]
     conn.close()
+
+
+def test_fetch_into_paces_with_the_fetch_config(tmp_path, fixtures, secret_file, monkeypatch):
+    cfg = make_config(tmp_path, fixtures, secret_file, "[fetch]\nmin_interval_s = 1.5\n")
+    seen = {}
+
+    def fake_fetch_feeds(sources, since, now, transport, cancel=None, **kw):
+        seen.update(kw)
+        return [(s, [], None) for s in sources]
+
+    monkeypatch.setattr(brief, "fetch_feeds", fake_fetch_feeds)
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    brief.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    conn.close()
+    assert seen == {"pacing": cfg.fetch} and cfg.fetch.min_interval_s == 1.5
 
 
 def test_fetch_into_trims_to_the_brief_budget(tmp_path, fixtures, secret_file):

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from news_digest.config import API_TEXT_METHODS, Config
+from news_digest.pipeline import reddit
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
@@ -156,6 +157,17 @@ def check_sources(text: str) -> FormResult:
     except SourcesError as e:
         return FormResult(errors=tuple(e.errors))
     return FormResult(notes=(sources_summary(sources),))
+
+
+def reddit_note(text: str | None, cfg: Config) -> str | None:
+    """The quiet "Reddit is not set up" note for the sources card (W2), or None. A sources file that does not
+    pass the checks gives no note: its errors are shown instead."""
+    if not text or cfg.reddit is not None:
+        return None
+    try:
+        return reddit.not_set_up_note(parse_sources(json.loads(text), "sources.json"), cfg.reddit)
+    except (json.JSONDecodeError, SourcesError):
+        return None
 
 
 def sources_summary(sources: Any) -> str:

@@ -1,8 +1,10 @@
 # Reddit setup
 
 News Digest reads Reddit through Reddit's official OAuth API, app-only (no Reddit login of yours is used, and the
-app never posts). Each user registers their own small Reddit app. Without it, `reddit` sources are skipped and the
-run says so in one warning; everything else works.
+app never posts). Each user registers their own small Reddit app. Without it (no `[reddit]` table in config),
+`reddit` sources are skipped quietly and everything else works: the digest shows no warning for it, and Settings and
+`news-digest doctor` show one note that the subreddits are skipped, with a link to this page. With a `[reddit]`
+table but no secret, the run shows one warning.
 
 Reddit's API terms apply to your use: the [Developer Terms](https://redditinc.com/policies/developer-terms) and the
 [Data API Terms](https://redditinc.com/policies/data-api-terms). Reddit may also ask you to request API access

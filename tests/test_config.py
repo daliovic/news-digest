@@ -691,3 +691,72 @@ def test_reddit_secret_file_mode_warns_and_is_never_opened(tmp_path, monkeypatch
     assert path not in opened
     assert len(cfg.warnings) == 1 and ": reddit.client_secret_file: " in cfg.warnings[0]
     assert "sk-this" not in cfg.warnings[0]
+
+
+# --- fetch --------------------------------------------------------------------------------------------------
+
+
+def test_fetch_defaults_space_google_news_only(tmp_path):
+    cfg = load_config_file(write(tmp_path, ""))
+    assert cfg.fetch.min_interval_s == 0.0
+    assert dict(cfg.fetch.host_min_interval_s) == {"news.google.com": 2.5}
+
+
+def test_fetch_table_overrides_and_adds_hosts(tmp_path):
+    body = """
+        [fetch]
+        min_interval_s = 0.5
+
+        [fetch.host_min_interval_s]
+        "news.google.com" = 3
+        "feeds.example.com" = 1.5
+        """
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.fetch.interval_for("news.google.com") == 3.0
+    assert cfg.fetch.interval_for("feeds.example.com") == 1.5
+    assert cfg.fetch.interval_for("other.example.com") == 0.5
+
+
+def test_a_listed_host_keeps_the_other_defaults(tmp_path):
+    cfg = load_config_file(write(tmp_path, '[fetch.host_min_interval_s]\n"feeds.example.com" = 1\n'))
+    assert cfg.fetch.interval_for("news.google.com") == 2.5
+
+
+def test_the_example_lists_the_google_news_default(tmp_path):
+    assert load_config_file(EXAMPLE).fetch.interval_for("news.google.com") == 2.5
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "message"),
+    [
+        ("[fetch]\ncolour = 1\n", "fetch.colour", "unknown key"),
+        ("[fetch]\nmin_interval_s = -1\n", "fetch.min_interval_s", "must be between 0 and 60"),
+        ("[fetch]\nmin_interval_s = 61\n", "fetch.min_interval_s", "must be between 0 and 60"),
+        ("[fetch]\nmin_interval_s = 'x'\n", "fetch.min_interval_s", "must be a number"),
+        ("fetch = 1\n", "fetch", "must be a table"),
+        ("[fetch]\nhost_min_interval_s = 2\n", "fetch.host_min_interval_s", "must be a table"),
+        (
+            '[fetch.host_min_interval_s]\n"News.Google.com" = 1\n',
+            'fetch.host_min_interval_s."News.Google.com"',
+            "must be a host name in lower case",
+        ),
+        (
+            '[fetch.host_min_interval_s]\n"https://x.example.com" = 1\n',
+            'fetch.host_min_interval_s."https://x.example.com"',
+            "must be a host name in lower case",
+        ),
+        (
+            '[fetch.host_min_interval_s]\n"x.example.com" = 100\n',
+            'fetch.host_min_interval_s."x.example.com"',
+            "must be between 0 and 60",
+        ),
+        (
+            '[fetch.host_min_interval_s]\n"x.example.com" = true\n',
+            'fetch.host_min_interval_s."x.example.com"',
+            "must be a number",
+        ),
+    ],
+)
+def test_bad_fetch_values(tmp_path, body, key, message):
+    error = one_error(tmp_path, body)
+    assert f": {key}: {message}" in error

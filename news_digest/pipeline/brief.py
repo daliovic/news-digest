@@ -68,16 +68,18 @@ def collect(
     reddit_cfg: RedditConfig | None,
     transport: Transport,
     reddit_options: Mapping | None = None,
+    fetch_options: Mapping | None = None,
     cancel: threading.Event | None = None,
 ) -> dict:
-    """Fetch every source and return the raw.json document (without brief warnings)."""
+    """Fetch every source and return the raw.json document (without brief warnings). `fetch_options` go to
+    `fetch_feeds` (`pacing`, and `sleep` and `clock` in tests), `reddit_options` to `reddit.fetch_reddit`."""
     now = now.astimezone(UTC)
     since = now - timedelta(hours=window_hours)
     active = [s for s in sources.sources if s.name.lower() not in muted]
     feeds = [s for s in active if s.type in FEED_TYPES]
     subs = [s for s in active if s.type == "reddit"]
 
-    feed_results = fetch_feeds(feeds, since, now, transport, cancel)
+    feed_results = fetch_feeds(feeds, since, now, transport, cancel, **(fetch_options or {}))
     reddit_result = reddit.fetch_reddit(subs, since, reddit_cfg, transport, cancel=cancel, **(reddit_options or {}))
 
     counts: dict[str, int] = {}
@@ -253,6 +255,7 @@ def fetch_into(
         reddit_cfg=cfg.reddit,
         transport=transport,
         reddit_options={"environ": environ, "sleep": cancel.wait},
+        fetch_options={"pacing": cfg.fetch},
         cancel=cancel,
     )
     budget = brief_tokens if brief_tokens is not None else cfg.text_for("shortlist").max_input_tokens
