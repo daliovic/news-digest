@@ -197,7 +197,7 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
 # search_max_uses = 5                # web searches per model call (every method; claude_cli: extra turns)
 # search_max_results = 5             # results per search (OpenRouter only)
-# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01, OpenRouter Exa: 0.007)
+# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01; unset with OpenRouter: Exa, 0.007 + 0.001 per result above 10)
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
 
@@ -787,7 +787,9 @@ never starts it, and `news-digest run` does not either.
 a start button (a form with the token). `POST /api/jobs` refuses a source finder job without `confirm: true`.
 Worst case: 2 calls (one retry). `claude_cli`: 2 times `max_budget_usd`, a real cap. API methods: 2 times
 (`max_input_tokens` + `max_output_tokens`) tokens, priced with `[source_finder.prices]` when they are for its
-model, plus 2 times `search_max_uses` times `search_price_usd` when set; else "cost unknown". For `openai_compat`
+model, plus 2 times `search_max_uses` times the search price; else "cost unknown". The search price is
+`search_price_usd` when set; for `openai_compat` without it, Exa's price: 0.007 USD plus 0.001 USD per
+`search_max_results` above 10 (the engine is fixed, so the app knows it). For `openai_compat`
 the token limits count once per model turn: 2 times (`search_max_uses` + 1) times (`max_input_tokens` +
 `max_output_tokens`), because each turn of OpenRouter's tool loop reads the whole context again and may write up
 to `max_tokens`. Reasoning tokens are output tokens: OpenRouter counts them in `completion_tokens`, prices them as
@@ -795,6 +797,10 @@ output, and says `max_tokens` covers reasoning and visible text together on most
 come back as input tokens, so the page says the token count is the configured cap, not a limit the provider
 enforces; for `anthropic_compat` it also says that a paused search is continued and each continuation sends the
 whole context again. OpenRouter enforces `max_uses` (Exa engine), and the real cost is the one OpenRouter reports.
+After the model call the job compares what it really used with this worst case: more web searches than the cap,
+more output tokens than calls times turns times `max_output_tokens`, or a cost above the worst case each give a
+line in a `warning` event (the job log) and in `warnings` of the `done` event. Such a line means a limit was not
+real, so the estimate must be fixed.
 
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
 `sources.json`, after the last source of its section (at the end when the section has none), so a file grouped

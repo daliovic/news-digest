@@ -11,12 +11,12 @@ from news_digest.config import ConfigError, FetchConfig, parse_config
 from news_digest.finder import proposals
 from news_digest.finder.candidates import check_candidates, url_key
 from news_digest.finder.check import FeedChecker, is_paywall_only
-from news_digest.finder.estimate import estimate
-from news_digest.finder.job import FinderError, job_dir, run_finder
+from news_digest.finder.estimate import estimate, overruns, search_price_of
+from news_digest.finder.job import FinderError, _done, job_dir, run_finder
 from news_digest.finder.sources_edit import AcceptError, add_feed, dump_sources, unique_name
 from news_digest.pipeline.fetch import parse_sources
 from news_digest.store import db
-from news_digest.textgen.base import WebSearch, generate, get_task
+from news_digest.textgen.base import Usage, WebSearch, generate, get_task
 from news_digest.textgen.fake import FakeText
 from tests.finder_helpers import (
     NOW,
@@ -497,6 +497,56 @@ def test_estimate_openrouter_counts_every_turn_of_the_tool_loop(tmp_path):
 def test_estimate_other_api_methods_have_one_turn_per_call(tmp_path):
     cfg = finder_config(tmp_path, method="anthropic_compat", base_url="https://api.anthropic.com", model="m")
     assert estimate(cfg.source_finder).turns_per_call == 1
+
+
+def job3_config(tmp_path, **changes):
+    """The config of live job 3 (2026-11-30), with the Exa engine."""
+    finder = dict(
+        method="openai_compat",
+        base_url="https://openrouter.ai/api/v1",
+        model="google/gemini-3.8-flash",
+        max_input_tokens=30_000,
+        max_output_tokens=4_000,
+        search_max_uses=3,
+        search_max_results=5,
+        prices={"checked": "2026-11-30", "input": 0.825, "output": 4.125},
+    )
+    return finder_config(tmp_path, **(finder | changes)).source_finder
+
+
+@pytest.mark.parametrize(("results", "price"), [(5, 0.007), (10, 0.007), (11, 0.008), (25, 0.022)])
+def test_openrouter_search_price_is_exa_when_not_set(tmp_path, results, price):
+    finder = job3_config(tmp_path, search_max_results=results)
+    assert search_price_of(finder) == pytest.approx(price)
+    est = estimate(finder)
+    assert est.cost_usd == pytest.approx((240_000 * 0.825 + 32_000 * 4.125) / 1e6 + 6 * price)
+    assert not any("search_price_usd" in n for n in est.notes)
+
+
+def test_a_set_search_price_wins_and_other_methods_have_no_default(tmp_path):
+    assert search_price_of(job3_config(tmp_path, search_price_usd=0.02)) == 0.02
+    anthropic = finder_config(tmp_path, method="anthropic_compat", base_url="https://api.anthropic.com", model="m")
+    assert search_price_of(anthropic.source_finder) is None
+
+
+def test_usage_beyond_the_worst_case_gives_a_warning(tmp_path):
+    """Job 3 really used 37 searches, 6115 output tokens and 0.543 USD."""
+    finder = job3_config(tmp_path)
+    events: list[dict] = []
+    _done(events.append, finder, Usage(2722, 6115, 0.54297275, 37), {"proposed": 6, "refused": 2, "skipped": 0})
+    warning, done = events
+    assert warning["type"] == "warning" and "past the worst case" in warning["message"]
+    assert "37 web searches, more than the cap of 6" in warning["message"]
+    assert done["type"] == "done" and len(done["warnings"]) == 2  # 6115 output tokens are under 2 x 4 x 4000
+    assert any("cost 0.5430 USD" in w for w in done["warnings"])
+    over = overruns(estimate(finder), Usage(10, 40_000, None, 0), None, finder.text.max_output_tokens)
+    assert over == ["40000 output tokens, more than the limit of 32000"]
+
+
+def test_usage_within_the_worst_case_gives_no_warning(tmp_path):
+    events: list[dict] = []
+    _done(events.append, job3_config(tmp_path), Usage(14_200, 3_100, 0.0458, 3), {"proposed": 1})
+    assert [e["type"] for e in events] == ["done"] and "warnings" not in events[0]
 
 
 def test_estimate_without_prices_is_unknown(tmp_path):

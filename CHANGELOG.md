@@ -13,6 +13,9 @@ All notable changes to this project are listed here. The format follows
   made 37 searches with `search_max_uses = 3` and cost 0.54 USD against a 0.17 USD estimate). The request also
   stops OpenRouter's tool loop after `search_max_uses` steps, and the confirm page counts the token limits once
   per model turn (up to `search_max_uses` + 1 turns per call, reasoning tokens included in the output).
+  Without `search_price_usd`, the estimate uses Exa's price (0.007 USD per search plus 0.001 USD per result
+  above 10). After the model call, a job that went past the worst case (searches, output tokens or cost) writes a
+  warning in the job log and in the `done` event.
 
 ### Added
 

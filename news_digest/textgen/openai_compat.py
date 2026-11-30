@@ -55,6 +55,9 @@ WEB_SEARCH_TOOL = "openrouter:web_search"
 # OpenRouter runs Exa searches itself, so it enforces max_uses; "auto" picks the provider's native search when the
 # model has one, and native search ignores max_uses (but for Anthropic). Exa "auto" mode: 0.007 USD per search.
 WEB_SEARCH_ENGINE = "exa"
+EXA_SEARCH_USD = 0.007  # one search in Exa "auto" mode, with up to EXA_RESULTS_INCLUDED results
+EXA_RESULTS_INCLUDED = 10
+EXA_EXTRA_RESULT_USD = 0.001  # each result above EXA_RESULTS_INCLUDED
 HINT_400 = "if this server does not support json_schema, set structured to json_object or none"
 
 
@@ -92,6 +95,11 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         # one last turn with tools off, so the request makes at most model_turns(max_uses) model turns.
         body["stop_server_tools_when"] = [{"type": "step_count_is", "step_count": search.max_uses}]
     return body
+
+
+def exa_search_price(max_results: int) -> float:
+    """USD per search with the Exa engine (OpenRouter's price list, read 2026-11-30)."""
+    return EXA_SEARCH_USD + EXA_EXTRA_RESULT_USD * max(0, max_results - EXA_RESULTS_INCLUDED)
 
 
 def model_turns(max_uses: int) -> int:

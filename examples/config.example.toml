@@ -104,7 +104,7 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # min_recent_items = 3               # a feed needs this many items in the last 14 days (1 to 50)
 # search_max_uses = 5                # web searches per model call (every method; claude_cli: extra turns)
 # search_max_results = 5             # results per search (OpenRouter only)
-# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01)
+# search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01; unset with OpenRouter: Exa, 0.007 + 0.001 per result above 10)
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
 
