@@ -119,6 +119,9 @@ requests, the minutes, the cost and the quota left, and asks. It never retries a
 counts every request (failed ones too) against `[tts] daily_request_cap`. The automatic episode after the daily
 digest (turned on in Settings) does not ask, but it has the same cap.
 
+**Recommended for a daily 7-section episode: Gemini direct, with OpenRouter as the fallback.** Gemini's free
+tier is enough for one episode a day, and the fallback covers the days it is not.
+
 **Gemini direct** (`provider = "gemini"`): a key from Google AI Studio. Each section is first checked with
 `countTokens`, which is free and makes no audio, so a bad request fails before it uses quota.
 
@@ -128,17 +131,39 @@ provider = "gemini"
 model = "gemini-3.8-flash-tts"
 voice = "Aoede"
 api_key_file = "~/.config/gemini/api-key"
-daily_request_cap = 10              # the free tier allows only a few requests per day
-min_interval_s = 30                 # wait between sections (the gemini default, for the free-tier per-minute limit)
+daily_request_cap = 10              # the free tier: 10 requests a day per model
+min_interval_s = 35                 # wait between sections, for the free-tier per-minute limit
 quota_reset = "America/Los_Angeles" # Gemini resets at midnight Pacific
 ```
 
-The free tier may be smaller than you expect: in our test (2026-11-28), the AI Studio free tier stopped after 4
-sections in one day. The app then stops and keeps the sections it has. For a daily 7-section episode we
-recommend the OpenAI-compatible route below (for example OpenRouter): in the same test it made all 7 sections in
-one run.
+The free tier limit, as Google reported it on 2026-11-30: `GenerateRequestsPerDayPerProjectPerModel-FreeTier`,
+10 requests a day per model. A 7-section episode needs 7, so one episode a day fits, with little room for "Try
+again" or "Regenerate section". Free tiers change without notice, so a day can still run out.
 
-**OpenAI-compatible route** (`provider = "openai_compat"`), for example OpenRouter, paid with its credits:
+**OpenRouter as the fallback** (`[tts.fallback]`), paid with its credits. It is used only when Gemini fails a
+section with a 429 (quota) or a server error: that section and the rest of the episode are then read by the
+fallback. A rejected request (another 4xx) or broken audio does not switch. A section is never sent twice to the
+same provider. Each provider has its own local count and cap, and the player shows which sections the fallback
+read.
+
+```toml
+[tts.fallback]
+provider = "openai_compat"
+base_url = "https://openrouter.ai/api/v1"
+model = "google/gemini-3.8-flash-tts"   # the same voice model, served by OpenRouter
+api_key_file = "~/.config/openrouter/api-key"
+
+[tts.fallback.prices]               # USD per 1M tokens, for the cost estimate
+checked = 2026-11-30
+input = 0.50
+output = 9.00
+```
+
+The fallback takes the same keys as `[tts]`; `provider` and `model` are required, and the voice and style default
+to the `[tts]` ones. Before an episode, the estimate also shows the fallback and its worst-case cost (every
+section read by it). The Settings page has a "Speech fallback" block with its own "Test" button.
+
+**OpenRouter only** (`provider = "openai_compat"` in `[tts]`) also works, without a fallback:
 
 ```toml
 [tts]

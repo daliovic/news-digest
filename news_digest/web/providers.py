@@ -1,8 +1,8 @@
 """The Settings provider form: which config keys it edits, how it shows them and how a save is checked.
 
 Spec section 3 ("Edited in Settings") lists the keys. Each config table is a `Section` with a small list of
-`Field`s; the template and the parser both read that list, so a new provider table (a TTS fallback, a source
-finder) is one more `Section` here plus its keys in `config.py`.
+`Field`s; the template and the parser both read that list, so a new provider table (like the TTS fallback, or a
+source finder later) is one more `Section` here plus its keys in `config.py`.
 
 Safety rules (architecture sections 5 and 7):
 - Key fields hold a file path or an environment variable name. A key file is never opened: only its mode is read
@@ -31,6 +31,7 @@ from news_digest.config import (
     TTS_PROVIDERS,
     Config,
     ConfigError,
+    TtsConfig,
     parse_config,
 )
 
@@ -153,7 +154,35 @@ TTS_SECTIONS = (
     Section("tts", "Speech", TTS_FIELDS, defaults=lambda cfg: cfg.tts, test="tts"),
     Section("tts.prices", "Speech prices", PRICE_FIELDS, note="Leave all three empty to remove them."),
 )
-SECTIONS = TEXT_SECTIONS + TTS_SECTIONS
+
+
+def _fallback_defaults(cfg: Config) -> TtsConfig:
+    """What an empty fallback field means: the saved [tts.fallback] values, or (none yet) the voice and style
+    of [tts] and the [tts] defaults."""
+    return cfg.tts.fallback or TtsConfig(voice=cfg.tts.voice, style=cfg.tts.style)
+
+
+TTS_FALLBACK_SECTIONS = (
+    Section(
+        "tts.fallback",
+        "Speech fallback",
+        TTS_FIELDS,
+        defaults=_fallback_defaults,
+        note=(
+            "Optional. Used only when the main provider fails a section (a 429 or a server error): that section "
+            "and the rest of the job use it. Provider and model are required. Empty every field to remove it."
+        ),
+        test="tts_fallback",
+        empty_label="Not set",
+    ),
+    Section(
+        "tts.fallback.prices",
+        "Speech fallback prices",
+        PRICE_FIELDS,
+        note="Prices of the fallback model. Leave all three empty to remove them.",
+    ),
+)
+SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS
 
 
 def all_fields() -> list[tuple[Section, Field]]:

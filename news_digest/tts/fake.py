@@ -6,6 +6,7 @@ with a little silence before and after.
 
 - `cut_short={index: share}` keeps only that share of a section's tone, like a model that skips text.
 - `fail={index: error}` raises that error when the section is sent (the attempt still counts).
+- `fail_check={index: error}` raises that error when the section is checked (nothing is sent).
 - `sent` lists the texts sent, in order.
 """
 
@@ -37,12 +38,16 @@ class FakeTTS(SectionTts):
         s_per_char: float = FAKE_S_PER_CHAR,
         cut_short: Mapping[int, float] | None = None,
         fail: Mapping[int, BaseException] | None = None,
+        fail_check: Mapping[int, BaseException] | None = None,
+        provider: str = "fake",
         **kwargs: Any,
     ):
         super().__init__(model=model, **kwargs)
+        self.provider = provider  # a fallback in tests needs another name (the counter is per provider and model)
         self.s_per_char = s_per_char
         self.cut_short = dict(cut_short or {})
         self.fail = dict(fail or {})
+        self.fail_check = dict(fail_check or {})
         self.sent: list[str] = []
         self.checked: list[str] = []
 
@@ -51,6 +56,8 @@ class FakeTTS(SectionTts):
 
     def _check(self, prepared: FakeBody, model: str) -> int:
         self.checked.append(prepared.text)
+        if prepared.index in self.fail_check:
+            raise self.fail_check[prepared.index]
         return len(prepared.text)
 
     def _send(self, prepared: FakeBody, model: str) -> Sent:

@@ -197,6 +197,15 @@ def cmd_radio(args: argparse.Namespace) -> int:
         f"{est.quota_left} of {est.quota_cap} left today (local count, resets {est.resets_at})",
         file=sys.stderr,
     )
+    if est.fallback is not None:
+        fb = est.fallback
+        fb_cost = f"at most about ${fb.cost_usd:.2f}" if fb.cost_usd is not None else "cost not known"
+        print(
+            f"main: {est.provider} {est.model}; fallback (only if the main provider fails): {fb.provider} "
+            f"{fb.model}, {fb_cost} if every request uses it; {fb.quota_left} of {fb.quota_cap} left today "
+            "(local count)",
+            file=sys.stderr,
+        )
     for warning in est.warnings:
         print(f"warning: {warning}", file=sys.stderr)
     if not est.fits:

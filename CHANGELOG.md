@@ -16,6 +16,13 @@ All notable changes to this project are listed here. The format follows
   source that failed in the last 3 or more runs in a row, with the count and its last error. Each run records this
   in a new SQLite table, `source_failures` (migration `0002`).
 
+- TTS fallback provider, `[tts.fallback]` and `[tts.fallback.prices]`: when the main TTS provider fails a section
+  with a 429 or a server error, that section and the rest of the episode use the fallback (for example Gemini
+  direct with OpenRouter as the fallback). A rejected request or broken audio does not switch, and nothing is
+  retried on the same provider. Each provider has its own local count. `episode.json` and the player name the
+  provider and model of each section. The radio estimate (page, API and `news-digest radio`) shows the fallback
+  and its worst-case cost. Settings has a "Speech fallback" block with a free "Test", and `doctor` checks it.
+
 ### Changed
 
 - Reddit without a `[reddit]` table no longer adds a warning to each digest. Settings and `news-digest doctor`

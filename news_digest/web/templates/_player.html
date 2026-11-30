@@ -17,7 +17,7 @@
   </div>
   {% if ep.chapters %}
   <div class="chapters" aria-label="Chapters">
-    {% for c in ep.chapters %}<button class="chip{{ ' chip-warn' if c.dropped }}" type="button" data-start="{{ c.start_s }}"{% if loop.first %} aria-current="true"{% endif %}{% if c.dropped %} title="This section may be missing part of its text"{% endif %}>{% if c.dropped %}{{ icon("triangle-alert", "icon-sm") }}{% endif %}{{ c.title }} <time>{{ c.label }}</time></button>{% endfor %}
+    {% for c in ep.chapters %}<button class="chip{{ ' chip-warn' if c.dropped }}" type="button" data-start="{{ c.start_s }}"{% if loop.first %} aria-current="true"{% endif %}{% if c.dropped or c.made_by %} title="{{ 'This section may be missing part of its text.' if c.dropped }}{{ ' ' if c.dropped and c.made_by }}{{ ('Made by the fallback: ' ~ c.made_by ~ '.') if c.made_by }}"{% endif %}{% if c.made_by %} data-made-by="{{ c.made_by }}"{% endif %}>{% if c.dropped %}{{ icon("triangle-alert", "icon-sm") }}{% endif %}{{ c.title }} <time>{{ c.label }}</time></button>{% endfor %}
   </div>
   {% endif %}
   <div class="player-foot">
@@ -33,7 +33,10 @@
   <li><strong>{{ est.requests }}</strong> TTS request{{ "s" if est.requests != 1 }}{% if est.cached %} · {{ est.cached }} from the cache{% endif %}</li>
   <li>About {{ (est.audio_s / 60)|round(1) }} min of voice</li>
   <li>{% if est.cost_usd is not none %}About ${{ "%.2f"|format(est.cost_usd) }}{% else %}Cost not known{% endif %}</li>
-  <li class="{{ 'is-bad' if not est.fits }}">{{ est.quota_left }} of {{ est.quota_cap }} requests left today (local count, resets {{ est.resets_at }})</li>
+  <li class="{{ 'is-bad' if not est.fits }}">{{ est.quota_left }} of {{ est.quota_cap }} requests left today{% if est.provider %} on {{ est.provider }} · {{ est.model }}{% endif %} (local count, resets {{ est.resets_at }})</li>
+  {% if est.fallback %}{% set fb = est.fallback %}
+  <li data-estimate-fallback>Fallback {{ fb.provider }} · {{ fb.model }}, used only if the main provider fails: {% if fb.cost_usd is not none %}at most about ${{ "%.2f"|format(fb.cost_usd) }}{% else %}cost not known{% endif %} if every section above uses it; {{ fb.quota_left }} of {{ fb.quota_cap }} left today (local count)</li>
+  {% endif %}
 </ul>
 {% if est.warnings %}
 <ul class="estimate-warnings">{% for w in est.warnings %}<li>{{ icon("triangle-alert", "icon-sm") }}{{ w }}</li>{% endfor %}</ul>

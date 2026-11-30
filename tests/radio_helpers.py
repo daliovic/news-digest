@@ -9,9 +9,11 @@ import json
 import shutil
 from pathlib import Path
 
+from news_digest.config import TtsConfig
 from news_digest.radio.script import build_plan
 from news_digest.textgen.fake import FakeText
 from news_digest.tts.cache import TtsCache
+from news_digest.tts.engine import Fallback
 from news_digest.tts.fake import FakeTTS
 from tests.digest_helpers import example_config
 from tests.web_data import FIXTURES, V2_RUN, make_data_dir
@@ -60,30 +62,52 @@ def fake_text(cfg, run_id: str = RUN, count: int = 3) -> FakeText:
     return FakeText({"radio_script": [script_answer(cfg, run_id) for _ in range(count)]})
 
 
-class TtsFactory:
-    """Makes one FakeTTS per job (like `tts.create_provider`), with the options of the next job."""
+def with_fallback(cfg, **fallback):
+    """`cfg` with a [tts.fallback] (FakeTTS "fake_fb", model "fake-fb-tts", no spacing) and its options."""
+    fb = TtsConfig(provider="openai_compat", model="fake-fb-tts", min_interval_s=0.0, quota_reset="UTC")
+    return dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, fallback=dataclasses.replace(fb, **fallback)))
 
-    def __init__(self, **options):
+
+class TtsFactory:
+    """Makes one FakeTTS per job (like `tts.create_provider`), with the options of the next job. With a
+    [tts.fallback] in the config, the main FakeTTS gets a fallback FakeTTS named "fake_fb" (`fallback` options)."""
+
+    def __init__(self, fallback=None, **options):
         self.options = options
+        self.fallback_options = fallback or {}
         self.made: list[FakeTTS] = []
+        self.fallbacks: list[FakeTTS] = []
 
     def __call__(self, cfg, conn) -> FakeTTS:
-        t = cfg.tts
-        provider = FakeTTS(
+        fallback = None
+        fb = cfg.tts.fallback
+        if fb is not None:
+            fb_tts = self._fake(cfg, conn, fb, provider="fake_fb", model=fb.model, **self.fallback_options)
+            self.fallbacks.append(fb_tts)
+            fallback = Fallback(fb_tts, fb.voice, fb.style)
+        provider = self._fake(cfg, conn, cfg.tts, fallback=fallback, **self.options)
+        self.made.append(provider)
+        return provider
+
+    @staticmethod
+    def _fake(cfg, conn, t, **options) -> FakeTTS:
+        return FakeTTS(
             conn=conn,
             cache=TtsCache(cfg.data_dir / "cache" / "tts"),
             daily_request_cap=t.daily_request_cap,
             quota_reset=t.quota_reset,
             min_interval_s=t.min_interval_s,
             prices=t.prices,
-            **self.options,
+            **options,
         )
-        self.made.append(provider)
-        return provider
 
     @property
     def sent(self) -> list[str]:
         return [text for p in self.made for text in p.sent]
+
+    @property
+    def fallback_sent(self) -> list[str]:
+        return [text for p in self.fallbacks for text in p.sent]
 
 
 def has_ffmpeg() -> bool:

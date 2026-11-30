@@ -48,7 +48,7 @@ def probes(calls: Calls, **changes) -> Probes:
         calls.text.append(cfg)
         return openai_compat.CheckResult("api.example.test answered GET /models (key not checked)", False)
 
-    def tts_check(cfg):
+    def tts_check(cfg, table="tts"):
         calls.tts.append(cfg)
         return TtsCheck("Gemini accepted the key; model gemini-3.8-flash-tts found")
 
@@ -231,7 +231,7 @@ def test_api_check_error_is_a_failure(tmp_path):
 
 
 def test_tts_check_error_is_a_failure(tmp_path):
-    def tts_check(cfg):
+    def tts_check(cfg, table="tts"):
         raise TtsConfigError("Gemini test: HTTP 403 (check the key in tts.api_key_file)")
 
     body = RADIO.format(key=key_file(tmp_path, "tts"))
@@ -402,3 +402,25 @@ def test_cli_exit_code(tmp_path, capsys):
     path.write_text("nonsense = 1\n")
     assert cli.main(["--config", str(path), "doctor"]) == 1
     assert "Some checks failed" in capsys.readouterr().out
+
+
+def test_a_tts_fallback_gets_its_own_key_line_and_free_check(tmp_path):
+    calls = Calls()
+    seen = []
+
+    def tts_check(cfg, table="tts"):
+        seen.append((table, cfg.provider))
+        if table == "tts.fallback":
+            raise TtsConfigError("test: openrouter.ai: HTTP 401 (check the key in tts.fallback.api_key_file)")
+        return TtsCheck("Gemini accepted the key")
+
+    body = RADIO.format(key=key_file(tmp_path, "tts")) + (
+        '[tts.fallback]\nprovider = "openai_compat"\nmodel = "google/gemini-3.8-flash-tts"\n'
+        f'base_url = "https://openrouter.ai/api/v1"\napi_key_file = "{key_file(tmp_path, "or")}"\n'
+    )
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls, tts_check=tts_check))
+    assert seen == [("tts", "gemini"), ("tts.fallback", "openai_compat")]
+    assert by_name(checks, "tts (gemini)")[0].status == OK
+    assert by_name(checks, "tts fallback (openai_compat)")[0].status == FAIL
+    assert by_name(checks, "tts fallback key")[0].status == OK
+    assert SECRET not in output(checks)

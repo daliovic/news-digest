@@ -20,7 +20,7 @@ from news_digest.radio.script import section_text
 from news_digest.store import db
 from news_digest.textgen.fake import FakeText
 from news_digest.tts import audio
-from news_digest.tts.base import ProviderError, QuotaExceeded
+from news_digest.tts.base import ProviderError, QuotaExceeded, RequestRejected
 from tests.radio_helpers import (
     RUN,
     TtsFactory,
@@ -30,6 +30,7 @@ from tests.radio_helpers import (
     probe,
     radio_config,
     script_answer,
+    with_fallback,
 )
 
 needs_ffmpeg = pytest.mark.skipif(not has_ffmpeg(), reason="ffmpeg and ffprobe are needed for the real mix")
@@ -351,6 +352,94 @@ def test_estimate_before_and_after_an_episode(cfg):
     assert any("all 7 sections are read again" in w for w in rewrite.warnings)
     with pytest.raises(RadioError):
         estimate(cfg, RUN, provider, section="nope")
+
+
+# --- TTS fallback ----------------------------------------------------------------------------------------
+
+
+def test_a_429_at_section_3_moves_the_rest_to_the_fallback_and_episode_json_records_it(cfg):
+    cfg = with_fallback(cfg)
+    job = Job(fake_text(cfg))
+    factory = TtsFactory(fail={2: QuotaExceeded("Daily quota used up", scope="day")})
+    result = run_job(runner_for(cfg, job, factory))
+    assert result.status == "ok", result.error
+    texts = script_texts(cfg)
+    assert factory.sent == texts[:3]  # 1 and 2 are never sent again; 3 is not retried on the main provider
+    assert factory.fallback_sent == texts[2:]
+    ep = episode_json(cfg)
+    made = [(s["provider"], s["model"]) for s in ep["sections"]]
+    assert made == [("fake", "fake-tts")] * 2 + [("fake_fb", "fake-fb-tts")] * 5
+    assert (ep["tts"]["provider"], ep["tts"]["model"]) == ("fake", "fake-tts")
+    fallback = {"provider": "fake_fb", "model": "fake-fb-tts", "voice": "Aoede", "style": "news broadcast"}
+    assert ep["tts"]["fallback"] == fallback
+    assert ep["tts"]["requests"] == 8  # both providers: 3 on the main one (one failed), 5 on the fallback
+    details = [str(e.get("detail")) for e in job.events]
+    assert any("fallback fake_fb fake-fb-tts" in d and "used only when" in d for d in details)
+    assert any("failed (Daily quota used up)" in d for d in details)
+
+
+def test_a_server_error_switches(cfg):
+    cfg = with_fallback(cfg)
+    server = TtsFactory(fail={4: ProviderError("HTTP 503")})
+    assert run_job(runner_for(cfg, Job(fake_text(cfg)), server)).status == "ok"
+    assert len(server.sent) == 5 and len(server.fallback_sent) == 3
+
+
+def test_a_rejected_request_does_not_switch(cfg):
+    cfg = with_fallback(cfg)
+    rejected = TtsFactory(fail={0: RequestRejected("HTTP 400 bad request")})
+    result = run_job(runner_for(cfg, Job(fake_text(cfg)), rejected))
+    assert result.status == "failed" and "HTTP 400" in result.error
+    assert rejected.fallback_sent == [] and rejected.fallbacks[0].checked == []
+
+
+def test_the_fallback_failing_too_fails_the_job_and_keeps_the_sections_done(cfg):
+    cfg = with_fallback(cfg)
+    job = Job(fake_text(cfg))
+    factory = TtsFactory(fail={2: ProviderError("HTTP 500")}, fallback={"fail": {4: ProviderError("HTTP 502 fb")}})
+    result = run_job(runner_for(cfg, job, factory))
+    assert result.status == "failed" and "HTTP 502 fb" in result.error
+    assert not (radio_dir(cfg) / "episode.mp3").exists()
+    conn = connect(cfg)
+    rows = conn.execute(
+        "SELECT provider, ok, COUNT(*) FROM tts_usage WHERE kind = 'request' GROUP BY provider, ok ORDER BY 1, 2"
+    ).fetchall()
+    assert [tuple(r) for r in rows] == [("fake", 0, 1), ("fake", 1, 2), ("fake_fb", 0, 1), ("fake_fb", 1, 2)]
+    conn.close()
+    again = TtsFactory()
+    assert run_job(runner_for(cfg, job, again)).status == "ok"
+    texts = script_texts(cfg)
+    assert again.sent == texts[4:]  # the 4 sections done (2 main, 2 fallback) come from the cache
+    assert [s["provider"] for s in episode_json(cfg)["sections"]] == ["fake"] * 2 + ["fake_fb"] * 2 + ["fake"] * 3
+
+
+def test_the_estimate_shows_the_main_provider_and_the_fallback_worst_case(cfg):
+    prices = cfg.tts.prices
+    cfg = with_fallback(cfg, daily_request_cap=5, prices=dataclasses.replace(prices, input=1.0, output=20.0))
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=4))
+    conn = connect(cfg)
+    provider = TtsFactory()(cfg, conn)
+    first = estimate(cfg, RUN, provider)
+    assert (first.provider, first.model) == ("fake", "fake-tts")
+    fb = first.fallback
+    assert (fb.provider, fb.model, fb.quota_left, fb.quota_cap) == ("fake_fb", "fake-fb-tts", 5, 5)
+    assert fb.cost_usd > first.cost_usd  # the worst case: every section on the dearer fallback
+    assert first.fits  # 7 requests fit in 4 + 5
+    assert any("3 section(s) will use the fallback" in w for w in first.warnings)
+    data = first.as_dict()
+    assert data["fallback"]["provider"] == "fake_fb" and data["fits"] is True
+    run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=provider, adapter=fake_text(cfg))
+    rewrite = estimate(cfg, RUN, TtsFactory()(cfg, conn), rewrite_script=True)
+    assert rewrite.quota_left == 0 and rewrite.fallback.quota_left == 2 and not rewrite.fits
+    conn.close()
+
+
+def test_the_script_is_written_when_both_counts_together_have_room(cfg):
+    cfg = with_fallback(cfg, daily_request_cap=3)
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=4))
+    factory = TtsFactory()
+    assert run_job(runner_for(cfg, Job(fake_text(cfg)), factory)).status == "ok"
+    assert len(factory.sent) == 4 and len(factory.fallback_sent) == 3
 
 
 # --- retention -------------------------------------------------------------------------------------------
