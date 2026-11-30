@@ -255,6 +255,10 @@ Then run `tailscale serve --bg 8765` and open the HTTPS MagicDNS name of the mac
 come from an allowed Tailscale login. On the same machine, use `http://127.0.0.1:8766`. Details, and why tagged
 devices are refused: [docs/architecture.md, section 7](docs/architecture.md#7-security).
 
+The local listener trusts every request it gets. If you forward `local_port` to other devices (for example a
+`tailscale serve --tcp` forward from a Windows host), each device that reaches it can do what this machine can,
+including saving providers. Forward it only on a tailnet with your own devices.
+
 The archive is at `/archive` and the run page at `/run`. Bookmarks of the old `/runs` and `/jobs` still work
 (they redirect).
 
