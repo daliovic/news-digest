@@ -25,3 +25,5 @@ The first release: the redesign of the personal news digest as an app you instal
 - Radio script task in Arabic (Modern Standard Arabic with full diacritics) or plain mode.
 - Import of an old `~/news-digests` archive (read only).
 - Open-source files: `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY.md` and this changelog.
+- CI workflow (ruff, pytest, and a gitleaks scan of the history and the tree) and `.gitleaks.toml`, which allowlists
+  the fake keys in the tests.

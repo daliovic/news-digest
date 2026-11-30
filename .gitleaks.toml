@@ -1,0 +1,15 @@
+# gitleaks config: the default rules, plus an allowlist for the fake keys in the tests.
+# Each value below is a made-up test value, not a real key. Add a value here only if it is fake.
+title = "news-digest gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Fake keys used by the tests"
+regexTarget = "match"
+regexes = [
+  '''AIza-fake-settings-key-DO-NOT-LEAK-51c2''', # tests/test_web_settings.py: a key must never reach a page
+  '''abc-unique-1234''',                         # tests/test_config.py: errors name the key, not the value
+  '''gsk_abcdefghijklmnop1234''',                # tests/test_config.py: a pasted key is refused
+]

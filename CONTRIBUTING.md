@@ -13,6 +13,10 @@ uv run pytest
 
 Run one pytest process at a time. The tests never use the network and never call a real provider.
 
+CI runs the same checks and a [gitleaks](https://github.com/gitleaks/gitleaks) scan with `.gitleaks.toml`. If a
+new fake key in a test makes gitleaks fail, add that exact value to the allowlist in `.gitleaks.toml` (fake values
+only).
+
 ## Rules
 
 - **No live provider calls in tests.** Use the fakes (`FakeText`, `FakeTTS`, the fake `claude` in
