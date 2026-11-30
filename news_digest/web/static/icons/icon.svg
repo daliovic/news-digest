@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- News Digest app icon (original, made for this project). A dark tile with three "For you" rows:
+       a status dot (act, watch, know colors from app.css) and a headline line. -->
+  <rect width="512" height="512" rx="112" fill="#111110"/>
+  <circle cx="138" cy="176" r="22" fill="#e5483f"/>
+  <circle cx="138" cy="256" r="22" fill="#e59a1c"/>
+  <circle cx="138" cy="336" r="22" fill="#4b7cf0"/>
+  <g stroke="#ffffff" stroke-width="36" stroke-linecap="round">
+    <line x1="196" y1="176" x2="376" y2="176"/>
+    <line x1="196" y1="256" x2="336" y2="256"/>
+    <line x1="196" y1="336" x2="296" y2="336"/>
+  </g>
+</svg>

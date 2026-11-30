@@ -957,6 +957,17 @@ def static_dir() -> Path:
     return Path(str(resources.files("news_digest.web") / "static"))
 
 
+MANIFEST_TYPE = "application/manifest+json"
+
+
+async def manifest(request: Request) -> Response:
+    """`GET /manifest.webmanifest`: the web app manifest (add to home screen, spec 6). It is served by this route,
+    not from /static, so its content type is always `application/manifest+json` (a guess from the file name
+    depends on the system's MIME tables). It passes the security layer like every other request."""
+    path = Path(str(resources.files("news_digest.web") / "manifest.webmanifest"))
+    return FileResponse(path, media_type=MANIFEST_TYPE)
+
+
 def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Starlette:
     """The page routes (without the security layer: wrap it with `SecurityMiddleware` per listener)."""
     handlers = App(cfg, token, runner)
@@ -985,6 +996,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/api/jobs/{job_id}", handlers.job_state),
         Route("/api/jobs/{job_id}/events", handlers.job_events),
         Route("/api/jobs/{job_id}/cancel", handlers.cancel_job, methods=["POST"]),
+        Route("/manifest.webmanifest", manifest),
         Mount("/static", app=StaticFiles(directory=static_dir()), name="static"),
         *(Route(old, _moved(new)) for old, new in MOVED_PAGES.items()),
     ]

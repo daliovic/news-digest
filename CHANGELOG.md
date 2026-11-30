@@ -24,6 +24,9 @@ The first release: the redesign of the personal news digest as an app you instal
   Origin check on writes, and optional Tailscale access with a login allowlist.
 - Radio script task in Arabic (Modern Standard Arabic with full diacritics) or plain mode.
 - Import of an old `~/news-digests` archive (read only).
+- Web app manifest and icons, so the app can be added to a phone home screen over the Tailscale HTTPS URL
+  (standalone window, light and dark theme colors, maskable icon, apple-touch-icon and favicon). No service
+  worker and no offline cache.
 - Open-source files: `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `THIRD_PARTY.md` and this changelog.
 - CI workflow (ruff, pytest, and a gitleaks scan of the history and the tree) and `.gitleaks.toml`, which allowlists
   the fake keys in the tests.
