@@ -3,6 +3,15 @@
 Every fetched string is untrusted data: this module only cleans and truncates it. TLS is always verified (the
 stdlib default). Network access goes through a `Transport`, so tests can pass recorded responses.
 
+Pacing (W1): requests to one host keep `[fetch] host_min_interval_s` between their starts (2.5 s for Google News,
+0 for other hosts by default). The sources of a host with an interval are fetched one after the other in one
+worker; other sources and other hosts still run in parallel. A 429, or a 503 with Retry-After, is retried once:
+after Retry-After (seconds or an HTTP date) when it is at most MAX_RETRY_AFTER_S, else not at all, and after
+DEFAULT_BACKOFF_S for a 429 without a usable Retry-After. Never more than one retry. When a host still asks to
+wait (a 429, or a 503 with Retry-After, after the retry or with a Retry-After over the cap), the other sources of
+its task are not sent in this run: each gets the error "<host> asked to wait, not sent". The waits use the `sleep`
+and `clock` given to `fetch_feeds`, so tests never really sleep.
+
 Reddit lives in `reddit.py`; `brief.py` joins both and writes `raw.json` and `brief.txt`.
 """
 
@@ -11,6 +20,7 @@ import json
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -23,6 +33,8 @@ from pathlib import Path
 from typing import Any
 
 from news_digest import __version__
+from news_digest.config import FetchConfig
+from news_digest.pipeline import gnews
 
 USER_AGENT = f"news-digest/{__version__} (personal RSS reader)"
 TIMEOUT_S = 15
@@ -43,6 +55,8 @@ SOURCE_TYPES = (*FEED_TYPES, "reddit")
 SUBREDDIT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_]{1,20}$")
 SECTION_ID = re.compile(r"^[a-z0-9_-]{1,40}$")
 MAX_LIMIT = 100
+MAX_RETRY_AFTER_S = 60.0  # a longer Retry-After is not waited for: the source fails with the HTTP error
+DEFAULT_BACKOFF_S = 5.0  # the wait before the retry of a 429 without a usable Retry-After
 
 
 # --- text and URLs -----------------------------------------------------------------------------------------
@@ -343,7 +357,7 @@ def make_item(
         "score": _int_or_none(score),
         "comments": _int_or_none(comments),
         "discussion_url": safe_url(discussion) or None,
-        "via_google_news": "news.google.com" in (url or ""),
+        "via_google_news": gnews.HOST in (url or ""),
     }
 
 
@@ -358,7 +372,15 @@ def _int_or_none(value: Any) -> int | None:
 
 
 def is_google_news(source: Source) -> bool:
-    return urllib.parse.urlsplit(source.url or "").hostname == "news.google.com"
+    return host_of(source.url) == gnews.HOST
+
+
+def host_of(url: str | None) -> str | None:
+    """The lower-case host name of a URL, or None."""
+    try:
+        return urllib.parse.urlsplit(url or "").hostname
+    except ValueError:
+        return None
 
 
 def parse_rss(source: Source, data: bytes) -> list[dict]:
@@ -463,21 +485,140 @@ def error_text(source_name: str, e: BaseException) -> str:
     return clean(f"{source_name}: {type(e).__name__}: {str(e)[:120]}")
 
 
+# --- pacing and retry -------------------------------------------------------------------------------------
+
+
+class HostGate:
+    """Spaces the requests of one fetch task: each request starts at least `interval` seconds after the start of
+    the one before. A task is one source, or every source of a host that has an interval."""
+
+    def __init__(
+        self,
+        interval: float = 0.0,
+        sleep: Callable[[float], Any] = time.sleep,
+        clock: Callable[[], float] = time.monotonic,
+    ):
+        self.interval = interval
+        self.sleep = sleep
+        self.clock = clock
+        self.last: float | None = None
+        self.refused = False  # the host still asked to wait: the task sends nothing more to it
+
+    def wait(self, at_least: float = 0.0) -> None:
+        """Wait for the interval, and at least `at_least` seconds; then mark the start of a request."""
+        now = self.clock()
+        due = now + at_least
+        if self.last is not None:
+            due = max(due, self.last + self.interval)
+        if due > now:
+            self.sleep(due - now)
+        self.last = self.clock()
+
+
+def parse_retry_after(value: str | None, now: datetime) -> float | None:
+    """Seconds to wait from a Retry-After value: a number of seconds or an HTTP date (counted from `now`).
+    None when the value is missing or cannot be read. A date in the past gives 0."""
+    value = (value or "").strip()
+    if value.isascii() and value.isdigit():
+        return float(int(value))
+    when = parse_date(value) if value else None
+    if when is None:
+        return None
+    return max(0.0, (when - now).total_seconds())
+
+
+def retry_delay(e: urllib.error.HTTPError, now: datetime | None = None) -> float | None:
+    """The wait before the one retry of a failed request, or None when it is not retried.
+
+    A 429 is retried after its Retry-After, or DEFAULT_BACKOFF_S without a usable one. A 503 is retried only with
+    a Retry-After. A Retry-After over MAX_RETRY_AFTER_S is not retried. An HTTP date is counted from the
+    response's Date header when it has one (both come from the server's clock), else from `now`."""
+    if e.code not in (429, 503):
+        return None
+    headers = e.headers
+    raw = headers.get("Retry-After") if headers is not None else None
+    server_now = parse_date(headers.get("Date")) if headers is not None else None
+    delay = parse_retry_after(raw, server_now or now or datetime.now(UTC))
+    if delay is None:
+        return DEFAULT_BACKOFF_S if e.code == 429 else None
+    return delay if delay <= MAX_RETRY_AFTER_S else None
+
+
+def asks_to_wait(e: urllib.error.HTTPError) -> bool:
+    """A 429, or a 503 with Retry-After: the server asks the client to come back later."""
+    return e.code == 429 or (e.code == 503 and e.headers is not None and e.headers.get("Retry-After") is not None)
+
+
+def send_with_retry(
+    req: Request, transport: Transport, gate: HostGate, cancel: threading.Event | None = None
+) -> Response:
+    """Send `req` (the caller has waited for the gate) and retry it once on a 429, or a 503 with Retry-After.
+    The retry also keeps the gate's interval. A cancel during the retry wait gives the first error. When the host
+    still asks to wait (the retry gets one too, or its Retry-After is over the cap), `gate.refused` is set."""
+    try:
+        return transport(req)
+    except urllib.error.HTTPError as e:
+        delay = retry_delay(e)
+        if delay is None:
+            gate.refused = gate.refused or asks_to_wait(e)
+            raise
+        gate.wait(delay)
+        if cancel is not None and cancel.is_set():
+            raise
+    try:
+        return transport(req)
+    except urllib.error.HTTPError as e:
+        gate.refused = gate.refused or asks_to_wait(e)
+        raise
+
+
+# --- fetch -------------------------------------------------------------------------------------------------
+
+
 def fetch_feed(
-    source: Source, since: datetime, now: datetime, transport: Transport, cancel: threading.Event | None = None
+    source: Source,
+    since: datetime,
+    now: datetime,
+    transport: Transport,
+    cancel: threading.Event | None = None,
+    gate: HostGate | None = None,
 ) -> tuple[list[dict], str | None]:
     """One rss, hn or lobsters source: (items, error). Every failure is reported, never hidden.
-    After a cancel, sources not started yet are skipped (no items, no error)."""
+    After a cancel, sources not started yet are skipped (no items, no error), also when the cancel comes while
+    the source waits for its host's interval. After the host of the task still asked to wait (`gate.refused`),
+    the source is not sent and gets an error."""
     if cancel is not None and cancel.is_set():
         return [], None
+    if gate is not None and gate.refused:
+        return [], clean(f"{source.name}: {host_of(source.url)} asked to wait, not sent")
     if source.min_hours:
         since = min(since, now - timedelta(hours=source.min_hours))
     url = (source.url or "").replace("{since}", str(int(since.timestamp())))
+    gate = gate or HostGate()
+    gate.wait()
+    if cancel is not None and cancel.is_set():
+        return [], None
     try:
-        items = PARSERS[source.type](source, transport(Request(url)).body)
+        items = PARSERS[source.type](source, send_with_retry(Request(url), transport, gate, cancel).body)
     except Exception as e:
         return [], error_text(source.name, e)
     return keep_fresh(items, since, source.limit), None
+
+
+def plan_tasks(sources: list[Source], pacing: FetchConfig) -> list[list[int]]:
+    """Indexes of `sources` per fetch task: one task for all the sources of a host with a minimum interval (in
+    the order of `sources`), one task for each other source."""
+    tasks: list[list[int]] = []
+    task_of_host: dict[str, int] = {}
+    for i, source in enumerate(sources):
+        host = host_of(source.url) or ""
+        if pacing.interval_for(host) > 0:
+            if host in task_of_host:
+                tasks[task_of_host[host]].append(i)
+                continue
+            task_of_host[host] = len(tasks)
+        tasks.append([i])
+    return tasks
 
 
 def fetch_feeds(
@@ -486,8 +627,26 @@ def fetch_feeds(
     now: datetime,
     transport: Transport,
     cancel: threading.Event | None = None,
+    *,
+    pacing: FetchConfig | None = None,
+    sleep: Callable[[float], Any] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> list[tuple[Source, list[dict], str | None]]:
-    """Fetch every feed source in parallel, results in the order of `sources`."""
+    """Fetch every feed source, results in the order of `sources`.
+
+    The sources of a host with a minimum interval (`pacing`) form one task and are fetched one after the other;
+    every other source is a task of its own. Tasks run in parallel. `sleep` defaults to `cancel.wait` (a cancel
+    ends a wait at once), else `time.sleep`."""
+    pacing = pacing or FetchConfig()
+    wait = sleep or (cancel.wait if cancel is not None else time.sleep)
+    tasks = plan_tasks(sources, pacing)
+    results: list[tuple[list[dict], str | None]] = [([], None)] * len(sources)
+
+    def run(task: list[int]) -> None:
+        gate = HostGate(pacing.interval_for(host_of(sources[task[0]].url)), wait, clock)
+        for i in task:
+            results[i] = fetch_feed(sources[i], since, now, transport, cancel, gate)
+
     with ThreadPoolExecutor(max_workers=FEED_WORKERS) as pool:
-        results = list(pool.map(lambda s: fetch_feed(s, since, now, transport, cancel), sources))
+        list(pool.map(run, tasks))
     return [(s, items, error) for s, (items, error) in zip(sources, results, strict=True)]

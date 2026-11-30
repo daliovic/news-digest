@@ -12,7 +12,7 @@ import pytest
 
 from news_digest.config import RedditConfig
 from news_digest.pipeline import reddit
-from news_digest.pipeline.fetch import Response, Source
+from news_digest.pipeline.fetch import Response, Source, Sources
 from tests.fake_http import FEEDS, TOKEN_URL, FakeTransport, http_error
 
 SINCE = datetime(2026, 11, 27, 7, 0, tzinfo=UTC)
@@ -364,10 +364,10 @@ def test_rate_limit_headers_on_an_error_are_read(cfg):
 # --- config and secret -------------------------------------------------------------------------------------
 
 
-def test_no_reddit_table_skips_with_one_warning():
+def test_no_reddit_table_skips_quietly():
     transport = FakeTransport(routes())
     result = run(None, transport, [sub("one_sub"), sub("two_sub")])
-    assert result.warnings == ["Reddit: 2 subreddit(s) skipped: no [reddit] table in config (see docs/reddit-setup.md)"]
+    assert result.warnings == []  # Reddit is not set up: Settings and doctor show one note instead (W2)
     assert transport.requests == [] and items_of(result) == [[], []]
     assert result.not_read == ["r/one_sub", "r/two_sub"]
 
@@ -403,3 +403,13 @@ def test_secret_and_token_never_reach_output(cfg, capsys, caplog):
     for text in (out.out, out.err, caplog.text):
         assert SECRET not in text and TOKEN not in text
     assert SECRET not in repr(reddit.RedditStop("x")) and SECRET not in repr(cfg)
+
+
+def test_not_set_up_note_only_without_a_reddit_table(cfg):
+    sources = Sources({"tech": "Tech"}, (sub("one_sub"), sub("two_sub")))
+    assert reddit.not_set_up_note(sources, None) == (
+        "2 subreddits skipped: Reddit is not set up (no [reddit] table in config)"
+    )
+    assert reddit.not_set_up_note(Sources({"tech": "Tech"}, (sub("one_sub"),)), None).startswith("1 subreddit skipped")
+    assert reddit.not_set_up_note(sources, cfg) is None
+    assert reddit.not_set_up_note(Sources({}, ()), None) is None

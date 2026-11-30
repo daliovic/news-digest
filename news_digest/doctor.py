@@ -224,7 +224,7 @@ def _check_data(cfg: Config) -> list[Check]:
         else Check(WARN, "data folder", f"{d} can be read by group or others (mode {mode:03o}); run: chmod 700 {d}")
     ]
     out.append(_check_profile(cfg, d / "profile.md"))
-    out.append(_check_sources(cfg, d / "sources.json"))
+    out += _check_sources(cfg, d / "sources.json")
     return out
 
 
@@ -250,8 +250,9 @@ def _check_profile(cfg: Config, path: Path) -> Check:
     return Check(OK, "profile", f"{path} names every area of [digest] areas")
 
 
-def _check_sources(cfg: Config, path: Path) -> Check:
+def _check_sources(cfg: Config, path: Path) -> list[Check]:
     from news_digest.pipeline.fetch import SourcesError, load_sources
+    from news_digest.pipeline.reddit import SETUP_URL, not_set_up_note
 
     try:
         sources = load_sources(path)
@@ -260,12 +261,12 @@ def _check_sources(cfg: Config, path: Path) -> Check:
         more = len(e.errors) - len(shown)
         detail = "; ".join(shown) + (f"; and {more} more" if more > 0 else "")
         hint = " (run `news-digest init`)" if not path.exists() else ""
-        return Check(FAIL, "sources", detail + hint)
-    reddit = sum(1 for s in sources.sources if s.type == "reddit")
-    detail = f"{path}: {len(sources.sources)} sources in {len(sources.sections)} sections"
-    if reddit and cfg.reddit is None:
-        return Check(WARN, "sources", f"{detail}; {reddit} reddit sources are skipped (no [reddit] in config)")
-    return Check(OK, "sources", detail)
+        return [Check(FAIL, "sources", detail + hint)]
+    out = [Check(OK, "sources", f"{path}: {len(sources.sources)} sources in {len(sources.sections)} sections")]
+    note = not_set_up_note(sources, cfg.reddit)
+    if note:
+        out.append(Check(INFO, "reddit", f"{note}; to read them, see {SETUP_URL}"))
+    return out
 
 
 # --- providers ---------------------------------------------------------------------------------------------

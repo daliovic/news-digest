@@ -78,7 +78,14 @@ checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
 
-# [reddit]                           # optional; without it, reddit sources are skipped with a warning
+[fetch]                              # spacing of feed requests to one host (start to start); Reddit has its own
+min_interval_s = 0                   # seconds, for every host not listed below (0 to 60)
+
+[fetch.host_min_interval_s]          # seconds per host name; a host listed here wins over min_interval_s
+"news.google.com" = 2.5              # the default: Google News answers 429 to a burst of requests
+# A 429, or a 503 with Retry-After, is retried once, after Retry-After (at most 60 s, else no retry) or 5 s.
+
+# [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
 # client_secret_env = "REDDIT_CLIENT_SECRET"             # optional override

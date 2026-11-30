@@ -135,6 +135,7 @@
             <label for="sources">Feeds, sites and subreddits (JSON)</label>
             <textarea class="textarea" id="sources" name="sources" spellcheck="false">{{ sources or "" }}</textarea>
             {% if sources_missing %}<span class="help">No sources.json in the data folder yet.</span>{% endif %}
+            {% if reddit_note %}<span class="help" data-reddit-note>{{ reddit_note }}. <a href="{{ reddit_setup_url }}" target="_blank" rel="noopener noreferrer">How to set up Reddit</a></span>{% endif %}
           </div>
           <div class="form-foot">
             <button class="btn btn-primary" type="submit">Save sources</button>

@@ -312,8 +312,30 @@ def test_reddit_sources_without_reddit_config(tmp_path):
         "sources": [{"section": "tech", "name": "r/x", "type": "reddit", "subreddit": "programming"}],
     }
     (tmp_path / "data" / "sources.json").write_text(json.dumps(sources))
-    check = by_name(run_doctor(str(path), probes(Calls())), "sources")[0]
-    assert check.status == WARN and "no [reddit]" in check.detail
+    checks = run_doctor(str(path), probes(Calls()))
+    assert by_name(checks, "sources")[0].status == OK
+    [note] = by_name(checks, "reddit")
+    assert note.status == INFO  # a quiet note, not a warning or a failure
+    assert note.detail.startswith("1 subreddit skipped: Reddit is not set up (no [reddit] table in config)")
+    assert note.detail.endswith("https://github.com/daliovic/news-digest/blob/main/docs/reddit-setup.md")
+
+
+def test_no_reddit_note_when_reddit_is_set_up_or_unused(tmp_path):
+    secret = tmp_path / "reddit-secret"
+    secret.write_text("fake-reddit-secret-for-tests\n")
+    secret.chmod(0o600)
+    path = write_config(tmp_path, f'[reddit]\nclient_id = "abcdefgh1234"\nclient_secret_file = "{secret}"\n')
+    sources = {
+        "sections": {"tech": "Tech"},
+        "sources": [{"section": "tech", "name": "r/x", "type": "reddit", "subreddit": "programming"}],
+    }
+    (tmp_path / "data" / "sources.json").write_text(json.dumps(sources))
+    assert [c for c in run_doctor(str(path), probes(Calls())) if c.name == "reddit"] == []
+    unused = tmp_path / "unused"
+    unused.mkdir()
+    path = write_config(unused, "")
+    (unused / "data" / "sources.json").write_text('{"sections": {"tech": "Tech"}, "sources": []}')
+    assert [c for c in run_doctor(str(path), probes(Calls())) if c.name == "reddit"] == []
 
 
 def test_port_in_use_is_a_warning(tmp_path):

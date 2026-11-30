@@ -158,8 +158,11 @@ list of keys, with comments, is in [examples/config.example.toml](examples/confi
 
 ## Reddit
 
-Reddit needs your own small Reddit app (free, a few minutes). Without it, Reddit sources are skipped with one
-warning and everything else works. See [docs/reddit-setup.md](docs/reddit-setup.md).
+Reddit needs your own small Reddit app (free, a few minutes). Without it, Reddit sources are skipped quietly and
+everything else works: the digest shows no Reddit warning, and Settings and `news-digest doctor` show one note with
+a link to the setup steps. See [docs/reddit-setup.md](docs/reddit-setup.md). When Reddit is set up, a real problem
+(a failed login or a 429) still shows as a warning in the digest, and a subreddit that cannot be read (403 or 404)
+as an error for that source.
 
 ```toml
 [reddit]

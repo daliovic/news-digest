@@ -458,6 +458,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .switch input:checked { background: var(--primary); }
 .switch input:checked::after { inset-inline-start: 16px; background: var(--primary-text); }
 .form-foot { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-top: var(--space-4); }
+.help a { text-decoration: underline; text-underline-offset: 3px; }
 .valid { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--ok-fg); }
 
 .provider { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-3) var(--space-4);

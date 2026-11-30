@@ -22,6 +22,8 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from news_digest.pipeline import gnews
+
 ENV_CONFIG = "NEWS_DIGEST_CONFIG"
 DEFAULT_CONFIG_PATH = "~/.config/news-digest/config.toml"
 DEFAULT_DATA_DIR = "~/.local/share/news-digest"
@@ -40,6 +42,9 @@ TTS_PROVIDERS = ("gemini", "openai_compat")
 # (OpenRouter and other OpenAI-compatible servers) need no spacing. An explicit tts.min_interval_s always wins.
 DEFAULT_MIN_INTERVAL_S = {"gemini": 30.0, "openai_compat": 0.0}
 PRICES_MAX_AGE_DAYS = 60  # [tts.prices] and [text.prices] older than this give a warning
+# [fetch] host_min_interval_s defaults: hosts that need spacing between requests. A host in the config wins.
+DEFAULT_HOST_MIN_INTERVAL_S = {gnews.HOST: gnews.MIN_INTERVAL_S}
+MAX_FETCH_INTERVAL_S = 60.0
 RESERVED_SECTION_IDS = ("forums", "also")
 RADIO_SECTION_IDS = ("intro", "act", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
 
@@ -57,6 +62,7 @@ LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 HOST_ENTRY = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?$")
 REDDIT_CLIENT_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
 REDDIT_USER = re.compile(r"^[A-Za-z0-9_-]{3,20}$")
+HOST_NAME = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 ENV_NAME = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 URL = re.compile(r"^https?://[^/\s?#@]+(/[^\s?#]*)?$")
 MAX_WINDOW_HOURS = 30 * 24
@@ -171,6 +177,18 @@ class RedditConfig:
 
 
 @dataclass(frozen=True)
+class FetchConfig:
+    """Spacing of feed requests to the same host (Reddit has its own, in pipeline/reddit.py)."""
+
+    min_interval_s: float = 0.0  # every host without its own entry
+    host_min_interval_s: Mapping[str, float] = field(default_factory=lambda: dict(DEFAULT_HOST_MIN_INTERVAL_S))
+
+    def interval_for(self, host: str | None) -> float:
+        """The minimum seconds between the starts of two requests to `host` (a lower-case host name)."""
+        return self.host_min_interval_s.get(host or "", self.min_interval_s)
+
+
+@dataclass(frozen=True)
 class Config:
     path: Path
     data_dir: Path
@@ -182,6 +200,7 @@ class Config:
     radio: RadioConfig
     tts: TtsConfig
     reddit: RedditConfig | None = None  # None: no [reddit] table, so reddit sources are skipped
+    fetch: FetchConfig = field(default_factory=FetchConfig)
     text_tasks: Mapping[str, TextConfig] = field(default_factory=dict)
     warnings: tuple[str, ...] = ()
 
@@ -199,7 +218,7 @@ DEFAULT_AREAS = (
     Area("life", "Daily life"),
 )
 
-TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts", "reddit"}
+TOP_KEYS = {"data_dir", "timezone", "language", "server", "digest", "text", "radio", "tts", "reddit", "fetch"}
 SERVER_KEYS = {"port", "local_port", "remote_access", "allowed_logins", "hosts"}
 DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
 AREA_KEYS = {"id", "title"}
@@ -248,6 +267,7 @@ TTS_KEYS = {
 }
 PRICE_KEYS = {"checked", "input", "output"}
 REDDIT_KEYS = {"client_id", "client_secret_file", "client_secret_env", "user_agent_user"}
+FETCH_KEYS = {"min_interval_s", "host_min_interval_s"}
 
 _MISSING = object()
 
@@ -322,6 +342,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if "reddit" in data:
         reddit_table = c.table(data, "reddit", "")
         reddit = _parse_reddit(c, reddit_table) if isinstance(data["reddit"], dict) else None
+    fetch = _parse_fetch(c, c.table(data, "fetch", ""))
 
     if c.errors:
         raise ConfigError(c.errors)
@@ -341,6 +362,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         radio=radio,
         tts=tts,
         reddit=reddit,
+        fetch=fetch,
         text_tasks=tasks,
         warnings=tuple(warnings),
     )
@@ -577,6 +599,25 @@ def _parse_reddit(c: "_Checker", t: dict) -> RedditConfig | None:
     if client_id is _MISSING:
         return None
     return RedditConfig(client_id, secret_file, secret_env, user)
+
+
+def _parse_fetch(c: "_Checker", t: dict) -> FetchConfig:
+    p = "fetch."
+    c.unknown_keys(t, FETCH_KEYS, p)
+    seconds = _float_range(0.0, MAX_FETCH_INTERVAL_S)
+    default = float(c.get(t, "min_interval_s", p, "float", 0.0, check=seconds))
+    hosts = dict(DEFAULT_HOST_MIN_INTERVAL_S)
+    for host, value in c.table(t, "host_min_interval_s", p).items():
+        key = f'{p}host_min_interval_s."{host}"'
+        if not HOST_NAME.match(host):
+            c.error(key, "must be a host name in lower case, like news.google.com (no scheme, port or path)")
+            continue
+        problem = seconds(value) if _is_kind(value, "float") else f"must be {_KIND_NAMES['float']}"
+        if problem:
+            c.error(key, problem)
+            continue
+        hosts[host] = float(value)
+    return FetchConfig(default, hosts)
 
 
 def _parse_prices(c: "_Checker", parent: dict, prefix: str) -> tuple[dt.date, float, float] | None:
@@ -887,6 +928,7 @@ __all__ = [
     "Config",
     "ConfigError",
     "DigestConfig",
+    "FetchConfig",
     "RadioConfig",
     "RedditConfig",
     "ServerConfig",

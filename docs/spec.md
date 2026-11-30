@@ -27,6 +27,7 @@ Made by Daly (2026-11-28):
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
 | UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
+| Reddit not set up | Keep the subreddits in the example sources. Without a `[reddit]` table, the digest carries no Reddit warning: Settings (sources card) and `news-digest doctor` (an info line) show one quiet note that the subreddits are skipped, with a link to [reddit-setup.md](reddit-setup.md). A `[reddit]` table without a secret, and real Reddit errors (login failed, 403, 429), still give a warning. (Daly, 2026-11-30) |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
 
@@ -167,7 +168,14 @@ checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
 
-# [reddit]                           # optional; without it, reddit sources are skipped with a warning
+[fetch]                              # spacing of feed requests to one host (start to start); Reddit has its own
+min_interval_s = 0                   # seconds, for every host not listed below (0 to 60)
+
+[fetch.host_min_interval_s]          # seconds per host name; a host listed here wins over min_interval_s
+"news.google.com" = 2.5              # the default: Google News answers 429 to a burst of requests
+# A 429, or a 503 with Retry-After, is retried once, after Retry-After (at most 60 s, else no retry) or 5 s.
+
+# [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
 # client_secret_env = "REDDIT_CLIENT_SECRET"             # optional override
@@ -178,6 +186,19 @@ Rules: unknown keys are an error with the key name. A key value (not a path) fou
 expand `~`. Validation errors name the file and the key. Key files (`api_key_file`, `client_secret_file`) are never
 opened while the config loads; only their mode is checked (a warning when group or others can read them).
 
+Feed pacing (`[fetch]`): requests to one host start at least `host_min_interval_s` (for that host) or
+`min_interval_s` (any other host) seconds apart, each between 0 and 60. Host names are lower case, without scheme,
+port or path. The built-in default is 2.5 s for `news.google.com` and 0 for every other host; listing a host
+replaces only its own default. Why 2.5 s: in a live run (2026-11-30) three Google News feeds fetched at once got
+two 429 answers; 2.5 s is far from a burst and adds about 12 s at most for the usual 3 to 6 Google News feeds,
+while the other feeds are fetched in parallel. The sources of a host with an interval are fetched one after the
+other; other hosts still run in parallel. A 429, or a 503 with `Retry-After`, is retried once: after
+`Retry-After` (seconds or an HTTP date, counted from the response's `Date`) when it is at most 60 s (a longer one
+is not retried and the source fails), and after 5 s for a 429 without a usable `Retry-After`. A retry also keeps
+the host interval. Never more than one retry. When a paced host still asks to wait (a 429, or a 503 with
+`Retry-After`, after the retry or with a `Retry-After` over 60 s), its other sources are not sent in this run and
+each gets the error "`<host>` asked to wait, not sent". Reddit keeps its own spacing (architecture 3.4).
+
 ## 4. Data model
 
 ### 4.1 Run folder
@@ -186,7 +207,7 @@ opened while the config loads; only their mode is checked (a warning when group 
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit skipped or stopped, brief trimmed), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped, brief trimmed; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
 | `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description`, times in `timezone`; header lines start with `#` (feed errors and warnings included). Lines are left out (whole lines, lowest ranked of the largest sources first) when the brief is over its budget: for each of the `shortlist` and `digest` tasks, its `max_input_tokens` minus the estimated size (4 bytes per token) of everything else it sends (system prompt, schema, profile, history, feedback summary, the largest retry error block, and for `digest` up to `for_you_max` shortlist picks and articles of 4,000 characters), the smaller of the two; the brief is counted as the JSON rows the task input holds; `raw.json` keeps every item |
 | `articles.json` | read step | `aN` refs (in shortlist order): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
@@ -388,7 +409,9 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
   sources and topics one per line), recent feedback with Undo per event, profile and sources editors, read-only
   provider summary from config with "Test" buttons (key file paths are shown, keys never), TTS quota left today
-  (local count), and for API text methods the worst case of one run.
+  (local count), and for API text methods the worst case of one run. When `sources.json` has subreddits and config
+  has no `[reddit]` table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up")
+  with a link to the GitHub page of `docs/reddit-setup.md` (the app has no docs route).
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.
