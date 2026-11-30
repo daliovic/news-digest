@@ -192,8 +192,9 @@ def placeholders(cfg: Config) -> dict[str, str]:
 
 
 def safe_to_show(values: Mapping[str, str]) -> dict[str, str]:
-    """Submitted values to show again in a refused form, without any value that looks like a key."""
-    return {k: ("" if SECRET_VALUE.match(v) else v) for k, v in values.items()}
+    """Values to put in the form (from the file or a refused form), without any value that looks like a key
+    (checked per line, for the models list)."""
+    return {k: ("" if any(SECRET_VALUE.match(line) for line in v.splitlines()) else v) for k, v in values.items()}
 
 
 def filled(values: Mapping[str, str]) -> set[str]:

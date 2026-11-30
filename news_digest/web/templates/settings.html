@@ -16,15 +16,15 @@
 <div class="field{{ ' full' if f.widget == 'textarea' }}">
   <label for="{{ fid }}">{{ f.label }} <span class="mono help">{{ f.key }}</span></label>
   {% if f.widget == "select" %}
-  <select class="select" id="{{ fid }}" name="{{ name }}">
+  <select class="select" id="{{ fid }}" name="{{ name }}"{% if providers.read_only %} disabled{% endif %}>
     <option value="">{{ section.empty_label }}{% if ph %} ({{ ph }}){% endif %}</option>
     {% if value and value not in f.choices %}<option selected>{{ value }}</option>{% endif %}
     {% for c in f.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}
   </select>
   {% elif f.widget == "textarea" %}
-  <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}>{{ value }}</textarea>
+  <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
   {% else %}
-  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}>
+  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
   {% endif %}
   {% if f.help %}<span class="help">{{ f.help }}</span>{% endif %}
   {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
@@ -199,6 +199,7 @@
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
           {% if form == "providers" and errors %}<div class="card-pad">{{ form_errors("providers") }}</div>{% endif %}
+          {% if providers.read_only %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>{% endif %}
           {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
           <div class="provider">
             <span class="icon-tile">{{ icon("sparkles") }}</span>
@@ -234,10 +235,12 @@
           </div>
           {% if not providers.error %}
           {{ provider_sections(providers.tts_sections) }}
+          {% if not providers.read_only %}
           <div class="form-foot card-pad">
             <button class="btn btn-primary" type="submit">Save providers</button>
             <span class="help">Key fields take a file path or a variable name, never the key itself. A save keeps the comments in config.toml and a backup of the old file.</span>
           </div>
+          {% endif %}
           {% endif %}
         </form>
         <div class="card card-pad provider-fixed">

@@ -206,6 +206,16 @@ def _local_hosts(port: int, extra: Iterable[str]) -> frozenset[str]:
 # --- middleware ----------------------------------------------------------------------------------------
 
 
+LISTENER_SCOPE_KEY = "news_digest.listener"  # the Listener a request came in on, for the handlers
+
+
+def is_remote(scope: dict) -> bool:
+    """Did the request come in on the Tailscale listener (or on no known listener)? Such requests may read the
+    provider form but not save it (architecture section 7)."""
+    listener = scope.get(LISTENER_SCOPE_KEY)
+    return not isinstance(listener, Listener) or listener.require_login
+
+
 class SecurityMiddleware:
     """Pure ASGI middleware: refuses requests that break a rule and adds the security headers."""
 
@@ -222,6 +232,7 @@ class SecurityMiddleware:
         if scope["type"] != "http":  # no websockets in this app
             await send({"type": "websocket.close", "code": 1008})
             return
+        scope[LISTENER_SCOPE_KEY] = self.listener
         headers = _headers(scope)
         path = scope.get("path", "")
         problem = self._check_request(scope, headers)

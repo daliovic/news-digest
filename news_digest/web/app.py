@@ -78,6 +78,7 @@ from news_digest.web.security import (
     check_section_id,
     check_slug,
     detect_tailscale,
+    is_remote,
     new_token,
 )
 
@@ -357,12 +358,14 @@ class App:
             quota=quota,
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
-            providers=self._provider_form(provider_values, config_sha),
+            providers=self._provider_form(provider_values, config_sha, read_only=is_remote(request.scope)),
         )
 
-    def _provider_form(self, values: dict[str, str] | None, sha: str | None) -> dict:
+    def _provider_form(self, values: dict[str, str] | None, sha: str | None, *, read_only: bool) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
-        the running config, key file warnings, and what needs a restart."""
+        the running config, key file warnings, and what needs a restart. A value that looks like a key is never
+        shown, even one written by hand in a file that fails the checks. `read_only`: the Tailscale listener,
+        which may not save providers."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -373,13 +376,15 @@ class App:
             "error": None,
             "restart": [],
             "file_errors": [],
+            "read_only": read_only,
+            "local_port": self.cfg.server.local_port,
         }
         try:
             raw, doc = ce.read_document(self.cfg.path)
         except ce.EditError as e:
             out.update(error=str(e), values={}, notes={}, sha="", open=set())
             return out
-        shown = values if values is not None else pv.file_values(doc)
+        shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
         try:
             loaded = load_config_file(self.cfg.path)
@@ -502,6 +507,10 @@ class App:
     async def save_providers(self, request: Request) -> Response:
         """The provider form (spec section 3, "Edited in Settings"): check the new file with the load rules, back
         up and write it, then reload the config. Nothing is written when a check fails."""
+        if is_remote(request.scope):
+            # A page user could point base_url and the key source at a server of theirs, and Test would send the
+            # key there: providers are edited only from this machine (architecture section 7).
+            raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
         form = await _form(request)
         values = pv.submitted(form)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]

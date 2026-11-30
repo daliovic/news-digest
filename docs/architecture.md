@@ -475,7 +475,12 @@ Model: one install per friend, single user, no accounts, no passwords.
   missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
   inline scripts; `default-src 'none'`, so the web app manifest needs `manifest-src 'self'`), and `Referrer-Policy: same-origin` (kept from today).
 - **Config writes**: only `POST /settings/providers` writes `config.toml`, with the same Host, Origin and token
-  checks as every write. It can change only the provider keys (spec section 3), never `[server]` (listeners,
+  checks as every write, and only on the local listener (127.0.0.1 without Tailscale: `port` in "off" mode,
+  `local_port` in tailscale mode). The Tailscale listener shows the provider form read only and answers 403 to a
+  save: a page user who could change `base_url` and the key source together would make "Test" send the key to a
+  server of their choice. `SecurityMiddleware` puts its `Listener` in the request scope; a request without one
+  counts as remote. Form fields never show a value that looks like a key, also when it was written by hand in a
+  file that fails the checks. It can change only the provider keys (spec section 3), never `[server]` (listeners,
   Tailscale logins, hosts) or `data_dir`, so a page cannot open the app to more people or move its data. The
   new file must pass the config load rules before it is written (key values refused). Writes are atomic, keep
   mode 600, and keep the last 5 backups (mode 600). Key file paths can point anywhere the user can read, as in a

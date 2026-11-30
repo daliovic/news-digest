@@ -18,6 +18,7 @@ from news_digest.jobs import JobRunner
 from news_digest.scheduler import Scheduler
 from news_digest.web import app as web_app
 from news_digest.web import providers as pv
+from news_digest.web.security import TailscaleInfo
 from tests.textgen_http import FAKE_KEY
 
 BASE = "http://127.0.0.1:18790"
@@ -409,7 +410,12 @@ def test_every_form_field_is_a_known_config_key():
 
 
 def test_safe_to_show_drops_key_like_values():
-    assert pv.safe_to_show({"a": LEAK, "b": "Kore", "c": f"Bearer {LEAK}"}) == {"a": "", "b": "Kore", "c": ""}
+    assert pv.safe_to_show({"a": LEAK, "b": "Kore", "c": f"Bearer {LEAK}", "d": f"x\n{LEAK}"}) == {
+        "a": "",
+        "b": "Kore",
+        "c": "",
+        "d": "",
+    }
 
 
 def test_key_file_note_never_opens_the_file(tmp_path, monkeypatch):
@@ -425,3 +431,71 @@ def test_key_file_note_never_opens_the_file(tmp_path, monkeypatch):
     assert "mode 604" in pv.key_file_note(str(key))
     assert pv.key_file_note("") is None
     assert not opened
+
+
+# --- review fixes: key-like values in the file, the Tailscale listener ------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "line"),
+    [
+        ("api_key_env", f'api_key_env = "{LEAK}"'),
+        ("model", f'model = "{LEAK}"'),
+        ("style", f'style = "{LEAK}"'),
+        ("models", f'models = ["google/gemini-3-flash", "{LEAK}"]'),
+    ],
+)
+def test_a_hand_edited_key_like_value_never_reaches_the_page(site, config_path, key, line):
+    client, _ = site
+    text = config_path.read_text()
+    if key in ("api_key_env", "style"):  # new keys at the end of [tts]
+        text = text.replace('voice = "Aoede"\n', f'voice = "Aoede"\n{line}\n')
+    elif key == "model":
+        text = text.replace('model = "google/gemini-3-flash"      # default model', line)
+    else:
+        text = text.replace('models = ["google/gemini-3-flash", "google/gemini-3-pro"]', line)
+    config_path.write_text(text)
+    r = client.get("/settings")
+    assert r.status_code == 200
+    assert "config.toml on disk has errors" in r.text  # the file fails the checks, and the form still renders
+    assert LEAK not in r.text
+
+
+def tailscale_sites(tmp_path, key_file):
+    path = tmp_path / "ts.toml"
+    path.write_text(
+        CONFIG.format(data_dir=tmp_path / "data", key_file=key_file).replace(
+            "port = 18790                         # the port I use",
+            'port = 18790\nlocal_port = 18791\nremote_access = "tailscale"\nallowed_logins = ["me@example.com"]',
+        )
+    )
+    path.chmod(0o600)
+    cfg = load_config_file(path)
+    apps = dict((lis.name, app) for lis, app in web_app.listener_apps(cfg, "tok", TailscaleInfo()))
+    main = TestClient(apps["main"], base_url=BASE, headers={"Tailscale-User-Login": "me@example.com"})
+    local = TestClient(apps["local"], base_url="http://127.0.0.1:18791")
+    return path, main, local
+
+
+def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp_path, key_file):
+    path, main, local = tailscale_sites(tmp_path, key_file)
+    html = main.get("/settings").text
+    assert "data-providers-read-only" in html and "Edit providers from this machine" in html
+    assert "Save providers" not in html and 'name="text.model" value="google/gemini-3-flash"' in html
+    assert re.search(r'name="text\.model"[^>]*disabled', html)
+    data = form_of(html)
+    data["text.timeout_s"] = "900"
+    before = path.read_bytes()
+    r = main.post("/settings/providers", data=data, headers=FORM)
+    assert r.status_code == 403 and "Edit providers from this machine" in r.text
+    assert path.read_bytes() == before and not ce.backups(path)
+
+    # the local listener of the same app saves
+    local_html = local.get("/settings").text
+    assert "data-providers-read-only" not in local_html and "Save providers" in local_html
+    data = form_of(local_html)
+    data["text.timeout_s"] = "900"
+    r = local.post(
+        "/settings/providers", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
+    )
+    assert r.status_code == 303 and "timeout_s = 900" in path.read_text()

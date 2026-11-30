@@ -216,6 +216,10 @@ These decide where the app listens and where its data lives, so they change only
 
 Save rules:
 
+- Only the local listener saves (127.0.0.1: `port` with `remote_access = "off"`, or `local_port` in tailscale
+  mode). The Tailscale listener shows the form read only, with the note "edit providers from this machine", and
+  answers 403 to `POST /settings/providers`: with `base_url` and the key source changed together, the "Test"
+  button would send the key to any server. (Coordinator for Daly, 2026-11-30, after the PR #3 review.)
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
@@ -387,7 +391,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
-| `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails |
+| `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}` or `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
@@ -447,9 +451,11 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   (it checks the saved config, free: no model call, no quota), TTS quota left today (local count), and for API
   text methods the worst case of one run. Key fields take a file path or an environment variable name, never a
   key; a key file that does not exist, or that group or others can read, shows a warning next to its field.
-  `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. When `sources.json` has subreddits and
-  config has no `[reddit]` table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set
-  up") with a link to the GitHub page of `docs/reddit-setup.md` (the app has no docs route).
+  `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. Through Tailscale the
+  provider form is read only too (section 3). A value in the file that looks like a key is never shown in a
+  field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
+  table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the
+  GitHub page of `docs/reddit-setup.md` (the app has no docs route).
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
 JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages work without JS for reading.

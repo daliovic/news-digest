@@ -39,7 +39,8 @@ The first release: the redesign of the personal news digest as an app you instal
   path or key variable, task overrides, prices). A save is checked with the config rules, keeps the comments and
   key order of `config.toml`, keeps the last 5 backups, and takes effect without a restart (a running job keeps
   its config). Key values are never shown or accepted; a key file that is missing or readable by others gets a
-  warning. `[server]` and `data_dir` stay file-only and are shown read-only.
+  warning. `[server]` and `data_dir` stay file-only and are shown read-only. Providers are saved only from
+  this machine: through Tailscale the form is read only.
 - Radio script task in Arabic (Modern Standard Arabic with full diacritics) or plain mode.
 - Import of an old `~/news-digests` archive (read only).
 - Web app manifest and icons, so the app can be added to a phone home screen over the Tailscale HTTPS URL
