@@ -68,7 +68,8 @@ news_digest/
   jobs.py           # job runner, cancel, events
   scheduler.py      # daily run with catch-up
   web/              # app.py (routes), security.py, views.py (display data), settings.py (forms, "Test"),
-                    # templates/*.html, static/app.js, static/app.css
+                    # templates/*.html, static/app.js, static/app.css, static/icons/ (app icons),
+                    # manifest.webmanifest (served at /manifest.webmanifest)
 music/              # the two Pixabay tracks + README.md (license notice)
 examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (Daly's)
 tests/
@@ -448,7 +449,7 @@ Model: one install per friend, single user, no accounts, no passwords.
 - **Writes**: per-start token in pages, checked on every write (every method other than GET and HEAD); `Origin`
   must be present on every write and equal to the request's `Host`, which is itself in the allowlist (today a
   missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
-  inline scripts), and `Referrer-Policy: same-origin` (kept from today).
+  inline scripts; `default-src 'none'`, so the web app manifest needs `manifest-src 'self'`), and `Referrer-Policy: same-origin` (kept from today).
 - **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
   today), so `/media/{run_id}` cannot read outside the data folder.
 - **Untrusted content**: no model has tools. Agent CLIs run in an empty temp folder with tools and MCP off. Data is

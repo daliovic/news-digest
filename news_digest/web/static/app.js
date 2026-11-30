@@ -3,6 +3,8 @@
   Loaded in <head> without defer so the saved theme applies before first paint.
   Theme: no data-theme attribute = follow the system. A saved choice ("light" or "dark")
   sets <html data-theme>. "?theme=dark" or "?theme=light" in the URL forces one (for screenshots).
+  The two <meta name="theme-color"> tags (one per prefers-color-scheme) color the phone status bar of the
+  installed app. A manual choice sets both to the chosen background; "system" puts back each one's own color.
   Writes (T3.2): feedback buttons, "Mute this source", Undo in Recent feedback and the provider "Test"
   buttons send JSON with the page token in X-ND-Token (the browser adds Origin). The settings forms are plain
   HTML forms and work without this script.
@@ -24,9 +26,24 @@
       if (value) localStorage.setItem(KEY, value); else localStorage.removeItem(KEY);
     } catch (e) { /* storage blocked: the choice lasts for this page only */ }
   }
+  // Each theme-color meta with its own color, read once from base.html (the --bg of its scheme).
+  var themeMetas = Array.prototype.map.call(document.querySelectorAll('meta[name="theme-color"]'), function (m) {
+    var scheme = /dark/.test(m.getAttribute("media") || "") ? "dark" : "light";
+    return { el: m, scheme: scheme, color: m.getAttribute("content") };
+  });
+  function themeColor(scheme) {
+    for (var i = 0; i < themeMetas.length; i++) if (themeMetas[i].scheme === scheme) return themeMetas[i].color;
+    return null;
+  }
+  function applyThemeColor(value) {
+    themeMetas.forEach(function (m) {
+      m.el.setAttribute("content", (value && themeColor(value)) || m.color);
+    });
+  }
   function apply(value) {
     if (value === "light" || value === "dark") root.setAttribute("data-theme", value);
-    else root.removeAttribute("data-theme");
+    else { root.removeAttribute("data-theme"); value = null; }
+    applyThemeColor(value);
   }
   function effective() {
     var t = root.getAttribute("data-theme");

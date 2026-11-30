@@ -189,6 +189,18 @@ devices are refused: [docs/architecture.md, section 7](docs/architecture.md#7-se
 The archive is at `/archive` and the run page at `/run`. Bookmarks of the old `/runs` and `/jobs` still work
 (they redirect).
 
+### Add to the home screen
+
+The app has a web app manifest and icons, so you can add it to the phone home screen. It then opens in its own
+window, without the browser bar. Open the HTTPS MagicDNS name first (the `tailscale serve` URL, not the
+`127.0.0.1` one), then:
+
+- **Android (Chrome)**: menu (three dots), then "Add to Home screen" (or "Install app").
+- **iPhone (Safari)**: the Share button, then "Add to Home Screen".
+
+There is no offline mode and no service worker: the app needs Tailscale to be on, like in the browser. The
+manifest and the icons pass the same checks as every page (Host allowlist and Tailscale login).
+
 ## Import an old archive
 
 If you used the old news-digest skill, import its archive (it is only read, never changed):
