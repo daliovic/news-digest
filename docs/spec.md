@@ -195,7 +195,9 @@ while the other feeds are fetched in parallel. The sources of a host with an int
 other; other hosts still run in parallel. A 429, or a 503 with `Retry-After`, is retried once: after
 `Retry-After` (seconds or an HTTP date, counted from the response's `Date`) when it is at most 60 s (a longer one
 is not retried and the source fails), and after 5 s for a 429 without a usable `Retry-After`. A retry also keeps
-the host interval. Never more than one retry. Reddit keeps its own spacing (architecture 3.4).
+the host interval. Never more than one retry. When a paced host still asks to wait (a 429, or a 503 with
+`Retry-After`, after the retry or with a `Retry-After` over 60 s), its other sources are not sent in this run and
+each gets the error "`<host>` asked to wait, not sent". Reddit keeps its own spacing (architecture 3.4).
 
 ## 4. Data model
 

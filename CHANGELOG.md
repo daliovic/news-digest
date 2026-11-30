@@ -10,7 +10,7 @@ All notable changes to this project are listed here. The format follows
 
 - Feed pacing per host, `[fetch] min_interval_s` and `[fetch.host_min_interval_s]`: requests to Google News are
   2.5 s apart by default, other hosts are not spaced. A 429, or a 503 with Retry-After, is retried once, after
-  Retry-After (at most 60 s) or 5 s.
+  Retry-After (at most 60 s) or 5 s. A paced host that still asks to wait gets no more requests in that run.
 
 ### Changed
 

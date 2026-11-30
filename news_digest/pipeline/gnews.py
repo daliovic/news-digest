@@ -6,7 +6,7 @@ Google News publishes no rate limit for its RSS feeds. In a live run (2026-11-30
 at the same moment got two HTTP 429 answers. So requests to news.google.com are spaced by MIN_INTERVAL_S (the
 default of `[fetch] host_min_interval_s` for this host). 2.5 s is far from a burst, and with the 3 to 6 Google
 News feeds of a usual sources.json it adds at most about 12 s to the fetch step, which other feeds fill anyway
-since they are fetched in parallel. A 429 is then retried once (see `fetch.send_paced`).
+since they are fetched in parallel. A 429 is then retried once (see `fetch.send_with_retry`).
 """
 
 HOST = "news.google.com"

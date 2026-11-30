@@ -153,8 +153,10 @@ The app does all data work in code. The model only judges and writes JSON, with 
    show one note with a link to the setup page instead (Daly, 2026-11-30). Feed requests (not Reddit) are paced per
    host by `[fetch]` (2.5 s between Google News requests by default, spec section 3): the sources of a paced host
    are fetched one after the other, other hosts in parallel, and a 429 (or a 503 with `Retry-After`) is retried
-   once. The waits use an injected `sleep` and `clock` (`cancel.wait` in a run, so a cancel ends them). Pinned
-   and NSFW posts are dropped; Reddit posts are deduped among themselves only, so each keeps its own thread. Muted sources (and Google News outlets) are skipped. Feed items get refs `"1"`, `"2"`, ..., Reddit posts
+   once; a paced host that still asks to wait gets no more requests in that run. The waits use an injected
+   `sleep` and `clock` (`cancel.wait` in a run, so a cancel ends them). Pinned and NSFW posts are dropped; Reddit
+   posts are deduped among themselves only, so each keeps its own thread. Muted sources (and Google News outlets)
+   are skipped. Feed items get refs `"1"`, `"2"`, ..., Reddit posts
    `"r1"`, `"r2"`, ... Text is cleaned as today (HTML, control and bidi characters stripped, length caps). Output:
    `raw.json` and `brief.txt` (one line per item, times in `timezone`). The step is
    `fetch_into(cfg, conn, run_dir, window_hours, cancel, *, brief_tokens)`: it writes into the run folder that the

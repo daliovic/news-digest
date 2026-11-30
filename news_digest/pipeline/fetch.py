@@ -7,8 +7,10 @@ Pacing (W1): requests to one host keep `[fetch] host_min_interval_s` between the
 0 for other hosts by default). The sources of a host with an interval are fetched one after the other in one
 worker; other sources and other hosts still run in parallel. A 429, or a 503 with Retry-After, is retried once:
 after Retry-After (seconds or an HTTP date) when it is at most MAX_RETRY_AFTER_S, else not at all, and after
-DEFAULT_BACKOFF_S for a 429 without a usable Retry-After. Never more than one retry. The waits use the `sleep` and
-`clock` given to `fetch_feeds`, so tests never really sleep.
+DEFAULT_BACKOFF_S for a 429 without a usable Retry-After. Never more than one retry. When a host still asks to
+wait (a 429, or a 503 with Retry-After, after the retry or with a Retry-After over the cap), the other sources of
+its task are not sent in this run: each gets the error "<host> asked to wait, not sent". The waits use the `sleep`
+and `clock` given to `fetch_feeds`, so tests never really sleep.
 
 Reddit lives in `reddit.py`; `brief.py` joins both and writes `raw.json` and `brief.txt`.
 """
@@ -500,6 +502,7 @@ class HostGate:
         self.sleep = sleep
         self.clock = clock
         self.last: float | None = None
+        self.refused = False  # the host still asked to wait: the task sends nothing more to it
 
     def wait(self, at_least: float = 0.0) -> None:
         """Wait for the interval, and at least `at_least` seconds; then mark the start of a request."""
@@ -541,21 +544,32 @@ def retry_delay(e: urllib.error.HTTPError, now: datetime | None = None) -> float
     return delay if delay <= MAX_RETRY_AFTER_S else None
 
 
+def asks_to_wait(e: urllib.error.HTTPError) -> bool:
+    """A 429, or a 503 with Retry-After: the server asks the client to come back later."""
+    return e.code == 429 or (e.code == 503 and e.headers is not None and e.headers.get("Retry-After") is not None)
+
+
 def send_with_retry(
     req: Request, transport: Transport, gate: HostGate, cancel: threading.Event | None = None
 ) -> Response:
     """Send `req` (the caller has waited for the gate) and retry it once on a 429, or a 503 with Retry-After.
-    The retry also keeps the gate's interval. A cancel during the retry wait gives the first error."""
+    The retry also keeps the gate's interval. A cancel during the retry wait gives the first error. When the host
+    still asks to wait (the retry gets one too, or its Retry-After is over the cap), `gate.refused` is set."""
     try:
         return transport(req)
     except urllib.error.HTTPError as e:
         delay = retry_delay(e)
         if delay is None:
+            gate.refused = gate.refused or asks_to_wait(e)
             raise
         gate.wait(delay)
         if cancel is not None and cancel.is_set():
             raise
-    return transport(req)
+    try:
+        return transport(req)
+    except urllib.error.HTTPError as e:
+        gate.refused = gate.refused or asks_to_wait(e)
+        raise
 
 
 # --- fetch -------------------------------------------------------------------------------------------------
@@ -571,9 +585,12 @@ def fetch_feed(
 ) -> tuple[list[dict], str | None]:
     """One rss, hn or lobsters source: (items, error). Every failure is reported, never hidden.
     After a cancel, sources not started yet are skipped (no items, no error), also when the cancel comes while
-    the source waits for its host's interval."""
+    the source waits for its host's interval. After the host of the task still asked to wait (`gate.refused`),
+    the source is not sent and gets an error."""
     if cancel is not None and cancel.is_set():
         return [], None
+    if gate is not None and gate.refused:
+        return [], clean(f"{source.name}: {host_of(source.url)} asked to wait, not sent")
     if source.min_hours:
         since = min(since, now - timedelta(hours=source.min_hours))
     url = (source.url or "").replace("{since}", str(int(since.timestamp())))

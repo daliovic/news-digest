@@ -178,6 +178,48 @@ def test_never_more_than_one_retry():
     assert len(transport.requests) == 2
 
 
+def test_a_host_that_keeps_refusing_is_not_asked_again_in_the_run():
+    clock = Clock()
+    transport = Timed(clock, {GNEWS: http_error(GNEWS, 429, {"Retry-After": "1"})})
+    results = run(gnews(3), transport, clock)
+    assert len(transport.requests) == 2  # the first source and its one retry only
+    errors = [error for _, _, error in results]
+    assert "429" in errors[0]
+    assert errors[1:] == ["G1: news.google.com asked to wait, not sent", "G2: news.google.com asked to wait, not sent"]
+    assert clock.sleeps == [2.5]
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        http_error(GNEWS, 429, {"Retry-After": "3600"}),  # over the cap: not retried
+        http_error(GNEWS, 503, {"Retry-After": "3600"}),
+    ],
+)
+def test_a_long_retry_after_stops_the_host_for_the_run(reply):
+    clock = Clock()
+    transport = Timed(clock, {GNEWS: [reply, "gnews.xml"]})
+    results = run(gnews(3), transport, clock)
+    assert len(transport.requests) == 1 and clock.sleeps == []
+    assert [e.endswith("asked to wait, not sent") for _, _, e in results[1:]] == [True, True]
+
+
+def test_other_errors_do_not_stop_the_host():
+    clock = Clock()
+    transport = Timed(clock, {GNEWS: [http_error(GNEWS, 503), http_error(GNEWS, 404), "gnews.xml"]})
+    results = run(gnews(3), transport, clock)
+    assert len(transport.requests) == 3
+    assert [e is None for _, _, e in results] == [False, False, True]
+
+
+def test_a_refused_host_does_not_stop_other_hosts():
+    clock = Clock()
+    other = src("Blog", "https://blog.example.org/atom.xml")
+    transport = Timed(clock, {GNEWS: http_error(GNEWS, 429), "https://blog.example.org/": "atom.xml"})
+    results = run([*gnews(2), other], transport, clock)
+    assert results[2][2] is None and results[1][2].endswith("asked to wait, not sent")
+
+
 @pytest.mark.parametrize(
     ("code", "headers"),
     [(429, {"Retry-After": "3600"}), (503, {}), (500, {"Retry-After": "1"}), (404, {})],
