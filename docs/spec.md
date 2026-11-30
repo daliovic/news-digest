@@ -30,7 +30,8 @@ Made by Daly (2026-11-28):
 | Reddit not set up | Keep the subreddits in the example sources. Without a `[reddit]` table, the digest carries no Reddit warning: Settings (sources card) and `news-digest doctor` (an info line) show one quiet note that the subreddits are skipped, with a link to [reddit-setup.md](reddit-setup.md). A `[reddit]` table without a secret, and real Reddit errors (login failed, 403, 429), still give a warning. (Daly, 2026-11-30) |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]` and `[tts.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
+| TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]` and `[tts.fallback.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -169,6 +170,18 @@ checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
 
+# [tts.fallback]                     # optional: used only when [tts] fails a section (a 429 or a server error)
+# provider = "openai_compat"         # required; the same keys as [tts]
+# model = "google/gemini-3.8-flash-tts"   # required
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_file = "~/.config/openrouter/api-key"
+# voice = "Aoede"                    # default: the [tts] voice (and style), so the episode sounds the same
+# daily_request_cap = 10             # its own local count, apart from [tts]
+# [tts.fallback.prices]              # its own prices, like [tts.prices]
+# checked = "2026-11-30"
+# input = 0.50
+# output = 9.00
+
 [fetch]                              # spacing of feed requests to one host (start to start); Reddit has its own
 min_interval_s = 0                   # seconds, for every host not listed below (0 to 60)
 
@@ -186,6 +199,16 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 Rules: unknown keys are an error with the key name. A key value (not a path) found in config stops the app. Paths
 expand `~`. Validation errors name the file and the key. Key files (`api_key_file`, `client_secret_file`) are never
 opened while the config loads; only their mode is checked (a warning when group or others can read them).
+
+TTS fallback (`[tts.fallback]`): an optional second TTS provider, used only when the main `[tts]` provider fails
+(section 7, step 5). It takes every `[tts]` key (`provider`, `model`, `voice`, `style`, `base_url`, `api_key_file`,
+`api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset`) and its own `[tts.fallback.prices]`, checked
+with the same rules (unknown keys are an error, key values are refused, a key file open to group or others gives a
+warning). `provider` and `model` are required, because the main model name rarely works on another provider.
+`voice` and `style` default to the `[tts]` values; the other keys have the same defaults as in `[tts]` (per
+provider). The fallback must not use the same `provider` and `model` as `[tts]`: the local count is kept per
+provider and model, so both would share one counter. Without the table the app works as before: a failure stops
+the job.
 
 Feed pacing (`[fetch]`): requests to one host start at least `host_min_interval_s` (for that host) or
 `min_interval_s` (any other host) seconds apart, each between 0 and 60. Host names are lower case, without scheme,
@@ -210,6 +233,8 @@ never changes it:
 | `[text.tasks.<task>]` (`shortlist`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
 | `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
+| `[tts.fallback]` | the `[tts]` keys above |
+| `[tts.fallback.prices]` | `checked`, `input`, `output` |
 
 Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`) and `data_dir`.
 These decide where the app listens and where its data lives, so they change only by hand and need a restart.
@@ -234,8 +259,9 @@ Save rules:
   the providers of new jobs). A job that runs already keeps the config it started with. `[server]`, `data_dir`
   and `timezone` are read only at start: when the file's values differ from the running ones (a hand edit), the
   page says a restart is needed for them.
-- New sections later (a TTS fallback provider, a source finder provider) are added to the form as one more table
-  in its field list, with the same rules.
+- New sections later (a source finder provider) are added to the form as one more table in its field list, with
+  the same rules. The TTS fallback was added this way: a "Speech fallback" block with its own "Test" button (the
+  free check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
 
 ## 4. Data model
 
@@ -369,11 +395,14 @@ the app (textarea with validation) or by hand.
   `episode.json` and `script.json` are kept. `cache/tts` is pruned after `cache_days`. About 40 MB per day
   otherwise.
 - `episode.mp3`: final mix, ID3 comment with the music credit.
-- `episode.json`: `{run_id, language, duration_s, sections: [{id, title, start_s, duration_s, dropped}], tts:
-  {provider, model, voice, style, requests, cost_usd}, music: {file, title, author, source_url, license}, dropped:
+- `episode.json`: `{run_id, language, duration_s, sections: [{id, title, start_s, duration_s, dropped, provider,
+  model}], tts: {provider, model, voice, style, fallback, requests, cost_usd}, music: {file, title, author, source_url, license}, dropped:
   [{index, id, ratio}], warnings, wave, created_at}`. `start_s` is in the episode: the first section starts at 0
   (the music intro), the others where their voice starts. `tts.requests` and `tts.cost_usd` count every attempt
-  of every radio job on the run (failed ones and retries too). `wave` is 72 levels (1 to 10) for the player.
+  of every radio job on the run (failed ones and retries too), on both providers. `tts.provider` and `tts.model`
+  are the main `[tts]` provider; `tts.fallback` is `{provider, model, voice, style}` of `[tts.fallback]`, or
+  null. Each section's `provider` and `model` name the provider that made its audio (the main one or the
+  fallback; for a cached section, the one that made the cache entry). `wave` is 72 levels (1 to 10) for the player.
   The MP3 also has one ID3 chapter per section.
 
 ## 5. Backend API
@@ -400,11 +429,11 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /api/jobs/{id}` | job state |
 | `GET /api/jobs/{id}/events` | SSE stream of `runs/<run_id>/jobs/<job_id>.jsonl` |
 | `POST /api/jobs/{id}/cancel` | cancel |
-| `GET /api/radio/estimate?run_id=&rewrite_script=&section=` | requests, audio minutes, cost, quota left (local estimate, no network call) |
+| `GET /api/radio/estimate?run_id=&rewrite_script=&section=` | requests, audio minutes, cost, quota left (local estimate, no network call); with `[tts.fallback]` also the fallback's provider, model, quota left and worst-case cost |
 | `POST /api/feedback` | `{run_id, item_key, kind}` toggle; answers `{state: [active kinds]}`; 404 for an item without feedback buttons |
 | `POST /api/feedback/{id}/undo` | undo one feedback event (Settings lists recent feedback with Undo, as today); 404 when it is not active |
 | `POST /api/prefs/mute` | `{kind: "source" or "topic", value}` (one line, 1 to 120 characters); the "Mute" button on digest items mutes the source, as today; topics are muted in the settings form |
-| `POST /api/providers/test` | `{kind: "text" or "tts"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
+| `POST /api/providers/test` | `{kind: "text", "tts" or "tts_fallback"}`; checks login or key without using quota (architecture 3.5); answers `{ok, message, checked_at}` |
 | `GET /about` | version, licenses, music credits |
 | `GET /static/*` | CSS, JS |
 
@@ -454,11 +483,14 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Run page**: "Run now" (window), "Make radio" (for a run), current job with stage list and live log, cancel,
   the last 20 jobs.
 - **Radio player**: native `<audio>`, chapter buttons from `episode.json`, the script text (RTL for Arabic), the
-  music credit, cost and voice info.
+  music credit, cost and voice info. When the fallback made some sections, the footer names it and the sections it
+  made ("Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 3 to 7"), and each of those chapter chips
+  says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
 - **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
   sources and topics one per line), recent feedback with Undo per event, profile and sources editors, the
-  provider form (text, text task overrides, TTS and their prices; section 3) with a "Test" button per provider
-  (it checks the saved config, free: no model call, no quota), TTS quota left today (local count), and for API
+  provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
+  per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
+  one line per provider when a fallback is set), and for API
   text methods the worst case of one run. Key fields take a file path or an environment variable name, never a
   key; a key file that does not exist, or that group or others can read, shows a warning next to its field.
   `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. Through Tailscale the
@@ -550,6 +582,11 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 4. **Estimate and quota**: requests = number of sections not in the cache. Refuse to start if the daily cap would be
    passed. Show requests, minutes, cost and quota left ("local count"), and ask the user to confirm in the UI
    (scheduled runs skip the confirm but still respect the cap).
+   With `[tts.fallback]`: the estimate names the main provider and the fallback. The fallback line shows its quota
+   left and its worst-case cost: the cost if every section that needs a request had to use it (its own
+   `[tts.fallback.prices]`, or "cost not known"). The job fits when the requests fit in the two local counts
+   together (main left + fallback left). The radio page, the confirm step of `news-digest radio` and
+   `GET /api/radio/estimate` show the same numbers.
 5. **TTS** per section, in order. Each attempt is written to `tts_usage` before the request is sent. Stop at the
    first failure (no retry). Requests are spaced by `min_interval_s`. A 429 whose error details name a per-day quota sets that day's count to
    the cap; a per-minute 429 stops the job with "try again in a minute" and leaves the count as it is. The error and the job's error event name the limits Google reports (quotaId, metric and limit from
@@ -557,6 +594,25 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    `script.json`, and finished sections stay cached, so "Try again" only redoes the missing ones. Only "Rewrite
    script" (`rewrite_script: true`) runs the script task again, and its estimate warns that all sections will be
    synthesized again.
+   **Fallback** (only with `[tts.fallback]`): when the main provider fails a section with a 429 (`QuotaExceeded`,
+   any scope: day, minute, credits or unknown) or a server error, timeout or broken connection (`ProviderError`),
+   that section and every later section of this job go to the fallback. The failed section is sent once to the
+   fallback; it is never sent again to the main provider (no retry on the same provider). Before the first
+   fallback request, the remaining sections are built and checked with the fallback (`validate()`, free) and must
+   fit in its local count. The same rule applies to the free check of step 3 (Gemini countTokens): a 429 or a
+   server error there moves that section and the later ones to the fallback before anything is sent. The main
+   local count also plans the job: when it has room for only the first N sections, sections N+1 and later use the
+   fallback from the start (like a 429 at that section, but known before anything is sent).
+   No switch on `RequestRejected` (a 4xx other than 429: the request itself is wrong, too long or blocked, and the
+   same text would most likely fail on the fallback too, at a cost), on `ConfigError` (a refused key or model:
+   the user must fix the config) or on `BadAudio` (the provider answered and the attempt counted; the next job
+   tries the main provider again). `Cancelled` stops the job. When the fallback fails too, the job fails like
+   today: the sections done stay in the cache, and both attempts are counted, each on its own provider's counter.
+   The local count is kept per provider and model (two counters, each with its own `daily_request_cap` and
+   `quota_reset`), because the two quotas belong to different services: a per-day 429 from Gemini says nothing
+   about OpenRouter credits.
+   "Try again" and "Regenerate section" start with the main provider again. A section in the cache from either
+   provider is reused (its provider is recorded), so "Try again" never pays twice for the same text.
    **Dropped text check**: the API can return `finishReason: STOP` while the audio skips part of the text (seen with
    `gemini-3.8-flash-lite-tts` in M0.5), so the app does not trust it. For each section it computes seconds of
    speech (first to last speech frame) per character of text. A section whose value is far below the median of the
@@ -572,6 +628,8 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 8. **Save** episode files and set `runs.has_radio`.
 
 Cache key: SHA-256 of provider, model, voice, style, language, section text, output format and a recipe version.
+A fallback section has its own key (its provider and model), so it is never served as a main section: a lookup
+tries the main key first, then the fallback key, and the section records the provider that made it.
 
 ## 8. Open-source readiness
 
@@ -604,6 +662,9 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   - quota counter: counts failures, resets at the right zone midnight, refuses over the cap, a per-day 429 sets it to the cap, a per-minute 429 does not (recorded responses of both kinds).
   - retry after a mid-job TTS failure sends only the missing sections; "Try again" never reruns the script task.
   - TTS cache key changes when any input changes.
+  - TTS fallback (FakeTTS and recorded responses): a 429 at section 3 of 7 moves sections 3 to 7 to the fallback
+    and never sends 1 and 2 again; a 5xx switches; a 400 does not; a failing fallback fails the job, keeps the
+    sections done and counts both providers; no `[tts.fallback]` works as before; the estimate shows both.
 - **Adapters** (with recorded HTTP responses and fake CLIs on `PATH`)
   - `claude_cli`: argv contains the isolation flags; stream-json parsing; `structured_output` missing gives
     `InvalidOutput`; cancel sends SIGINT.
