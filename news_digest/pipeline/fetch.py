@@ -482,7 +482,9 @@ def keep_fresh(items: list[dict], since: datetime, limit: int) -> list[dict]:
 
 
 def error_text(source_name: str, e: BaseException) -> str:
-    return clean(f"{source_name}: {type(e).__name__}: {str(e)[:120]}")
+    """ "<source name>: <error>". Only the error part is cleaned: the name stays exact, so the error can be matched
+    to its source again (`brief.source_errors`)."""
+    return f"{source_name}: " + clean(f"{type(e).__name__}: {str(e)[:120]}")
 
 
 # --- pacing and retry -------------------------------------------------------------------------------------
@@ -590,7 +592,7 @@ def fetch_feed(
     if cancel is not None and cancel.is_set():
         return [], None
     if gate is not None and gate.refused:
-        return [], clean(f"{source.name}: {host_of(source.url)} asked to wait, not sent")
+        return [], f"{source.name}: " + clean(f"{host_of(source.url)} asked to wait, not sent")
     if source.min_hours:
         since = min(since, now - timedelta(hours=source.min_hours))
     url = (source.url or "").replace("{since}", str(int(since.timestamp())))

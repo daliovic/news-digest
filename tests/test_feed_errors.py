@@ -1,6 +1,7 @@
 """Feed errors you can see (W3): the per-run list, the links to it, and sources that fail run after run."""
 
 import dataclasses
+import datetime as dt
 import json
 import re
 import shutil
@@ -9,8 +10,9 @@ import threading
 import pytest
 from starlette.testclient import TestClient
 
-from news_digest.pipeline.brief import FeedError, source_errors, source_outcomes
+from news_digest.pipeline.brief import FeedError, collect, source_errors, source_outcomes
 from news_digest.pipeline.digest import run_digest
+from news_digest.pipeline.fetch import Source, Sources
 from news_digest.store import db
 from news_digest.store import source_failures as sf
 from news_digest.store.prefs import set_pref
@@ -18,6 +20,7 @@ from news_digest.textgen.base import Cancelled
 from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
 from tests.digest_helpers import FIXTURES, example_config, fixture_steps, model_digest, model_shortlist
+from tests.fake_http import FakeTransport, http_error
 from tests.web_data import V2_RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
@@ -286,3 +289,71 @@ def test_settings_works_with_a_database_before_the_migration(data_dir):
     conn.close()
     r = site_for(data_dir).get("/settings")
     assert r.status_code == 200 and "data-failing-sources" not in r.text
+
+
+# --- names that clean() would change --------------------------------------------------------------------------
+
+ODD_NAMES = ("Le  Monde", "Tom&amp;Co", "Ars <Tech>")
+GNEWS_URL = "https://news.google.com/rss/search?q="
+
+
+def collect_odd_names():
+    """A real collect() where every source fails: two by a 404, and two Google News sources where the second is
+    not sent because the host asked to wait. The names keep double spaces, entities and tags."""
+    sources = (
+        Source(section="tech", name=ODD_NAMES[0], type="rss", url="https://a.example/feed"),
+        Source(section="tech", name=ODD_NAMES[1], type="rss", url="https://b.example/feed"),
+        Source(section="tech", name="G <1>", type="rss", url=f"{GNEWS_URL}1"),
+        Source(section="tech", name=ODD_NAMES[2], type="rss", url=f"{GNEWS_URL}2"),
+    )
+    transport = FakeTransport({GNEWS_URL: http_error(GNEWS_URL, 429, {"Retry-After": "1"})})
+    return collect(
+        Sources({"tech": "Tech"}, sources),
+        now=dt.datetime(2026, 11, 28, 7, 0, tzinfo=dt.UTC),
+        window_hours=24,
+        timezone="UTC",
+        muted=set(),
+        reddit_cfg=None,
+        transport=transport,
+        fetch_options={"sleep": lambda s: None},
+    )
+
+
+def test_names_that_clean_would_change_still_match_their_errors():
+    raw = collect_odd_names()
+    outcomes = source_outcomes(raw)
+    assert outcomes[ODD_NAMES[0]] == outcomes[ODD_NAMES[1]] == "HTTPError: HTTP Error 404: Not Found"
+    assert outcomes[ODD_NAMES[2]] == "news.google.com asked to wait, not sent"
+    assert "429" in outcomes["G <1>"]
+    assert all(e.source for e in source_errors(raw))  # no "Unknown source"
+
+
+def test_names_that_clean_would_change_are_flagged_and_listed(tmp_path):
+    raw = collect_odd_names()
+    data_dir = make_data_dir(tmp_path / "data")
+    (data_dir / "runs" / V2_RUN / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
+    sources = json.loads((data_dir / "sources.json").read_text(encoding="utf-8"))
+    sources["sources"] += [
+        {"section": "tech", "name": name, "type": "rss", "limit": 5, "url": f"https://x{n}.example/feed"}
+        for n, name in enumerate(ODD_NAMES)
+    ]
+    (data_dir / "sources.json").write_text(json.dumps(sources), encoding="utf-8")
+    conn = db.connect(data_dir / db.DB_NAME)
+    for day in ("01", "02", "03"):
+        sf.record(conn, f"2026-11-{day}-0800", source_outcomes(raw))
+    conn.close()
+    site = site_for(data_dir)
+
+    escaped = ("Le  Monde", "Tom&amp;amp;Co", "Ars &lt;Tech&gt;")
+    html = site.get("/settings").text
+    block = html[
+        html.index("data-failing-sources") : html.index('<div class="form-foot">', html.index("data-failing-sources"))
+    ]
+    for name in escaped:
+        assert f"<strong>{name}</strong>: failed in the last 3 runs in a row" in block
+    assert "<Tech>" not in block
+
+    page = site.get(f"/r/{V2_RUN}/feed-errors").text
+    for name in escaped:
+        assert f'<div class="row-title">{name}</div>' in page
+    assert "Unknown source" not in page and "<Tech>" not in page
