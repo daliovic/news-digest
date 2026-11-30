@@ -1,4 +1,4 @@
-# CI: lint, tests and a secret scan on every push and pull request.
+# CI: lint, tests and a secret scan on pushes to main and on every pull request.
 # Actions are pinned to commit SHAs (the tag is in the comment); gitleaks is a pinned release checked by SHA-256.
 name: CI
 
