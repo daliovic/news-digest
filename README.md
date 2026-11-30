@@ -117,7 +117,9 @@ max_sections = 7           # one TTS request per section
 Before an episode you start (on a digest page or with `news-digest radio`), the app shows the number of
 requests, the minutes, the cost and the quota left, and asks. It never retries a TTS request on its own, and it
 counts every request (failed ones too) against `[tts] daily_request_cap`. The automatic episode after the daily
-digest (turned on in Settings) does not ask, but it has the same cap.
+digest (turned on in Settings) does not ask, but it has the same cap. With a `[tts.fallback]`, each provider has
+its own cap, and on automatic runs the fallback's `daily_request_cap` is the only limit on paid fallback requests:
+set it to the number of sections (about 7).
 
 **Recommended for a daily 7-section episode: Gemini direct, with OpenRouter as the fallback.** Gemini's free
 tier is enough for one episode a day, and the fallback covers the days it is not.
@@ -152,6 +154,7 @@ provider = "openai_compat"
 base_url = "https://openrouter.ai/api/v1"
 model = "google/gemini-3.8-flash-tts"   # the same voice model, served by OpenRouter
 api_key_file = "~/.config/openrouter/api-key"
+daily_request_cap = 7               # the only limit on paid requests in the automatic episode
 
 [tts.fallback.prices]               # USD per 1M tokens, for the cost estimate
 checked = 2026-11-30
@@ -161,7 +164,8 @@ output = 9.00
 
 The fallback takes the same keys as `[tts]`; `provider` and `model` are required, and the voice and style default
 to the `[tts]` ones. Before an episode, the estimate also shows the fallback and its worst-case cost (every
-section read by it). The Settings page has a "Speech fallback" block with its own "Test" button.
+section read by it). The Settings page has a "Speech fallback" block with its own "Test" button. A
+`[tts.fallback]` whose key cannot be read stops radio jobs until it is fixed or removed.
 
 **OpenRouter only** (`provider = "openai_compat"` in `[tts]`) also works, without a fallback:
 

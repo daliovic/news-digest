@@ -84,7 +84,7 @@ output = 9.00                        # doubles to 18.00 on 2027-01-01
 # base_url = "https://openrouter.ai/api/v1"
 # api_key_file = "~/.config/openrouter/api-key"
 # voice = "Aoede"                    # default: the [tts] voice (and style), so the episode sounds the same
-# daily_request_cap = 10             # its own local count, apart from [tts]
+# daily_request_cap = 7              # its own local count; the only limit on paid requests in automatic runs
 # [tts.fallback.prices]              # its own prices, like [tts.prices]
 # checked = "2026-11-30"
 # input = 0.50

@@ -176,7 +176,7 @@ output = 9.00                        # doubles to 18.00 on 2027-01-01
 # base_url = "https://openrouter.ai/api/v1"
 # api_key_file = "~/.config/openrouter/api-key"
 # voice = "Aoede"                    # default: the [tts] voice (and style), so the episode sounds the same
-# daily_request_cap = 10             # its own local count, apart from [tts]
+# daily_request_cap = 7              # its own local count; the only limit on paid requests in automatic runs
 # [tts.fallback.prices]              # its own prices, like [tts.prices]
 # checked = "2026-11-30"
 # input = 0.50
@@ -208,7 +208,8 @@ warning). `provider` and `model` are required, because the main model name rarel
 `voice` and `style` default to the `[tts]` values; the other keys have the same defaults as in `[tts]` (per
 provider). The fallback must not use the same `provider` and `model` as `[tts]`: the local count is kept per
 provider and model, so both would share one counter. Without the table the app works as before: a failure stops
-the job.
+the job. A `[tts.fallback]` whose key cannot be read stops every radio job before it starts, until the key is
+fixed or the table is removed (the app fails early instead of finding out in the middle of an episode).
 
 Feed pacing (`[fetch]`): requests to one host start at least `host_min_interval_s` (for that host) or
 `min_interval_s` (any other host) seconds apart, each between 0 and 60. Host names are lower case, without scheme,
@@ -581,7 +582,9 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    checks pass. One retry with the error list, like the digest.
 4. **Estimate and quota**: requests = number of sections not in the cache. Refuse to start if the daily cap would be
    passed. Show requests, minutes, cost and quota left ("local count"), and ask the user to confirm in the UI
-   (scheduled runs skip the confirm but still respect the cap).
+   (scheduled runs skip the confirm but still respect the cap). With `[tts.fallback]`, each provider has its own
+   cap, so on automatic runs (no confirm) the fallback's `daily_request_cap` is the only limit on paid fallback
+   requests: set it to the number of sections (about 7).
    With `[tts.fallback]`: the estimate names the main provider and the fallback. The fallback line shows its quota
    left and its worst-case cost: the cost if every section that needs a request had to use it (its own
    `[tts.fallback.prices]`, or "cost not known"). The job fits when the requests fit in the two local counts
