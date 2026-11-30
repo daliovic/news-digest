@@ -40,7 +40,11 @@ from starlette.templating import Jinja2Templates
 from news_digest import __version__
 from news_digest import config_edit as ce
 from news_digest.config import Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
+from news_digest.finder import estimate as finder_estimate
+from news_digest.finder import proposals as finder_proposals
+from news_digest.finder.sources_edit import AcceptError, add_feed
 from news_digest.jobs import (
+    KIND_LABELS,
     SHUTDOWN_WAIT_S,
     EventReader,
     Job,
@@ -75,6 +79,7 @@ from news_digest.web.security import (
     build_listeners,
     check_feedback_id,
     check_job_id,
+    check_proposal_id,
     check_run_id,
     check_section_id,
     check_slug,
@@ -96,6 +101,8 @@ SAVED_NOTES = {
     "sources": "Sources saved",
     "providers": "Providers saved and in use (a running job keeps the config it started with)",
     "providers-same": "No provider setting changed, nothing was written",
+    "accepted": "Feed added to sources.json; the next run reads it",
+    "rejected": "Proposal rejected; it will not be proposed again",
 }
 SSE_POLL_S = 0.4
 SSE_KEEPALIVE_S = 15.0
@@ -351,6 +358,7 @@ class App:
             quota = self._quota(conn, self.cfg.tts)
             fallback_quota = self._quota(conn, self.cfg.tts.fallback) if self.cfg.tts.fallback else None
             failing = _safe(lambda: source_failures.failing(conn), []) if conn else []
+            pending = _safe(lambda: finder_proposals.pending(conn), []) if conn else []
             muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
         profile_text = profile if profile is not None else profile_file
         sources_text = sources if sources is not None else sources_file
@@ -373,6 +381,8 @@ class App:
             reddit_note=st.reddit_note(sources_file, self.cfg),
             failing_sources=st.failing_sources(failing, sources_file, muted),
             failing_runs=source_failures.FAILING_RUNS,
+            proposals=pending,
+            source_sections=st.source_sections(sources_file),
             reddit_setup_url=REDDIT_SETUP_URL,
             saved=saved,
             form=form,
@@ -395,6 +405,7 @@ class App:
             "text_sections": pv.TEXT_SECTIONS,
             "tts_sections": pv.TTS_SECTIONS,
             "tts_fallback_sections": pv.TTS_FALLBACK_SECTIONS,
+            "finder_sections": pv.FINDER_SECTIONS,
             "placeholders": pv.placeholders(self.cfg),
             "sha_field": pv.SHA_FIELD,
             "path": self.cfg.path,
@@ -493,11 +504,12 @@ class App:
         return JSONResponse({"kind": kind, "value": value, "muted": muted})
 
     async def provider_test(self, request: Request) -> Response:
-        """`{kind: "text", "tts" or "tts_fallback"}`: check login or key without using quota (architecture 3.5)."""
+        """`{kind: "text", "tts", "tts_fallback" or "source_finder"}`: check login or key without using quota
+        (architecture 3.5)."""
         body = await _json_body(request)
         kind = body.get("kind")
-        if kind not in ("text", "tts", "tts_fallback"):
-            raise HTTPException(400, "kind must be text, tts or tts_fallback")
+        if kind not in ("text", "tts", "tts_fallback", "source_finder"):
+            raise HTTPException(400, "kind must be text, tts, tts_fallback or source_finder")
         result = await run_in_threadpool(self.checks.run, kind)
         return JSONResponse({"ok": result.ok, "message": result.message, "checked_at": st.checked_at(self.tz)})
 
@@ -577,6 +589,57 @@ class App:
             backup.name if backup else "none",
         )
         return RedirectResponse("/settings?saved=providers#providers-h", status_code=303)
+
+    # --- source finder (spec section 10)
+
+    async def find_sources(self, request: Request) -> Response:
+        """The "Find sources" confirm page: what is sent, the worst case, and the start form."""
+        sources_file = _read_text(self.cfg.data_dir / "sources.json")
+        with self._read_db() as conn:
+            known = _safe(lambda: len(finder_proposals.known(conn)), 0) if conn else 0
+        return self.render(
+            request,
+            "find_sources.html",
+            "settings",
+            "Find sources",
+            finder=self.cfg.source_finder,
+            estimate=finder_estimate.estimate(self.cfg.source_finder),
+            sources_check=st.check_sources(sources_file) if sources_file is not None else None,
+            profile_missing=not (_read_text(self.cfg.data_dir / "profile.md") or "").strip(),
+            known_proposals=known,
+            running=self.runner.running(),
+        )
+
+    async def sources_estimate(self, request: Request) -> Response:
+        """`GET /api/sources/estimate`: the worst case of one source finder job (local, no network call)."""
+        return JSONResponse(finder_estimate.estimate(self.cfg.source_finder).as_dict())
+
+    async def accept_proposal(self, request: Request) -> Response:
+        """Add a pending proposal's feed to sources.json in the chosen section, then mark it accepted."""
+        proposal_id = check_proposal_id(request.path_params["proposal_id"])
+        section = _field(await _form(request), "section")
+        with self._db() as conn:
+            proposal = finder_proposals.get(conn, proposal_id)
+            if proposal is None or proposal.status != "proposed" or not proposal.feed_url:
+                raise HTTPException(404, "No pending proposal with this id")
+            try:
+                add_feed(self.cfg.data_dir / "sources.json", url=proposal.feed_url, name=proposal.name, section=section)
+            except AcceptError as e:
+                return self._settings_page(request, status=400, form="proposals", errors=(str(e),))
+            finder_proposals.decide(conn, proposal_id, "accepted", self._stamp())
+        return RedirectResponse("/settings?saved=accepted#sources-h", status_code=303)
+
+    async def reject_proposal(self, request: Request) -> Response:
+        """Mark a pending proposal rejected: its URL is never proposed again."""
+        proposal_id = check_proposal_id(request.path_params["proposal_id"])
+        await _form(request)  # a form with the token, like the other settings forms
+        with self._db() as conn:
+            if not finder_proposals.decide(conn, proposal_id, "rejected", self._stamp()):
+                raise HTTPException(404, "No pending proposal with this id")
+        return RedirectResponse("/settings?saved=rejected#sources-h", status_code=303)
+
+    def _stamp(self) -> str:
+        return dt.datetime.now(self.tz).isoformat(timespec="seconds")
 
     def _current_prefs(self) -> prefs_store.Prefs:
         with self._read_db() as conn:
@@ -753,6 +816,11 @@ class App:
                 raise JobError("kind is required", 400)
             if kind == "radio":
                 job = self.runner.start(kind, "manual", **_radio_fields(body, form))
+            elif kind == "source_finder":
+                confirm = body.get("confirm")
+                if not (confirm is True or (form and _flag(confirm))):
+                    raise JobError("confirm the estimate first (confirm: true); the Find sources page shows it", 400)
+                job = self.runner.start(kind, "manual")
             else:
                 window, model = body.get("window"), body.get("model")
                 if not all(v is None or isinstance(v, str) for v in (window, model)):
@@ -826,7 +894,8 @@ class App:
 
     def _job_row(self, job: Job) -> dict:
         tz = self.views.tz
-        title = job.kind.capitalize() + (f" · {views.run_title(job.run_id, tz)}" if job.run_id else "")
+        label = KIND_LABELS.get(job.kind, job.kind.capitalize())
+        title = label + (f" · {views.run_title(job.run_id, tz)}" if job.run_id else "")
         meta = [TRIGGER_LABELS.get(job.trigger, job.trigger)]
         took = _duration(job.started_at, job.ended_at)
         if took:
@@ -847,6 +916,7 @@ class App:
             "can_cancel": self.runner.is_active(job.id),
             "has_digest": has_digest,
             "has_episode": has_episode,
+            "has_proposals": job.kind == "source_finder" and job.status == "ok",
         }
 
     async def error(self, request: Request, exc: Exception) -> Response:
@@ -1124,6 +1194,10 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
         Route("/settings/providers", handlers.save_providers, methods=["POST"]),
+        Route("/settings/sources/find", handlers.find_sources),
+        Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),
+        Route("/settings/sources/proposals/{proposal_id}/reject", handlers.reject_proposal, methods=["POST"]),
+        Route("/api/sources/estimate", handlers.sources_estimate),
         Route("/api/feedback", handlers.feedback, methods=["POST"]),
         Route("/api/feedback/{event_id}/undo", handlers.feedback_undo, methods=["POST"]),
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),

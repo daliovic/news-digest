@@ -90,6 +90,11 @@ def check_feedback_id(value: str) -> int:
     return int(_check(JOB_ID, value))
 
 
+def check_proposal_id(value: str) -> int:
+    """A source proposal id (a positive integer, same pattern as a job id)."""
+    return int(_check(JOB_ID, value))
+
+
 def _check(pattern: re.Pattern, value: str) -> str:
     if not isinstance(value, str) or not pattern.fullmatch(value):
         raise HTTPException(404, "Not found")

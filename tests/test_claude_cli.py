@@ -21,6 +21,7 @@ from news_digest.textgen.base import (
     Task,
     Timeout,
     Usage,
+    WebSearch,
     adapter_for,
     generate,
 )
@@ -397,3 +398,52 @@ def test_auth_status_missing_binary(monkeypatch, tmp_path):
     monkeypatch.setenv("PATH", str(tmp_path))
     with pytest.raises(ConfigError):
         ClaudeCli().auth_status()
+
+
+# web search (the source finder only, spec section 10)
+
+SEARCH = WebSearch(max_uses=4, max_results=5)
+
+
+def test_argv_with_web_search_allows_only_web_search(cfg, tmp_path):
+    argv = build_argv("/bin/claude", cfg, SCHEMA, tmp_path / "p.md", SEARCH)
+    pairs = {argv[i]: argv[i + 1] for i in range(1, len(argv) - 1)}
+    assert pairs["--tools"] == "WebSearch"
+    assert pairs["--allowedTools"] == "WebSearch"
+    assert pairs["--max-turns"] == str(MAX_TURNS + 4)
+    assert argv.count("--tools") == 1 and argv.count("--allowedTools") == 1
+    # the isolation of every call stays
+    assert pairs["--setting-sources"] == "" and pairs["--disallowedTools"] == "mcp__*"
+    assert pairs["--permission-mode"] == "dontAsk" and "--strict-mcp-config" in argv
+    for tool in ("WebFetch", "Bash", "Read", "Write", "Edit", "Glob", "Grep"):
+        assert tool not in argv
+
+
+def test_argv_without_web_search_has_no_tools(cfg, tmp_path):
+    argv = build_argv("/bin/claude", cfg, SCHEMA, tmp_path / "p.md")
+    assert "WebSearch" not in argv and "--allowedTools" not in argv
+
+
+def search_request(cfg):
+    return AdapterRequest("source_finder", "system prompt", "user input", SCHEMA, cfg, 1, SEARCH)
+
+
+def test_web_search_call_accepts_the_web_search_tool(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_TOOLS="StructuredOutput,WebSearch", FAKE_CLAUDE_WEB_SEARCHES="3")
+    response = ClaudeCli().complete(search_request(cfg), lambda e: None, threading.Event())
+    assert response.usage.web_searches == 3
+    seen = call(log)
+    assert seen["cwd_files"] == []  # the same empty folder as every call
+    assert seen["argv"][seen["argv"].index("--tools") + 1] == "WebSearch"
+
+
+def test_web_search_call_stops_on_any_other_tool(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_TOOLS="StructuredOutput,WebSearch,WebFetch")
+    with pytest.raises(ConfigError, match="WebFetch"):
+        ClaudeCli().complete(search_request(cfg), lambda e: None, threading.Event())
+
+
+def test_call_without_web_search_stops_on_web_search_tool(cfg, log, monkeypatch):
+    mode(monkeypatch, "success", FAKE_CLAUDE_TOOLS="StructuredOutput,WebSearch")
+    with pytest.raises(ConfigError, match="WebSearch"):
+        complete(cfg)

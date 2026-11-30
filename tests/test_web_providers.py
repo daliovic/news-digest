@@ -401,7 +401,7 @@ def test_prune_backups_ignores_other_files(tmp_path):
 
 
 def test_every_form_field_is_a_known_config_key():
-    from news_digest.config import PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_FALLBACK_KEYS, TTS_KEYS
+    from news_digest.config import FINDER_KEYS, PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_FALLBACK_KEYS, TTS_KEYS
 
     known = {
         "text": TEXT_KEYS,
@@ -410,6 +410,8 @@ def test_every_form_field_is_a_known_config_key():
         "tts.prices": PRICE_KEYS,
         "tts.fallback": TTS_FALLBACK_KEYS,
         "tts.fallback.prices": PRICE_KEYS,
+        "source_finder": (TASK_KEYS - {"models", "prices"}) | FINDER_KEYS,
+        "source_finder.prices": PRICE_KEYS,
     }
     for section, f in pv.all_fields():
         keys = TASK_KEYS if section.id.startswith("text.tasks.") else known[section.id]

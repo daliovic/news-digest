@@ -17,6 +17,8 @@ One call runs `claude -p` once, with the argv of `build_argv()`:
   call always uses the Claude subscription login (Daly, 2026-11-28). The init event's `apiKeySource` goes into the
   first `detail` event, and a value other than "none" also gives a warning.
 - Spend and length caps: `--max-budget-usd`, `--max-turns` and our own wall-clock timeout (`timeout_s`).
+- Web search (the source finder only, spec section 10): `--tools WebSearch --allowedTools WebSearch` instead of
+  `--tools ""`, and `search_max_uses` more turns. The init event may then list `WebSearch` too, and nothing else.
 
 Claude Code itself adds a reminder with the account email and an environment block (cwd, platform, date) to
 the context. The prompts must not depend on them.
@@ -56,6 +58,7 @@ from news_digest.textgen.base import (
     ProviderError,
     Timeout,
     Usage,
+    WebSearch,
 )
 
 CLAUDE_BINARY = "claude"
@@ -65,6 +68,7 @@ KILL_AFTER_S = 5.0  # seconds between SIGTERM and SIGKILL
 AUTH_STATUS_TIMEOUT_S = 15.0
 STDERR_TAIL = 2000  # characters of stderr kept for error messages
 ALLOWED_TOOLS = frozenset({"StructuredOutput"})  # the only tool the init event may list
+WEB_SEARCH_TOOL = "WebSearch"  # Claude Code's web search tool: the source finder's one extra tool
 # Removed from the child environment (Daly, 2026-11-28): claude_cli always uses the Claude subscription login.
 # Billing through an Anthropic API key belongs to the anthropic_compat method.
 REMOVED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
@@ -82,8 +86,13 @@ AUTH_HINTS = (
 LIMIT_HINTS = ("usage limit", "limit reached", "rate limit")
 
 
-def build_argv(binary: str, cfg: TextConfig, schema: dict, system_prompt_file: Path) -> list[str]:
-    """The full argv of one call. The user input is not in the argv: it goes on stdin."""
+def build_argv(
+    binary: str, cfg: TextConfig, schema: dict, system_prompt_file: Path, web_search: WebSearch | None = None
+) -> list[str]:
+    """The full argv of one call. The user input is not in the argv: it goes on stdin. With `web_search`, the
+    model gets Claude Code's WebSearch tool (allowed without a prompt) and nothing else."""
+    tools = ["--tools", WEB_SEARCH_TOOL, "--allowedTools", WEB_SEARCH_TOOL] if web_search else ["--tools", ""]
+    turns = MAX_TURNS + (web_search.max_uses if web_search else 0)
     return [
         binary,
         "-p",
@@ -92,8 +101,7 @@ def build_argv(binary: str, cfg: TextConfig, schema: dict, system_prompt_file: P
         "--verbose",
         "--json-schema",
         json.dumps(schema, ensure_ascii=False, separators=(",", ":")),
-        "--tools",
-        "",
+        *tools,
         "--strict-mcp-config",
         "--disallowedTools",
         "mcp__*",
@@ -103,7 +111,7 @@ def build_argv(binary: str, cfg: TextConfig, schema: dict, system_prompt_file: P
         "--setting-sources",
         "",
         "--max-turns",
-        str(MAX_TURNS),
+        str(turns),
         "--max-budget-usd",
         f"{cfg.max_budget_usd:g}",
         "--model",
@@ -139,7 +147,7 @@ class ClaudeCli:
             prompt_file.write_text(request.system, encoding="utf-8")
             workdir = folder / "work"
             workdir.mkdir()
-            argv = build_argv(path, request.cfg, request.schema, prompt_file)
+            argv = build_argv(path, request.cfg, request.schema, prompt_file, request.web_search)
             call = _Call(request, argv, workdir, on_event, cancel, self.grace_s, self.kill_after_s)
             return call.run()
 
@@ -292,7 +300,8 @@ class _Call:
         """Stop the call when the init event lists a tool that the argv should have removed (MCP tools too)."""
         if event.get("type") != "system" or event.get("subtype") != "init":
             return
-        extra = sorted(str(t) for t in event.get("tools") or [] if t not in ALLOWED_TOOLS)
+        allowed = ALLOWED_TOOLS | ({WEB_SEARCH_TOOL} if self.request.web_search else set())
+        extra = sorted(str(t) for t in event.get("tools") or [] if t not in allowed)
         if extra:
             self._stop(proc)
             raise ConfigError(f"claude started with tools it should not have ({', '.join(extra)}); call stopped")
@@ -429,7 +438,8 @@ def _usage(result: dict) -> Usage:
     input_tokens = sum(_int(raw.get(k)) for k in keys)
     cost = result.get("total_cost_usd")
     cost_usd = float(cost) if isinstance(cost, int | float) and not isinstance(cost, bool) else None
-    return Usage(input_tokens, _int(raw.get("output_tokens")), cost_usd)
+    server = raw.get("server_tool_use") if isinstance(raw.get("server_tool_use"), dict) else {}
+    return Usage(input_tokens, _int(raw.get("output_tokens")), cost_usd, _int(server.get("web_search_requests")))
 
 
 def _int(value: Any) -> int:

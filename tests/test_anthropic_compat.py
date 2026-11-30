@@ -6,7 +6,8 @@ import threading
 import pytest
 
 from news_digest.textgen.anthropic_compat import AnthropicCompat, check_connection, request_body
-from news_digest.textgen.base import AuthError, ConfigError, ProviderError, Usage
+from news_digest.textgen.base import AdapterRequest, AuthError, ConfigError, ProviderError, Usage, WebSearch
+from news_digest.textgen.http_api import HttpResponse
 from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
 ENV = {"TEST_API_KEY": FAKE_KEY}
@@ -152,3 +153,77 @@ def test_check_other_server_says_key_not_checked():
     result = check_connection(text_cfg("anthropic_compat"), FakeTransport([recorded("anthropic_models.json")]), ENV)
     assert result.key_checked is False
     assert result.message.endswith("(key not checked)")
+
+
+# web search (the source finder only, spec section 10)
+
+SEARCH = WebSearch(max_uses=4, max_results=5)
+ANSWER = '{"for_you": ["x"]}'
+
+
+def search_request(cfg=None):
+    return AdapterRequest("source_finder", "system prompt", "user input", SCHEMA, cfg or text_cfg("anthropic_compat"),
+                          1, SEARCH)  # fmt: skip
+
+
+def answer(content, stop="end_turn", searches=1):
+    body = {
+        "id": "msg_fake",
+        "type": "message",
+        "role": "assistant",
+        "content": content,
+        "stop_reason": stop,
+        "usage": {"input_tokens": 500, "output_tokens": 50, "server_tool_use": {"web_search_requests": searches}},
+    }
+    return HttpResponse(200, json.dumps(body).encode(), {"content-type": "application/json"})
+
+
+SEARCH_BLOCKS = [
+    {"type": "text", "text": "I will search for feeds."},
+    {"type": "server_tool_use", "id": "srvtoolu_1", "name": "web_search", "input": {"query": "news feeds"}},
+    {"type": "web_search_tool_result", "tool_use_id": "srvtoolu_1", "content": [
+        {"type": "web_search_result", "url": "https://news.example/", "title": "Example", "encrypted_content": "x"}]},
+]  # fmt: skip
+
+
+def test_web_search_body_has_only_the_basic_web_search_tool():
+    body = request_body(search_request())
+    assert body["tools"] == [{"type": "web_search_20250305", "name": "web_search", "max_uses": 4}]
+    assert set(body) <= {"model", "max_tokens", "system", "messages", "output_config", "tools"}
+    text = json.dumps(body)
+    for word in ("code_execution", "web_fetch", "bash", "text_editor", "computer"):
+        assert word not in text
+
+
+def test_web_search_answer_is_the_text_after_the_last_search():
+    transport = FakeTransport([answer([*SEARCH_BLOCKS, {"type": "text", "text": ANSWER}], searches=2)])
+    response = AnthropicCompat(transport, ENV).complete(search_request(), lambda e: None, threading.Event())
+    assert response.text == ANSWER
+    assert response.usage.web_searches == 2
+
+
+def test_pause_turn_is_continued_with_the_content_sent_back():
+    first = [*SEARCH_BLOCKS]
+    transport = FakeTransport([answer(first, stop="pause_turn"), answer([{"type": "text", "text": ANSWER}])])
+    events = []
+    response = AnthropicCompat(transport, ENV).complete(search_request(), events.append, threading.Event())
+    assert response.text == ANSWER
+    assert response.usage.input_tokens == 1000 and response.usage.web_searches == 2
+    second = transport.sent[1].json()
+    assert second["messages"][-1] == {"role": "assistant", "content": first}
+    assert second["tools"] == transport.sent[0].json()["tools"]
+    assert any("paused" in e.get("detail", "") for e in events)
+
+
+def test_pause_turn_stops_after_the_limit():
+    transport = FakeTransport([answer(SEARCH_BLOCKS, stop="pause_turn") for _ in range(4)])
+    with pytest.raises(ProviderError, match="still paused"):
+        AnthropicCompat(transport, ENV).complete(search_request(), lambda e: None, threading.Event())
+    assert len(transport.sent) == 4
+
+
+def test_without_web_search_pause_turn_is_not_continued():
+    transport = FakeTransport([answer([{"type": "text", "text": ANSWER}], stop="pause_turn")])
+    AnthropicCompat(transport, ENV).complete(adapter_request(text_cfg("anthropic_compat")), lambda e: None,
+                                             threading.Event())  # fmt: skip
+    assert len(transport.sent) == 1 and "tools" not in transport.sent[0].json()

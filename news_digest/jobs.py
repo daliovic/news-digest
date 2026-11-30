@@ -16,7 +16,9 @@
 Job kinds: `digest` runs `pipeline.digest.run_digest` in a new run. `radio` runs `radio.episode.run_radio` on an
 existing run (its `run_id` is given): options `rewrite_script` (run the radio_script task again) and `section`
 (regenerate one section). The TTS provider is made in the job thread with `tts_provider` (default: the one in
-`[tts]`), so a missing key fails the job with a clear message.
+`[tts]`), so a missing key fails the job with a clear message. `source_finder` runs `finder.job.run_finder` (spec
+section 10): it has no run, its events go to `<data_dir>/finder/<job_id>/events.jsonl`, and only a manual start
+(the confirmed request of the web page) runs it.
 """
 
 import datetime as dt
@@ -33,6 +35,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from news_digest.config import Config, check_window, ensure_data_dir, window_hours
+from news_digest.finder import job as finder_job
 from news_digest.pipeline import digest as digest_pipeline
 from news_digest.radio import episode as radio_episode
 from news_digest.store import db, prefs, runs
@@ -41,7 +44,7 @@ from news_digest.tts import create_provider
 from news_digest.tts.base import TtsError
 from news_digest.tts.engine import SectionTts
 
-JOB_KINDS = ("digest", "radio")
+JOB_KINDS = ("digest", "radio", "source_finder")
 TRIGGERS = ("manual", "schedule", "cli")
 FINAL_STATUSES = ("ok", "failed", "cancelled")
 LOCK_NAME = ".lock"
@@ -58,7 +61,8 @@ DIGEST_STAGES = (
     ("digest", "Write the digest"),
     ("save", "Save"),
 )
-STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES}
+STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES, "source_finder": finder_job.FINDER_STAGES}
+KIND_LABELS = {"digest": "Digest", "radio": "Radio", "source_finder": "Find sources"}
 STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
 
 log = logging.getLogger("news_digest.jobs")
@@ -138,6 +142,14 @@ class RadioJob(Protocol):
     ) -> None: ...
 
 
+class FinderJob(Protocol):
+    """What a source finder job runs. Tests give their own (FakeText and a local feed server)."""
+
+    def __call__(
+        self, cfg: Config, conn: sqlite3.Connection, on_event: OnEvent, cancel: threading.Event, *, job_id: int
+    ) -> None: ...
+
+
 TtsProviderFactory = Callable[[Config, sqlite3.Connection], SectionTts]
 
 
@@ -184,6 +196,13 @@ def run_digest_job(
     digest_pipeline.run_digest(cfg, run_id, steps, conn, on_event, cancel, window_hours=window_hours, model=model)
 
 
+def run_finder_job(
+    cfg: Config, conn: sqlite3.Connection, on_event: OnEvent, cancel: threading.Event, *, job_id: int
+) -> None:
+    """A real source finder job: the `[source_finder]` provider and the production address guard."""
+    finder_job.run_finder(cfg, conn, on_event, cancel, job_id=job_id)
+
+
 # --- lock file -------------------------------------------------------------------------------------------
 
 
@@ -225,7 +244,10 @@ class JobLock:
 
 
 def events_path(data_dir: Path, job: Job) -> Path | None:
-    """`runs/<run_id>/jobs/<job_id>.jsonl`, or None for a job without a run."""
+    """`runs/<run_id>/jobs/<job_id>.jsonl`, `finder/<job_id>/events.jsonl` for a source finder job, or None for
+    another job without a run."""
+    if job.kind == "source_finder":
+        return finder_job.job_dir(data_dir, job.id) / "events.jsonl"
     if not isinstance(job.run_id, str) or not runs.RUN_ID.match(job.run_id):
         return None
     return runs.run_dir(data_dir, job.run_id) / "jobs" / f"{job.id}.jsonl"
@@ -316,6 +338,17 @@ def event_text(event: dict) -> str:
         return f"Warning: {event.get('message', '')}"
     if kind == "error":
         return f"Error: {event.get('message', '')}"
+    if kind == "done" and event.get("job") == "source_finder":
+        parts = [f"{event.get('proposed') or 0} proposed", f"{event.get('refused') or 0} refused by the check"]
+        if event.get("skipped"):
+            parts.append(f"{event['skipped']} known already")
+        if event.get("web_searches"):
+            parts.append(f"{event['web_searches']} web searches")
+        if isinstance(event.get("cost_usd"), int | float):
+            parts.append(f"${event['cost_usd']:.2f}")
+        elif event.get("cost_note"):
+            parts.append(str(event["cost_note"]))
+        return "Sources checked: " + ", ".join(parts)
     if kind == "done" and event.get("job") == "radio":
         seconds = event.get("duration_s")
         parts = [f"{int(seconds // 60)} min {int(seconds % 60)} s"] if isinstance(seconds, int | float) else []
@@ -385,6 +418,7 @@ class JobRunner:
         *,
         digest_job: DigestJob | None = None,
         radio_job: RadioJob | None = None,
+        finder_job: FinderJob | None = None,
         tts_provider: TtsProviderFactory | None = None,
         now: Callable[[], dt.datetime] | None = None,
     ):
@@ -394,6 +428,7 @@ class JobRunner:
         self.lock = JobLock(cfg.data_dir / LOCK_NAME)
         self.digest_job = digest_job or run_digest_job
         self.radio_job = radio_job or run_radio_job
+        self.finder_job = finder_job or run_finder_job
         self.tts_provider = tts_provider or create_provider
         self._now = now or (lambda: dt.datetime.now(dt.UTC))
         self._mutex = threading.Lock()
@@ -420,7 +455,8 @@ class JobRunner:
     ) -> Job:
         """Start a job in a background thread. Raises JobError: 409 when a job runs (here or in another
         process) or a run already has this minute's id, 400 for a bad kind, window or model (or bad radio
-        options), 404 for a radio job on a run without a digest."""
+        options), 404 for a radio job on a run without a digest. A source finder job starts only by hand
+        (`trigger` manual): the scheduler and `news-digest run` never start one."""
         if trigger not in TRIGGERS:
             raise ValueError(f"unknown trigger: {trigger!r}")
         if kind not in JOB_KINDS:
@@ -428,6 +464,10 @@ class JobRunner:
         cfg = self.cfg
         if kind == "radio":
             options = self._radio_options(run_id, rewrite_script, section)
+        elif kind == "source_finder":
+            if trigger != "manual":
+                raise JobError("the source finder runs only when started by hand", 400)
+            options = _Options()
         else:
             options = _Options(*self._digest_options(window, model))
         with self._mutex:
@@ -439,7 +479,7 @@ class JobRunner:
             if not self.lock.acquire():
                 raise JobError("another job is running (news-digest run); wait for it to finish")
             try:
-                job = self._insert(kind, trigger, run_id if kind == "radio" else None)
+                job = self._insert(kind, trigger, run_id if kind == "radio" else None, new_run=kind == "digest")
             except BaseException:
                 self.lock.release()
                 raise
@@ -574,7 +614,9 @@ class JobRunner:
         try:
             conn = db.connect(self.db_path)
             try:
-                if job.kind == "radio":
+                if job.kind == "source_finder":
+                    self.finder_job(active.cfg, conn, active.emit, active.cancel, job_id=job.id)
+                elif job.kind == "radio":
                     self.radio_job(
                         active.cfg,
                         job.run_id,
@@ -614,13 +656,14 @@ class JobRunner:
                     self.lock.release()
                 active.finished.set()
 
-    def _insert(self, kind: str, trigger: str, run_id: str | None = None) -> Job:
-        """The job row. A digest job gets a new run id; a radio job works on the existing run `run_id`."""
+    def _insert(self, kind: str, trigger: str, run_id: str | None = None, *, new_run: bool) -> Job:
+        """The job row. A digest job (`new_run`) gets a new run id; a radio job works on the existing run
+        `run_id`; a source finder job has no run."""
         conn = db.connect(self.db_path)
         try:
             self._fail_stale(conn)
             now = self._now()
-            if run_id is None:
+            if new_run:
                 run_id = runs.new_run_id(now, self.cfg.timezone)
                 taken = conn.execute("SELECT 1 FROM runs WHERE id = ?", (run_id,)).fetchone()
                 if taken or runs.run_dir(self.cfg.data_dir, run_id).exists():
@@ -744,7 +787,8 @@ class JobRunner:
 
 def _expected(e: Exception) -> bool:
     """Errors that the event log and the job row explain well enough, without a traceback in the app log."""
-    return isinstance(e, TextGenError | TtsError | radio_episode.RadioError | ValueError | OSError | JobError)
+    expected = (TextGenError, TtsError, radio_episode.RadioError, finder_job.FinderError, ValueError, OSError, JobError)
+    return isinstance(e, expected)
 
 
 def _iso(moment: dt.datetime, tz: ZoneInfo) -> str:

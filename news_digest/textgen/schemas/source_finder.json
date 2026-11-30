@@ -1,0 +1,24 @@
+{
+  "title": "source_finder",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["candidates"],
+  "properties": {
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["url", "site_name", "area", "section", "language", "reason"],
+        "properties": {
+          "url": {"type": "string"},
+          "site_name": {"type": "string"},
+          "area": {"type": "string"},
+          "section": {"type": "string"},
+          "language": {"type": "string"},
+          "reason": {"type": "string"}
+        }
+      }
+    }
+  }
+}

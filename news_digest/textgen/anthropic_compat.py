@@ -5,8 +5,12 @@
 - `json_schema`: `output_config: {format: {type: "json_schema", schema}}`;
 - `none`: no `output_config` (prompt and validation only), for servers that do not support it;
 - `json_object` has no Messages equivalent and is a ConfigError.
-The body has `max_tokens` (required by the Messages API, from `max_output_tokens` of the task config) and never
-has `tools`. With no key configured (a local server), no `x-api-key` header is sent.
+The body has `max_tokens` (required by the Messages API, from `max_output_tokens` of the task config) and no
+`tools`, except for a request with `web_search` (the source finder, spec section 10): then `tools` holds only the
+server tool `web_search_20250305` with `max_uses`. Later versions (`web_search_20260209` and up) run code on the
+server to filter results, so they are not used. The answer is the text after the last search result block, and a
+`pause_turn` stop is continued (the assistant content sent back as is), at most MAX_CONTINUES times. With no key
+configured (a local server), no `x-api-key` header is sent.
 
 The "Test" check never calls a model: `GET {base_url}/v1/models` with the key. Only `api.anthropic.com` is known to
 check the key there; for other servers the result says "key not checked".
@@ -45,12 +49,16 @@ from news_digest.textgen.http_api import (
 )
 
 ANTHROPIC_VERSION = "2023-06-01"
+WEB_SEARCH_TOOL = "web_search_20250305"  # basic web search; later versions add server-side code execution
+MAX_CONTINUES = 3  # `pause_turn` continuations of one call (web search)
+SEARCH_BLOCKS = ("server_tool_use", "web_search_tool_result")
 ANTHROPIC_HOST = "api.anthropic.com"
 HINT_400 = "if this server does not support output_config, set structured to none"
 
 
 def request_body(request: AdapterRequest) -> dict[str, Any]:
-    """The Messages body. Only these keys are ever sent: no tools, no files, no other settings."""
+    """The Messages body. Only these keys are ever sent: no tools (but the web search server tool for a request
+    with `web_search`), no files, no other settings."""
     cfg = request.cfg
     body: dict[str, Any] = {
         "model": cfg.model,
@@ -64,6 +72,8 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         raise ConfigError(
             f"structured mode {cfg.structured!r} is not supported by anthropic_compat (use json_schema or none)"
         )
+    if request.web_search is not None:
+        body["tools"] = [{"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": request.web_search.max_uses}]
     return body
 
 
@@ -98,13 +108,36 @@ class AnthropicCompat:
                 f"structured {cfg.structured}, max_tokens {cfg.max_output_tokens})",
             }
         )
+        hint = HINT_400 if cfg.structured == "json_schema" else ""
         response = self.transport.request(
             "POST", f"{base}/v1/messages", _headers(key, with_body=True), json_body(body), cfg.timeout_s, cancel, redact
         )
-        raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
+        raise_for_status(response, where, redact, hint)
         data = parse_json(response, where, redact)
+        raw_usage = _usage(data)
+        continues = 0
+        while request.web_search is not None and isinstance(data, dict) and data.get("stop_reason") == "pause_turn":
+            # A long search turn was paused: send the assistant content back as is to let it go on.
+            if continues >= MAX_CONTINUES:
+                raise ProviderError(f"{where}: the search was still paused after {MAX_CONTINUES} continuations",
+                                    retryable=False)  # fmt: skip
+            continues += 1
+            on_event({"type": "detail", "task": request.task, "detail": f"search paused, continuing ({continues})"})
+            body = {**body, "messages": [*body["messages"], {"role": "assistant", "content": data.get("content")}]}
+            response = self.transport.request(
+                "POST",
+                f"{base}/v1/messages",
+                _headers(key, with_body=True),
+                json_body(body),
+                cfg.timeout_s,
+                cancel,
+                redact,
+            )
+            raise_for_status(response, where, redact, hint)
+            data = parse_json(response, where, redact)
+            raw_usage = raw_usage + _usage(data)
         text, stop = _answer_text(data, where, cfg.max_output_tokens)
-        usage = priced(_usage(data), cfg)
+        usage = priced(raw_usage, cfg)
         warning = stop_warning(request.task, stop, cfg.max_output_tokens, "max_tokens", ("end_turn", None))
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
@@ -121,7 +154,10 @@ class AnthropicCompat:
 def _answer_text(data: Any, where: str, max_tokens: int) -> tuple[str, str | None]:
     if not isinstance(data, dict) or not isinstance(data.get("content"), list):
         raise ProviderError(f"{where}: the answer has no content", retryable=False)
-    texts = [b["text"] for b in data["content"] if isinstance(b, dict) and b.get("type") == "text"]
+    blocks = [b for b in data["content"] if isinstance(b, dict)]
+    last_search = max((i for i, b in enumerate(blocks) if b.get("type") in SEARCH_BLOCKS), default=-1)
+    # With web search, the text before the last search is the model's talk about searching: the answer follows it.
+    texts = [b["text"] for b in blocks[last_search + 1 :] if b.get("type") == "text"]
     text = "".join(t for t in texts if isinstance(t, str))
     stop = data.get("stop_reason")
     stop = stop if isinstance(stop, str) else None
@@ -140,7 +176,10 @@ def _usage(data: dict) -> Usage:
     # The Messages API reports no cost: cost_usd stays None here and comes from [text.prices] when set
     # (cache tokens are priced at the input price, so that cost is approximate: cache writes cost more and cache
     # reads less than input).
-    return Usage(int_or_zero(usage.get("input_tokens")) + cached, int_or_zero(usage.get("output_tokens")), None)
+    server = usage.get("server_tool_use")
+    searches = int_or_zero(server.get("web_search_requests")) if isinstance(server, dict) else 0
+    tokens_in = int_or_zero(usage.get("input_tokens")) + cached
+    return Usage(tokens_in, int_or_zero(usage.get("output_tokens")), None, searches)
 
 
 def check_connection(
