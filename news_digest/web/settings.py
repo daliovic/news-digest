@@ -235,8 +235,12 @@ class ProviderChecks:
         self.environ = environ
 
     def run(self, kind: str) -> ProviderResult:
-        check: Callable[[], ProviderResult] = self.text if kind == "text" else self.tts
-        return check()
+        checks: dict[str, Callable[[], ProviderResult]] = {
+            "text": self.text,
+            "tts": self.tts,
+            "tts_fallback": self.tts_fallback,
+        }
+        return checks[kind]()
 
     def text(self) -> ProviderResult:
         from news_digest.textgen.base import TextGenError
@@ -261,11 +265,20 @@ class ProviderChecks:
             return ProviderResult(False, str(e) or type(e).__name__)
 
     def tts(self) -> ProviderResult:
+        return self._tts(self.cfg.tts, "tts")
+
+    def tts_fallback(self) -> ProviderResult:
+        """The same free check, for the saved [tts.fallback]."""
+        if self.cfg.tts.fallback is None:
+            return ProviderResult(False, "No TTS fallback in the saved config ([tts.fallback])")
+        return self._tts(self.cfg.tts.fallback, "tts.fallback")
+
+    def _tts(self, cfg: Any, table: str) -> ProviderResult:
         from news_digest.tts.base import TtsError
         from news_digest.tts.connection import check_connection
 
         try:
-            result = check_connection(self.cfg.tts, self.tts_http, self.environ)
+            result = check_connection(cfg, self.tts_http, self.environ, table)
         except TtsError as e:
             return ProviderResult(False, str(e) or type(e).__name__)
         return ProviderResult(True, result.message)

@@ -91,19 +91,37 @@ class QuotaStatus:
 
 
 @dataclass(frozen=True)
+class FallbackEstimate:
+    """The [tts.fallback] part of an estimate: the worst case, every section that needs a request sent to it."""
+
+    provider: str
+    model: str
+    cost_usd: float | None  # None when [tts.fallback.prices] is not set
+    quota: QuotaStatus  # its own local count
+
+
+@dataclass(frozen=True)
 class Estimate:
     requests: int  # sections that are not in the cache
     cached: int  # sections served from the cache (no request)
     audio_s: float  # about how long the whole episode's voice will be
     input_tokens: int  # estimated, for the sections that need a request
     output_tokens: int  # estimated audio tokens, same sections
-    cost_usd: float | None  # None when no prices are configured
-    quota: QuotaStatus
+    cost_usd: float | None  # None when no prices are configured (main provider, every request on it)
+    quota: QuotaStatus  # the main provider's local count
     warnings: tuple[str, ...] = ()
+    provider: str = ""  # the main provider and model
+    model: str = ""
+    fallback: FallbackEstimate | None = None
+
+    @property
+    def quota_left(self) -> int:
+        """Requests left today on the main provider and the fallback together (local counts)."""
+        return self.quota.left + (self.fallback.quota.left if self.fallback else 0)
 
     @property
     def fits_quota(self) -> bool:
-        return self.requests <= self.quota.left
+        return self.requests <= self.quota_left
 
 
 @dataclass(frozen=True)
@@ -114,6 +132,8 @@ class SectionResult:
     speech_s: float  # first to last speech frame
     chars: int
     cached: bool
+    provider: str = ""  # the provider and model that made the audio (for a cached section, the cache entry's)
+    model: str = ""
     request_id: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
@@ -207,16 +227,19 @@ class Clock:
             cancel.wait(seconds)
 
 
-def read_api_key(key_file: Path | None, key_env: str | None, environ: Mapping[str, str] | None = None) -> str:
-    """The key from the environment variable named in `api_key_env`, else from `api_key_file`.
+def read_api_key(
+    key_file: Path | None, key_env: str | None, environ: Mapping[str, str] | None = None, table: str = "tts"
+) -> str:
+    """The key from the environment variable named in `api_key_env`, else from `api_key_file`. `table` is the
+    config table the keys come from ("tts" or "tts.fallback"), for the messages.
 
     The key is never logged or put in a message. Errors name only the file or the variable.
     """
     env = os.environ if environ is None else environ
     if key_env and env.get(key_env, "").strip():
-        return _checked_key(env[key_env].strip(), f"the environment variable {key_env} (tts.api_key_env)")
+        return _checked_key(env[key_env].strip(), f"the environment variable {key_env} ({table}.api_key_env)")
     if key_file is None:
-        raise ConfigError("no TTS key: set tts.api_key_file (or tts.api_key_env) in config")
+        raise ConfigError(f"no TTS key: set {table}.api_key_file (or {table}.api_key_env) in config")
     try:
         key = key_file.read_text(encoding="utf-8").strip()
     except FileNotFoundError:

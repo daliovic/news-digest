@@ -57,10 +57,10 @@ def _text_check(cfg: TextConfig) -> Any:
     return check_connection(cfg)
 
 
-def _tts_check(cfg: TtsConfig) -> Any:
+def _tts_check(cfg: TtsConfig, table: str) -> Any:
     from news_digest.tts.connection import check_connection
 
-    return check_connection(cfg)
+    return check_connection(cfg, table=table)
 
 
 def _tailscale(port: int) -> Any:
@@ -78,7 +78,7 @@ class Probes:
     has_module: Callable[[str], bool] = lambda name: importlib.util.find_spec(name) is not None
     claude_auth: Callable[[], Any] = _claude_auth
     text_check: Callable[[TextConfig], Any] = _text_check
-    tts_check: Callable[[TtsConfig], Any] = _tts_check
+    tts_check: Callable[[TtsConfig, str], Any] = _tts_check
     port_free: Callable[[int], bool] = port_free
     tailscale: Callable[[int], Any] = _tailscale
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
@@ -174,6 +174,9 @@ def _check_keys(cfg: Config, p: Probes) -> list[Check]:
             out.append(_key_check(f"{where} key", tc.api_key_file, tc.api_key_env, "api_key", p))
     if cfg.radio.enabled:
         out.append(_key_check("tts key", cfg.tts.api_key_file, cfg.tts.api_key_env, "api_key", p))
+        fb = cfg.tts.fallback
+        if fb is not None:
+            out.append(_key_check("tts fallback key", fb.api_key_file, fb.api_key_env, "api_key", p))
     if cfg.reddit is not None:
         r = cfg.reddit
         out.append(_key_check("reddit secret", r.client_secret_file, r.client_secret_env, "client_secret", p))
@@ -312,12 +315,18 @@ def _check_tts(cfg: Config, p: Probes) -> list[Check]:
 
     if not cfg.radio.enabled:
         return []
-    name = f"tts ({cfg.tts.provider})"
-    try:
-        result = p.tts_check(cfg.tts)
-    except TtsError as e:
-        return [Check(FAIL, name, str(e))]
-    return [Check(OK, name, result.message)]
+    tables = [("tts", f"tts ({cfg.tts.provider})", cfg.tts)]
+    if cfg.tts.fallback is not None:
+        tables.append(("tts.fallback", f"tts fallback ({cfg.tts.fallback.provider})", cfg.tts.fallback))
+    out = []
+    for table, name, tc in tables:
+        try:
+            result = p.tts_check(tc, table)
+        except TtsError as e:
+            out.append(Check(FAIL, name, str(e)))
+        else:
+            out.append(Check(OK, name, result.message))
+    return out
 
 
 # --- server ------------------------------------------------------------------------------------------------

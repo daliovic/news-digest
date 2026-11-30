@@ -11,6 +11,8 @@
    finished sections are in the cache, so the next job sends only the missing ones.
    `section` regenerates one section: one request that skips the cache for that section only, then the episode
    is joined and mixed again.
+   With `[tts.fallback]`, the TTS layer moves a section and the rest of the job to the fallback when the main
+   provider answers a 429 or a server error; each section in `episode.json` names its provider and model.
    The dropped text check (`tts/check.py`) flags sections that are far too short for their text. The job still
    finishes; the warning goes into `episode.json` and the player, which offers "Regenerate section".
 3. **Join** (`assemble.py`) with `[radio] section_break_s` of silence; the section starts are known.
@@ -66,6 +68,19 @@ TtsFactory = Callable[[Config, sqlite3.Connection], SectionTts]
 
 
 @dataclass(frozen=True)
+class FallbackLine:
+    """The [tts.fallback] line of an estimate: its worst case, every section that needs a request sent to it."""
+
+    provider: str
+    model: str
+    cost_usd: float | None  # None without [tts.fallback.prices]
+    quota_used: int
+    quota_cap: int
+    quota_left: int
+    resets_at: str
+
+
+@dataclass(frozen=True)
 class RadioEstimate:
     """What a radio job would cost, before it starts (spec section 7, step 4). Local only."""
 
@@ -82,10 +97,14 @@ class RadioEstimate:
     quota_left: int
     resets_at: str
     warnings: tuple[str, ...]
+    provider: str = ""  # the main [tts] provider and model
+    model: str = ""
+    fallback: FallbackLine | None = None
 
     @property
     def fits(self) -> bool:
-        return self.requests <= self.quota_left
+        """The requests fit in the local counts: the main provider's, plus the fallback's when there is one."""
+        return self.requests <= self.quota_left + (self.fallback.quota_left if self.fallback else 0)
 
     def as_dict(self) -> dict[str, Any]:
         return {**dataclasses.asdict(self), "warnings": list(self.warnings), "fits": self.fits}
@@ -183,6 +202,11 @@ def estimate(
             warnings.append(f"{est.requests - 1} other section(s) are no longer in the cache and are read again too")
         warnings += list(est.warnings)
         status = est.quota
+        fallback = None
+        if est.fallback is not None:
+            fallback = _fallback_line(
+                est.fallback.provider, est.fallback.model, est.fallback.cost_usd, est.fallback.quota, cfg
+            )
         return RadioEstimate(
             run_id,
             "reuse",
@@ -197,6 +221,9 @@ def estimate(
             status.left,
             _when(status.resets_at, cfg),
             tuple(warnings),
+            est.provider,
+            est.model,
+            fallback,
         )
     if section:
         raise RadioError("this run has no radio script yet, so there is no section to regenerate")
@@ -204,12 +231,16 @@ def estimate(
     plan = build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
     audio_s = cfg.radio.target_minutes * 60.0
     chars = audio_s / AUDIO_S_PER_CHAR
-    prices = provider.prices
-    cost = None
-    if prices is not None:
-        cost = (chars * INPUT_TOKENS_PER_CHAR * prices.input + audio_s * AUDIO_TOKENS_PER_S * prices.output) / 1e6
-    else:
+    cost = _plan_cost(provider.prices, chars, audio_s)
+    if cost is None:
         warnings.append("no TTS prices in config ([tts.prices]), so the cost is not known")
+    fallback = None
+    if provider.fallback is not None:
+        fb = provider.fallback.tts
+        fb_cost = _plan_cost(fb.prices, chars, audio_s)
+        if fb_cost is None:
+            warnings.append("no TTS fallback prices in config ([tts.fallback.prices]), so its cost is not known")
+        fallback = _fallback_line(fb.provider, fb.model, fb_cost, fb.quota_status(), cfg)
     if rewrite_script:
         warnings.append(
             f"Rewrite script runs the radio_script text task again, and all {len(plan)} sections are read "
@@ -218,8 +249,18 @@ def estimate(
     else:
         warnings.append("the radio_script text task writes the script first (one text model call)")
     status = provider.quota_status()
-    if len(plan) > status.left:
+    if fallback is None and len(plan) > status.left:
         warnings.append(f"{len(plan)} request(s) needed but only {status.left} left today (local count)")
+    elif fallback is not None and len(plan) > status.left + fallback.quota_left:
+        warnings.append(
+            f"{len(plan)} request(s) needed but only {status.left} left today on {provider.provider} and "
+            f"{fallback.quota_left} on the fallback {fallback.provider} (local counts)"
+        )
+    elif fallback is not None and len(plan) > status.left:
+        warnings.append(
+            f"{status.left} request(s) left today on {provider.provider} (local count), so "
+            f"{len(plan) - status.left} section(s) will use the fallback {fallback.provider}"
+        )
     return RadioEstimate(
         run_id,
         "rewrite" if rewrite_script else "write",
@@ -234,7 +275,20 @@ def estimate(
         status.left,
         _when(status.resets_at, cfg),
         tuple(warnings),
+        provider.provider,
+        provider.model,
+        fallback,
     )
+
+
+def _plan_cost(prices, chars: float, audio_s: float) -> float | None:
+    if prices is None:
+        return None
+    return (chars * INPUT_TOKENS_PER_CHAR * prices.input + audio_s * AUDIO_TOKENS_PER_S * prices.output) / 1e6
+
+
+def _fallback_line(provider: str, model: str, cost: float | None, status, cfg: Config) -> FallbackLine:
+    return FallbackLine(provider, model, cost, status.used, status.cap, status.left, _when(status.resets_at, cfg))
 
 
 # --- the job ---------------------------------------------------------------------------------------------
@@ -304,9 +358,15 @@ class _Radio:
         est = self.provider.estimate(req, skip_cache=skip)
         self._detail(
             f"{est.requests} request(s), {est.cached} section(s) from the cache, about "
-            f"{est.audio_s / 60:.1f} min of voice; {est.quota.left} of {est.quota.cap} requests left today "
-            "(local count)"
+            f"{est.audio_s / 60:.1f} min of voice; {est.quota.left} of {est.quota.cap} requests left today on "
+            f"{est.provider} {est.model} (local count)"
         )
+        if est.fallback is not None:
+            fb = est.fallback
+            self._detail(
+                f"fallback {fb.provider} {fb.model}: {fb.quota.left} of {fb.quota.cap} requests left today "
+                "(local count); used only when the main provider fails a section"
+            )
         if section:
             self._detail(f"regenerating section {section} (the cache is skipped for it)")
         sections_dir = self.folder / "sections"
@@ -377,6 +437,8 @@ class _Radio:
                     "start_s": round(starts[n], 3),
                     "duration_s": round(result.sections[n].duration_s, 3),
                     "dropped": any(d["index"] == n for d in dropped),
+                    "provider": result.sections[n].provider,
+                    "model": result.sections[n].model,
                 }
                 for n, sid in enumerate(ids)
             ],
@@ -385,6 +447,7 @@ class _Radio:
                 "model": req.model or self.provider.model,
                 "voice": req.voice,
                 "style": req.style,
+                "fallback": self._fallback_info(),
                 "requests": requests,
                 "cost_usd": cost,
             },
@@ -427,9 +490,12 @@ class _Radio:
         self._detail(f"section plan: {', '.join(p.id for p in plan)}")
         # A new script is new text, so every section needs a request: check the cap before the model writes it.
         status = self.provider.quota_status()
-        if len(plan) > status.left:
+        fb = self.provider.fallback
+        room = status.left + (fb.tts.quota_status().left if fb is not None else 0)
+        if len(plan) > room:
+            where = f"{status.left} of {status.cap}" if fb is None else f"{room} (main provider and fallback)"
             raise QuotaExceeded(
-                f"{len(plan)} TTS request(s) needed but only {status.left} of {status.cap} left today (local "
+                f"{len(plan)} TTS request(s) needed but only {where} left today (local "
                 f"count), so the script is not written; the count resets at {_when(status.resets_at, self.cfg)}",
                 scope="local",
                 resets_at=status.resets_at,
@@ -458,6 +524,12 @@ class _Radio:
         _write_json(self.folder / "script.json", script)
         self._detail("radio/script.json written")
         return script
+
+    def _fallback_info(self) -> dict | None:
+        fb = self.provider.fallback
+        if fb is None:
+            return None
+        return {"provider": fb.tts.provider, "model": fb.tts.model, "voice": fb.voice, "style": fb.style}
 
     def _tts_totals(self, result) -> tuple[int, float | None]:
         """Requests (failed ones too) and cost of every radio job on this run, from `tts_usage`."""

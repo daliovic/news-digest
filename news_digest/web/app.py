@@ -39,7 +39,7 @@ from starlette.templating import Jinja2Templates
 
 from news_digest import __version__
 from news_digest import config_edit as ce
-from news_digest.config import Config, ConfigError, ensure_data_dir, load_config_file
+from news_digest.config import Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
 from news_digest.jobs import (
     SHUTDOWN_WAIT_S,
     EventReader,
@@ -348,7 +348,8 @@ class App:
             if current is None:
                 current = prefs_store.load_prefs(None, self.cfg)
             events = _safe(lambda: fb.recent(conn, RECENT_FEEDBACK), []) if conn else []
-            quota = self._quota(conn)
+            quota = self._quota(conn, self.cfg.tts)
+            fallback_quota = self._quota(conn, self.cfg.tts.fallback) if self.cfg.tts.fallback else None
             failing = _safe(lambda: source_failures.failing(conn), []) if conn else []
             muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
         profile_text = profile if profile is not None else profile_file
@@ -378,6 +379,7 @@ class App:
             errors=errors,
             events=[self._event_row(e) for e in events],
             quota=quota,
+            fallback_quota=fallback_quota,
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
             providers=self._provider_form(provider_values, config_sha, read_only=is_remote(request.scope)),
@@ -392,6 +394,7 @@ class App:
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
             "tts_sections": pv.TTS_SECTIONS,
+            "tts_fallback_sections": pv.TTS_FALLBACK_SECTIONS,
             "placeholders": pv.placeholders(self.cfg),
             "sha_field": pv.SHA_FIELD,
             "path": self.cfg.path,
@@ -427,9 +430,8 @@ class App:
             "href": f"/r/{e.run_id}" if views.RUN_ID.fullmatch(e.run_id) else None,
         }
 
-    def _quota(self, conn: sqlite3.Connection | None) -> dict:
-        """TTS requests used today by the local count (no network call)."""
-        t = self.cfg.tts
+    def _quota(self, conn: sqlite3.Connection | None, t: TtsConfig) -> dict:
+        """TTS requests used today on one provider ([tts] or [tts.fallback]) by the local count (no network call)."""
         used, resets = 0, None
         if conn is not None:  # no database yet: nothing was used, and the reset time is left out
             counter = QuotaCounter(
@@ -491,11 +493,11 @@ class App:
         return JSONResponse({"kind": kind, "value": value, "muted": muted})
 
     async def provider_test(self, request: Request) -> Response:
-        """`{kind: "text" or "tts"}`: check login or key without using quota (architecture 3.5)."""
+        """`{kind: "text", "tts" or "tts_fallback"}`: check login or key without using quota (architecture 3.5)."""
         body = await _json_body(request)
         kind = body.get("kind")
-        if kind not in ("text", "tts"):
-            raise HTTPException(400, "kind must be text or tts")
+        if kind not in ("text", "tts", "tts_fallback"):
+            raise HTTPException(400, "kind must be text, tts or tts_fallback")
         result = await run_in_threadpool(self.checks.run, kind)
         return JSONResponse({"ok": result.ok, "message": result.message, "checked_at": st.checked_at(self.tz)})
 

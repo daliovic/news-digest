@@ -37,7 +37,7 @@ def test_python_m_entry_point():
     assert "install-service" in result.stdout
 
 
-def radio_setup(tmp_path, key=True, enabled=True):
+def radio_setup(tmp_path, key=True, enabled=True, fallback=""):
     from tests.web_data import make_data_dir
 
     data = make_data_dir(tmp_path / "data")
@@ -50,7 +50,7 @@ def radio_setup(tmp_path, key=True, enabled=True):
         f'data_dir = "{data}"\ntimezone = "Africa/Tunis"\n[server]\nport = 8791\n'
         f"[radio]\nenabled = {'true' if enabled else 'false'}\n"
         f'[tts]\napi_key_file = "{key_file}"\n'
-        "[tts.prices]\nchecked = 2026-11-28\ninput = 0.5\noutput = 9.0\n",
+        "[tts.prices]\nchecked = 2026-11-28\ninput = 0.5\noutput = 9.0\n" + fallback,
         encoding="utf-8",
     )
     return config
@@ -79,3 +79,28 @@ def test_radio_off_in_config_exits_1_before_the_estimate(tmp_path, capsys):
     assert cli.main(["--config", str(config), "radio", "2026-11-28-0800", "--yes"]) == 1
     err = capsys.readouterr().err
     assert "radio is off in config ([radio] enabled)" in err and "TTS request" not in err
+
+
+def test_radio_estimate_names_the_main_provider_and_the_fallback_worst_case(tmp_path, capsys, monkeypatch):
+    fb_key = tmp_path / "openrouter-key"
+    fb_key.write_text("test-fallback-key-not-real\n")
+    fb_key.chmod(0o600)
+    fallback = (
+        '[tts.fallback]\nprovider = "openai_compat"\nmodel = "google/gemini-3.8-flash-tts"\n'
+        f'base_url = "https://openrouter.ai/api/v1"\napi_key_file = "{fb_key}"\ndaily_request_cap = 3\n'
+        "[tts.fallback.prices]\nchecked = 2026-11-30\ninput = 1.0\noutput = 20.0\n"
+    )
+    config = radio_setup(tmp_path, fallback=fallback)
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    assert cli.main(["--config", str(config), "radio", "2026-11-28-0800"]) == 1  # no terminal: asks for --yes
+    err = capsys.readouterr().err
+    assert "main: gemini gemini-3.8-flash-tts; fallback (only if the main provider fails): openai_compat " in err
+    assert "google/gemini-3.8-flash-tts, at most about $" in err and "3 of 3 left today (local count)" in err
+    assert "test-fallback-key-not-real" not in err and "test-key-not-real" not in err
+
+
+def test_radio_with_a_missing_fallback_key_names_the_fallback_table(tmp_path, capsys):
+    fallback = '[tts.fallback]\nprovider = "openai_compat"\nmodel = "m"\nbase_url = "https://openrouter.ai/api/v1"\n'
+    config = radio_setup(tmp_path, fallback=fallback)
+    assert cli.main(["--config", str(config), "radio", "2026-11-28-0800"]) == 1
+    assert "tts.fallback.api_key_file" in capsys.readouterr().err

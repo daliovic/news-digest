@@ -312,6 +312,8 @@ Target recipe (decided by Daly: one TTS request per section, confirmed by one li
    each section under the TTS input limit.
 3. **TTS per section**: for each section, `validate()` (Gemini: countTokens on the exact body), check the local
    daily quota counter for all sections before the first request, then synthesize. Results are cached by hash.
+   With `[tts.fallback]`, a 429 or a server error of the main provider moves that section and the rest of the job
+   to the fallback provider (spec section 7, step 5); each section records the provider and model that made it.
    A radio job reuses `radio/script.json` when it exists, so "Try again" only synthesizes the sections that are
    missing. A new script needs the separate "Rewrite script" action, whose estimate warns that every section will be
    synthesized again. The number of sections is capped by `[radio] max_sections` (default 7, like the prototype).
@@ -321,8 +323,8 @@ Target recipe (decided by Daly: one TTS request per section, confirmed by one li
    word, -20 dB under speech, -11 dB in pauses of 0.5 s or more, -4 dB in section breaks, 4 s of music after the last
    word and a 3 s fade, loop with a 2 s crossfade, -16 LUFS, true peak -1.5 dB, MP3 192k. It takes the known section
    starts instead of detecting them. `soundfile` is dropped (stdlib `wave` or a pipe to ffmpeg).
-6. **Save**: `episode.mp3` with an ID3 comment that credits the music, and `episode.json` (sections, start times,
-   provider, voice, cost, music credit).
+6. **Save**: `episode.mp3` with an ID3 comment that credits the music, and `episode.json` (sections with the
+   provider and model of each, start times, provider and fallback, voice, cost, music credit).
 
 The M0.5 live test confirmed this recipe (Daly, 2026-11-28), so the whisper fallback is not built. The test also
 showed that a TTS model can skip text and still report success, so step 3 includes the dropped text check of
@@ -351,7 +353,27 @@ class TtsProvider(Protocol):
 ```
 
 Every adapter builds on `engine.SectionTts`, which holds the shared rules, so an adapter only builds, checks and sends
-one request. `skip_cache` is for "Regenerate section". `estimate()` is local (no network): it uses factors measured on
+one request. `SectionResult` also names the `provider` and `model` that made the section.
+
+**Fallback** (`[tts.fallback]`): `tts.create_provider` builds the fallback adapter first (the same factory, with its
+own key, cache key, counter, spacing and prices) and gives it to the main adapter as `SectionTts.fallback`
+(`engine.Fallback`: the adapter plus its voice and style). The switch lives in `SectionTts.synthesize`, not in the
+radio job, so the rules stay in one place:
+
+- Plan: sections in the cache (main key first, then the fallback key) cost nothing. The main local count takes the
+  first sections it has room for; the rest go to the fallback, whose local count must have room for them. Every
+  section is built and checked (`_check`) by the provider that will send it, before the first request.
+- Switch: `QuotaExceeded` or `ProviderError` from the main provider (in `_check` or `_send`) moves that section and
+  all later ones to the fallback. The remaining sections are built and checked with the fallback, its count is
+  checked, and the failed section is sent once to the fallback. `RequestRejected`, `ConfigError`, `BadAudio` and
+  `Cancelled` never switch. There is no switch back in the same job, and nothing is retried on the same provider.
+- Each attempt is written to the counter of the provider that sends it (`tts_usage` rows carry the provider and
+  model), so the two daily counts stay apart, and spacing uses each provider's own `min_interval_s`.
+- `estimate()` adds `Estimate.fallback`: provider, model, its quota status and the worst-case cost (every section
+  that needs a request priced with `[tts.fallback.prices]`). `fits_quota` uses both counts together.
+
+In the job log, a detail line says when the job switches to the fallback and why, before the first fallback
+request. `skip_cache` is for "Regenerate section". `estimate()` is local (no network): it uses factors measured on
 the approved Arabic episode (0.053 s of audio and 0.55 input tokens per character, 25 audio tokens per second).
 
 | Adapter | Endpoint | Validation | Notes |
@@ -359,7 +381,8 @@ the approved Arabic episode (0.053 s of audio and 0.55 input tokens per characte
 | `gemini` | `POST v1beta/models/<model>:generateContent`, key in `x-goog-api-key` | `countTokens` with the same body | default `gemini-3.8-flash-tts`, Aoede, style "news broadcast". Free tier 10 requests/day, reset at midnight Pacific |
 | `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, non-empty voice) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
 
-The "Test" check is `tts/connection.py` `check_connection(cfg.tts)`: one GET with the key in a header, never
+The "Test" check is `tts/connection.py` `check_connection(cfg.tts)` (and `check_connection(cfg.tts.fallback)` for
+the fallback, the Settings "Test" of the "Speech fallback" block and a `doctor` line): one GET with the key in a header, never
 countTokens or generateContent, and it never writes to `tts_usage` or touches the quota counter. Gemini: `GET
 {base_url}/models/<model>` (checks the key and the model name). `openai_compat`: OpenRouter `GET {base_url}/key`;
 other servers `GET {base_url}/models` ("key not checked"). The key is removed from every message, and a network
@@ -367,7 +390,8 @@ error is not chained into the raised error. A TTS key must be printable ASCII wi
 or variable, never the value), and a header or URL that `http.client` refuses becomes a `TransportError` without
 the value.
 
-Rules in the TTS layer, not the UI: a local daily counter per provider that counts every attempt (failures too;
+Rules in the TTS layer, not the UI: a local daily counter per provider and model (so the main provider and the
+fallback each have their own) that counts every attempt (failures too;
 a 429 whose error details name a per-day quota sets that day's counter to the cap, while a per-minute 429 stops the
 job with "try again in a minute"; section requests are spaced by `[tts] min_interval_s` (default 30 s for gemini, 0 for openai_compat), counted from the last attempt in `tts_usage`, so a
 "Try again" right after a job also waits; and the UI calls the number "local count" because
@@ -400,7 +424,8 @@ database. Backup is one copy of the two folders.
 
 - `config.toml` is written by `init` and by hand (with `examples/config.example.toml` as the start). It holds
   providers, paths, server and auth settings. The provider tables (`[text]`, `[text.prices]`,
-  `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`) can also be edited in Settings (spec section 3, "Edited in
+  `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`) can also be edited in
+  Settings (spec section 3, "Edited in
   Settings"), with a "Test" button per provider. `[server]` and `data_dir` stay file-only (shown read-only):
   they decide who can reach the app and where it writes.
 - The form takes key file paths and key environment variable names, never key values. It never opens a key file:

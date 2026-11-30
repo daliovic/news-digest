@@ -31,10 +31,10 @@
 </div>
 {%- endmacro %}
 {#- One block per config table. The first table of a provider is open; prices and task overrides fold, and
-    open by themselves when they hold a value. -#}
-{% macro provider_sections(sections) -%}
+    open by themselves when they hold a value. `fold_first` folds the first table too (the optional fallback). -#}
+{% macro provider_sections(sections, fold_first=false) -%}
 {% for section in sections %}
-{% if loop.first %}
+{% if loop.first and not fold_first %}
 <div class="card-pad provider-fields">
   <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
 </div>
@@ -243,8 +243,31 @@
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="tts">Test</button>
             <div class="result muted" data-test-result="tts" role="status">Not tested since the app started. {% if cfg.tts.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %} It checks the saved settings.</div>
           </div>
+          {% if not providers.error %}{{ provider_sections(providers.tts_sections) }}{% endif %}
+          {% set fb = cfg.tts.fallback %}
+          <div class="provider" data-provider-fallback>
+            <span class="icon-tile">{{ icon("audio-lines") }}</span>
+            <div>
+              <div class="row-title">Speech fallback: {{ fb.provider if fb else "not set" }}</div>
+              {% if fb %}
+              <div class="kv">
+                <span>Model <b>{{ fb.model }}</b></span>
+                <span>Voice <b>{{ fb.voice }}</b></span>
+                {% if fb.base_url %}<span>Server <b>{{ fb.base_url }}</b></span>{% endif %}
+                {% if fb.api_key_file %}<span>Key <b>{{ fb.api_key_file }}</b></span>{% endif %}
+              </div>
+              {% if fallback_quota %}<div class="quota"><span>Today</span><div class="progress"><span class="p-{{ fallback_quota.step }}"></span></div><span>{{ fallback_quota.used }} of {{ fallback_quota.cap }} requests (local count){% if fallback_quota.resets %}, resets {{ fallback_quota.resets }}{% endif %}</span></div>{% endif %}
+              {% else %}
+              <p class="help">Optional. Used only when the main speech provider fails a section (a 429 or a server error).</p>
+              {% endif %}
+            </div>
+            {% if fb %}
+            <button class="btn btn-secondary btn-sm" type="button" data-provider-test="tts_fallback">Test</button>
+            <div class="result muted" data-test-result="tts_fallback" role="status">Not tested since the app started. {% if fb.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %} It checks the saved settings.</div>
+            {% endif %}
+          </div>
           {% if not providers.error %}
-          {{ provider_sections(providers.tts_sections) }}
+          {{ provider_sections(providers.tts_fallback_sections, fold_first=true) }}
           {% if not providers.read_only %}
           <div class="form-foot card-pad">
             <button class="btn btn-primary" type="submit">Save providers</button>

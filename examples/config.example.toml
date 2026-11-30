@@ -78,6 +78,18 @@ checked = "2026-11-28"
 input = 0.50                         # doubles to 1.00 on 2027-01-01
 output = 9.00                        # doubles to 18.00 on 2027-01-01
 
+# [tts.fallback]                     # optional: used only when [tts] fails a section (a 429 or a server error)
+# provider = "openai_compat"         # required; the same keys as [tts]
+# model = "google/gemini-3.8-flash-tts"   # required
+# base_url = "https://openrouter.ai/api/v1"
+# api_key_file = "~/.config/openrouter/api-key"
+# voice = "Aoede"                    # default: the [tts] voice (and style), so the episode sounds the same
+# daily_request_cap = 7              # its own local count; the only limit on paid requests in automatic runs
+# [tts.fallback.prices]              # its own prices, like [tts.prices]
+# checked = "2026-11-30"
+# input = 0.50
+# output = 9.00
+
 [fetch]                              # spacing of feed requests to one host (start to start); Reddit has its own
 min_interval_s = 0                   # seconds, for every host not listed below (0 to 60)
 

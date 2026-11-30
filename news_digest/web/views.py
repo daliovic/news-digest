@@ -683,6 +683,7 @@ class Chapter:
     start_s: float
     label: str  # "2:18"
     dropped: bool
+    made_by: str = ""  # "provider · model" when another provider than the episode's main one made it (the fallback)
 
 
 @dataclass(frozen=True)
@@ -726,6 +727,8 @@ def episode(run_id: str, data: dict, script: dict | None, tz: ZoneInfo) -> Episo
     language = _text(data.get("language")) or "en"
     base = language.split("-")[0]
     duration = float(_num(data.get("duration_s")) or 0.0)
+    tts = data.get("tts") if isinstance(data.get("tts"), dict) else {}
+    main = (_text(tts.get("provider")), _text(tts.get("model")))
     chapters = []
     for n, s in enumerate(_dicts(data.get("sections"))):
         start = _num(s.get("start_s"))
@@ -733,7 +736,9 @@ def episode(run_id: str, data: dict, script: dict | None, tz: ZoneInfo) -> Episo
         if start is None or not sid:
             continue
         title = _text(s.get("title")) or sid
-        chapters.append(Chapter(n, sid, title, float(start), clock_label(start), s.get("dropped") is True))
+        made = (_text(s.get("provider")), _text(s.get("model")))
+        made_by = " · ".join(x for x in made if x) if all(made) and made != main else ""
+        chapters.append(Chapter(n, sid, title, float(start), clock_label(start), s.get("dropped") is True, made_by))
     wave = data.get("wave")
     levels = (
         tuple(
@@ -742,11 +747,16 @@ def episode(run_id: str, data: dict, script: dict | None, tz: ZoneInfo) -> Episo
         )[:WAVE_BARS]
         or (3,) * WAVE_BARS
     )
-    tts = data.get("tts") if isinstance(data.get("tts"), dict) else {}
     foot = []
     voice = " · ".join(x for x in (_text(tts.get("voice")), _text(tts.get("model"))) if x)
     if voice:
         foot.append(f"Voice: {voice}")
+    by_other: dict[str, list[int]] = {}
+    for c in chapters:
+        if c.made_by:
+            by_other.setdefault(c.made_by, []).append(c.index + 1)
+    for made_by, numbers in by_other.items():
+        foot.append(f"Fallback: {made_by}, {_section_numbers(numbers)}")
     requests = count(tts.get("requests"))
     spend = [plural(requests, "request")] if requests is not None else []
     if money(tts.get("cost_usd")):
@@ -782,6 +792,15 @@ def episode(run_id: str, data: dict, script: dict | None, tz: ZoneInfo) -> Episo
         dropped=tuple(c for c in chapters if c.dropped),
         script=tuple(sections),
     )
+
+
+def _section_numbers(numbers: list[int]) -> str:
+    """'section 3', 'sections 3 to 7' (one run) or 'sections 2, 5'."""
+    if len(numbers) == 1:
+        return f"section {numbers[0]}"
+    if numbers == list(range(numbers[0], numbers[-1] + 1)):
+        return f"sections {numbers[0]} to {numbers[-1]}"
+    return "sections " + ", ".join(str(n) for n in numbers)
 
 
 def _music_credit(music: dict) -> str:

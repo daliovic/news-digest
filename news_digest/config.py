@@ -11,6 +11,7 @@ Rules:
 """
 
 import contextlib
+import dataclasses
 import datetime as dt
 import os
 import re
@@ -164,6 +165,9 @@ class TtsConfig:
     min_interval_s: float = DEFAULT_MIN_INTERVAL_S["gemini"]  # the parser sets the provider's default
     quota_reset: str = "America/Los_Angeles"
     prices: TtsPrices | None = None
+    # [tts.fallback]: a second provider, used only when this one fails a section (spec section 7, step 5). Always
+    # None on the fallback itself.
+    fallback: "TtsConfig | None" = None
 
 
 @dataclass(frozen=True)
@@ -264,7 +268,9 @@ TTS_KEYS = {
     "min_interval_s",
     "quota_reset",
     "prices",
+    "fallback",
 }
+TTS_FALLBACK_KEYS = TTS_KEYS - {"fallback"}
 PRICE_KEYS = {"checked", "input", "output"}
 REDDIT_KEYS = {"client_id", "client_secret_file", "client_secret_env", "user_agent_user"}
 FETCH_KEYS = {"min_interval_s", "host_min_interval_s"}
@@ -347,6 +353,8 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if c.errors:
         raise ConfigError(c.errors)
     key_files = [("text.api_key_file", text.api_key_file), ("tts.api_key_file", tts.api_key_file)]
+    if tts.fallback is not None:
+        key_files.append(("tts.fallback.api_key_file", tts.fallback.api_key_file))
     key_files += [(f"text.tasks.{t}.api_key_file", tc.api_key_file) for t, tc in tasks.items()]
     if reddit is not None:
         key_files.append(("reddit.client_secret_file", reddit.client_secret_file))
@@ -551,7 +559,35 @@ def _parse_radio(c: "_Checker", t: dict, language: str) -> RadioConfig:
 def _parse_tts(c: "_Checker", t: dict) -> TtsConfig:
     p = "tts."
     c.unknown_keys(t, TTS_KEYS, p)
-    d = TtsConfig()
+    tts = _parse_tts_table(c, t, p, TtsConfig())
+    if "fallback" not in t:
+        return tts
+    table = c.table(t, "fallback", p)
+    if not isinstance(t["fallback"], dict):
+        return tts  # c.table reported it
+    return dataclasses.replace(tts, fallback=_parse_tts_fallback(c, table, tts))
+
+
+def _parse_tts_fallback(c: "_Checker", t: dict, main: TtsConfig) -> TtsConfig:
+    """[tts.fallback]: the [tts] keys except `fallback`, checked the same way (spec section 3).
+
+    `provider` and `model` are required (the main model name rarely works on another provider). `voice` and
+    `style` default to the [tts] values, so the episode sounds the same. The fallback may not use the provider
+    and model of [tts]: the local count is kept per provider and model, so both would share one counter.
+    """
+    p = "tts.fallback."
+    c.unknown_keys(t, TTS_FALLBACK_KEYS, p)
+    for name in ("provider", "model"):
+        if name not in t:
+            c.error(p + name, "is required")
+    fallback = _parse_tts_table(c, t, p, TtsConfig(voice=main.voice, style=main.style))
+    if "provider" in t and "model" in t and (fallback.provider, fallback.model) == (main.provider, main.model):
+        c.error(p + "model", "must differ from [tts] (another provider or model): each has its own local count")
+    return fallback
+
+
+def _parse_tts_table(c: "_Checker", t: dict, p: str, d: TtsConfig) -> TtsConfig:
+    """The keys shared by [tts] and [tts.fallback]; `d` gives the defaults."""
     provider = c.get(t, "provider", p, "str", d.provider, check=_enum(TTS_PROVIDERS))
     base_url = c.get(t, "base_url", p, "str", None, check=_check_url)
     if base_url is not None:

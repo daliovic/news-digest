@@ -16,7 +16,7 @@ from news_digest.store import db
 from news_digest.tts import create_provider
 from news_digest.web import app as web_app
 from tests.job_helpers import WAIT_S, Clock
-from tests.radio_helpers import RUN, TtsFactory, fake_text, has_ffmpeg
+from tests.radio_helpers import RUN, TtsFactory, fake_text, has_ffmpeg, with_fallback
 from tests.web_data import V1_RUNS, V2_EARLIER, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
@@ -32,13 +32,15 @@ def data_dir(tmp_path):
 
 
 class Site:
-    def __init__(self, data_dir, tts_provider=None, script_fake=None, enabled=True):
+    def __init__(self, data_dir, tts_provider=None, script_fake=None, enabled=True, fallback=None):
         cfg = make_config(data_dir)
         self.cfg = dataclasses.replace(
             cfg,
             radio=dataclasses.replace(cfg.radio, enabled=enabled),
             tts=dataclasses.replace(cfg.tts, min_interval_s=0.0),
         )
+        if fallback is not None:
+            self.cfg = with_fallback(self.cfg, **fallback)
         self.factory = TtsFactory()
         fake = script_fake
 
@@ -66,7 +68,7 @@ class Site:
         self.client = TestClient(app, base_url=BASE)
 
 
-def write_episode(data_dir, *, language="en", dropped=False):
+def write_episode(data_dir, *, language="en", dropped=False, fallback_from=None):
     """A hand-written episode (no ffmpeg needed): episode.json, script.json and a small file as the MP3."""
     folder = data_dir / "runs" / RUN / "radio"
     folder.mkdir(parents=True, exist_ok=True)
@@ -108,6 +110,12 @@ def write_episode(data_dir, *, language="en", dropped=False):
         "wave": [((n * 7) % 10) + 1 for n in range(72)],
         "created_at": "2026-11-28T09:00:00+01:00",
     }
+    for n, section in enumerate(episode["sections"]):
+        by_fallback = fallback_from is not None and n >= fallback_from
+        section["provider"] = "openai_compat" if by_fallback else "fake"
+        section["model"] = "google/gemini-3.8-flash-tts" if by_fallback else "fake-tts"
+    if fallback_from is not None:
+        episode["tts"]["fallback"] = {"provider": "openai_compat", "model": "google/gemini-3.8-flash-tts"}
     (folder / "script.json").write_text(json.dumps(script, ensure_ascii=False), encoding="utf-8")
     (folder / "episode.json").write_text(json.dumps(episode), encoding="utf-8")
     (folder / "episode.mp3").write_bytes(MP3)
@@ -122,7 +130,10 @@ def test_player_without_episode_shows_the_estimate_and_a_confirm_form(data_dir):
     site = Site(data_dir)
     html = site.client.get(f"/r/{RUN}/radio").text
     assert "Make the radio episode" in html
-    assert "<strong>7</strong> TTS requests" in html and "10 of 10 requests left today (local count" in html
+    assert (
+        "<strong>7</strong> TTS requests" in html
+        and "10 of 10 requests left today on fake · fake-tts (local count" in html
+    )
     assert 'name="kind" value="radio"' in html and f'name="run_id" value="{RUN}"' in html
     assert "Rewrite script" not in html  # no script yet
 
@@ -383,3 +394,39 @@ def test_radio_off_hides_every_job_form_and_refuses_jobs(data_dir):
     assert est.status_code == 400 and est.json() == {"error": "radio is off in config ([radio] enabled)"}
     r = site.client.post("/api/jobs", headers=GOOD, json={"kind": "radio", "run_id": RUN})
     assert r.status_code == 400 and r.json()["error"] == "radio is off in config ([radio] enabled)"
+
+
+# --- W4b: TTS fallback -----------------------------------------------------------------------------------
+
+
+def test_player_names_the_fallback_and_the_sections_it_made(data_dir):
+    write_episode(data_dir, fallback_from=1)
+    html = Site(data_dir).client.get(f"/r/{RUN}/radio").text
+    assert "Voice: Aoede · fake-tts" in html
+    assert "Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 2 to 3" in html
+    assert html.count('data-made-by="openai_compat · google/gemini-3.8-flash-tts"') == 2
+    assert "Made by the fallback: openai_compat · google/gemini-3.8-flash-tts." in html
+
+
+def test_player_without_fallback_sections_shows_no_fallback_line(data_dir):
+    write_episode(data_dir)
+    html = Site(data_dir).client.get(f"/r/{RUN}/radio").text
+    assert "Fallback:" not in html and "data-made-by" not in html
+
+
+def test_estimate_shows_the_main_provider_and_the_fallback_worst_case(data_dir):
+    site = Site(data_dir, fallback={"daily_request_cap": 4})
+    html = site.client.get(f"/r/{RUN}/radio").text
+    assert "10 of 10 requests left today on fake · fake-tts (local count" in html
+    assert "data-estimate-fallback" in html and "Fallback fake_fb · fake-fb-tts" in html
+    assert "cost not known if every section above uses it; 4 of 4 left today" in html
+    body = site.client.get(f"/api/radio/estimate?run_id={RUN}").json()
+    assert (body["provider"], body["model"]) == ("fake", "fake-tts")
+    assert body["fallback"]["provider"] == "fake_fb" and body["fallback"]["quota_left"] == 4
+    assert body["fallback"]["cost_usd"] is None and body["fits"] is True
+
+
+def test_estimate_without_fallback_has_no_fallback_line(data_dir):
+    site = Site(data_dir)
+    assert "data-estimate-fallback" not in site.client.get(f"/r/{RUN}/radio").text
+    assert site.client.get(f"/api/radio/estimate?run_id={RUN}").json()["fallback"] is None

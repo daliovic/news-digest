@@ -760,3 +760,101 @@ def test_the_example_lists_the_google_news_default(tmp_path):
 def test_bad_fetch_values(tmp_path, body, key, message):
     error = one_error(tmp_path, body)
     assert f": {key}: {message}" in error
+
+
+# --- [tts.fallback] --------------------------------------------------------------------------------------------
+
+FALLBACK = """
+[tts]
+provider = "gemini"
+model = "gemini-3.8-flash-tts"
+voice = "Kore"
+style = "calm"
+min_interval_s = 35
+
+[tts.fallback]
+provider = "openai_compat"
+model = "google/gemini-3.8-flash-tts"
+base_url = "https://openrouter.ai/api/v1/"
+api_key_file = "/keys/openrouter"
+daily_request_cap = 20
+
+[tts.fallback.prices]
+checked = 2026-11-30
+input = 1.0
+output = 20.0
+"""
+
+
+def test_no_fallback_table_means_no_fallback(tmp_path):
+    assert load_config_file(write(tmp_path, "[tts]\nprovider = 'gemini'\n")).tts.fallback is None
+
+
+def test_fallback_table_is_parsed_with_its_own_defaults_and_prices(tmp_path):
+    cfg = load_config_file(write(tmp_path, FALLBACK))
+    fb = cfg.tts.fallback
+    assert fb is not None and fb.fallback is None
+    assert (fb.provider, fb.model, fb.base_url) == (
+        "openai_compat",
+        "google/gemini-3.8-flash-tts",
+        "https://openrouter.ai/api/v1",
+    )
+    assert (fb.voice, fb.style) == ("Kore", "calm")  # taken from [tts]
+    assert fb.min_interval_s == 0.0 and fb.quota_reset == "UTC"  # the openai_compat defaults
+    assert fb.daily_request_cap == 20 and fb.api_key_file == Path("/keys/openrouter")
+    assert fb.prices is not None and fb.prices.output == 20.0
+    assert cfg.tts.min_interval_s == 35.0 and cfg.tts.prices is None
+
+
+@pytest.mark.parametrize(
+    "body, key, message",
+    [
+        ("[tts.fallback]\nmodel = 'x'\n", "tts.fallback.provider", "is required"),
+        (
+            "[tts.fallback]\nprovider = 'openai_compat'\nbase_url = 'https://x.test/v1'\n",
+            "tts.fallback.model",
+            "is required",
+        ),
+        ("[tts.fallback]\nprovider = 'openai_compat'\nmodel = 'm'\n", "tts.fallback.base_url", "is required"),
+        ("[tts.fallback]\nprovider = 'local'\nmodel = 'm'\n", "tts.fallback.provider", "one of"),
+        ("[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\nspeed = 2\n", "tts.fallback.speed", "unknown"),
+        ("[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\nfallback = {}\n", "tts.fallback.fallback", "unknown"),
+        ("[tts.fallback]\nprovider = 'gemini'\nmodel = 'gemini-3.8-flash-tts'\n", "tts.fallback.model", "must differ"),
+        (
+            "[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\ndaily_request_cap = 0\n",
+            "tts.fallback.daily_request_cap",
+            "between",
+        ),
+        (
+            "[tts.fallback.prices]\ninput = 1\noutput = 2\n[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\n",
+            "tts.fallback.prices.checked",
+            "is required",
+        ),
+        ("[tts]\nfallback = 3\n", "tts.fallback", "must be a table"),
+        (
+            "[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\napi_key_file = './key'\n",
+            "tts.fallback.api_key_file",
+            "absolute",
+        ),
+    ],
+)
+def test_bad_fallback_values(tmp_path, body, key, message):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error and message in error
+
+
+@pytest.mark.parametrize("value", FAKE_KEYS)
+def test_fallback_key_values_are_refused(tmp_path, value):
+    body = f"[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\nvoice = '{value}'\n"
+    error = one_error(tmp_path, body)
+    assert ": tts.fallback.voice: key values are not allowed" in error and value not in error
+    error = one_error(tmp_path, "[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\napi_key = 'whatever'\n")
+    assert ": tts.fallback.api_key: key values are not allowed" in error
+
+
+def test_fallback_key_file_mode_warns(tmp_path):
+    path = key_file(tmp_path, 0o644)
+    cfg = load_config_file(
+        write(tmp_path, f"[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\napi_key_file = '{path}'\n")
+    )
+    assert len(cfg.warnings) == 1 and ": tts.fallback.api_key_file: " in cfg.warnings[0]

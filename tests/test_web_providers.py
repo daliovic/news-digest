@@ -401,9 +401,16 @@ def test_prune_backups_ignores_other_files(tmp_path):
 
 
 def test_every_form_field_is_a_known_config_key():
-    from news_digest.config import PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_KEYS
+    from news_digest.config import PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_FALLBACK_KEYS, TTS_KEYS
 
-    known = {"text": TEXT_KEYS, "text.prices": PRICE_KEYS, "tts": TTS_KEYS, "tts.prices": PRICE_KEYS}
+    known = {
+        "text": TEXT_KEYS,
+        "text.prices": PRICE_KEYS,
+        "tts": TTS_KEYS,
+        "tts.prices": PRICE_KEYS,
+        "tts.fallback": TTS_FALLBACK_KEYS,
+        "tts.fallback.prices": PRICE_KEYS,
+    }
     for section, f in pv.all_fields():
         keys = TASK_KEYS if section.id.startswith("text.tasks.") else known[section.id]
         assert f.key in keys, section.name(f)
@@ -499,3 +506,125 @@ def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp
         "/settings/providers", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
     )
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
+
+
+# --- W4b: the TTS fallback section ------------------------------------------------------------------------
+
+
+class FallbackHttp:
+    """GET answers only: the free check. Any POST (a TTS request) fails the test."""
+
+    def __init__(self, status, data):
+        self.status, self.data = status, data
+        self.gets = []
+        self.headers = []
+
+    def get(self, url, headers, timeout):
+        import json
+
+        from news_digest.tts.http import HttpResponse
+
+        self.gets.append(url)
+        self.headers.append(dict(headers))
+        return HttpResponse(self.status, json.dumps(self.data).encode(), {"content-type": "application/json"})
+
+    def post(self, url, headers, body, timeout):
+        raise AssertionError(f"the fallback test sent a POST to {url}")
+
+
+def test_the_fallback_section_is_folded_and_empty_without_a_fallback(site):
+    client, _ = site
+    html = client.get("/settings").text
+    data = form_of(html)
+    assert data["tts.fallback.provider"] == "" and data["tts.fallback.model"] == ""
+    assert "Speech fallback: not set" in html and 'data-provider-test="tts_fallback"' not in html
+    assert "[tts.fallback]" in html and "[tts.fallback.prices]" in html
+    assert "Not set" in html  # the empty choice of the fallback provider select
+    assert 'placeholder="Aoede"' in html  # an empty fallback voice means the [tts] voice
+
+
+def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_file):
+    client, handlers = site
+    r = save(
+        client,
+        tts__fallback__provider="openai_compat",
+        tts__fallback__model="google/gemini-3.8-flash-tts",
+        tts__fallback__base_url="https://openrouter.ai/api/v1",
+        tts__fallback__api_key_file=str(key_file),
+        tts__fallback__prices__checked="2026-11-30",
+        tts__fallback__prices__input="1.0",
+        tts__fallback__prices__output="20",
+    )
+    assert r.status_code == 303, r.text
+    text = config_path.read_text()
+    assert "[tts.fallback]" in text and "[tts.fallback.prices]" in text
+    assert "# counts failed requests too" in text  # comments kept
+    fb = handlers.cfg.tts.fallback
+    assert fb is not None and fb.model == "google/gemini-3.8-flash-tts" and fb.prices.output == 20.0
+    html = client.get("/settings").text
+    assert "Speech fallback: openai_compat" in html and 'data-provider-test="tts_fallback"' in html
+    assert "0 of 10 requests (local count)" in html  # its own counter line
+    assert FAKE_KEY not in html
+
+    # Empty every fallback field: both tables go away.
+    empty = {f"tts__fallback__{f.key}": "" for f in pv.TTS_FIELDS}
+    empty |= {f"tts__fallback__prices__{f.key}": "" for f in pv.PRICE_FIELDS}
+    assert save(client, **empty).status_code == 303
+    assert "[tts.fallback" not in config_path.read_text() and handlers.cfg.tts.fallback is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"tts__fallback__model": "m"}, "tts.fallback.provider: is required"),
+        ({"tts__fallback__provider": "gemini"}, "tts.fallback.model: is required"),
+        (
+            {"tts__fallback__provider": "gemini", "tts__fallback__model": "gemini-3.8-flash-tts"},
+            "tts.fallback.model: must differ from [tts]",
+        ),
+        ({"tts__fallback__provider": "openai_compat", "tts__fallback__model": "m"}, "tts.fallback.base_url"),
+    ],
+)
+def test_a_bad_fallback_writes_nothing(site, config_path, changes, message):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, **changes)
+    assert r.status_code == 400 and message in unescape(r.text)
+    assert config_path.read_bytes() == before
+
+
+def test_a_key_value_in_a_fallback_field_is_refused_and_never_shown(site, config_path, caplog):
+    client, _ = site
+    r = save(client, tts__fallback__provider="gemini", tts__fallback__model="m", tts__fallback__api_key_env=LEAK)
+    assert r.status_code == 400 and "tts.fallback.api_key_env" in r.text
+    assert LEAK not in r.text and LEAK not in caplog.text
+
+
+def test_the_fallback_test_button_uses_the_free_check_of_its_provider(config_path, key_file):
+    from news_digest.web.settings import ProviderChecks
+
+    text = config_path.read_text() + (
+        f'\n[tts.fallback]\nprovider = "openai_compat"\nmodel = "google/gemini-3.8-flash-tts"\n'
+        f'base_url = "https://openrouter.ai/api/v1"\napi_key_file = "{key_file}"\n'
+    )
+    config_path.write_text(text)
+    client, handlers = make_site(config_path)
+    http = FallbackHttp(200, {"data": {"limit_remaining": 4.5}})
+    handlers.checks = ProviderChecks(handlers.cfg, tts_http=http, environ={})
+    body = client.post("/api/providers/test", json={"kind": "tts_fallback"}, headers={**FORM, "X-ND-Token": "tok"})
+    assert body.status_code == 200, body.text
+    assert body.json()["ok"] is True and "OpenRouter accepted the key" in body.json()["message"]
+    assert http.gets == ["https://openrouter.ai/api/v1/key"]
+    assert FAKE_KEY not in body.text
+
+    refused = FallbackHttp(401, {"error": {"code": 401, "message": f"bad key {FAKE_KEY}"}})
+    handlers.checks = ProviderChecks(handlers.cfg, tts_http=refused, environ={})
+    body = client.post("/api/providers/test", json={"kind": "tts_fallback"}, headers={**FORM, "X-ND-Token": "tok"})
+    assert body.json()["ok"] is False and "tts.fallback.api_key_file" in body.json()["message"]
+    assert FAKE_KEY not in body.text
+
+
+def test_the_fallback_test_without_a_fallback_says_so(site):
+    client, _ = site
+    body = client.post("/api/providers/test", json={"kind": "tts_fallback"}, headers={**FORM, "X-ND-Token": "tok"})
+    assert body.json()["ok"] is False and "No TTS fallback" in body.json()["message"]

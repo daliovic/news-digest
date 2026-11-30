@@ -34,39 +34,40 @@ class TtsCheck:
 
 
 def check_connection(
-    cfg: TtsConfig, http: HttpClient | None = None, environ: Mapping[str, str] | None = None
+    cfg: TtsConfig, http: HttpClient | None = None, environ: Mapping[str, str] | None = None, table: str = "tts"
 ) -> TtsCheck:
-    """Check the configured TTS provider without using quota. Raises TtsError subclasses on failure."""
-    key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ)
+    """Check one TTS provider (`[tts]`, or `[tts.fallback]` with `table="tts.fallback"`) without using quota.
+    Raises TtsError subclasses on failure."""
+    key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ, table)
     client = http or UrllibClient()
     if cfg.provider == "gemini":
-        return _gemini(cfg, key, client)
+        return _gemini(cfg, key, client, table)
     if cfg.provider == "openai_compat":
-        return _openai_compat(cfg, key, client)
+        return _openai_compat(cfg, key, client, table)
     raise ConfigError(f"unknown TTS provider: {cfg.provider}")
 
 
-def _gemini(cfg: TtsConfig, key: str, http: HttpClient) -> TtsCheck:
+def _gemini(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> TtsCheck:
     base = (cfg.base_url or DEFAULT_BASE_URL).rstrip("/")
     model = urllib.parse.quote(cfg.model, safe="-._")
     r = _get(http, f"{base}/models/{model}", {"x-goog-api-key": key}, "Gemini test", key)
     if r.status != 200:
-        raise _gemini_error(r, key)
+        raise _gemini_error(r, key, table)
     name = _json(r, "Gemini test", key).get("name")
     shown = name.removeprefix("models/") if isinstance(name, str) and name else cfg.model
     return TtsCheck(f"Gemini accepted the key; model {_short(shown, key)} found", key_checked=True)
 
 
-def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient) -> TtsCheck:
+def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> TtsCheck:
     if not cfg.base_url:
-        raise ConfigError("tts.base_url is required for openai_compat")
+        raise ConfigError(f"{table}.base_url is required for openai_compat")
     base = cfg.base_url.rstrip("/")
     host = urllib.parse.urlsplit(base).hostname or base
     headers = {"Authorization": f"Bearer {key}"}
     if host == OPENROUTER_HOST:
         r = _get(http, f"{base}/key", headers, f"test: {host}", key)
         if r.status != 200:
-            raise _openai_error(r, host, key)
+            raise _openai_error(r, host, key, table)
         info = _json(r, f"test: {host}", key).get("data")
         left = info.get("limit_remaining") if isinstance(info, dict) else None
         message = "OpenRouter accepted the key"
@@ -75,7 +76,7 @@ def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient) -> TtsCheck:
         return TtsCheck(message, key_checked=True)
     r = _get(http, f"{base}/models", headers, f"test: {host}", key)
     if r.status != 200:
-        raise _openai_error(r, host, key)
+        raise _openai_error(r, host, key, table)
     models = _json(r, f"test: {host}", key).get("data")
     count = f", {len(models)} models listed" if isinstance(models, list) else ""
     return TtsCheck(f"{host} answered GET /models{count} (key not checked)", key_checked=False)
@@ -106,27 +107,27 @@ def _error_body(r: HttpResponse) -> dict:
     return err if isinstance(err, dict) else {}
 
 
-def _gemini_error(r: HttpResponse, key: str) -> Exception:
+def _gemini_error(r: HttpResponse, key: str, table: str) -> Exception:
     err = _error_body(r)
     status = str(err.get("status") or "")
     message = _short(str(err.get("message") or ""), key)
     text = f"Gemini test: HTTP {r.status}{' ' + status if status else ''}{': ' + message if message else ''}"
     if r.status in (401, 403) or (r.status == 400 and _key_invalid(err.get("details"))):
-        return ConfigError(f"{text} (check the key in tts.api_key_file)")
+        return ConfigError(f"{text} (check the key in {table}.api_key_file)")
     if r.status == 404:
-        return ConfigError(f"{text} (check tts.model)")
+        return ConfigError(f"{text} (check {table}.model)")
     if r.status == 429:
         return QuotaExceeded(f"{text} (rate limit on the model list: wait, then try again)", scope="unknown")
     return ProviderError(text)
 
 
-def _openai_error(r: HttpResponse, host: str, key: str) -> Exception:
+def _openai_error(r: HttpResponse, host: str, key: str, table: str) -> Exception:
     message = _short(str(_error_body(r).get("message") or ""), key)
     text = f"test: {host}: HTTP {r.status}{': ' + message if message else ''}"
     if r.status in (401, 403):
-        return ConfigError(f"{text} (check the key in tts.api_key_file)")
+        return ConfigError(f"{text} (check the key in {table}.api_key_file)")
     if r.status == 404:
-        return ConfigError(f"{text} (check tts.base_url)")
+        return ConfigError(f"{text} (check {table}.base_url)")
     if r.status == 429:
         return QuotaExceeded(f"{text} (rate limit: wait, then try again)", scope="unknown")
     return ProviderError(text)
