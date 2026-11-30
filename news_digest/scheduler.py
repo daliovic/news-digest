@@ -56,13 +56,17 @@ class Scheduler:
         now: Callable[[], dt.datetime] | None = None,
         interval_s: float = CHECK_INTERVAL_S,
     ):
-        self.cfg = cfg
         self.runner = runner
         self.tz = ZoneInfo(cfg.timezone)
         self.interval_s = interval_s
         self._now = now or runner.now  # one clock with the runner, whose jobs it compares against
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+
+    @property
+    def cfg(self) -> Config:
+        """The runner's config, so a config reload (the settings provider form) reaches the scheduler too."""
+        return self.runner.cfg
 
     def schedule(self) -> Schedule:
         saved = self.runner.saved_prefs()

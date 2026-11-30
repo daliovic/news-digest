@@ -35,6 +35,12 @@ The first release: the redesign of the personal news digest as an app you instal
 - Text methods `claude_cli`, `openai_compat` and `anthropic_compat`, each with a free "Test" check.
 - Web app on 127.0.0.1 (digest, archive, story timeline, search, about) with a Host allowlist, a page token and an
   Origin check on writes, and optional Tailscale access with a login allowlist.
+- Settings: the text and speech providers are editable in a form (method, models, server URL, limits, key file
+  path or key variable, task overrides, prices). A save is checked with the config rules, keeps the comments and
+  key order of `config.toml`, keeps the last 5 backups, and takes effect without a restart (a running job keeps
+  its config). Key values are never shown or accepted; a key file that is missing or readable by others gets a
+  warning. `[server]` and `data_dir` stay file-only and are shown read-only. Providers are saved only from
+  this machine: through Tailscale the form is read only.
 - Radio script task in Arabic (Modern Standard Arabic with full diacritics) or plain mode.
 - Import of an old `~/news-digests` archive (read only).
 - Web app manifest and icons, so the app can be added to a phone home screen over the Tailscale HTTPS URL

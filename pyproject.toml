@@ -10,6 +10,7 @@ dependencies = [
     "jinja2>=3.1.6",
     "jsonschema>=4.26.0",
     "starlette>=1.10.0",
+    "tomlkit>=0.13",
     "uvicorn>=0.55.0",
 ]
 

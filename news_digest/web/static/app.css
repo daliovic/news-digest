@@ -469,6 +469,13 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .provider .result { grid-column: 2 / -1; font-size: 13px; }
 .quota { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-2); }
 .quota .progress { width: 120px; margin: 0; }
+.provider-fields { border-top: 1px solid var(--border); }
+.provider-fields > .help { margin: 0 0 var(--space-3); }
+.provider-fields .field label .help { font-weight: 400; margin-inline-start: 4px; }
+.provider-fields summary .help { font-weight: 400; }
+.provider-fixed { margin-top: var(--space-3); }
+.provider-fixed .kv { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0; font-size: 13px; color: var(--text-3); }
+.provider-fixed .kv b { color: var(--text-2); font-weight: 500; }
 
 .foot { padding-top: var(--space-5); border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-3);
   display: flex; flex-wrap: wrap; gap: 4px 16px; }

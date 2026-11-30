@@ -11,6 +11,42 @@
 </div>
 {% endif %}
 {%- endmacro %}
+{% macro provider_field(section, f) -%}
+{% set name = section.name(f) %}{% set fid = "p-" ~ name|replace(".", "-") %}{% set value = providers["values"].get(name, "") %}{% set ph = providers.placeholders.get(name, "") %}
+<div class="field{{ ' full' if f.widget == 'textarea' }}">
+  <label for="{{ fid }}">{{ f.label }} <span class="mono help">{{ f.key }}</span></label>
+  {% if f.widget == "select" %}
+  <select class="select" id="{{ fid }}" name="{{ name }}"{% if providers.read_only %} disabled{% endif %}>
+    <option value="">{{ section.empty_label }}{% if ph %} ({{ ph }}){% endif %}</option>
+    {% if value and value not in f.choices %}<option selected>{{ value }}</option>{% endif %}
+    {% for c in f.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}
+  </select>
+  {% elif f.widget == "textarea" %}
+  <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
+  {% else %}
+  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
+  {% endif %}
+  {% if f.help %}<span class="help">{{ f.help }}</span>{% endif %}
+  {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
+</div>
+{%- endmacro %}
+{#- One block per config table. The first table of a provider is open; prices and task overrides fold, and
+    open by themselves when they hold a value. -#}
+{% macro provider_sections(sections) -%}
+{% for section in sections %}
+{% if loop.first %}
+<div class="card-pad provider-fields">
+  <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
+</div>
+{% else %}
+<details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
+  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }} <span class="mono help">[{{ section.id }}]</span></summary>
+  {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
+  <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
+</details>
+{% endif %}
+{% endfor %}
+{%- endmacro %}
 {% block content %}
       <section class="page-head start" aria-labelledby="settings-h">
         <h1 class="page-title" id="settings-h">Settings</h1>
@@ -150,9 +186,21 @@
       <section aria-labelledby="providers-h">
         <div class="section-head">
           <h2 id="providers-h">Providers</h2>
-          <span class="count">from config.toml, read only</span>
+          <span class="count mono">config.toml</span>
         </div>
-        <div class="card">
+        {% if providers.restart %}<p class="notice warn" role="status">{{ icon("circle-alert", "icon-sm") }}Restart the app to use the new {{ providers.restart|join(", ") }} from config.toml. Until then it keeps the values it started with.</p>{% endif %}
+        {% if providers.file_errors %}
+        <div class="form-errors" role="alert">
+          <p>{{ icon("circle-alert", "icon-sm") }}config.toml on disk has errors. The app keeps the config it loaded last:</p>
+          <ul>{% for e in providers.file_errors %}<li>{{ e }}</li>{% endfor %}</ul>
+        </div>
+        {% endif %}
+        <form class="card" action="/settings/providers" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
+          {% if form == "providers" and errors %}<div class="card-pad">{{ form_errors("providers") }}</div>{% endif %}
+          {% if providers.read_only %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>{% endif %}
+          {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
           <div class="provider">
             <span class="icon-tile">{{ icon("sparkles") }}</span>
             <div>
@@ -167,8 +215,9 @@
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="text">Test</button>
-            <div class="result muted" data-test-result="text" role="status">Not tested since the app started. {% if cfg.text.method == "claude_cli" %}The test runs <span class="mono">claude auth status</span>{% else %}The test lists the server's models or checks the key{% endif %} and calls no model.</div>
+            <div class="result muted" data-test-result="text" role="status">Not tested since the app started. {% if cfg.text.method == "claude_cli" %}The test runs <span class="mono">claude auth status</span>{% else %}The test lists the server's models or checks the key{% endif %} and calls no model. It checks the saved settings.</div>
           </div>
+          {% if not providers.error %}{{ provider_sections(providers.text_sections) }}{% endif %}
           <div class="provider">
             <span class="icon-tile">{{ icon("audio-lines") }}</span>
             <div>
@@ -182,8 +231,29 @@
               <div class="quota"><span>Today</span><div class="progress"><span class="p-{{ quota.step }}"></span></div><span>{{ quota.used }} of {{ quota.cap }} requests (local count){% if quota.resets %}, resets {{ quota.resets }}{% endif %}</span></div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="tts">Test</button>
-            <div class="result muted" data-test-result="tts" role="status">Not tested since the app started. {% if cfg.tts.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %}</div>
+            <div class="result muted" data-test-result="tts" role="status">Not tested since the app started. {% if cfg.tts.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %} It checks the saved settings.</div>
           </div>
+          {% if not providers.error %}
+          {{ provider_sections(providers.tts_sections) }}
+          {% if not providers.read_only %}
+          <div class="form-foot card-pad">
+            <button class="btn btn-primary" type="submit">Save providers</button>
+            <span class="help">Key fields take a file path or a variable name, never the key itself. A save keeps the comments in config.toml and a backup of the old file.</span>
+          </div>
+          {% endif %}
+          {% endif %}
+        </form>
+        <div class="card card-pad provider-fixed">
+          <div class="row-title">Server and data folder (read only)</div>
+          <div class="kv">
+            <span>Port <b>{{ cfg.server.port }}</b></span>
+            {% if cfg.server.remote_access == "tailscale" %}<span>Local port <b>{{ cfg.server.local_port }}</b></span>{% endif %}
+            <span>Remote access <b>{{ cfg.server.remote_access }}</b></span>
+            {% if cfg.server.allowed_logins %}<span>Allowed logins <b>{{ cfg.server.allowed_logins|join(", ") }}</b></span>{% endif %}
+            {% if cfg.server.hosts %}<span>Extra hosts <b>{{ cfg.server.hosts|join(", ") }}</b></span>{% endif %}
+            <span>Data folder <b>{{ cfg.data_dir }}</b></span>
+          </div>
+          <p class="help">Change these by hand in <span class="mono">{{ providers.path }}</span>, then restart the app.</p>
         </div>
       </section>
 {% endblock %}
