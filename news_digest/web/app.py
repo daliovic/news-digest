@@ -145,6 +145,33 @@ NAV = (
 )
 
 
+@dataclass(frozen=True)
+class SettingsTab:
+    id: str
+    title: str
+    href: str
+
+
+# The settings sub-pages (spec section 6): one URL and one template (settings_<id>.html) each.
+SETTINGS_TABS = (
+    SettingsTab("general", "General", "/settings"),
+    SettingsTab("profile", "Profile", "/settings/profile"),
+    SettingsTab("sources", "Sources", "/settings/sources"),
+    SettingsTab("feedback", "Feedback", "/settings/feedback"),
+    SettingsTab("providers", "AI providers", "/settings/providers"),
+    SettingsTab("server", "Server", "/settings/server"),
+)
+SETTINGS_TAB_IDS = {t.id for t in SETTINGS_TABS}
+# The tab that shows a refused form again.
+FORM_TABS = {
+    "prefs": "general",
+    "profile": "profile",
+    "sources": "sources",
+    "proposals": "sources",
+    "providers": "providers",
+}
+
+
 class App:
     """Page handlers with their shared state (config, token, run store, templates)."""
 
@@ -350,13 +377,17 @@ class App:
         return self.render(request, "search.html", "", "Search", q=q, hits=hits, searched=bool(terms))
 
     async def settings(self, request: Request) -> Response:
+        tab = request.path_params.get("tab")
+        if tab is not None and (tab not in SETTINGS_TAB_IDS or tab == "general"):  # General is /settings
+            raise HTTPException(404, "No such settings page")
         saved = request.query_params.get("saved")
-        return self._settings_page(request, saved=SAVED_NOTES.get(saved or ""))
+        return self._settings_page(request, tab=tab or "general", saved=SAVED_NOTES.get(saved or ""))
 
     def _settings_page(
         self,
         request: Request,
         *,
+        tab: str | None = None,
         status: int = 200,
         saved: str | None = None,
         form: str | None = None,
@@ -368,7 +399,9 @@ class App:
         config_sha: str | None = None,
         provider_note: str = "",
     ) -> Response:
-        """The settings page. After a refused form, `form` names it and its fields keep the submitted values."""
+        """A settings tab (`tab`, or the tab of `form`). After a refused form, `form` names it and its fields keep
+        the submitted values."""
+        tab = tab or FORM_TABS.get(form or "", "general")
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
         sources_file = _read_text(self.cfg.data_dir / "sources.json")
         with self._read_db() as conn:
@@ -387,10 +420,12 @@ class App:
         sources_check = st.check_sources(sources_file) if sources_file is not None and form != "sources" else None
         return self.render(
             request,
-            "settings.html",
+            f"settings_{tab}.html",
             "settings",
             "Settings",
             status=status,
+            settings_tabs=SETTINGS_TABS,
+            settings_tab=tab,
             cfg=self.cfg,
             prefs=current,
             profile=profile_text,
@@ -634,7 +669,7 @@ class App:
             return self._settings_page(request, status=400, form="prefs", errors=tuple(errors), prefs=submitted)
         with self._db() as conn:
             prefs_store.save_prefs(conn, prefs)
-        return RedirectResponse("/settings?saved=prefs#prefs-h", status_code=303)
+        return RedirectResponse("/settings?saved=prefs", status_code=303)
 
     async def save_profile(self, request: Request) -> Response:
         text = _field(await _form(request), "profile")
@@ -642,7 +677,7 @@ class App:
         if result.errors:
             return self._settings_page(request, status=400, form="profile", errors=result.errors, profile=text)
         st.write_text(self.cfg.data_dir / "profile.md", text)
-        return RedirectResponse("/settings?saved=profile#profile-h", status_code=303)
+        return RedirectResponse("/settings/profile?saved=profile", status_code=303)
 
     async def save_sources(self, request: Request) -> Response:
         text = _field(await _form(request), "sources")
@@ -650,7 +685,7 @@ class App:
         if result.errors:
             return self._settings_page(request, status=400, form="sources", errors=result.errors, sources=text)
         st.write_text(self.cfg.data_dir / "sources.json", text)
-        return RedirectResponse("/settings?saved=sources#sources-h", status_code=303)
+        return RedirectResponse("/settings/sources?saved=sources", status_code=303)
 
     async def save_providers(self, request: Request) -> Response:
         """The provider form (spec section 3, "Edited in Settings"): check the new file with the load rules, back
@@ -693,7 +728,7 @@ class App:
         if result.errors or result.text is None:
             return refuse(result.errors)
         if not result.changed and not keys:
-            return RedirectResponse("/settings?saved=providers-same#providers-h", status_code=303)
+            return RedirectResponse("/settings/providers?saved=providers-same", status_code=303)
         store = keystore.store_path(self.cfg.data_dir)
         try:
             # the keys first, so the config never names a key that is not saved yet; no await between the hash
@@ -726,7 +761,7 @@ class App:
             backup.name if backup else "none",
         )
         note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
-        return RedirectResponse(f"/settings?saved={note}#providers-h", status_code=303)
+        return RedirectResponse(f"/settings/providers?saved={note}", status_code=303)
 
     async def apply_provider_preset(self, request: Request) -> Response:
         """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the
@@ -796,7 +831,7 @@ class App:
             except AcceptError as e:
                 return self._settings_page(request, status=400, form="proposals", errors=(str(e),))
             finder_proposals.decide(conn, proposal_id, "accepted", self._stamp())
-        return RedirectResponse("/settings?saved=accepted#sources-h", status_code=303)
+        return RedirectResponse("/settings/sources?saved=accepted#proposals", status_code=303)
 
     async def reject_proposal(self, request: Request) -> Response:
         """Mark a pending proposal rejected: its URL is never proposed again."""
@@ -805,7 +840,7 @@ class App:
         with self._db() as conn:
             if not finder_proposals.decide(conn, proposal_id, "rejected", self._stamp()):
                 raise HTTPException(404, "No pending proposal with this id")
-        return RedirectResponse("/settings?saved=rejected#sources-h", status_code=303)
+        return RedirectResponse("/settings/sources?saved=rejected#proposals", status_code=303)
 
     def _stamp(self) -> str:
         return dt.datetime.now(self.tz).isoformat(timespec="seconds")
@@ -1379,6 +1414,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/story/{slug}", handlers.story),
         Route("/search", handlers.search),
         Route("/settings", handlers.settings),
+        Route("/settings/{tab}", handlers.settings),
         Route("/settings/prefs", handlers.save_prefs, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),

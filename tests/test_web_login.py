@@ -462,7 +462,7 @@ def test_sign_out_other_sessions(logged_in):
 def test_providers_read_only_for_a_user(tmp_path):
     client, _, _ = login_site(tmp_path)
     log_in(client, USER)
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "only an admin can edit providers" in html
     token = page_token(client)
     r = client.post("/settings/providers", data={"token": token}, headers=ORIGIN)
@@ -471,21 +471,21 @@ def test_providers_read_only_for_a_user(tmp_path):
 
 def test_providers_need_a_recent_password(logged_in, clock):
     client, _, _ = logged_in
-    assert "data-providers-read-only" not in client.get("/settings").text  # just logged in
+    assert "data-providers-read-only" not in client.get("/settings/providers").text  # just logged in
     clock.advance(REAUTH_S + 1)
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "data-providers-read-only" in html and "/account/confirm" in html
     token = page_token(client)
     r = client.post("/settings/providers", data={"token": token}, headers=ORIGIN)
     assert r.status_code == 403 and "Confirm your password" in r.text
     r = client.post(
         "/account/confirm",
-        data={"token": token, "password": PASSWORD, "next": "/settings#providers-h"},
+        data={"token": token, "password": PASSWORD, "next": "/settings/providers"},
         headers=ORIGIN,
         follow_redirects=False,
     )
-    assert r.status_code == 303 and r.headers["location"] == "/settings#providers-h"
-    assert "data-providers-read-only" not in client.get("/settings").text
+    assert r.status_code == 303 and r.headers["location"] == "/settings/providers"
+    assert "data-providers-read-only" not in client.get("/settings/providers").text
 
 
 def test_login_mode_requires_a_gate_or_makes_one(tmp_path):

@@ -76,7 +76,7 @@
           <span class="spacer"></span>
           {% if current.has_episode %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}/radio" data-open-episode>Open episode {{ icon("chevron-right", "icon-sm") }}</a>
           {% elif current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>
-          {% elif current.has_proposals %}<a class="btn btn-secondary btn-sm" href="/settings#proposals" data-open-proposals>Open proposals {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
+          {% elif current.has_proposals %}<a class="btn btn-secondary btn-sm" href="/settings/sources#proposals" data-open-proposals>Open proposals {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
         </div>
         <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ current.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
           <div class="card-head pad">

@@ -62,15 +62,15 @@ def assert_no_key(*texts):
 def test_a_typed_key_is_saved_encrypted_and_never_shown(site, config_path, caplog):  # noqa: F811
     caplog.set_level(logging.DEBUG)
     client, handlers = site
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert 'name="secret.text"' in html and 'type="password" value=""' in html
     r = post(client, **{"secret.text": TYPED})
-    assert r.status_code == 303 and r.headers["location"] == "/settings?saved=providers-keys#providers-h"
+    assert r.status_code == 303 and r.headers["location"] == "/settings/providers?saved=providers-keys"
     text = config_path.read_text()
     assert 'api_key_name = "text"' in text and "[text]\n" in text
     assert "api_key_file" not in text.split("[text.tasks")[0].split("[text]")[1]  # the key file was replaced
     assert keystore.list_keys(store_of(handlers))[0].server == "https://openrouter.ai:443"
-    page = client.get("/settings?saved=providers-keys").text
+    page = client.get("/settings/providers?saved=providers-keys").text
     assert "A key is saved for https://openrouter.ai:443" in page and "never shown again" in page
     assert form_of(page)["text.api_key_name"] == "text"
     # the running config uses it at once
@@ -99,7 +99,7 @@ def test_replace_and_remove(site, config_path):  # noqa: F811
     post(client, **{"secret.text": TYPED + "-new"})
     assert len(keystore.list_keys(store_of(handlers))) == 1
     r = post(client, **{"secret_remove.text": "on"})
-    assert r.headers["location"].startswith("/settings?saved=providers-keys-removed")
+    assert r.headers["location"].startswith("/settings/providers?saved=providers-keys-removed")
     assert "api_key_name" not in config_path.read_text() and keystore.list_keys(store_of(handlers)) == []
 
 
@@ -148,12 +148,12 @@ def test_the_test_and_model_list_use_the_saved_key_and_redact_it(site, caplog):
     good = client.post("/api/providers/models", json={"section": "text"}, headers=WRITE)
     assert bad.json()["ok"] is False and good.json()["ok"] is True
     assert transport.sent[0].headers["Authorization"] == f"Bearer {TYPED}"  # only in the request header
-    assert_no_key(bad.text, good.text, caplog.text, client.get("/settings").text)
+    assert_no_key(bad.text, good.text, caplog.text, client.get("/settings/providers").text)
 
 
 def test_the_tailscale_listener_refuses_a_key(tmp_path, key_file):  # noqa: F811
     path, main, _local = tailscale_sites(tmp_path, key_file)
-    html = main.get("/settings").text
+    html = main.get("/settings/providers").text
     assert 'name="secret.text"' in html and "disabled" in html.split('name="secret.text"')[1].split(">")[0]
     data = {**form_of(html), "secret.text": TYPED}
     r = main.post("/settings/providers", data=data, headers=FORM)
@@ -169,20 +169,22 @@ def test_login_mode_needs_an_admin_with_a_fresh_password(tmp_path, key_file):  #
     origin = {"Origin": "https://news.example.com"}
     store = tmp_path / "data" / "keys.json"
     user = client("user@example.com")
-    data = {**form_of(user.get("/settings").text), "secret.text": TYPED}
+    data = {**form_of(user.get("/settings/providers").text), "secret.text": TYPED}
     assert user.post("/settings/providers", data=data, headers=origin).status_code == 403
     admin = client("admin@example.com")
     clock.advance(REAUTH_S + 1)
-    data = {**form_of(admin.get("/settings").text), "secret.text": TYPED}
+    data = {**form_of(admin.get("/settings/providers").text), "secret.text": TYPED}
     r = admin.post("/settings/providers", data=data, headers=origin)
     assert r.status_code == 403 and not store.exists()
     assert_no_key(r.text)
     admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
-    data = {**form_of(admin.get("/settings").text), "secret.text": TYPED}
+    data = {**form_of(admin.get("/settings/providers").text), "secret.text": TYPED}
     r = admin.post("/settings/providers", data=data, headers=origin, follow_redirects=False)
     assert r.status_code == 303 and 'api_key_name = "text"' in path.read_text()
     assert [k.name for k in keystore.list_keys(store)] == ["text"]
-    assert_no_key(admin.get("/settings").text, store.read_text(), json.dumps(keystore.list_keys(store), default=str))
+    assert_no_key(
+        admin.get("/settings/providers").text, store.read_text(), json.dumps(keystore.list_keys(store), default=str)
+    )
 
 
 def test_a_key_without_a_token_or_origin_is_refused(site):
@@ -234,13 +236,13 @@ def test_settings_shows_a_key_it_cannot_read_and_a_master_key_in_the_data_folder
     post(client, **{"secret.text": TYPED})
     master = keystore.default_master_path(config_path)
     master.write_text(keystore.new_master_line() + "\n")
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "data-key-broken" in html and "cannot be used" in html and TYPED not in html
     assert "data-master-note" not in html  # next to the config, not in the data folder
     moved = handlers.cfg.data_dir / "master.key"
     moved.write_text(master.read_text())
     moved.chmod(0o600)
     monkeypatch.setenv(keystore.ENV_MASTER_KEY_FILE, str(moved))
-    assert "is in the data folder" in client.get("/settings").text
+    assert "is in the data folder" in client.get("/settings/providers").text
     moved.chmod(0o644)
-    assert "Group or others can read the master key" in client.get("/settings").text
+    assert "Group or others can read the master key" in client.get("/settings/providers").text

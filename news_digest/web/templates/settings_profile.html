@@ -1,0 +1,24 @@
+{% extends "settings.html" %}
+{% from "_macros.html" import icon %}
+{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% block tab %}
+      <section aria-labelledby="profile-h">
+        <div class="section-head">
+          <h2 id="profile-h">Profile</h2>
+          <span class="count mono">profile.md</span>
+        </div>
+        <form class="card card-pad" action="/settings/profile" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("profile") }}
+          <div class="field">
+            <label for="profile">Who you are and how to judge news</label>
+            <textarea class="textarea" id="profile" name="profile" spellcheck="false">{{ profile or "" }}</textarea>
+            <span class="help">{% if profile_missing %}No profile.md in the data folder yet. {% endif %}Name each area of <span class="mono">[digest] areas</span> in config by its id in backticks or by its title: {{ cfg.digest.areas|map(attribute="id")|join(", ") }}.</span>
+          </div>
+          <div class="form-foot">
+            <button class="btn btn-primary" type="submit">Save profile</button>
+            {% if profile_note %}<span class="{{ 'valid' if profile_note.startswith('All ') else 'warn' }}">{{ icon("circle-check" if profile_note.startswith('All ') else "circle-alert", "icon-sm") }}{{ profile_note }}</span>{% endif %}
+          </div>
+        </form>
+      </section>
+{% endblock %}

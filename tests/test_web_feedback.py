@@ -146,7 +146,7 @@ def test_reading_pages_never_creates_the_database(site, data_dir):
 def test_recent_feedback_lists_events_with_undo(site):
     press(site, "up")
     press(site, "done")
-    html = site.get("/settings").text
+    html = site.get("/settings/feedback").text
     undo_ids = re.findall(r'data-undo="(\d+)"', html)
     assert undo_ids == ["2", "1"]  # newest first
     assert "Examplia" in html
@@ -158,7 +158,7 @@ def test_undo_one_event(site, data_dir):
     r = site.post("/api/feedback/1/undo", headers=WRITE)
     assert r.status_code == 200
     assert r.json() == {"id": 1, "run_id": V2_RUN, "item_key": STORY, "state": ["done"]}
-    assert re.findall(r'data-undo="(\d+)"', site.get("/settings").text) == ["2"]
+    assert re.findall(r'data-undo="(\d+)"', site.get("/settings/feedback").text) == ["2"]
     html = site.get(f"/r/{V2_RUN}").text
     assert 'data-kind="up" aria-pressed="true"' not in html
     # undoing it again, or an unknown id, is a 404
