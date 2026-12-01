@@ -480,7 +480,7 @@ database. Backup is one copy of the two folders.
   Settings (spec section 3, "Edited in
   Settings"), with a "Test" button per provider. `[server]` and `data_dir` stay file-only (shown read-only):
   they decide who can reach the app and where it writes.
-- Each provider block has a write-only "Key" field, next to the key file path and the key environment variable
+- Each provider block has a write-only "API key" field, next to the key file path and the key environment variable
   name. A typed key is saved encrypted (see "Saved keys" below), never in config.toml, and never shown again: the
   page says only that a key is saved and for which server, with "Remove". A refused form drops the typed key. The
   form never opens a key file: it only checks that the file exists and its mode, and warns next to the field when

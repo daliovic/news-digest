@@ -135,7 +135,7 @@ def test_a_preset_on_another_server_empties_the_saved_key(site):
     data = {**page_form(client), "preset_for": "text", "preset.text": "anthropic"}
     r = client.post("/settings/providers/preset", data=data, headers=FORM)
     assert r.status_code == 200 and form_of(r.text)["text.api_key_name"] == ""
-    assert "Paste the key in the Key field" in r.text
+    assert "Paste the key in the API key field" in r.text
 
 
 def test_the_test_and_model_list_use_the_saved_key_and_redact_it(site, caplog):

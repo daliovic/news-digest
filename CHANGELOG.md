@@ -8,7 +8,7 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
-- Saved provider keys: each provider block in Settings > Providers has a write-only Key field. A typed key is saved
+- Saved provider keys: each provider block in Settings > Providers has a write-only API key field. A typed key is saved
   encrypted (AES-256-GCM) in `keys.json` in the data folder, never in config.toml and never shown again; config
   names it with the new `api_key_name`. The master key comes from `NEWS_DIGEST_MASTER_KEY`, then
   `NEWS_DIGEST_MASTER_KEY_FILE`, then `master.key` next to config.toml (made on the first save). A saved key is

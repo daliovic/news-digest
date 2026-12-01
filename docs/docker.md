@@ -86,7 +86,7 @@ Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others
 
 Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Three ways:
 
-**Saved in the browser (the simplest).** An admin pastes the key in the Key field of a provider block in Settings >
+**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings >
 Providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
 server it was saved for. Read "Master key" below: by default the master key sits in `/data` too.
 

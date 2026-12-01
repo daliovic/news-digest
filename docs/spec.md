@@ -277,7 +277,7 @@ Save rules:
   check). On any error the page shows the errors and nothing is written. Errors name the key, never the value.
 - The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
 - **Saved keys** (Daly, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
-  `[tts.fallback]`, `[source_finder]`) has a write-only "Key" field. A typed key (one line of printable ASCII
+  `[tts.fallback]`, `[source_finder]`) has a write-only "API key" field. A typed key (one line of printable ASCII
   without spaces, at most 4096 characters) is saved encrypted as the entry named after the block, for the block's
   server, before the config is written; the block gets `api_key_name = "<block id>"` and its `api_key_file` is
   removed (a table uses one of the two). The page shows only "A key is saved for <server> (<date>)", a field to

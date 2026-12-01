@@ -82,7 +82,7 @@ def _key_fields(env_example: str) -> tuple[Field, ...]:
     return (
         Field(
             "api_key_name",
-            "Key",
+            "API key",
             widget="saved",
             help="Write only: a saved key is never shown again. It is stored encrypted, for this server only.",
         ),
@@ -425,7 +425,7 @@ def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_
     if kept:
         parts.append("The key stays as it was (same server).")
     elif preset.key_file:
-        parts.append(f"Paste the key in the Key field, or put it in {preset.key_file} (mode 600).")
+        parts.append(f"Paste the key in the API key field, or put it in {preset.key_file} (mode 600).")
     else:
         parts.append("No key is set; add a key file if your server needs one.")
     parts.append("Save, then use Fetch models to pick a model from the server's list, and save again.")
