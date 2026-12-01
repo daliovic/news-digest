@@ -78,7 +78,6 @@ class Prefs:
     """The preferences the app edits (spec 4.4), with config defaults filled in. A value in prefs wins."""
 
     window: str
-    model: str | None  # None while [text] has no model (an API method without a `model` line)
     schedule_enabled: bool
     schedule_time: str
     radio_auto: bool
@@ -88,8 +87,9 @@ class Prefs:
 
 
 def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
-    """Saved preferences over the config defaults. A saved value that is no longer valid (for example a model
-    removed from `[text] models`) falls back to the config. `conn` None means no database yet."""
+    """Saved preferences over the config defaults. A saved value that is no longer valid (for example a music file
+    no longer offered) falls back to the config. `conn` None means no database yet. There is no model preference:
+    a run uses `[text] model` unless the Run page picks another of `[text] models`."""
 
     def pref(key: str) -> Any:
         return get_pref(conn, key) if conn is not None else None
@@ -97,16 +97,12 @@ def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
     window = pref("window")
     if not isinstance(window, str) or check_window(window) is not None:
         window = cfg.digest.window
-    model = pref("model")
-    if model not in cfg.text.models:
-        model = cfg.text.model
     enabled = pref("schedule_enabled")
     time = pref("schedule_time")
     radio = pref("radio_auto")
     music = pref("music")
     return Prefs(
         window=window,
-        model=model,
         schedule_enabled=enabled if isinstance(enabled, bool) else False,
         schedule_time=time if isinstance(time, str) and SCHEDULE_TIME.match(time) else DEFAULT_SCHEDULE_TIME,
         radio_auto=radio if isinstance(radio, bool) else cfg.radio.auto_after_digest,
@@ -116,14 +112,25 @@ def load_prefs(conn: sqlite3.Connection | None, cfg: Config) -> Prefs:
     )
 
 
+GENERAL_KEYS = ("window", "schedule_enabled", "schedule_time", "radio_auto", "music")
+
+
 def save_prefs(conn: sqlite3.Connection, prefs: Prefs) -> None:
-    """Write every preference in one transaction (the values must already be valid)."""
+    """Write the General preferences (Settings > General) in one transaction (the values must already be valid).
+    The muted lists are saved by `save_mutes`."""
+    _write(conn, {key: getattr(prefs, key) for key in GENERAL_KEYS})
+
+
+def save_mutes(conn: sqlite3.Connection, sources: tuple[str, ...], topics: tuple[str, ...]) -> None:
+    """Write both muted lists (Settings > Feedback) in one transaction (the entries must already be clean)."""
+    _write(conn, {"muted_sources": list(sources), "muted_topics": list(topics)})
+
+
+def _write(conn: sqlite3.Connection, values: dict[str, Any]) -> None:
     conn.execute("BEGIN IMMEDIATE")
     try:
-        for key in ("window", "model", "schedule_enabled", "schedule_time", "radio_auto", "music"):
-            set_pref(conn, key, getattr(prefs, key))
-        set_pref(conn, "muted_sources", list(prefs.muted_sources))
-        set_pref(conn, "muted_topics", list(prefs.muted_topics))
+        for key, value in values.items():
+            set_pref(conn, key, value)
         conn.execute("COMMIT")
     except BaseException:
         conn.execute("ROLLBACK")

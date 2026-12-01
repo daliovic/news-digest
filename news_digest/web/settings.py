@@ -42,21 +42,42 @@ class FormResult:
 # --- preferences -------------------------------------------------------------------------------------------
 
 
-def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, ...]) -> tuple[Prefs | None, list[str]]:
-    """The preferences from the form fields, or None and the errors."""
+def parse_prefs(
+    form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, ...], current: Prefs
+) -> tuple[Prefs | None, list[str]]:
+    """The General preferences from the form fields, or None and the errors. The muted lists are not in this form
+    (`parse_mutes`): they are kept from `current`. The daily run time is checked only when the daily run is on;
+    with it off, a missing or bad time keeps the saved one."""
     errors = []
     window = _one(form, "window")
     if window not in windows:
         errors.append("Time window: choose one of the listed windows")
-    model = _one(form, "model")
-    if model not in cfg.text.models and (cfg.text.models or model):  # no models yet: nothing to choose
-        errors.append("Model: choose one of the models in [text] models")
-    time = _one(form, "schedule_time") or ""
+    enabled = _one(form, "schedule_enabled") == "on"
+    time = (_one(form, "schedule_time") or "").strip()
     if not SCHEDULE_TIME.match(time):
-        errors.append("Daily run: the time must be HH:MM (24 hours)")
+        if enabled:
+            errors.append("Daily run: the time must be HH:MM (24 hours)")
+        time = current.schedule_time
     music = _one(form, "music")
     if not music_lib.is_choice(cfg, music):
         errors.append("Music: choose one of the listed tracks")
+    if errors:
+        return None, errors
+    prefs = Prefs(
+        window=window or cfg.digest.window,
+        schedule_enabled=enabled,
+        schedule_time=time,
+        radio_auto=_one(form, "radio_auto") == "on",
+        music=music or cfg.radio.music,
+        muted_sources=current.muted_sources,
+        muted_topics=current.muted_topics,
+    )
+    return prefs, []
+
+
+def parse_mutes(form: Mapping[str, list[str]]) -> tuple[tuple[str, ...], tuple[str, ...], list[str]]:
+    """The muted sources and topics of the Feedback form (one per line, cleaned, no repeats), and the errors."""
+    errors = []
     lists = {}
     for field, title in (("muted_sources", "Muted sources"), ("muted_topics", "Muted topics")):
         values, bad = _lines(_one(form, field) or "")
@@ -65,19 +86,7 @@ def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, 
         if len(values) > MAX_MUTED:
             errors.append(f"{title}: at most {MAX_MUTED} entries")
         lists[field] = tuple(values)
-    if errors:
-        return None, errors
-    prefs = Prefs(
-        window=window or cfg.digest.window,
-        model=model or cfg.text.model,
-        schedule_enabled=_one(form, "schedule_enabled") == "on",
-        schedule_time=time,
-        radio_auto=_one(form, "radio_auto") == "on",
-        music=music or cfg.radio.music,
-        muted_sources=lists["muted_sources"],
-        muted_topics=lists["muted_topics"],
-    )
-    return prefs, []
+    return lists["muted_sources"], lists["muted_topics"], errors
 
 
 def _lines(text: str) -> tuple[list[str], int | None]:

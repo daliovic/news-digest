@@ -491,10 +491,16 @@ WAL mode. Migrations are numbered SQL files run on start.
 
 ### 4.4 Preferences (edited in the app)
 
-`window`, `model` (one of `[text] models`), `muted_topics` (list), `muted_sources` (list), `schedule_enabled`,
-`schedule_time` (`HH:MM`), `radio_auto` (bool), `music` (one of the bundled tracks or the config path). Defaults come
-from config; a value in prefs wins over config. `schedule_enabled` and `schedule_time` have no config keys: their built-in defaults are off and
-`08:00`.
+`window`, `schedule_enabled`, `schedule_time` (`HH:MM`), `radio_auto` (bool), `music` (one of the bundled tracks or
+the config path), edited in Settings > General; `muted_sources` and `muted_topics` (lists), edited in Settings >
+Feedback (and the "Mute" button of a digest item). Defaults come from config; a value in prefs wins over config.
+`schedule_enabled` and `schedule_time` have no config keys: their built-in defaults are off and `08:00`. The daily
+run time is checked only when the daily run is on; with it off, a missing or bad time keeps the saved one.
+
+There is no model preference (Daly, 2026-12-01, Settings redesign Q1): a run uses `[text] model`, edited with the
+providers, unless the Run page picks another of `[text] models` for that run (the scheduler and `news-digest run`
+without `--model` use `[text] model`). Migration `0004_drop_model_pref.sql` removes a saved `model`; an older value
+left anywhere is ignored. Before, the saved model silently won over a new `[text] model`.
 
 ### 4.5 Profile and sources
 
@@ -545,7 +551,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
-| `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
+| `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
@@ -624,25 +630,40 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Story**: all runs of one story in order. A story can change its slug from one run to the next; the page
   follows `previous`, so every slug linked to it counts as the same story. The Stories page groups them the same way.
 - **Search**: results with run date and area.
-- **Run page**: "Run now" (window), "Make radio" (for a run), current job with stage list and live log, cancel,
+- **Run page**: "Run now" (window, and the model: `[text] model` selected, the other `[text] models` for this run only), "Make radio" (for a run), current job with stage list and live log, cancel,
   the last 20 jobs.
 - **Radio player**: native `<audio>`, chapter buttons from `episode.json`, the script text (RTL for Arabic), the
   music credit, cost and voice info. When the fallback made some sections, the footer names it and the sections it
   made ("Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 3 to 7"), and each of those chapter chips
   says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
 - **Settings**: six sub-pages with a tab bar under the page title (it wraps to two lines on a phone), one URL
-  each: General (`/settings`: the preferences form), Profile, Sources (with the source finder and its proposals),
-  Feedback (recent feedback), AI providers (the provider form) and Server (`[server]` and `data_dir`, read only).
+  each: General (`/settings`), Profile, Sources (with the source finder and its proposals), Feedback, AI providers
+  (the provider form) and Server (read only).
   The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
   settings (`/settings#providers-h`, `#profile-h`, `#sources-h`, `#proposals`, `#feedback-h`) are sent to their
-  tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.) The content: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
-  sources and topics one per line), recent feedback with Undo per event, profile and sources editors, the
+  tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.)
+  - **General**: the preferences form in two groups. Digest: the window and the daily run (a switch and a time; with
+    JS the time shows only while the switch is on, without JS it stays visible and is not required). Radio: make the
+    episode after each digest and the music; when `[radio] enabled` is false the group is replaced by one line
+    that says how to turn radio on, and the form sends the saved radio choices back as hidden fields so a save keeps
+    them. Appearance (its own card, no form): the theme, which changes at once and is kept by this browser only.
+  - **Feedback**: the muted sources and topics form (`POST /settings/mutes`, one per line) and recent feedback
+    with Undo per event.
+  - **Server** (read only): where the app listens ("Listens on": `bind:port`, "all addresses" for `0.0.0.0`; in
+    tailscale mode it says the port is reached through `tailscale serve`, not opened directly), remote access in
+    words (Tailscale with the local address that edits providers and the allowed logins; login mode with how to
+    manage users, `news-digest user`, and a link to Account), extra hosts, data folder, config file, the master
+    key source (in login mode these three paths are shown to admins only; other users see "Ask an admin for the
+    server details"; Daly, 2026-12-01), the restart notice when
+    the file's `[server]`, `data_dir` or `timezone` differ from the running ones, and a pointer to
+    `news-digest doctor`. These change only by hand, then a restart.
+  - The other content: profile and sources editors, the
   provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
   one line per provider when a fallback is set), and for API
   text methods the worst case of one run. Key fields take a key (write only, saved encrypted), a file path or an
   environment variable name; a key file that does not exist, or that group or others can read, shows a warning next to its field.
-  `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. Through Tailscale the
+  The provider block shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
   provider form is read only too, and in login mode it needs an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
   field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
   table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the

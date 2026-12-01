@@ -52,7 +52,7 @@ def build_parser() -> argparse.ArgumentParser:
     commands.add_parser("serve", help="start the web app")
     run = commands.add_parser("run", help="run one digest now (for cron or a systemd timer)")
     run.add_argument("--window", metavar="WINDOW", help="time window like 24h or 2d (default: prefs, then config)")
-    run.add_argument("--model", metavar="MODEL", help="one of [text] models (default: prefs, then [text] model)")
+    run.add_argument("--model", metavar="MODEL", help="one of [text] models (default: [text] model)")
     radio = commands.add_parser("radio", help="make the radio episode of a run")
     radio.add_argument("run_id", help="run id, for example 2026-11-28-0800")
     radio.add_argument("--rewrite-script", action="store_true", help="run the radio script task again")

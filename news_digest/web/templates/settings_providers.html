@@ -7,7 +7,7 @@
           <h2 id="providers-h">Providers</h2>
           <span class="count mono">config.toml</span>
         </div>
-        {% if providers.restart %}<p class="notice warn" role="status">{{ icon("circle-alert", "icon-sm") }}Restart the app to use the new {{ providers.restart|join(", ") }} from config.toml. Until then it keeps the values it started with.</p>{% endif %}
+        {% if providers.restart %}<p class="notice warn" role="status">{{ icon("circle-alert", "icon-sm") }}Restart the app to use the new {{ providers.restart|join(", ") }} from config.toml (<a href="/settings/server">Server</a>).</p>{% endif %}
         {% if providers.file_errors %}
         <div class="form-errors" role="alert">
           <p>{{ icon("circle-alert", "icon-sm") }}config.toml on disk has errors. The app keeps the config it loaded last:</p>
@@ -31,7 +31,7 @@
             <div>
               <div class="row-title">Text: {{ cfg.text.method }}</div>
               <div class="kv">
-                <span>Model <b>{{ prefs.model }}</b></span>
+                <span>Model <b>{{ cfg.text.model }}</b></span>
                 <span>Timeout <b>{{ cfg.text.timeout_s }} s</b></span>
                 {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
                 {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}

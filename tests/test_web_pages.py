@@ -248,7 +248,8 @@ def test_settings_shows_files_and_providers(site):
     assert 'id="profile"' in site.get("/settings/profile").text
     html = site.get("/settings/providers").text
     assert "Text: claude_cli" in html and "<b>sonnet</b>" in html  # the provider form is in test_web_providers.py
-    assert "Server and data folder (read only)" in site.get("/settings/server").text
+    server = site.get("/settings/server").text
+    assert "Remote access" in server and "Data folder" in server and "news-digest doctor" in server
 
 
 SETTINGS_TABS = {

@@ -103,6 +103,14 @@ server.
   who entered the password in the last 10 minutes. New `[server]` keys `bind`, `secure_cookies` and
   `trusted_proxies`, and `GET /healthz`.
 - A web app manifest and icons, so the app can be added to a phone home screen. No service worker.
+- Settings tabs: General (the window, the daily run with its time shown only while it is on, the radio choices or
+  one line on how to turn radio on, and the theme in its own card), Feedback (muted sources and topics, one per
+  line, and recent feedback with Undo) and Server (read only: where the app listens, remote access in words, users
+  in login mode, data folder, config file and master key source, which in login mode only admins see, the restart
+  notice and a pointer to `news-digest doctor`).
+- A run uses `[text] model` (set in Settings > AI providers) unless the Run page picks another of `[text] models`
+  for that run. There is no saved model preference: migration 0004 removes one saved by an early build, and
+  `news-digest import` no longer imports the old `model` setting.
 
 ### Docker
 
