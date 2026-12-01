@@ -429,6 +429,7 @@ class App:
             settings_tabs=SETTINGS_TABS,
             settings_tab=tab,
             master_source=keystore.master_source(keystore.default_master_path(self.cfg.path)).describe(),
+            is_admin=self._is_admin(request),
             cfg=self.cfg,
             prefs=current,
             profile=profile_text,
@@ -455,6 +456,15 @@ class App:
                 provider_values, config_sha, read_only=self._providers_locked(request), note=provider_note
             ),
         )
+
+    @staticmethod
+    def _is_admin(request: Request) -> bool:
+        """Login mode: whether the signed-in account is an admin. Without login mode everyone who reaches the app
+        is its owner (this computer, or an allowed Tailscale login)."""
+        if not is_login_mode(request.scope):
+            return True
+        session = request_session(request)
+        return session is not None and session.is_admin
 
     def _providers_locked(self, request: Request) -> str | None:
         """Why this request may not edit providers ("tailscale", "not_admin" or "confirm"), or None when it may.

@@ -141,22 +141,21 @@ def test_item_key():
 
 def test_settings_become_prefs(cfg, conn, old):
     report = run_import(cfg, conn, old)
-    assert get_pref(conn, "model") == "sonnet"
+    assert get_pref(conn, "model") is None  # not a preference any more: runs use [text] model
+    assert "settings.json model: model is not a preference any more: not imported" in report.notes
     assert get_pref(conn, "window") == "24h"
     assert get_pref(conn, "muted_sources") == ["Example Noisy Feed"]
     assert get_pref(conn, "muted_topics") == ["celebrity gossip"]
-    assert sorted(report.prefs) == ["model", "muted_sources", "muted_topics", "window"]
+    assert sorted(report.prefs) == ["muted_sources", "muted_topics", "window"]
 
 
 def test_existing_prefs_are_kept_and_mutes_not_merged(cfg, conn, old):
-    set_pref(conn, "model", "opus")
     set_pref(conn, "muted_topics", ["sports"])  # "celebrity gossip" was un-muted in the new app
     set_pref(conn, "muted_sources", [])  # every source was un-muted
     report = run_import(cfg, conn, old)
-    assert get_pref(conn, "model") == "opus"
     assert get_pref(conn, "muted_topics") == ["sports"]
     assert get_pref(conn, "muted_sources") == []
-    assert report.prefs_kept == ["model", "muted_sources", "muted_topics"]
+    assert report.prefs_kept == ["muted_sources", "muted_topics"]
     assert report.prefs == ["window"]
 
 
@@ -170,13 +169,13 @@ def test_muted_lists_lose_repeats(cfg, conn, tmp_path):
     assert get_pref(conn, "muted_sources") is None  # not in settings.json: no pref is made
 
 
-def test_a_model_outside_text_models_is_not_imported(cfg, conn, tmp_path):
+def test_a_bad_window_is_not_imported(cfg, conn, tmp_path):
     old = tmp_path / "old2"
     shutil.copytree(V1, old)
     (old / "archive" / "settings.json").write_text('{"model": "gpt-9", "window": "99x"}', encoding="utf-8")
     report = run_import(cfg, conn, old)
     assert get_pref(conn, "model") is None and get_pref(conn, "window") is None
-    assert any("gpt-9" in n for n in report.notes) and any("99x" in n for n in report.notes)
+    assert any("99x" in n for n in report.notes) and not any("gpt-9" in n for n in report.notes)
 
 
 def test_profile_is_copied_and_sources_converted(cfg, conn, old):

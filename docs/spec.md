@@ -638,9 +638,12 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     them. Appearance (its own card, no form): the theme, which changes at once and is kept by this browser only.
   - **Feedback**: the muted sources and topics form (`POST /settings/mutes`, one per line) and recent feedback
     with Undo per event.
-  - **Server** (read only): the address (`bind` and `port`), remote access in words (Tailscale with the local
-    address that edits providers and the allowed logins; login mode with how to manage users, `news-digest user`,
-    and a link to Account), extra hosts, data folder, config file, the master key source, the restart notice when
+  - **Server** (read only): where the app listens ("Listens on": `bind:port`, "all addresses" for `0.0.0.0`; in
+    tailscale mode it says the port is reached through `tailscale serve`, not opened directly), remote access in
+    words (Tailscale with the local address that edits providers and the allowed logins; login mode with how to
+    manage users, `news-digest user`, and a link to Account), extra hosts, data folder, config file, the master
+    key source (in login mode these three paths are shown to admins only; other users see "Ask an admin for the
+    server details"; Daly, 2026-12-01), the restart notice when
     the file's `[server]`, `data_dir` or `timezone` differ from the running ones, and a pointer to
     `news-digest doctor`. These change only by hand, then a restart.
   - The other content: profile and sources editors, the

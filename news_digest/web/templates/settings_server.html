@@ -7,7 +7,9 @@
         {% set s = cfg.server %}
         <div class="card card-pad">
           <dl class="facts">
-            <dt>Address</dt><dd class="mono">http://{{ s.bind }}:{{ s.port }}</dd>
+            <dt>Listens on</dt>
+            <dd>{% if s.bind in ("0.0.0.0", "::") %}All addresses, port <span class="mono">{{ s.port }}</span>{% else %}<span class="mono">{{ s.bind }}:{{ s.port }}</span>{% endif %}
+              {%- if s.remote_access == "tailscale" %}. Reached through <span class="mono">tailscale serve</span>, not opened directly.{% endif %}</dd>
             <dt>Remote access</dt>
             <dd>{% if s.remote_access == "tailscale" %}Tailscale: <span class="mono">tailscale serve</span> points to port {{ s.port }}. This computer also has <span class="mono">http://127.0.0.1:{{ s.local_port }}</span>, the only address that can change AI providers.
               {% elif s.remote_access == "login" %}Own login, behind a reverse proxy. Each person signs in with an account.
@@ -15,9 +17,14 @@
             {% if s.remote_access == "tailscale" %}<dt>Allowed logins</dt><dd>{{ s.allowed_logins|join(", ") if s.allowed_logins else "the tailnet owner" }}</dd>{% endif %}
             {% if s.remote_access == "login" %}<dt>Users</dt><dd>Add and manage accounts with <span class="mono">news-digest user</span> (add, list, passwd, disable). Your own account: <a href="/account">Account</a>.</dd>{% endif %}
             {% if s.hosts %}<dt>Extra hosts</dt><dd class="mono">{{ s.hosts|join(", ") }}</dd>{% endif %}
+            {#- File paths are for admins only in login mode (Daly, 2026-12-01): other users see where to ask. -#}
+            {% if is_admin %}
             <dt>Data folder</dt><dd class="mono">{{ cfg.data_dir }}</dd>
             <dt>Config file</dt><dd class="mono">{{ providers.path }}</dd>
             <dt>Master key</dt><dd class="mono">{{ master_source }}</dd>
+            {% else %}
+            <dt>Files</dt><dd data-admin-only>Ask an admin for the server details (data folder, config file, master key).</dd>
+            {% endif %}
           </dl>
           <p class="help server-help">These change only in config.toml (or the environment, for the master key), then a restart.
             For a full check of logins, keys, ports and folders, run <span class="mono">news-digest doctor</span>.</p>

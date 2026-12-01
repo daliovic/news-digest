@@ -139,7 +139,7 @@ def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file)
     # [server] and data_dir are shown read only, not as fields
     assert not any(k.startswith("server.") or k == "data_dir" for k in data)
     server = client.get("/settings/server").text  # the Server tab
-    assert "http://127.0.0.1:18790" in server and str(config_path) in server
+    assert '<span class="mono">127.0.0.1:18790</span>' in server and str(config_path) in server
     assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
 
 
@@ -904,11 +904,17 @@ def test_the_server_tab_in_tailscale_mode(tmp_path, key_file):
         assert "http://127.0.0.1:18791" in html and "the only address that can change AI providers" in html
         assert "me@example.com" in html and str(path) in html
         assert "master.key" in html and "news-digest doctor" in html
+        assert 'Reached through <span class="mono">tailscale serve</span>, not opened directly' in html
+        assert "http://127.0.0.1:18790" not in html  # the main port answers 403 when opened directly
 
 
 def test_the_server_tab_in_login_mode_links_the_account(tmp_path, key_file):
     path, _, client = login_sites(tmp_path, key_file)
     html = client("user@example.com").get("/settings/server").text
-    assert str(path) in html  # read only facts: every user sees them
+    # the file paths are for admins only in login mode
+    assert str(path) not in html and "master.key" not in html and str(tmp_path / "data") not in html
+    assert "Ask an admin for the server details" in html
+    admin = client("admin@example.com").get("/settings/server").text
+    assert str(path) in admin and "master.key" in admin and "Ask an admin" not in admin
     assert "Own login, behind a reverse proxy" in html and "news.example.com" in html
     assert '<a href="/account">Account</a>' in html and "news-digest user" in html
