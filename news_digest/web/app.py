@@ -48,7 +48,7 @@ from news_digest import __version__, keystore
 from news_digest import config_edit as ce
 from news_digest import init as init_files
 from news_digest import model_lists as ml
-from news_digest.accounts import Accounts, accounts_db_path
+from news_digest.accounts import REAUTH_S, Accounts, accounts_db_path
 from news_digest.config import API_TEXT_METHODS, Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
 from news_digest.finder import estimate as finder_estimate
 from news_digest.finder import proposals as finder_proposals
@@ -412,9 +412,13 @@ class App:
         provider_values: dict[str, str] | None = None,
         config_sha: str | None = None,
         provider_note: str = "",
+        provider_job: str | None = None,
+        edit_job: str | None = None,
     ) -> Response:
         """A settings tab (`tab`, or the tab of `form`). After a refused form, `form` names it and its fields keep
-        the submitted values."""
+        the submitted values. `provider_job`: the AI providers card the errors or the preset note belong to (its
+        form starts open). `edit_job`: a card whose form is shown even though the page is read only (a save
+        refused because the password must be confirmed again keeps what was typed)."""
         tab = tab or FORM_TABS.get(form or "", "general")
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
         sources_file = _read_text(self.cfg.data_dir / "sources.json")
@@ -465,8 +469,16 @@ class App:
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
             providers=self._provider_form(
-                provider_values, config_sha, read_only=self._providers_locked(request), note=provider_note
+                provider_values,
+                config_sha,
+                read_only=self._providers_locked(request),
+                note=provider_note,
+                job=provider_job,
+                edit_job=edit_job,
             ),
+            provider_jobs=pv.JOBS,
+            edit_until=self._edit_until(request),
+            provider_label=pv.provider_label,
         )
 
     @staticmethod
@@ -477,6 +489,18 @@ class App:
             return True
         session = request_session(request)
         return session is not None and session.is_admin
+
+    def _edit_until(self, request: Request) -> str | None:
+        """Login mode, an admin who confirmed the password: until when (HH:MM, local time) providers can be saved.
+        None in every other case."""
+        if not is_login_mode(request.scope) or self._providers_locked(request) is not None:
+            return None
+        session = request_session(request)
+        try:
+            confirmed = dt.datetime.fromisoformat(session.reauth_at)
+        except (AttributeError, TypeError, ValueError):
+            return None
+        return (confirmed + dt.timedelta(seconds=REAUTH_S)).astimezone(self.tz).strftime("%H:%M")
 
     def _providers_locked(self, request: Request) -> str | None:
         """Why this request may not edit providers ("tailscale", "not_admin" or "confirm"), or None when it may.
@@ -489,7 +513,14 @@ class App:
         return "tailscale" if is_remote(request.scope) else None
 
     def _provider_form(
-        self, values: dict[str, str] | None, sha: str | None, *, read_only: str | None, note: str = ""
+        self,
+        values: dict[str, str] | None,
+        sha: str | None,
+        *,
+        read_only: str | None,
+        note: str = "",
+        job: str | None = None,
+        edit_job: str | None = None,
     ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
@@ -507,8 +538,11 @@ class App:
             "error": None,
             "restart": [],
             "file_errors": [],
-            "read_only": bool(read_only),
+            # `edit_job`: the one card shown as a form although the page is read only (see `_settings_page`)
+            "read_only": bool(read_only) and not edit_job,
             "locked": read_only,
+            "job": job,
+            "edit_job": edit_job,
             "local_port": self.cfg.server.local_port,
             "model_notes": {},
             "model_choices": {},
@@ -796,17 +830,19 @@ class App:
         return RedirectResponse("/settings/sources?saved=sources", status_code=303)
 
     async def save_providers(self, request: Request) -> Response:
-        """The provider form (spec section 3, "Edited in Settings"): check the new file with the load rules, back
+        """The form of one AI providers card (`POST /settings/providers/<job>`, spec section 3, "Edited in
+        Settings"): the card's tables only, the other tables as written. Check the new file with the load rules, back
         up and write it, then reload the config. Nothing is written when a check fails."""
         # A page user could point base_url and the key source at a server of theirs, and Test would send the key
         # there: providers are edited only from this machine, or in login mode by an admin who just entered the
         # password again (architecture section 7).
+        job = self._provider_job(request)
         locked = self._provider_edit_lock(request)
         form = await _form(request)
-        values = pv.submitted(form)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]
+        values = pv.job_values(form, job, self._file_values())
 
-        def refuse(errors: list[str], status: int = 400) -> Response:
+        def refuse(errors: list[str], status: int = 400, edit_job: str | None = None) -> Response:
             return self._settings_page(
                 request,
                 status=status,
@@ -814,10 +850,12 @@ class App:
                 errors=tuple(errors),
                 provider_values=pv.safe_to_show(values),
                 config_sha=sha,
+                provider_job=job,
+                edit_job=edit_job,
             )
 
-        if locked == "confirm":
-            return refuse([CONFIRM_PROVIDERS], status=403)
+        if locked == "confirm":  # the form comes back with what was typed (never a key) and the confirm button
+            return refuse([CONFIRM_PROVIDERS], status=403, edit_job=job)
         errors, changed, keys = self._write_providers(sha, values, form)
         if errors:
             return refuse(errors)
@@ -826,18 +864,33 @@ class App:
         note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
         return RedirectResponse(f"/settings/providers?saved={note}", status_code=303)
 
+    def _provider_job(self, request: Request) -> str:
+        job = request.path_params["job"]
+        if job not in pv.JOB_IDS:
+            raise HTTPException(404, "No such provider card")
+        return job
+
+    def _file_values(self) -> dict[str, str]:
+        """The provider fields of config.toml as written ({} when it cannot be read: the save reports why)."""
+        try:
+            _, doc = ce.read_document(self.cfg.path)
+        except ce.EditError:
+            return {}
+        return pv.file_values(doc)
+
     async def apply_provider_preset(self, request: Request) -> Response:
-        """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the
-        block filled from the chosen preset. Nothing is written; "Save providers" saves as usual. Works without
-        JS (a submit button with `formaction`)."""
+        """The "Fill" button of a provider block (spec section 3, "Presets"): the card comes back with the block
+        filled from the chosen preset. Nothing is written; the card's Save saves as usual. Works without JS (a
+        submit button with `formaction`)."""
         if self._provider_edit_lock(request) == "confirm":  # the same rule as a save: a preset prepares one
             raise HTTPException(403, CONFIRM_PROVIDERS)
         form = await _form(request)
         section = (form.get("preset_for") or [""])[0]
         if section not in pv.PRESETS:
             raise HTTPException(400, "preset_for must be one of " + ", ".join(pv.PRESETS))
+        job = pv.job_of(section)
         result = pv.apply_preset(
-            pv.submitted(form),
+            pv.job_values(form, job, self._file_values()),
             section,
             (form.get(f"preset.{section}") or [""])[0],
             (form.get(f"preset_url.{section}") or [""])[0],
@@ -850,6 +903,7 @@ class App:
             provider_values=pv.safe_to_show(result.values),
             config_sha=(form.get(pv.SHA_FIELD) or [""])[0],
             provider_note=result.note,
+            provider_job=job,
         )
 
     # --- first-run setup (A2, web/setup.py): the same write rules as Settings
@@ -1668,8 +1722,8 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings/mutes", handlers.save_mutes, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
-        Route("/settings/providers", handlers.save_providers, methods=["POST"]),
         Route("/settings/providers/preset", handlers.apply_provider_preset, methods=["POST"]),
+        Route("/settings/providers/{job}", handlers.save_providers, methods=["POST"]),
         Route("/settings/sources/find", handlers.find_sources),
         Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),
         Route("/settings/sources/proposals/{proposal_id}/reject", handlers.reject_proposal, methods=["POST"]),

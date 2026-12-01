@@ -252,6 +252,77 @@ def all_fields() -> list[tuple[Section, Field]]:
     return [(s, f) for s in SECTIONS for f in s.fields]
 
 
+# --- jobs (the cards of Settings > AI providers) ------------------------------------------------------------
+#
+# Each card edits the tables of one job and has its own form and Save button (POST /settings/providers/<job>). A
+# save changes only that job's tables: the other fields come from the file as written (`job_values`).
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    title: str
+    sections: tuple[Section, ...]
+
+
+JOBS = (
+    Job("text", "Writing", TEXT_SECTIONS),
+    Job("tts", "Voice", TTS_SECTIONS + TTS_FALLBACK_SECTIONS),
+    Job("source_finder", "Finding sources", FINDER_SECTIONS),
+)
+JOB_IDS = {j.id: j for j in JOBS}
+
+
+def job_of(section_id: str) -> str:
+    """The job (card) a config table belongs to."""
+    return next(j.id for j in JOBS if any(s.id == section_id for s in j.sections))
+
+
+def job_values(form: Mapping[str, list[str]], job: str, current: Mapping[str, str]) -> dict[str, str]:
+    """The values a save of one card applies: the card's fields as submitted (see `submitted`) over `current` (the
+    file as written) for every other field, so a card never changes another card's tables."""
+    out = dict(current)
+    sent = submitted(form)
+    for s in JOB_IDS[job].sections:
+        for f in s.fields:
+            out[s.name(f)] = sent[s.name(f)]
+    return out
+
+
+KNOWN_SERVERS = (  # host (and port) of a base_url, to the name a card shows
+    ("openrouter.ai", "OpenRouter"),
+    ("generativelanguage.googleapis.com", "Google Gemini"),
+    ("api.anthropic.com", "Anthropic"),
+    ("localhost:20128", "9router"),  # NINEROUTER_PORT
+    ("127.0.0.1:20128", "9router"),
+)
+METHOD_LABELS = {
+    "claude_cli": "Claude Code",
+    "codex_cli": "Codex CLI",
+    "openai_compat": "OpenAI-compatible server",
+    "anthropic_compat": "Anthropic-compatible server",
+    "gemini": "Google Gemini",
+}
+
+
+def provider_label(method: str, base_url: str | None) -> str:
+    """The provider of a block in plain words: a known server by name, else the kind of server and its host."""
+    if method == "gemini" or (method in ("claude_cli", "codex_cli")):
+        return METHOD_LABELS[method]
+    url = (base_url or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        host, port = "", None
+    where = f"{host}:{port}" if port else host
+    for known, name in KNOWN_SERVERS:
+        if where == known or (":" not in known and host == known):
+            return name
+    label = METHOD_LABELS.get(method, method)
+    return f"{label} ({where})" if where else label
+
+
 # --- presets ----------------------------------------------------------------------------------------------
 #
 # A preset fills the provider keys of one block (spec section 3, "Presets"): never the model, which the user picks
