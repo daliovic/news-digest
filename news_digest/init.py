@@ -10,6 +10,7 @@ Rules:
   becomes the system time zone, and the generic set gets the radio off (`[radio] enabled = false`, Daly's
   decision of 2026-11-29: the radio needs a TTS key), in English with the `plain` script rules, instead of the
   Tunisia values (on, Arabic, `msa-tunisia`).
+- `copy_examples` is the copy step alone; the web setup page (`web/setup.py`) uses it too.
 - `init --docker` (the first start of the Docker image) also sets login mode for a container: `data_dir` becomes
   the folder of the config (`/data` in the image), `[server] remote_access = "login"` and `bind = "0.0.0.0"`.
 """
@@ -74,13 +75,7 @@ def init_files(
     `timezone` is the IANA name written into the config (default: the system time zone, which reads `TZ` first).
     `docker` writes the container config: login mode on 0.0.0.0, with the data folder next to the config.
     """
-    if example_set not in EXAMPLE_SETS:
-        raise InitError([f"unknown example set {example_set!r} (choose: {', '.join(EXAMPLE_SETS)})"])
-    profile_name, sources_name = EXAMPLE_SETS[example_set]
-    sources = {name: examples / name for name in (CONFIG_EXAMPLE, profile_name, sources_name)}
-    missing = [str(p) for p in sources.values() if not p.is_file()]
-    if missing:
-        raise InitError([f"example file not found: {p}" for p in missing])
+    sources = example_files(example_set, examples, CONFIG_EXAMPLE)
 
     changes: dict[tuple[str, str], str | bool] = {("", "timezone"): timezone or system_timezone()}
     if example_set == "generic":
@@ -100,9 +95,30 @@ def init_files(
             report.lines(),
         ) from None
     report.config = cfg
-    data_dir = ensure_data_dir(cfg)
-    _write_new(sources[profile_name].read_bytes(), data_dir / "profile.md", report)
-    _write_new(sources[sources_name].read_bytes(), data_dir / "sources.json", report)
+    copy_examples(ensure_data_dir(cfg), example_set, examples, report)
+    return report
+
+
+def example_files(example_set: str, examples: Path, *extra: str) -> dict[str, Path]:
+    """The example files of one set (its profile and sources, plus `extra` names), by file name. Raises InitError
+    for an unknown set or a missing file, so nothing is written when one is missing."""
+    if example_set not in EXAMPLE_SETS:
+        raise InitError([f"unknown example set {example_set!r} (choose: {', '.join(EXAMPLE_SETS)})"])
+    files = {name: examples / name for name in (*extra, *EXAMPLE_SETS[example_set])}
+    missing = [str(p) for p in files.values() if not p.is_file()]
+    if missing:
+        raise InitError([f"example file not found: {p}" for p in missing])
+    return files
+
+
+def copy_examples(data_dir: Path, example_set: str, examples: Path, report: InitReport | None = None) -> InitReport:
+    """Copy the profile and sources of one example set into `data_dir` as `profile.md` and `sources.json`. A file
+    that exists is kept (the same rule as `init`). Used by `init` and by the web setup page."""
+    report = report if report is not None else InitReport()
+    files = example_files(example_set, examples)
+    profile_name, sources_name = EXAMPLE_SETS[example_set]
+    _write_new(files[profile_name].read_bytes(), data_dir / "profile.md", report)
+    _write_new(files[sources_name].read_bytes(), data_dir / "sources.json", report)
     return report
 
 
