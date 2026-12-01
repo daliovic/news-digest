@@ -572,7 +572,10 @@ data model ready for many users (Option B).
   - Login failures are counted per client IP and per submitted email: 5 in 15 minutes, then every try for that
     IP or email gets 429 with `Retry-After` until the oldest failure is 15 minutes old, even with the right
     password. Unknown email, wrong password and disabled user give the same text and take about the same time.
-    The password change and the confirm step count failures the same way. The count is in memory (one process).
+    The password change and the confirm step count failures the same way. A try is counted when it starts,
+    before the password check, and a good password clears the count, so parallel tries cannot all pass before
+    one is counted. The count is in memory (one process): anyone who knows an email can keep that account locked
+    (by design); waiting 15 minutes or restarting the app ends it.
   - Client IP: the socket peer. `X-Forwarded-For` is read only when the peer is in `[server] trusted_proxies`, and
     then the client is the last address in it that is not a trusted proxy (a client cannot add a fake one in
     front). uvicorn's own proxy header handling stays off.

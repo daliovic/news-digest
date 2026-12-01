@@ -298,15 +298,24 @@ news-digest serve
 ```
 
 Point the reverse proxy at `127.0.0.1:8765` with HTTPS, and keep the `Host` header (Caddy does by default). Every
-page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health check) and the static files.
+page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health check), the web app manifest
+(`/manifest.webmanifest`) and the static files.
 
 - Sessions last 30 days and are extended while you use them. The Account page changes the password and signs out
   the other sessions.
-- After 5 failed logins in 15 minutes from one address or for one email, the login waits for a while.
+- After 5 failed logins in 15 minutes from one address or for one email, the login waits for a while (up to 15
+  minutes), even with the right password. So anyone who knows your email can keep you locked out by trying wrong
+  passwords. To get back in, wait 15 minutes, or restart the app (`news-digest serve`): the count is kept in
+  memory only.
 - Saving providers in Settings needs an admin who entered the password in the last 10 minutes, because a changed
   server URL and key file could send a key to another server.
 - Manage accounts with `news-digest user list`, `news-digest user passwd --email you@example.com`,
-  `news-digest user disable --email you@example.com` and `news-digest user sessions --email you@example.com --revoke-all`.
+  `news-digest user disable --email you@example.com`, `news-digest user enable --email you@example.com` and
+  `news-digest user sessions --email you@example.com --revoke-all`.
+- All accounts share one data folder. An account without `--admin` is not read only: it can do everything except
+  save providers, so it can start runs and radio episodes (which spend your provider quota and money), edit the
+  profile, sources and preferences, and accept source proposals. Give an account only to someone you trust with
+  that.
 - `news-digest doctor` checks login mode: an active admin, `secure_cookies`, `bind`, `trusted_proxies`, and a
   public name in `hosts`.
 

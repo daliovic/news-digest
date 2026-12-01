@@ -66,9 +66,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     user = commands.add_parser("user", help='manage the accounts of remote_access = "login"')
     user_cmds = user.add_subparsers(dest="user_command", metavar="<action>", required=True)
-    add = user_cmds.add_parser("add", help="add a user (asks the password twice)")
+    add = user_cmds.add_parser(
+        "add",
+        help="add a user (asks the password twice)",
+        description="Add a user. The password is asked twice, without echo. Every account shares the one data "
+        "folder: a user that is not an admin is not read only. It can do everything except save providers: start "
+        "runs (which spend provider quota), edit the profile, sources and preferences, and accept source proposals.",
+    )
     add.add_argument("--email", required=True)
-    add.add_argument("--admin", action="store_true", help="give the admin role (can edit providers)")
+    add.add_argument(
+        "--admin",
+        action="store_true",
+        help="give the admin role (can also save providers; without it: everything else)",
+    )
     passwd = user_cmds.add_parser("passwd", help="set a new password (asks it twice; ends the user's sessions)")
     passwd.add_argument("--email", required=True)
     user_cmds.add_parser("list", help="list the users")

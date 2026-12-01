@@ -23,11 +23,16 @@ matter most:
 - The web app listens on 127.0.0.1 only, except in login mode, where `[server] bind` may name another address.
   Every request must have an allowed `Host`, and every write needs the page token and a matching `Origin`. With
   `remote_access = "tailscale"`, the main port also needs an allowed Tailscale login.
-- With `remote_access = "login"`, every page but the login page, `/healthz` and static files needs a session.
+- With `remote_access = "login"`, every page but the login page, `/healthz`, the web app manifest and static files
+  needs a session.
   Passwords are hashed with argon2id, session tokens are stored only as hashes, the session cookie is `HttpOnly`,
   `Secure` and `SameSite=Lax`, and the write token is per session. Logins are rate limited per IP and per email,
   and the error never says whether an email exists. `X-Forwarded-For` is trusted only from `[server]
   trusted_proxies`. Saving providers needs an admin who entered the password in the last 10 minutes.
+  Known limit, by design: the per-email limit lets anyone who knows an email lock that account out (5 wrong tries
+  every 15 minutes). The way back in is to wait 15 minutes or to restart the app (the count is in memory only).
+  An account that is not an admin is not read only: it can start runs (which spend provider quota) and edit the
+  profile, sources and preferences.
 - Feed and article text is untrusted. The model has no tools and gets no file paths, settings or keys. Output can
   only link to items the app fetched.
 - The source finder is the one model call with a tool: the provider's web search, and nothing else (no file
