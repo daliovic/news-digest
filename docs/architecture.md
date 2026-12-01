@@ -327,8 +327,7 @@ API methods have no spend cap like `--max-budget-usd`. The worst case per run is
 
 ### 3.6 Radio pipeline
 
-Target recipe (decided by Daly: one TTS request per section, confirmed by one live test first, see
-[plan.md](plan.md) M8):
+Target recipe (decided by Daly: one TTS request per section, confirmed by one live test first):
 
 1. **Script** (task `radio_script`): input is the digest text (refs removed). Output: ordered sections, each with
    lines of text (speaker field kept for later two-anchor use; MVP uses one voice). Language from config (Daly:
@@ -601,7 +600,7 @@ Model: one install per friend, single user, no accounts, no passwords.
 
 Daly's current data in `~/news-digests` stays untouched. `news-digest import --archive ~/news-digests --profile
 <old profile.md> --sources <old sources.json>` reads them (never writes) and copies runs, feedback, settings, the
-profile and the converted sources into the new data folder (plan T1.3). The live service on port 8765 keeps running until Daly
+profile and the converted sources into the new data folder. The live service on port 8765 keeps running until Daly
 switches; the new app uses another port while it is tested.
 
 What `import` does (`importer.py`):

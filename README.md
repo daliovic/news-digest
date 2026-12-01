@@ -341,5 +341,5 @@ uv run --with playwright playwright install chromium-headless-shell   # once, in
 uv run --with playwright python scripts/screenshots.py <output folder>
 ```
 
-The design is in [docs/spec.md](docs/spec.md), [docs/architecture.md](docs/architecture.md) and
-[docs/plan.md](docs/plan.md). See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+The design is in [docs/spec.md](docs/spec.md) and [docs/architecture.md](docs/architecture.md).
+See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
