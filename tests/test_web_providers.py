@@ -803,3 +803,13 @@ def test_another_scheme_is_another_server():
     # https with the default port written out is the same server
     same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
     assert same.values["text.api_key_file"] == "~/k" and "stay as they were" in same.note
+
+
+def test_malformed_urls_give_a_form_error_not_a_crash(site):
+    assert pv.preset_url("http://[::1") is None
+    values = {"text.method": "openai_compat", "text.base_url": "http://[::1", "text.api_key_file": "~/k"}
+    result = pv.apply_preset(values, "text", "9router-local")
+    assert not result.errors and result.values["text.api_key_file"] == "~/.config/9router/api-key"
+    client, _ = site
+    r = preset(client, "text", "9router-remote", url="http://[::1")
+    assert r.status_code == 400 and "must be an http(s) URL" in r.text

@@ -371,7 +371,11 @@ def preset_url(typed: str) -> str | None:
         text = "https://" + text
     if not URL.match(text):
         return None
-    if urllib.parse.urlsplit(text).path in ("", "/"):
+    try:
+        path = urllib.parse.urlsplit(text).path
+    except ValueError:  # passes the URL pattern but is not a URL, like http://[::1
+        return None
+    if path in ("", "/"):
         text += "/v1"
     return text
 
@@ -425,13 +429,14 @@ def _server(url: str, section: str) -> str:
     """Where a key goes: scheme, host and effective port (`https://h` and `https://h:443` are the same server;
     `http://h` is not, since the key would travel in plain text)."""
     url = url.strip() or (GEMINI_TTS_URL if section.startswith("tts") else "")
-    parts = urllib.parse.urlsplit(url)
-    scheme = parts.scheme.lower()
     try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
         port = parts.port or {"https": 443, "http": 80}.get(scheme, "")
-    except ValueError:
-        port = ""
-    return f"{scheme}://{parts.hostname or ''}:{port}"
+        host = parts.hostname or ""
+    except ValueError:  # not a URL (like http://[::1): an unknown server, never the same as a real one
+        return f"unknown server: {url}"
+    return f"{scheme}://{host}:{port}"
 
 
 def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
