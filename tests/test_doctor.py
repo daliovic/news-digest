@@ -214,6 +214,20 @@ def test_task_override_with_another_method_is_checked_too(tmp_path):
     assert len(calls.text) == 1 and calls.claude_auth == 1
 
 
+def test_api_text_without_a_model_fails(tmp_path):
+    body = API_TEXT.format(key=key_file(tmp_path, "text")).replace('model = "m"\nmodels = ["m"]\n', "")
+    body += "[text.tasks.radio_script]\nmax_output_tokens = 16000\n"  # inherits [text]: no second model line
+    body += '[source_finder]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls()))
+    assert not [c for c in checks if c.name == "text.tasks.radio_script model"]
+    check = by_name(checks, "text model")[0]
+    assert check.status == FAIL and "no model is set for [text] (openai_compat)" in check.detail
+    assert by_name(checks, "text (openai_compat)")[0].status == OK  # the free provider check still runs
+    finder = by_name(checks, "source_finder model")[0]
+    assert finder.status == WARN and finder.detail.startswith("Find sources will not work: no model")
+    assert doctor.failed(checks)
+
+
 def test_claude_logged_out_and_missing(tmp_path):
     path = str(write_config(tmp_path, ""))
     logged_out = probes(Calls(), claude_auth=lambda: AuthStatus(False, "Claude Code is not logged in"))

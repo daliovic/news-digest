@@ -247,7 +247,8 @@ def test_settings_shows_files_and_providers(site):
     assert '<button class="btn btn-primary" type="submit">Save preferences' in html  # the forms work (T3.2)
     assert 'id="profile"' in site.get("/settings/profile").text
     html = site.get("/settings/providers").text
-    assert "Text: claude_cli" in html and "<b>sonnet</b>" in html  # the provider form is in test_web_providers.py
+    # the provider forms are tested in test_web_providers.py
+    assert "Writing" in html and "<b>Claude Code</b>" in html and "<b>sonnet</b>" in html
     server = site.get("/settings/server").text
     assert "Remote access" in server and "Data folder" in server and "news-digest doctor" in server
 

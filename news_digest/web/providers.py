@@ -175,7 +175,7 @@ def _fallback_defaults(cfg: Config) -> TtsConfig:
 TTS_FALLBACK_SECTIONS = (
     Section(
         "tts.fallback",
-        "Speech fallback",
+        "Backup voice",
         TTS_FIELDS,
         defaults=_fallback_defaults,
         note=(
@@ -250,6 +250,77 @@ SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTION
 
 def all_fields() -> list[tuple[Section, Field]]:
     return [(s, f) for s in SECTIONS for f in s.fields]
+
+
+# --- jobs (the cards of Settings > AI providers) ------------------------------------------------------------
+#
+# Each card edits the tables of one job and has its own form and Save button (POST /settings/providers/<job>). A
+# save changes only that job's tables: the other fields come from the file as written (`job_values`).
+
+
+@dataclass(frozen=True)
+class Job:
+    id: str
+    title: str
+    sections: tuple[Section, ...]
+
+
+JOBS = (
+    Job("text", "Writing", TEXT_SECTIONS),
+    Job("tts", "Voice", TTS_SECTIONS + TTS_FALLBACK_SECTIONS),
+    Job("source_finder", "Finding sources", FINDER_SECTIONS),
+)
+JOB_IDS = {j.id: j for j in JOBS}
+
+
+def job_of(section_id: str) -> str:
+    """The job (card) a config table belongs to."""
+    return next(j.id for j in JOBS if any(s.id == section_id for s in j.sections))
+
+
+def job_values(form: Mapping[str, list[str]], job: str, current: Mapping[str, str]) -> dict[str, str]:
+    """The values a save of one card applies: the card's fields as submitted (see `submitted`) over `current` (the
+    file as written) for every other field, so a card never changes another card's tables."""
+    out = dict(current)
+    sent = submitted(form)
+    for s in JOB_IDS[job].sections:
+        for f in s.fields:
+            out[s.name(f)] = sent[s.name(f)]
+    return out
+
+
+KNOWN_SERVERS = (  # host (and port) of a base_url, to the name a card shows
+    ("openrouter.ai", "OpenRouter"),
+    ("generativelanguage.googleapis.com", "Google Gemini"),
+    ("api.anthropic.com", "Anthropic"),
+    ("localhost:20128", "9router"),  # NINEROUTER_PORT
+    ("127.0.0.1:20128", "9router"),
+)
+METHOD_LABELS = {
+    "claude_cli": "Claude Code",
+    "codex_cli": "Codex CLI",
+    "openai_compat": "OpenAI-compatible server",
+    "anthropic_compat": "Anthropic-compatible server",
+    "gemini": "Google Gemini",
+}
+
+
+def provider_label(method: str, base_url: str | None) -> str:
+    """The provider of a block in plain words: a known server by name, else the kind of server and its host."""
+    if method == "gemini" or (method in ("claude_cli", "codex_cli")):
+        return METHOD_LABELS[method]
+    url = (base_url or "").strip()
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host, port = (parts.hostname or "").lower(), parts.port
+    except ValueError:
+        host, port = "", None
+    where = f"{host}:{port}" if port else host
+    for known, name in KNOWN_SERVERS:
+        if where == known or (":" not in known and host == known):
+            return name
+    label = METHOD_LABELS.get(method, method)
+    return f"{label} ({where})" if where else label
 
 
 # --- presets ----------------------------------------------------------------------------------------------
@@ -510,9 +581,15 @@ class KeyPlan:
         return bool(self.save or self.remove)
 
 
-def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: Mapping[str, str]) -> KeyPlan:
+def plan_keys(
+    form: Mapping[str, list[str]],
+    submitted: Mapping[str, str],
+    old: Mapping[str, str],
+    sections: tuple[Section, ...] = SECTIONS,
+) -> KeyPlan:
     """Read the write-only key fields of the form and make `plan.values`: the submitted provider fields changed to
-    match. `submitted` is not changed, so a refused form shows what was sent.
+    match. `submitted` is not changed, so a refused form shows what was sent. Only the key fields of `sections`
+    are read (a card save passes its own tables, so a forged `secret.<table>` of another card does nothing).
 
     - A typed key: saved as the block's entry for the block's new server; `api_key_name` names it and the key
       file is emptied.
@@ -525,7 +602,7 @@ def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: 
 
     values = dict(submitted)
     plan = KeyPlan(values=values)
-    for s in key_sections():
+    for s in (s for s in key_sections() if s in sections):
         name_field = f"{s.id}.api_key_name"
         typed = form.get(SECRET_PREFIX + s.id) or []
         value = typed[0] if len(typed) == 1 else ""
@@ -598,6 +675,9 @@ def file_values(doc: Any) -> dict[str, str]:
     return {s.name(f): form_text(ce.get_value(doc, (*s.path, f.key))) for s, f in all_fields()}
 
 
+PATH_FIELDS = frozenset(s.name(f) for s, f in all_fields() if f.widget == "path")
+
+
 def placeholders(cfg: Config) -> dict[str, str]:
     """What applies to an empty field: the default, or for a task the [text] value."""
     out = {}
@@ -612,6 +692,11 @@ def safe_to_show(values: Mapping[str, str]) -> dict[str, str]:
     """Values to put in the form (from the file or a refused form), without any value that looks like a key
     (checked per line, for the models list)."""
     return {k: ("" if any(SECRET_VALUE.match(line) for line in v.splitlines()) else v) for k, v in values.items()}
+
+
+def without_paths(values: Mapping[str, str]) -> dict[str, str]:
+    """`values` with every file path field (the key files) emptied: in login mode only admins see server paths."""
+    return {k: "" if k in PATH_FIELDS else v for k, v in values.items()}
 
 
 def filled(values: Mapping[str, str]) -> set[str]:

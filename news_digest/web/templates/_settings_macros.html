@@ -50,7 +50,7 @@
     without JS. It fills the fields on the server and saves nothing. -#}
 {% macro preset_row(section) -%}
 {% set presets = providers.presets.get(section.id) %}
-{% if presets and not providers.read_only %}{% set pid = "preset-" ~ section.id|replace(".", "-") %}
+{% if presets and not providers.locked %}{% set pid = "preset-" ~ section.id|replace(".", "-") %}
 <div class="form-grid preset-row" data-preset-block="{{ section.id }}">
   <div class="field">
     <label for="{{ pid }}">Preset</label>

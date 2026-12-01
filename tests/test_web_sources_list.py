@@ -106,6 +106,13 @@ def test_not_read_and_new_sources(data_dir, site):
     assert 'data-state="new"' in row(html, "Brand New") and "Not in the last run" in row(html, "Brand New")
 
 
+def test_without_any_run_the_rows_say_no_run_yet(data_dir, site):
+    shutil.rmtree(data_dir / "runs")
+    html = site.get("/settings/sources").text
+    wire = row(html, "Example Security Wire")
+    assert 'data-state="new"' in wire and "No run yet" in wire and "Not in the last run" not in html
+
+
 def test_a_failure_row_wins_over_the_last_raw(data_dir, site):
     conn = db.connect(data_dir / db.DB_NAME)
     sf.record(conn, "2026-11-01-0800", {"Lobste.rs": "timed out"})

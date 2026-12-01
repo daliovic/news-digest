@@ -14,7 +14,7 @@
 The home page sends the browser to `/setup` only while there is no digest yet and one of the two is missing, so a
 working install never sees it unless it opens `/setup` itself.
 
-The key goes through the write-only API key field of Settings > Providers (`providers.plan_keys`, saved encrypted
+The key goes through the write-only API key field of Settings > AI providers (`providers.plan_keys`, saved encrypted
 by `keystore.py`); a key file path or a key variable name is the advanced path.
 """
 
@@ -199,7 +199,7 @@ def _has_key_source(values: Mapping[str, str]) -> bool:
 
 
 def own_task_models(cfg: Config) -> list[tuple[str, str]]:
-    """Task overrides that keep a model of their own on the `[text]` provider (like the example's
+    """Task overrides that keep a model of their own on the `[text]` provider (like
     `radio_script = "opus"`): after a provider change that model may not exist there."""
     out = []
     for task, tc in cfg.text_tasks.items():

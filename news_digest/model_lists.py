@@ -89,14 +89,14 @@ def tts_target(cfg: TtsConfig, table: str) -> Target:
 def section_target(cfg: Config, section: str) -> tuple[Target, tuple[str, ...]] | None:
     """The saved target of one form block and the models it names (for `[text]`: `model` and `models`). A task
     without its own table lists the provider of `[text]` and names no model (`[text]` has its own warning). None
-    when there is no `[tts.fallback]`."""
+    when there is no `[tts.fallback]`. A text block with no model names none."""
     if section == "text":
         return text_target(cfg.text, "text"), _unique((cfg.text.model, *cfg.text.models))
     if section.startswith("text.tasks."):
         task = section.removeprefix("text.tasks.")
         own = task in cfg.text_tasks
         tc = cfg.text_for(task)
-        return text_target(tc, section), ((tc.model,) if own else ())
+        return text_target(tc, section), _unique((tc.model,)) if own else ()
     if section == "tts":
         return tts_target(cfg.tts, "tts"), (cfg.tts.model,)
     if section == "tts.fallback":
@@ -104,12 +104,13 @@ def section_target(cfg: Config, section: str) -> tuple[Target, tuple[str, ...]] 
         return (tts_target(fb, "tts.fallback"), (fb.model,)) if fb is not None else None
     if section == "source_finder":
         tc = cfg.source_finder.text
-        return text_target(tc, "source_finder"), (tc.model,)
+        return text_target(tc, "source_finder"), _unique((tc.model,))
     raise ValueError(f"unknown section: {section}")
 
 
-def _unique(items: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(dict.fromkeys(items))
+def _unique(items: tuple[str | None, ...]) -> tuple[str, ...]:
+    """The models without repeats, and without the None of a text block with no model (doctor reports it)."""
+    return tuple(m for m in dict.fromkeys(items) if m is not None)
 
 
 # --- fetching ----------------------------------------------------------------------------------------------

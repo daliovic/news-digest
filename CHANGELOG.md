@@ -14,8 +14,13 @@ server.
 - Three install paths: `uv tool install` (laptop, WSL), a Docker image with `compose.yaml` (server), and Docker
   with a Tailscale sidecar (`deploy/tailscale/`). See the README and [docs/docker.md](docs/docker.md).
 - `news-digest init` writes `config.toml` and copies an example profile and sources: the generic set (a profile to
-  fill in, international feeds, radio off) or the Tunisia set (`--examples tunisia`, Arabic radio on). It never
+  fill in, international feeds, radio off) or the Tunisia set (`--examples tunisia`, Arabic radio on). Generic is
+  the default: in a terminal `init` asks (Enter picks generic), and without one it uses generic. It never
   overwrites a file, and the config gets the system time zone.
+- The example config is generic: time zone UTC until `init` writes the system one, radio off, and OpenRouter as
+  the text provider with no model (`claude_cli` is a commented example). An API method never gets a Claude Code
+  alias as its default model: without a `model` line, `doctor` fails on it, a digest job is refused with a message
+  that says where to set it, and the setup page asks for one.
 - First-run setup page (`/setup`): while there is no digest yet and the install is not set up, Home opens it. It
   copies an example set (generic by default), sets the `[text]` provider from a preset with the write-only API key
   (or a key file or key variable), tests it and lists its models for free, saves a model from that list, saves the
@@ -68,7 +73,13 @@ server.
 - Text methods `claude_cli` (Claude Code with your subscription, uv install only), `openai_compat` (OpenRouter,
   Gemini, a local server, 9router) and `anthropic_compat`, each with a free "Test". Per-task models with
   `[text.tasks.<task>]`. `codex_cli` is planned and does not work yet.
-- Settings > AI providers edits the provider tables in a form, with presets (OpenRouter, Google Gemini, Anthropic,
+- Settings > AI providers has one card per AI job: Writing, Voice (with the backup voice) and Finding sources. The
+  card header shows the saved settings in plain words (the provider by name, the model, the key source), and
+  "Change" opens the card's own form and Save, which changes only that job's tables. When providers cannot be
+  changed, a banner says why with the one action that unlocks it ("Open on this computer" on the Tailscale address,
+  "Confirm password" in login mode) and the cards show no form; an admin sees until when providers can be changed.
+  In login mode only admins see key file paths, as on the Server tab.
+  The forms have presets (OpenRouter, Google Gemini, Anthropic,
   9router on this machine or on a server, a local OpenAI-compatible server, and Gemini or OpenRouter for speech).
   A preset never picks the model: "Fetch models" asks the provider for its free model list. A save is checked with
   the config rules, keeps the comments of `config.toml` and the last 5 backups, and takes effect without a

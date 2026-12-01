@@ -7,9 +7,9 @@ Rules:
   already there). When that config does not load, nothing is copied and the errors are shown.
 - All example files are checked before anything is written, so a missing example writes nothing.
 - The config is the example config with a few keys changed for the chosen set (comments are kept): `timezone`
-  becomes the system time zone, and the generic set gets the radio off (`[radio] enabled = false`, Daly's
-  decision of 2026-11-29: the radio needs a TTS key), in English with the `plain` script rules, instead of the
-  Tunisia values (on, Arabic, `msa-tunisia`).
+  becomes the system time zone. The example config is the generic one, with the radio off (it needs a TTS key;
+  decision of 2026-11-29), in English with the `plain` script rules. The Tunisia set turns the radio on, in
+  Arabic with the `msa-tunisia` rules.
 - `copy_examples` is the copy step alone; the web setup page (`web/setup.py`) uses it too.
 - `init --docker` (the first start of the Docker image) also sets login mode for a container: `data_dir` becomes
   the folder of the config (`/data` in the image), `[server] remote_access = "login"` and `bind = "0.0.0.0"`.
@@ -23,16 +23,16 @@ from pathlib import Path
 from news_digest.config import Config, ConfigError, ensure_data_dir, load_config_file, system_timezone
 
 CONFIG_EXAMPLE = "config.example.toml"
-# The two example sets of spec section 1: generic ones, and Daly's Tunisia profile and feeds.
+# The two example sets of spec section 1: generic ones (the default), and a Tunisia profile and feeds.
 EXAMPLE_SETS = {
     "generic": ("profile.example.md", "sources.example.json"),
     "tunisia": ("profile.tunisia.md", "sources.tunisia.json"),
 }
 # Keys of the example config changed per set, as (table, key) -> value. "" is the top level.
-GENERIC_RADIO: dict[tuple[str, str], str | bool] = {
-    ("radio", "enabled"): False,
-    ("radio", "language"): "en",
-    ("radio", "script_rules"): "plain",
+TUNISIA_RADIO: dict[tuple[str, str], str | bool] = {
+    ("radio", "enabled"): True,
+    ("radio", "language"): "ar",
+    ("radio", "script_rules"): "msa-tunisia",
 }
 # Login mode inside a container (`init --docker`): the app listens on every address of the container, and only the
 # published port or the reverse proxy reaches it.
@@ -78,8 +78,8 @@ def init_files(
     sources = example_files(example_set, examples, CONFIG_EXAMPLE)
 
     changes: dict[tuple[str, str], str | bool] = {("", "timezone"): timezone or system_timezone()}
-    if example_set == "generic":
-        changes.update(GENERIC_RADIO)
+    if example_set == "tunisia":
+        changes.update(TUNISIA_RADIO)
     if docker:
         changes[("", "data_dir")] = str(config_path.absolute().parent)
         changes.update(DOCKER_SERVER)

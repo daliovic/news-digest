@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
-from news_digest.config import Config, check_window, ensure_data_dir, window_hours
+from news_digest.config import Config, check_window, ensure_data_dir, no_model_message, window_hours
 from news_digest.finder import job as finder_job
 from news_digest.pipeline import digest as digest_pipeline
 from news_digest.radio import episode as radio_episode
@@ -606,7 +606,7 @@ class JobRunner:
     def default_window(self) -> str:
         return self.saved_prefs().window
 
-    def default_model(self) -> str:
+    def default_model(self) -> str | None:
         """The model of a run that names none: `[text] model` (there is no model preference)."""
         return self.cfg.text.model
 
@@ -722,6 +722,8 @@ class JobRunner:
             model = self.cfg.text.model
         elif model not in self.cfg.text.models:
             raise JobError(f"model {model!r} is not one of [text] models", 400)
+        if model is None:
+            raise JobError(no_model_message("[text]", self.cfg.text.method), 400)
         return window_hours(window), model
 
     def _radio_options(self, run_id: str | None, rewrite_script: bool, section: str | None) -> _Options:

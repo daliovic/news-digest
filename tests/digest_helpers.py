@@ -4,9 +4,10 @@ import copy
 import dataclasses
 import json
 import shutil
+import tomllib
 from pathlib import Path
 
-from news_digest.config import load_config_file
+from news_digest.config import parse_config
 from news_digest.pipeline.digest import DigestSteps, FeedbackSummary, HistoryEntry
 from news_digest.pipeline.validate import load_context
 
@@ -21,8 +22,19 @@ def load(path: Path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+# What the fixtures need on top of examples/config.example.toml: their runs are dated in Africa/Tunis, and a run
+# needs a [text] model (the example has none). The task overrides of the example inherit this [text].
+FIXTURE_TIMEZONE = "Africa/Tunis"
+FIXTURE_TEXT = {"method": "claude_cli", "model": "haiku", "models": ["haiku", "sonnet", "opus"]}
+
+
 def example_config(data_dir: Path | None = None):
-    cfg = load_config_file(ROOT / "examples" / "config.example.toml")
+    """The example config with the fixtures' time zone and a claude_cli [text] (FIXTURE_TEXT)."""
+    path = ROOT / "examples" / "config.example.toml"
+    data = tomllib.loads(path.read_text(encoding="utf-8"))
+    data["timezone"] = FIXTURE_TIMEZONE
+    data["text"] = {**FIXTURE_TEXT, "tasks": data["text"].get("tasks", {})}
+    cfg = parse_config(data, path)
     return dataclasses.replace(cfg, data_dir=data_dir) if data_dir is not None else cfg
 
 

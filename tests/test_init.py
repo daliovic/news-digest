@@ -56,30 +56,32 @@ def changed_lines(before: str, after: str) -> list[tuple[str, str]]:
     return [(x, y) for x, y in zip(a, b, strict=True) if x != y]
 
 
-def test_generic_config_gets_system_time_and_english_radio_turned_off(paths):
+def test_generic_config_gets_only_the_system_time(paths):
     examples, config, _ = paths
     init_files(config, "generic", examples, timezone="America/Chicago")
     cfg = load_config_file(config)
     assert cfg.timezone == "America/Chicago"
-    assert cfg.radio.enabled is False  # Daly's decision of 2026-11-29: the generic set starts with radio off
+    assert cfg.radio.enabled is False  # decision of 2026-11-29: the generic set starts with radio off
     assert (cfg.radio.language, cfg.radio.script_rules) == ("en", "plain")
     changes = changed_lines((examples / CONFIG_EXAMPLE).read_text(), config.read_text())
-    new = [after for _, after in changes]
-    assert len(new) == 4  # nothing else changed, the top-level digest language included
-    assert new[0] == 'timezone = "America/Chicago"            # IANA name; default: system time zone'
-    assert changes[1] == ("enabled = true", "enabled = false")
-    assert new[2].startswith('language = "en"') and new[2].endswith(changes[2][0].split('"ar"', 1)[1])
-    assert new[3].startswith('script_rules = "plain"') and "# prompt variant" in new[3]  # the comment is kept
+    assert len(changes) == 1  # the example config is the generic one
+    assert changes[0][1].startswith('timezone = "America/Chicago"') and "# IANA name" in changes[0][1]
 
 
-def test_tunisia_config_keeps_the_arabic_radio(paths):
+def test_tunisia_config_turns_the_arabic_radio_on(paths):
     examples, config, _ = paths
     init_files(config, "tunisia", examples, timezone="Africa/Tunis")
     cfg = load_config_file(config)
     assert cfg.timezone == "Africa/Tunis"
     assert cfg.radio.enabled is True
     assert (cfg.radio.language, cfg.radio.script_rules) == ("ar", "msa-tunisia")
-    assert config.read_text() == (examples / CONFIG_EXAMPLE).read_text()  # the example already says Africa/Tunis
+    changes = changed_lines((examples / CONFIG_EXAMPLE).read_text(), config.read_text())
+    new = [after for _, after in changes]
+    assert len(new) == 4  # nothing else changed, the top-level digest language included
+    assert new[0].startswith('timezone = "Africa/Tunis"')
+    assert changes[1] == (changes[1][0], changes[1][0].replace("enabled = false", "enabled = true"))
+    assert new[2].startswith('language = "ar"') and new[2].endswith(changes[2][0].split('"en"', 1)[1])
+    assert new[3].startswith('script_rules = "msa-tunisia"') and "# prompt variant" in new[3]  # the comment is kept
 
 
 def test_time_zone_defaults_to_the_system_one(paths, monkeypatch):
@@ -122,7 +124,7 @@ def test_set_keys_refuses_a_missing_key(paths):
 )
 def test_real_examples(tmp_path, set_name, radio):
     """`init --examples <set>` with the repo's own files: config, profile and sources all load, and only the
-    Tunisia set starts with the radio on (Daly's decision of 2026-11-29)."""
+    Tunisia set starts with the radio on (decision of 2026-11-29)."""
     config = tmp_path / "config.toml"
     data_dir = tmp_path / "data"
     examples = tmp_path / "examples"
@@ -278,11 +280,32 @@ def test_cli_bad_answer_writes_nothing(cli_paths, capsys):
     assert not config.exists()
 
 
-def test_cli_needs_the_flag_without_a_terminal(cli_paths, capsys):
-    config, _ = cli_paths
-    assert cli.cmd_init(args_for(config, None), interactive=False) == 2
-    assert "--examples" in capsys.readouterr().err
-    assert not config.exists()
+def test_cli_uses_the_generic_set_without_a_terminal(cli_paths):
+    config, data_dir = cli_paths
+
+    def no_question(prompt):
+        raise AssertionError("asked without a terminal")
+
+    assert cli.cmd_init(args_for(config, None), ask=no_question, interactive=False, is_free=lambda port: True) == 0
+    assert (data_dir / "profile.md").read_text() == "profile generic\n"
+
+
+@pytest.mark.parametrize("answer", ["", "eof"])
+def test_cli_enter_or_end_of_input_chooses_generic(cli_paths, answer):
+    config, data_dir = cli_paths
+
+    def ask(prompt):
+        assert "(Enter: 1)" in prompt
+        if answer == "eof":
+            raise EOFError
+        return answer
+
+    assert cli.cmd_init(args_for(config, None), ask=ask, interactive=True, is_free=lambda port: True) == 0
+    assert (data_dir / "profile.md").read_text() == "profile generic\n"
+
+
+def test_cli_prompt_names_no_person():
+    assert "Daly" not in cli.EXAMPLE_PROMPT and "profile for someone in Tunisia" in cli.EXAMPLE_PROMPT
 
 
 def test_cli_reports_a_bad_config(cli_paths, capsys):
@@ -356,7 +379,7 @@ def test_docker_config_is_login_mode_with_the_data_next_to_the_config(tmp_path):
     assert cfg.timezone == "Europe/Berlin"
     assert cfg.radio.enabled is False
     changes = changed_lines((EXAMPLES / CONFIG_EXAMPLE).read_text(), config.read_text())
-    assert len(changes) == 7  # data_dir, timezone, remote_access, bind and the three generic radio keys
+    assert len(changes) == 4  # data_dir, timezone, remote_access and bind
     assert any(after.startswith('remote_access = "login"') and "# " in after for _, after in changes)
 
 

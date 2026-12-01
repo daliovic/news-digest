@@ -38,7 +38,8 @@
                   {% elif r.state == "ok" %}<span>OK in the last run, {{ r.items }} item{{ "s" if r.items != 1 }}</span>
                   {% elif r.state == "failed" %}<span class="src-error">{{ icon("circle-alert", "icon-sm") }}{% if r.streak > 1 %}Failed in the last {{ r.streak }} runs in a row{% else %}Failed in the last run{% endif %}: <span class="failing-error">{{ r.error }}</span>{% if r.error_run %} <a href="/r/{{ r.error_run }}/feed-errors">See the run's errors</a>{% endif %}</span>
                   {% elif r.state == "not_read" %}<span>Not read in the last run</span>
-                  {% else %}<span>Not in the last run</span>{% endif %}
+                  {% elif has_run %}<span>Not in the last run</span>
+                  {% else %}<span>No run yet</span>{% endif %}
                 </div>
               </div>
               <form class="row-end" action="/settings/sources/{{ 'unmute' if r.muted else 'mute' }}" method="post">

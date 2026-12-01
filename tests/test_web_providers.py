@@ -13,6 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from news_digest import config_edit as ce
+from news_digest import keystore
 from news_digest.config import load_config_file
 from news_digest.jobs import JobRunner
 from news_digest.scheduler import Scheduler
@@ -92,9 +93,21 @@ def site(config_path):
     return make_site(config_path)
 
 
-def form_of(html: str) -> dict[str, str]:
-    """The provider form as the page shows it (inputs, selects and textareas), like a browser would send it."""
-    start = html.index('action="/settings/providers"')
+FIELD_JOBS = {s.name(f): pv.job_of(s.id) for s, f in pv.all_fields()}
+
+
+def job_of_field(name: str) -> str:
+    """The card (job) a form field belongs to: a config field, or `secret.<table>` / `secret_remove.<table>` /
+    `preset.<table>` / `preset_url.<table>` of one table."""
+    if name in FIELD_JOBS:
+        return FIELD_JOBS[name]
+    return pv.job_of(name.split(".", 1)[1])
+
+
+def form_of(html: str, job: str = "text") -> dict[str, str]:
+    """The form of one AI providers card as the page shows it (inputs, selects and textareas), like a browser
+    would send it."""
+    start = html.index(f'action="/settings/providers/{job}"')
     part = html[start : html.index("</form>", start)]
     out = {}
     for m in re.finditer(r'<input class="[^"]*" id="[^"]*" name="([^"]+)" value="([^"]*)"', part):
@@ -109,15 +122,26 @@ def form_of(html: str) -> dict[str, str]:
     return out
 
 
-def page_form(client) -> dict[str, str]:
-    return form_of(client.get("/settings/providers").text)
+def all_forms(html: str) -> dict[str, str]:
+    """The fields of every card form on the page."""
+    return {k: v for job in pv.JOB_IDS for k, v in form_of(html, job).items()}
 
 
-def save(client, **changes):
-    data = page_form(client)
-    for key, value in changes.items():
-        data[key.replace("__", ".")] = value
-    return client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+def page_form(client, job: str = "text") -> dict[str, str]:
+    return form_of(client.get("/settings/providers").text, job)
+
+
+def save(client, job: str | None = None, **changes):
+    """Save one card with `changes` (`text__timeout_s` for `text.timeout_s`). The card is the one of the changed
+    fields (they must all belong to one card), or `job`."""
+    names = [key.replace("__", ".") for key in changes]
+    jobs = {job_of_field(n) for n in names}
+    job = job or (jobs.pop() if len(jobs) == 1 else "text")
+    assert not jobs or jobs == {job}, f"fields of several cards: {names}"
+    data = page_form(client, job)
+    for name, value in zip(names, changes.values(), strict=True):
+        data[name] = value
+    return client.post(f"/settings/providers/{job}", data=data, headers=FORM, follow_redirects=False)
 
 
 # --- the page ---------------------------------------------------------------------------------------------
@@ -131,7 +155,7 @@ def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file)
     assert data["text.models"] == "google/gemini-3-flash\ngoogle/gemini-3-pro"
     assert data["text.api_key_file"] == str(key_file)
     assert data["text.tasks.radio_script.max_output_tokens"] == "16000"
-    assert data["tts.prices.checked"] == "2026-11-28"
+    assert form_of(html, "tts")["tts.prices.checked"] == "2026-11-28"
     assert data["text.structured"] == ""  # not set in the file: the default is the placeholder
     assert "Default (json_schema)" in html
     assert data["token"] == "tok" and data["config_sha"] == ce.file_sha(config_path.read_bytes())
@@ -170,7 +194,10 @@ def test_missing_config_file_shows_a_note_and_no_form_fields(config_path):
 def test_save_changes_only_the_changed_lines(site, config_path):
     client, _ = site
     before = config_path.read_text()
-    r = save(client, text__timeout_s="900", tts__voice="Kore", tts__style="calm news")
+    r = save(client, text__timeout_s="900")
+    assert r.status_code == 303 and r.headers["location"] == "/settings/providers?saved=providers"
+    # a second card saved right after: the page it reads carries the new file hash
+    r = save(client, tts__voice="Kore", tts__style="calm news")
     assert r.status_code == 303 and r.headers["location"] == "/settings/providers?saved=providers"
     after = config_path.read_text()
     assert after == before.replace("timeout_s = 600", "timeout_s = 900").replace(
@@ -182,16 +209,99 @@ def test_save_changes_only_the_changed_lines(site, config_path):
     assert "Providers saved and in use" in client.get("/settings/providers?saved=providers").text
 
 
+def test_each_card_has_its_own_form_and_save(site):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    assert "AI providers" in html
+    for job, title in (("text", "Writing"), ("tts", "Voice"), ("source_finder", "Finding sources")):
+        form = html[html.index(f'action="/settings/providers/{job}"') :]
+        form = form[: form.index("</form>")]
+        assert f"Save {title}</button>" in form and 'name="token"' in form and 'name="config_sha"' in form
+        names = set(re.findall(r'name="([a-z_]+(?:\.[a-z_0-9]+)+)"', form))
+        fields = {n for n in names if n in FIELD_JOBS}
+        assert fields and {FIELD_JOBS[n] for n in fields} == {job}, (job, fields)
+    # the voice card holds the backup voice; the writing card holds the per-step overrides and prices
+    assert "tts.fallback.provider" in form_of(html, "tts") and "text.tasks.digest.model" in form_of(html)
+    # closed until "Change" is pressed (a refused save opens its card, see below)
+    assert html.count('<details class="job-edit"') == 3 and 'job-edit" data-job-edit="text" open' not in html
+
+
+def test_a_card_save_never_changes_another_card(site, config_path):
+    """Fields of another card sent with a save (a forged or an old form) are ignored: that card keeps the file."""
+    client, _ = site
+    before = config_path.read_text()
+    data = {**page_form(client, "text"), "text.timeout_s": "900", "tts.voice": "Kore", "tts.daily_request_cap": ""}
+    data |= {"secret.tts": "sk-forged-tts-key-0000", "secret.source_finder": "sk-forged-finder-key-0000"}
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and "providers-keys" not in r.headers["location"]
+    assert config_path.read_text() == before.replace("timeout_s = 600", "timeout_s = 900")
+    store = keystore.store_path(load_config_file(config_path).data_dir)
+    assert not store.exists()  # the key fields of another card are not read either
+    # nor a "Remove the saved key" of another card
+    assert save(client, **{"secret.tts": "sk-real-tts-key-1111"}).status_code == 303
+    saved = config_path.read_text()
+    data = {**page_form(client, "text"), "secret_remove.tts": "on", "secret.tts": "sk-forged-tts-key-0000"}
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and config_path.read_text() == saved
+    assert [(k.name, k.server) for k in keystore.list_keys(store)] == [
+        ("tts", "https://generativelanguage.googleapis.com:443")
+    ]
+    before = saved
+    # a voice save without the writing fields keeps them as written (they are not "emptied")
+    r = client.post("/settings/providers/tts", data={**page_form(client, "tts"), "tts.voice": "Kore"}, headers=FORM,
+                    follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.tts.voice == "Kore" and cfg.text.timeout_s == 900 and cfg.text.model == "google/gemini-3-flash"
+    assert cfg.tts.api_key_name == "tts"
+    assert cfg.text_for("radio_script").max_output_tokens == 16000
+
+
+def test_an_unknown_card_or_the_old_single_form_is_refused(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    data = page_form(client)
+    assert client.post("/settings/providers/server", data=data, headers=FORM).status_code == 404
+    assert client.post("/settings/providers", data=data, headers=FORM).status_code == 405  # one form per card now
+    assert config_path.read_bytes() == before
+
+
+def test_a_refused_card_comes_back_open_with_its_errors(site):
+    client, _ = site
+    r = save(client, tts__min_interval_s="nan")
+    assert r.status_code == 400
+    assert '<details class="job-edit" data-job-edit="tts" open>' in r.text
+    assert '<details class="job-edit" data-job-edit="text">' in r.text  # the other cards stay closed
+    tts = r.text[r.text.index('action="/settings/providers/tts"') :]
+    assert "Not saved. Fix these first" in tts[: tts.index("</form>")]
+    text = r.text[r.text.index('action="/settings/providers/text"') :]
+    assert "Not saved" not in text[: text.index("</form>")]
+
+
+@pytest.mark.parametrize(
+    ("method", "base_url", "label"),
+    [
+        ("claude_cli", None, "Claude Code"),
+        ("codex_cli", None, "Codex CLI"),
+        ("gemini", None, "Google Gemini"),
+        ("openai_compat", "https://openrouter.ai/api/v1", "OpenRouter"),
+        ("openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai", "Google Gemini"),
+        ("anthropic_compat", "https://api.anthropic.com", "Anthropic"),
+        ("openai_compat", "http://localhost:20128/v1", "9router"),
+        ("openai_compat", "http://localhost:8080/v1", "OpenAI-compatible server (localhost:8080)"),
+        ("anthropic_compat", "https://llm.example.test/v1", "Anthropic-compatible server (llm.example.test)"),
+        ("openai_compat", "", "OpenAI-compatible server"),
+    ],
+)
+def test_provider_label_names_the_provider_in_plain_words(method, base_url, label):
+    assert pv.provider_label(method, base_url) == label
+
+
 def test_empty_fields_remove_keys_and_empty_tables(site, config_path):
     client, _ = site
-    r = save(
-        client,
-        text__tasks__radio_script__max_output_tokens="",
-        tts__prices__checked="",
-        tts__prices__input="",
-        tts__prices__output="",
-        text__timeout_s="",
-    )
+    r = save(client, text__tasks__radio_script__max_output_tokens="", text__timeout_s="")
+    assert r.status_code == 303
+    r = save(client, tts__prices__checked="", tts__prices__input="", tts__prices__output="")
     assert r.status_code == 303
     text = config_path.read_text()
     assert "[text.tasks" not in text and "[tts.prices]" not in text and "timeout_s" not in text
@@ -250,7 +360,8 @@ def test_validation_error_writes_nothing(site, config_path, changes, message):
     assert config_path.read_bytes() == before and not ce.backups(config_path)
     assert handlers.cfg.text.timeout_s == 600  # nothing reloaded
     # the refused form keeps what was typed
-    shown = form_of(r.text)
+    [field] = changes
+    shown = form_of(r.text, job_of_field(field.replace("__", ".")))
     for key, value in changes.items():
         assert shown[key.replace("__", ".")] == value
 
@@ -272,7 +383,7 @@ def test_stale_page_is_refused(site, config_path):
     config_path.write_text(config_path.read_text() + "\n# a hand edit\n")
     data["text.timeout_s"] = "900"
     before = config_path.read_bytes()
-    r = client.post("/settings/providers", data=data, headers=FORM)
+    r = client.post("/settings/providers/text", data=data, headers=FORM)
     assert r.status_code == 400 and "changed on disk since this page was opened" in r.text
     assert config_path.read_bytes() == before
 
@@ -288,7 +399,7 @@ def test_origin_and_token_are_required(site, config_path, headers, drop_token):
     if drop_token:
         del data["token"]
     before = config_path.read_bytes()
-    r = client.post("/settings/providers", data=data, headers=headers)
+    r = client.post("/settings/providers/text", data=data, headers=headers)
     assert r.status_code == 403
     assert config_path.read_bytes() == before
 
@@ -343,7 +454,8 @@ def test_save_reloads_the_app_and_a_running_job_keeps_its_config(config_path):
     running = runner.start("digest", "manual")
     assert job.started.wait(WAIT_S)
 
-    assert save(client, text__timeout_s="900", tts__voice="Kore").status_code == 303
+    assert save(client, text__timeout_s="900").status_code == 303
+    assert save(client, tts__voice="Kore").status_code == 303
     assert handlers.cfg.text.timeout_s == 900 and handlers.checks.cfg.tts.voice == "Kore"
     assert runner.cfg.text.timeout_s == 900 and scheduler.cfg.tts.voice == "Kore"
     assert handlers.views.cfg is handlers.cfg
@@ -492,23 +604,25 @@ def tailscale_sites(tmp_path, key_file):
 def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp_path, key_file):
     path, main, local = tailscale_sites(tmp_path, key_file)
     html = main.get("/settings/providers").text
-    assert "data-providers-read-only" in html and "Edit providers from this machine" in html
-    assert "Save providers" not in html and 'name="text.model" value="google/gemini-3-flash"' in html
-    assert re.search(r'name="text\.model"[^>]*disabled', html)
-    data = form_of(html)
+    assert "data-providers-read-only" in html and "AI providers can only be changed on this computer" in html
+    # the one action that unlocks it: the same page on the local listener
+    assert 'href="http://127.0.0.1:18791/settings/providers">Open on this computer</a>' in html
+    # read only: the cards show the saved settings as text, with Test, and no form at all
+    assert "<form" not in html.split('id="providers-h"', 1)[1]
+    assert 'name="text.model"' not in html and "data-job-edit" not in html
+    assert "google/gemini-3-flash" in html and 'data-provider-test="text"' in html
+    local_html = local.get("/settings/providers").text
+    data = form_of(local_html)
     data["text.timeout_s"] = "900"
     before = path.read_bytes()
-    r = main.post("/settings/providers", data=data, headers=FORM)
+    r = main.post("/settings/providers/text", data=data, headers=FORM)
     assert r.status_code == 403 and "Edit providers from this machine" in r.text
     assert path.read_bytes() == before and not ce.backups(path)
 
     # the local listener of the same app saves
-    local_html = local.get("/settings/providers").text
-    assert "data-providers-read-only" not in local_html and "Save providers" in local_html
-    data = form_of(local_html)
-    data["text.timeout_s"] = "900"
+    assert "data-providers-read-only" not in local_html and "Save Writing" in local_html
     r = local.post(
-        "/settings/providers", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
+        "/settings/providers/text", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
     )
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
 
@@ -540,9 +654,9 @@ class FallbackHttp:
 def test_the_fallback_section_is_folded_and_empty_without_a_fallback(site):
     client, _ = site
     html = client.get("/settings/providers").text
-    data = form_of(html)
+    data = form_of(html, "tts")
     assert data["tts.fallback.provider"] == "" and data["tts.fallback.model"] == ""
-    assert "Speech fallback: not set" in html and 'data-provider-test="tts_fallback"' not in html
+    assert "Backup voice: not set" in html and 'data-provider-test="tts_fallback"' not in html
     assert "[tts.fallback]" in html and "[tts.fallback.prices]" in html
     assert "Not set" in html  # the empty choice of the fallback provider select
     assert 'placeholder="Aoede"' in html  # an empty fallback voice means the [tts] voice
@@ -567,7 +681,7 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
     fb = handlers.cfg.tts.fallback
     assert fb is not None and fb.model == "google/gemini-3.8-flash-tts" and fb.prices.output == 20.0
     html = client.get("/settings/providers").text
-    assert "Speech fallback: openai_compat" in html and 'data-provider-test="tts_fallback"' in html
+    assert "Backup voice: OpenRouter" in html and 'data-provider-test="tts_fallback"' in html
     assert "0 of 10 requests (local count)" in html  # its own counter line
     assert FAKE_KEY not in html
 
@@ -639,7 +753,7 @@ def test_the_fallback_test_without_a_fallback_says_so(site):
 
 
 def preset(client, section, preset_id, url="", **changes):
-    data = page_form(client)
+    data = page_form(client, pv.job_of(section))
     for key, value in changes.items():
         data[key.replace("__", ".")] = value
     data.update({"preset_for": section, f"preset.{section}": preset_id, f"preset_url.{section}": url})
@@ -655,10 +769,11 @@ def test_presets_are_offered_without_js(site):
     assert 'name="preset.text.tasks.digest"' not in html and 'name="preset.source_finder"' not in html
     assert '<option value="9router-local">9router (on this machine)</option>' in html
     assert "<script>" not in html  # the strict CSP: no inline script
-    # Enter in a field submits with the form's first submit button: it must save, not fill a preset
-    form = html[html.index('action="/settings/providers"') :]
-    first = re.search(r'<button[^>]*type="submit"[^>]*>', form)[0]
-    assert "data-default-save" in first and "formaction" not in first
+    # Enter in a field submits with the form's first submit button: it must save its own card, not fill a preset
+    for job in pv.JOB_IDS:
+        form = html[html.index(f'action="/settings/providers/{job}"') :]
+        first = re.search(r'<button[^>]*type="submit"[^>]*>', form)[0]
+        assert "data-default-save" in first and "formaction" not in first
 
 
 def test_9router_preset_fills_the_form_and_writes_nothing(site, config_path):
@@ -677,9 +792,10 @@ def test_9router_preset_fills_the_form_and_writes_nothing(site, config_path):
     assert data["text.model"] == "google/gemini-3-flash"  # never a model: Fetch models picks it
     assert data["text.timeout_s"] == "700"  # what was typed stays
     assert "data-preset-note" in r.text and "Nothing is saved yet" in r.text and "Fetch models" in r.text
+    assert '<details class="job-edit" data-job-edit="text" open>' in r.text  # the card of the preset stays open
 
     # the filled form saves as usual
-    r = client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
     assert r.status_code == 303
     cfg = load_config_file(config_path)
     assert (cfg.text.base_url, cfg.text.structured, cfg.text.token_param) == (
@@ -721,7 +837,7 @@ def test_anthropic_preset_removes_token_param_and_tts_preset(site):
         "https://api.anthropic.com",
         "",
     )
-    data = form_of(preset(client, "tts", "openrouter").text)
+    data = form_of(preset(client, "tts", "openrouter").text, "tts")
     assert (data["tts.provider"], data["tts.base_url"]) == ("openai_compat", "https://openrouter.ai/api/v1")
     assert data["tts.api_key_file"] == "~/.config/openrouter/api-key"
 
@@ -736,7 +852,7 @@ def test_the_tailscale_listener_refuses_a_preset(tmp_path, key_file):
     _, main, _ = tailscale_sites(tmp_path, key_file)
     html = main.get("/settings/providers").text
     assert 'name="preset.text"' not in html
-    data = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
+    data = {"token": "tok", "preset_for": "text", "preset.text": "openrouter"}
     assert main.post("/settings/providers/preset", data=data, headers=FORM).status_code == 403
 
 
@@ -865,22 +981,31 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     before = path.read_bytes()
 
     user = client("user@example.com")
-    data = form_of(user.get("/settings/providers").text)
-    data["text.base_url"] = "https://evil.example/v1"
-    r = user.post("/settings/providers", data=data, headers=origin)
+    html = user.get("/settings/providers").text
+    assert "Only an admin can change AI providers" in html and "<form" not in html.split('id="providers-h"', 1)[1]
+    token = re.search(r'name="nd-token" content="([^"]+)"', html)[1]
+    data = {"token": token, "text.base_url": "https://evil.example/v1"}
+    r = user.post("/settings/providers/text", data=data, headers=origin)
     assert r.status_code == 403 and path.read_bytes() == before
     fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
     assert user.post("/settings/providers/preset", data=fill, headers=origin).status_code == 403
 
     admin = client("admin@example.com")
+    html = admin.get("/settings/providers").text
+    assert "You can change AI providers until" in html and "data-edit-until" in html  # the window is visible
+    data = form_of(html)  # the form, opened before the password window ends
+    data["text.timeout_s"] = "900"
     clock.advance(REAUTH_S + 1)
     html = admin.get("/settings/providers").text
-    assert "Save providers" not in html and "confirm your password" in html
-    assert 'name="preset.text"' not in html
-    data = form_of(html)
-    data["text.timeout_s"] = "900"
-    r = admin.post("/settings/providers", data=data, headers=origin)
+    assert "Confirm your password to change AI providers" in html and "data-edit-until" not in html
+    assert 'name="preset.text"' not in html and "data-job-edit" not in html
+    # a save after the window: refused, but the card comes back with what was typed and the confirm button
+    r = admin.post("/settings/providers/text", data=data, headers=origin)
     assert r.status_code == 403 and path.read_bytes() == before and not ce.backups(path)
+    assert form_of(r.text)["text.timeout_s"] == "900" and "data-job-edit" in r.text
+    assert 'href="/account/confirm?next=/settings/providers"' in r.text and "press Save again" in r.text
+    assert 'action="/settings/providers/tts"' not in r.text  # only that card
+    assert 'name="preset.text"' not in r.text and "Fill fields" not in r.text  # it would answer a bare 403
     fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
     r = admin.post("/settings/providers/preset", data=fill, headers=origin)
     assert r.status_code == 403 and "Confirm your password" in r.text
@@ -888,13 +1013,36 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     r = admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
     assert r.status_code == 200  # followed back to the settings page
     html = admin.get("/settings/providers").text
-    assert "Save providers" in html and 'name="preset.text"' in html
+    assert "Save Writing" in html and 'name="preset.text"' in html
     fill = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
     assert admin.post("/settings/providers/preset", data=fill, headers=origin).status_code == 200
-    data = form_of(html)
-    data["text.timeout_s"] = "900"
-    r = admin.post("/settings/providers", data=data, headers=origin, follow_redirects=False)
+    # Save again with the form that was refused: it goes through
+    r = admin.post("/settings/providers/text", data=data, headers=origin, follow_redirects=False)
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
+
+
+def test_login_mode_shows_key_file_paths_to_admins_only(tmp_path, key_file):
+    """The same rule as the Server tab: in login mode a user who is not an admin never sees a server path."""
+    from news_digest.accounts import REAUTH_S
+
+    path, clock, client = login_sites(tmp_path, key_file)
+    user = client("user@example.com")
+    html = user.get("/settings/providers").text
+    assert str(key_file) not in html and str(tmp_path) not in html and str(path) not in html
+    assert "Key from <b>a key file</b>" in html  # the source without the path
+    handlers = user.app.app.state.handlers
+    form = handlers._provider_form(None, None, read_only="not_admin", admin=False)
+    assert not any(str(tmp_path) in v for v in form["values"].values())
+    assert not any(str(tmp_path) in v for v in form["placeholders"].values())
+    assert form["path"] is None and form["notes"] == {} and form["master_note"] is None
+
+    admin = client("admin@example.com")
+    html = admin.get("/settings/providers").text
+    assert f'Key file <b class="mono">{key_file}</b>' in html and "Key from <b>a key file</b>" not in html
+    assert form_of(html)["text.api_key_file"] == str(key_file)
+    clock.advance(REAUTH_S + 1)  # an admin without a recent password still sees them (read only)
+    html = admin.get("/settings/providers").text
+    assert f'Key file <b class="mono">{key_file}</b>' in html
 
 
 def test_the_server_tab_in_tailscale_mode(tmp_path, key_file):
