@@ -581,9 +581,15 @@ class KeyPlan:
         return bool(self.save or self.remove)
 
 
-def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: Mapping[str, str]) -> KeyPlan:
+def plan_keys(
+    form: Mapping[str, list[str]],
+    submitted: Mapping[str, str],
+    old: Mapping[str, str],
+    sections: tuple[Section, ...] = SECTIONS,
+) -> KeyPlan:
     """Read the write-only key fields of the form and make `plan.values`: the submitted provider fields changed to
-    match. `submitted` is not changed, so a refused form shows what was sent.
+    match. `submitted` is not changed, so a refused form shows what was sent. Only the key fields of `sections`
+    are read (a card save passes its own tables, so a forged `secret.<table>` of another card does nothing).
 
     - A typed key: saved as the block's entry for the block's new server; `api_key_name` names it and the key
       file is emptied.
@@ -596,7 +602,7 @@ def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: 
 
     values = dict(submitted)
     plan = KeyPlan(values=values)
-    for s in key_sections():
+    for s in (s for s in key_sections() if s in sections):
         name_field = f"{s.id}.api_key_name"
         typed = form.get(SECRET_PREFIX + s.id) or []
         value = typed[0] if len(typed) == 1 else ""

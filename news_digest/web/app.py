@@ -775,12 +775,12 @@ class App:
         return locked
 
     def _write_providers(
-        self, sha: str, values: dict[str, str], form: Mapping[str, list[str]]
+        self, sha: str, values: dict[str, str], form: Mapping[str, list[str]], job: str
     ) -> tuple[list[str], list[str], pv.KeyPlan]:
-        """Check the provider values with the load rules, save the typed keys (the write-only fields of `form`,
-        `pv.plan_keys`), back up and write config.toml, then reload the config. `sha` is the hash of the file the
-        page showed: a file changed since then is refused. Returns (errors, changed config keys, key plan);
-        nothing is written when there are errors."""
+        """Check the provider values with the load rules, save the typed keys (the write-only fields of `form` for
+        the tables of the card `job`, `pv.plan_keys`), back up and write config.toml, then reload the config. `sha`
+        is the hash of the file the page showed: a file changed since then is refused. Returns (errors, changed
+        config keys, key plan); nothing is written when there are errors."""
         path = self.cfg.path
         keys = pv.KeyPlan()
         try:
@@ -789,7 +789,7 @@ class App:
             return [str(e)], [], keys
         if not sha or sha != ce.file_sha(raw):
             return [f"{path.name} changed on disk since this page was opened; reload the page"], [], keys
-        keys = pv.plan_keys(form, values, pv.file_values(doc))
+        keys = pv.plan_keys(form, values, pv.file_values(doc), pv.JOB_IDS[job].sections)
         if keys.errors:
             return keys.errors, [], keys
         result = pv.build(doc, keys.values, path)
@@ -865,7 +865,7 @@ class App:
 
         if locked == "confirm":  # the form comes back with what was typed (never a key) and the confirm button
             return refuse([CONFIRM_PROVIDERS], status=403, edit_job=job)
-        errors, changed, keys = self._write_providers(sha, values, form)
+        errors, changed, keys = self._write_providers(sha, values, form, job)
         if errors:
             return refuse(errors)
         if not changed and not keys:
@@ -1039,7 +1039,7 @@ class App:
         if errors:
             return refuse(errors)
         # called on the event loop like the Settings save: no await between its hash check and its write
-        errors, changed, keys = self._write_providers(sha, values, key_form)
+        errors, changed, keys = self._write_providers(sha, values, key_form, "text")
         if errors:
             return refuse(errors)
         note = "provider" if changed or keys else "provider-same"
@@ -1092,7 +1092,7 @@ class App:
         values["text.model"] = model
         # with a list, keep only the models it names; without one (the fetch failed), keep the others as they are
         values["text.models"] = "\n".join([model, *(m for m in others if not ids or m in ids)])
-        errors, changed, _ = self._write_providers(sha, values, {})  # on the event loop, like the Settings save
+        errors, changed, _ = self._write_providers(sha, values, {}, "text")  # on the event loop, like the Settings save
         if errors:
             return self._setup_page(request, status=400, form="model", errors=errors)
         return RedirectResponse(f"/setup?saved={'model' if changed else 'model-same'}#model-h", status_code=303)

@@ -13,6 +13,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from news_digest import config_edit as ce
+from news_digest import keystore
 from news_digest.config import load_config_file
 from news_digest.jobs import JobRunner
 from news_digest.scheduler import Scheduler
@@ -230,15 +231,29 @@ def test_a_card_save_never_changes_another_card(site, config_path):
     client, _ = site
     before = config_path.read_text()
     data = {**page_form(client, "text"), "text.timeout_s": "900", "tts.voice": "Kore", "tts.daily_request_cap": ""}
+    data |= {"secret.tts": "sk-forged-tts-key-0000", "secret.source_finder": "sk-forged-finder-key-0000"}
     r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
-    assert r.status_code == 303
+    assert r.status_code == 303 and "providers-keys" not in r.headers["location"]
     assert config_path.read_text() == before.replace("timeout_s = 600", "timeout_s = 900")
+    store = keystore.store_path(load_config_file(config_path).data_dir)
+    assert not store.exists()  # the key fields of another card are not read either
+    # nor a "Remove the saved key" of another card
+    assert save(client, **{"secret.tts": "sk-real-tts-key-1111"}).status_code == 303
+    saved = config_path.read_text()
+    data = {**page_form(client, "text"), "secret_remove.tts": "on", "secret.tts": "sk-forged-tts-key-0000"}
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and config_path.read_text() == saved
+    assert [(k.name, k.server) for k in keystore.list_keys(store)] == [
+        ("tts", "https://generativelanguage.googleapis.com:443")
+    ]
+    before = saved
     # a voice save without the writing fields keeps them as written (they are not "emptied")
     r = client.post("/settings/providers/tts", data={**page_form(client, "tts"), "tts.voice": "Kore"}, headers=FORM,
                     follow_redirects=False)  # fmt: skip
     assert r.status_code == 303
     cfg = load_config_file(config_path)
     assert cfg.tts.voice == "Kore" and cfg.text.timeout_s == 900 and cfg.text.model == "google/gemini-3-flash"
+    assert cfg.tts.api_key_name == "tts"
     assert cfg.text_for("radio_script").max_output_tokens == 16000
 
 
@@ -990,6 +1005,7 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     assert form_of(r.text)["text.timeout_s"] == "900" and "data-job-edit" in r.text
     assert 'href="/account/confirm?next=/settings/providers"' in r.text and "press Save again" in r.text
     assert 'action="/settings/providers/tts"' not in r.text  # only that card
+    assert 'name="preset.text"' not in r.text and "Fill fields" not in r.text  # it would answer a bare 403
     fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
     r = admin.post("/settings/providers/preset", data=fill, headers=origin)
     assert r.status_code == 403 and "Confirm your password" in r.text
