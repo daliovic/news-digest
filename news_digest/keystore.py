@@ -16,9 +16,14 @@ Files:
 Where the master key comes from (the first that is set):
 1. `NEWS_DIGEST_MASTER_KEY`: the text of a master key file (lines, or several keys separated by spaces).
 2. `NEWS_DIGEST_MASTER_KEY_FILE`: the path of a master key file (a Docker secret, for example).
-3. `master.key` next to config.toml (`~/.config/news-digest/master.key` by default). It is created on the first
-   save when it does not exist. In the Docker image the config is in `/data`, so this file sits next to the data:
-   `doctor` warns about it, and docs/docker.md says how to move it to a secret.
+3. `master.key` in the folder named by `NEWS_DIGEST_MASTER_KEY_DIR`, else next to config.toml
+   (`~/.config/news-digest/master.key` by default). It is created on the first save when it does not exist and no
+   key is saved yet. The Docker image sets `NEWS_DIGEST_MASTER_KEY_DIR=/keys`, its own volume, so a backup of the
+   `/data` volume never holds it. `doctor` and Settings warn when it sits in the data folder. A hosted install
+   (Option B, later) must refuse this auto-create and require a secret or the variable.
+
+A save never makes a new master key while `keys.json` holds entries: that would orphan them. It refuses with an
+error that says to restore the master key (or remove `keys.json` and enter the keys again).
 
 A saved key is used only for the server it was saved for: a config whose `base_url` points elsewhere gets an error,
 not the key. Encryption at rest protects copies of the data folder (backups, a leaked volume). It does not protect
@@ -36,6 +41,7 @@ import json
 import os
 import re
 import secrets
+import stat
 import tempfile
 import urllib.parse
 from collections.abc import Iterator, Mapping
@@ -47,6 +53,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 ENV_MASTER_KEY = "NEWS_DIGEST_MASTER_KEY"
 ENV_MASTER_KEY_FILE = "NEWS_DIGEST_MASTER_KEY_FILE"
+ENV_MASTER_KEY_DIR = "NEWS_DIGEST_MASTER_KEY_DIR"  # where the default master.key goes (the image: /keys)
 MASTER_FILE_NAME = "master.key"
 STORE_NAME = "keys.json"
 MASTER_PREFIX = "nd-mk1"
@@ -98,6 +105,14 @@ class MasterSource:
         return str(self.path)
 
 
+@dataclass(frozen=True)
+class KeyStatus:
+    """A saved entry for a page: its info without the value, and why it cannot be used now (or None)."""
+
+    info: KeyInfo
+    problem: str | None = None
+
+
 @dataclass
 class RotateReport:
     reencrypted: list[str] = field(default_factory=list)
@@ -123,8 +138,11 @@ def server_of(url: str | None) -> str:
     return f"{scheme}://{host}:{port}"
 
 
-def default_master_path(config_path: Path) -> Path:
-    return config_path.parent / MASTER_FILE_NAME
+def default_master_path(config_path: Path, environ: Mapping[str, str] | None = None) -> Path:
+    """`master.key` in NEWS_DIGEST_MASTER_KEY_DIR when it is set, else next to config.toml."""
+    env = os.environ if environ is None else environ
+    folder = env.get(ENV_MASTER_KEY_DIR, "").strip()
+    return (Path(folder).expanduser() if folder else config_path.parent) / MASTER_FILE_NAME
 
 
 def store_path(data_dir: Path) -> Path:
@@ -195,13 +213,10 @@ def load_master(source: MasterSource, environ: Mapping[str, str] | None = None) 
 
 def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
     """Write `text` to `path` with mode 600 (a new folder gets mode 700). `exclusive`: fail when it exists.
-    Otherwise the file is replaced in one step (a temp file in the same folder, then rename)."""
+    Both ways write a temp file (mode 600, fsync) first, so a reader never sees a half-written file. `exclusive`
+    links it to `path` (fails when `path` exists, so two processes cannot both make one); otherwise it replaces
+    `path` in one step."""
     path.parent.mkdir(mode=DIR_MODE, parents=True, exist_ok=True)
-    if exclusive:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, FILE_MODE)
-        with os.fdopen(fd, "w", encoding="ascii") as f:
-            f.write(text)
-        return
     fd, tmp = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
     try:
         os.fchmod(fd, FILE_MODE)
@@ -209,22 +224,36 @@ def _write_private(path: Path, text: str, *, exclusive: bool = False) -> None:
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, path)
+        if exclusive:
+            os.link(tmp, path)
+            os.unlink(tmp)
+        else:
+            os.replace(tmp, path)
     except BaseException:
         with contextlib.suppress(OSError):
             os.unlink(tmp)
         raise
 
 
-def master_for_write(default: Path, environ: Mapping[str, str] | None = None) -> list[tuple[str, bytes]]:
-    """The master keys for a save. The default file is created when it does not exist yet; a missing file named by
-    NEWS_DIGEST_MASTER_KEY_FILE is an error (it is often a read-only secret)."""
+def master_for_write(
+    default: Path, environ: Mapping[str, str] | None = None, *, saved: int = 0
+) -> list[tuple[str, bytes]]:
+    """The master keys for a save (call it under the store lock). The default file is created when it does not
+    exist and no key is saved yet (`saved`: the entries in the store). A missing file named by
+    NEWS_DIGEST_MASTER_KEY_FILE is an error (it is often a read-only secret), and so is a missing master key
+    while entries exist: a new one would make them unreadable."""
     source = master_source(default, environ)
     keys = load_master(source, environ)
     if keys is not None:
         return keys
     if source.kind != "default":
         raise KeyStoreError(f"the master key file {source.describe()} does not exist")
+    if saved:
+        raise KeyStoreError(
+            f"keys.json holds {saved} saved key{'s' if saved != 1 else ''} but there is no master key at "
+            f"{source.describe()}: restore that file (or set {ENV_MASTER_KEY_FILE}), or remove keys.json and enter "
+            "the keys again"
+        )
     assert source.path is not None
     try:
         _write_private(source.path, new_master_line() + "\n", exclusive=True)
@@ -350,9 +379,9 @@ def save_key(
     if not NAME.fullmatch(name):
         raise KeyStoreError(f"{name!r} is not a valid key name")
     value = check_value(value)
-    masters = master_for_write(master_default, environ)
-    with _locked(store):
+    with _locked(store):  # the masters are read under the lock, so a rotation cannot change them meanwhile
         entries = _read_store(store)
+        masters = master_for_write(master_default, environ, saved=len(entries))
         entries[name] = _encrypt(masters[0], name, server, value)
         _write_store(store, entries)
     e = entries[name]
@@ -383,6 +412,50 @@ def key_info(store: Path, name: str) -> KeyInfo | None:
     return KeyInfo(name, e["server"], e["kid"], e["saved_at"]) if e else None
 
 
+def key_status(
+    store: Path, master_default: Path, name: str, environ: Mapping[str, str] | None = None
+) -> KeyStatus | None:
+    """The entry for a page, or None when there is none. It is decrypted (the value is dropped) to tell whether the
+    current master key reads it."""
+    try:
+        entry = _read_store(store).get(name)
+    except KeyStoreError as e:
+        return KeyStatus(KeyInfo(name, "", "", ""), str(e))
+    if entry is None:
+        return None
+    info = KeyInfo(name, entry["server"], entry["kid"], entry["saved_at"])
+    source = master_source(master_default, environ)
+    try:
+        masters = load_master(source, environ)
+        if masters is None:
+            return KeyStatus(info, f"no master key at {source.describe()}, so it cannot be read")
+        _decrypt(entry, name, masters, source.describe())
+    except KeyStoreError as e:
+        return KeyStatus(info, str(e))
+    return KeyStatus(info)
+
+
+def master_note(master_default: Path, data_dir: Path, environ: Mapping[str, str] | None = None) -> str | None:
+    """A warning about where the master key is (for doctor and Settings), or None. Only a file source is checked:
+    a master key in the data folder is copied with every backup of it, and a file group or others can read."""
+    source = master_source(master_default, environ)
+    if source.path is None or not source.path.exists():
+        return None
+    try:
+        mode = stat.S_IMODE(source.path.stat().st_mode)
+        where, data = source.path.resolve(), data_dir.resolve()
+    except OSError:
+        return None
+    if mode & 0o077:
+        return f"Group or others can read the master key {source.path}. Run: chmod 600 {source.path}"
+    if where.parent == data or data in where.parents:
+        return (
+            f"The master key {source.path} is in the data folder, so a copy of the data folder holds the saved keys "
+            "and the key that opens them. Move it out (docs/docker.md, \"Master key\")."
+        )
+    return None
+
+
 def read_key(ref: KeyRef, environ: Mapping[str, str] | None = None) -> str:
     """The saved key of `ref`. Raises KeyStoreError when it is missing, was saved for another server, or does not
     decrypt."""
@@ -409,40 +482,52 @@ def rotate(
 
     `new`: first add a new master key at the top of the master key file, and after the re-encryption remove the
     old keys from it. Only for a file source (default or NEWS_DIGEST_MASTER_KEY_FILE); with the environment
-    variable, put the new key first in the variable, restart, and run `rotate` without `new`."""
+    variable, put the new key first in the variable, restart, and run `rotate` without `new`.
+
+    The whole rotation holds the store lock, so a save cannot write an entry with an old master key meanwhile.
+    Each step replaces one file in one step and the old master keys stay until the last step, so a crash at any
+    point leaves every entry readable; running `rotate` again finishes it."""
     report = RotateReport()
     source = master_source(master_default, environ)
-    if new:
-        if source.kind == "env":
-            raise KeyStoreError(
-                f"the master key comes from {ENV_MASTER_KEY}: put a new key first in it (make one with "
-                "`news-digest keys new-master PATH`), then run `news-digest keys rotate` without --new"
-            )
-        assert source.path is not None
-        old = load_master(source, environ) or []
-        line = new_master_line()
-        report.new_kid = line.split(":")[1]
-        lines = [line] + [f"{MASTER_PREFIX}:{kid}:{_b64url(key)}" for kid, key in old]
-        try:
-            _write_private(source.path, "\n".join(lines) + "\n")
-        except OSError as e:
-            raise KeyStoreError(f"cannot write the master key {source.describe()} ({e.strerror})") from None
-    masters = load_master(source, environ)
-    if masters is None:
-        raise KeyStoreError(f"no master key at {source.describe()}")
+    if new and source.kind == "env":
+        raise KeyStoreError(
+            f"the master key comes from {ENV_MASTER_KEY}: put a new key first in it (make one with "
+            "`news-digest keys new-master PATH`), then run `news-digest keys rotate` without --new"
+        )
     with _locked(store):
+        if new:
+            assert source.path is not None
+            old = load_master(source, environ) or []
+            line = new_master_line()
+            report.new_kid = line.split(":")[1]
+            lines = [line] + [f"{MASTER_PREFIX}:{kid}:{_b64url(key)}" for kid, key in old]
+            _write_master(source, "\n".join(lines) + "\n")
+        masters = load_master(source, environ)
+        if masters is None:
+            raise KeyStoreError(f"no master key at {source.describe()}")
         entries = _read_store(store)
         for name, entry in entries.items():
             value = _decrypt(entry, name, masters, source.describe())
             entries[name] = _encrypt(masters[0], name, entry["server"], value)
             report.reencrypted.append(name)
         if entries:
-            _write_store(store, entries)
-    if new and source.path is not None and len(masters) > 1:
-        report.dropped = [kid for kid, _ in masters[1:]]
-        kid, key = masters[0]
-        _write_private(source.path, f"{MASTER_PREFIX}:{kid}:{_b64url(key)}\n")
+            try:
+                _write_store(store, entries)
+            except OSError as e:
+                raise KeyStoreError(f"cannot write {store} ({e.strerror})") from None
+        if new and len(masters) > 1:
+            report.dropped = [kid for kid, _ in masters[1:]]
+            kid, key = masters[0]
+            _write_master(source, f"{MASTER_PREFIX}:{kid}:{_b64url(key)}\n")
     return report
+
+
+def _write_master(source: MasterSource, text: str) -> None:
+    assert source.path is not None
+    try:
+        _write_private(source.path, text)
+    except OSError as e:
+        raise KeyStoreError(f"cannot write the master key {source.describe()} ({e.strerror})") from None
 
 
 def _b64url(key: bytes) -> str:

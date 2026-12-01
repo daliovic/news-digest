@@ -16,7 +16,9 @@ services:
       - "127.0.0.1:8765:8765"        # this machine only: a reverse proxy on the host gives HTTPS
     volumes:
       - data:/data                   # config.toml, accounts, runs, episodes and caches
+      - keys:/keys                   # only the master key of the saved keys; back it up apart from data
       - ./secrets:/run/secrets:ro    # key files, read only; point api_key_file at /run/secrets/<name>
 
 volumes:
   data:
+  keys:

@@ -276,7 +276,7 @@ def _check_master_key(cfg: Config, p: Probes) -> list[Check]:
         entries = keystore.list_keys(store)
     except keystore.KeyStoreError as e:
         return [Check(FAIL, "saved keys", str(e))]
-    source = keystore.master_source(keystore.default_master_path(cfg.path), p.environ)
+    source = keystore.master_source(keystore.default_master_path(cfg.path, p.environ), p.environ)
     if not entries and source.kind == "default" and not (source.path and source.path.exists()):
         return [Check(INFO, "master key", "no saved keys yet (the master key is made on the first save)")]
     try:
@@ -286,24 +286,9 @@ def _check_master_key(cfg: Config, p: Probes) -> list[Check]:
     if masters is None:
         return [Check(FAIL, "master key", f"{source.describe()} does not exist, so the saved keys cannot be read")]
     detail = f"{source.describe()}, {len(entries)} saved key{'s' if len(entries) != 1 else ''}"
-    if source.path is not None:
-        try:
-            mode = stat.S_IMODE(source.path.stat().st_mode)
-        except OSError:
-            mode = 0
-        if mode & 0o077:
-            return [Check(WARN, "master key", f"{detail}; group or others can read it, run: chmod 600 {source.path}")]
-        data = cfg.data_dir.resolve()
-        where = source.path.resolve()
-        if where.parent == data or data in where.parents:
-            return [
-                Check(
-                    WARN,
-                    "master key",
-                    f"{detail}; it is in the data folder, so a copy of the data folder holds the keys and the "
-                    f'master key together. Move it out (docs/docker.md, "Master key")',
-                )
-            ]
+    note = keystore.master_note(keystore.default_master_path(cfg.path, p.environ), cfg.data_dir, p.environ)
+    if note:
+        return [Check(WARN, "master key", f"{detail}. {note}")]
     return [Check(OK, "master key", detail)]
 
 

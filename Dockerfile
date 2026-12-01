@@ -34,17 +34,19 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid "${GID}" app \
     && useradd --no-log-init --uid "${UID}" --gid app --home-dir /data --no-create-home --shell /usr/sbin/nologin app \
-    && mkdir -m 700 /data \
-    && chown app:app /data
+    && mkdir -m 700 /data /keys \
+    && chown app:app /data /keys
 COPY --from=build /app/.venv /app/.venv
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONUNBUFFERED=1 \
     NEWS_DIGEST_CONFIG=/data/config.toml \
     NEWS_DIGEST_CONTAINER=1 \
+    NEWS_DIGEST_MASTER_KEY_DIR=/keys \
     HOME=/data
 USER app
 WORKDIR /data
-VOLUME ["/data"]
+# /keys holds only the master key of the saved provider keys, apart from /data so a backup of /data never has it.
+VOLUME ["/data", "/keys"]
 EXPOSE 8765
 # /healthz needs no login. The port is [server] port (8765 unless you change it in the config).
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \

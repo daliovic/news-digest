@@ -497,13 +497,20 @@ database. Backup is one copy of the two folders.
   `[text]`; for gemini TTS: the Gemini URL) is another server gets an error, never the key. A save that changes a
   block's server without a new key removes the block's saved key; a preset that changes the server empties it.
 - **Master key**: `NEWS_DIGEST_MASTER_KEY` (the key text), else the file named by `NEWS_DIGEST_MASTER_KEY_FILE`,
-  else `master.key` next to config.toml, which the first save creates (mode 600, folder 700). A file named by the
+  else `master.key` in `NEWS_DIGEST_MASTER_KEY_DIR` (the image sets `/keys`, its own volume), else `master.key`
+  next to config.toml. The first save creates it (a temp file of mode 600, then a hard link, so two processes cannot
+  both make one; folder 700), but never while `keys.json` holds entries: a new master key would orphan them, so the
+  save is refused with "restore the master key, or remove keys.json". A hosted install (Option B) must refuse this
+  auto-create and require a secret or the variable. A file named by the
   variable is never created (it is often a read-only secret). The file holds lines `nd-mk1:<id>:<32 bytes,
   base64url>`: the first encrypts, the others only decrypt. `news-digest keys rotate --new` adds a new first line,
   encrypts every entry again and drops the old lines; `keys rotate` alone re-encrypts with the first key (for a
   key in the variable: put the new key first, restart, rotate). `keys list` shows names, servers, ids and dates,
-  never values. `doctor` decrypts each named key (the value is dropped), names the master key source, and warns
-  when the master key is in the data folder or readable by group or others.
+  never values. `rotate` holds the store lock from start to end (a save loads the master keys under the same lock),
+  and every step replaces one file, with the old master keys kept until the last step, so a crash leaves the store
+  readable. `doctor` decrypts each named key (the value is dropped), names the master key source, and warns when the
+  master key is in the data folder or readable by group or others; Settings > Providers shows the same warning and,
+  per block, a saved key that the current master key cannot read.
 - **Limit**: encryption at rest protects copies of the data folder (backups, a leaked volume or disk image) as long
   as the master key is not copied with it. It does not protect against someone who controls the running app or
   the account it runs as: the app must decrypt the keys to use them.
@@ -577,7 +584,7 @@ Docker image ([docs/docker.md](docker.md)):
 - `HEALTHCHECK` calls `GET /healthz` on `127.0.0.1:8765`, so the container keeps `[server] port = 8765`.
 - Keys: saved in Settings (encrypted in `/data/keys.json`), files in a folder mounted read only at `/run/secrets`
   (`api_key_file`), or `api_key_env` with an env file. Never in `compose.yaml` or the image. The master key of the
-  saved keys is `/data/master.key` unless `NEWS_DIGEST_MASTER_KEY_FILE` names a secret (docs/docker.md, "Master
+  saved keys is `/keys/master.key` (its own volume) unless `NEWS_DIGEST_MASTER_KEY_FILE` names a secret (docs/docker.md, "Master
   key"); doctor warns while it is in `/data`.
 - `compose.yaml`: one service, the volume, the port on `127.0.0.1` only, `restart: unless-stopped`, `init: true`.
 - Not supported in the image: `claude_cli` and `codex_cli` (their CLIs and logins are not in it). Doctor fails

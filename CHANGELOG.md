@@ -11,7 +11,8 @@ All notable changes to this project are listed here. The format follows
 - Saved provider keys: each provider block in Settings > Providers has a write-only API key field. A typed key is saved
   encrypted (AES-256-GCM) in `keys.json` in the data folder, never in config.toml and never shown again; config
   names it with the new `api_key_name`. The master key comes from `NEWS_DIGEST_MASTER_KEY`, then
-  `NEWS_DIGEST_MASTER_KEY_FILE`, then `master.key` next to config.toml (made on the first save). A saved key is
+  `NEWS_DIGEST_MASTER_KEY_FILE`, then `master.key` in `NEWS_DIGEST_MASTER_KEY_DIR` or next to config.toml (made on the first save, never while
+  keys are saved; the Docker image keeps it in its own `/keys` volume). A saved key is
   used only for the server it was saved for, and a block whose server changes loses it. New command
   `news-digest keys` (`list`, `rotate [--new]`, `new-master PATH`); `news-digest doctor` checks saved keys and
   warns when the master key sits in the data folder. Key files and key variables work as before

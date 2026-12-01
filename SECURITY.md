@@ -42,7 +42,7 @@ matter most:
 - Keys live in key files (mode 600), environment variables, or the encrypted key store (`keys.json`, AES-256-GCM,
   for keys typed in Settings), never in the config file. A saved key is write only in the pages and is used only for
   the server it was saved for. Keys must never show up in logs, run files, events or pages. The store's master key
-  is kept outside the data folder (except by default in Docker, where `doctor` warns). Known limit: encryption at
+  is kept outside the data folder (in Docker, in its own `/keys` volume); `doctor` and Settings warn when it is not. Known limit: encryption at
   rest protects copies of the data folder, not a running app or account that an attacker controls.
 - The app fetches article pages, so it must refuse loopback, private and link-local addresses (also after a
   redirect).
