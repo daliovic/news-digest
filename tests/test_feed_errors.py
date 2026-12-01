@@ -260,18 +260,23 @@ def record_runs(data_dir, outcomes_per_run):
     return conn
 
 
+def source_row(html, name):
+    """The <li> of one source in the Settings > Sources list."""
+    start = html.rindex("<li", 0, html.index(f'data-source-row="{name}"'))
+    return html[start : html.index("</li>", start)]
+
+
 def test_settings_flags_a_source_that_keeps_failing(data_dir):
     record_runs(data_dir, [{BROKEN: "HTTP 404", GNEWS: "asked to wait"}] * 2 + [{BROKEN: HOSTILE, GNEWS: None}]).close()
     html = site_for(data_dir).get("/settings/sources").text
-    block = html[
-        html.index("data-failing-sources") : html.index('<div class="form-foot">', html.index("data-failing-sources"))
-    ]
-    text = text_of(block)
-    assert "1 source failed in the last 3 or more runs in a row" in text
-    assert f"{BROKEN} : failed in the last 3 runs in a row" in text
-    assert 'href="/r/2026-11-03-0800/feed-errors"' in block
-    assert "<script>" not in block and "&lt;script&gt;" in block  # the last error is escaped
-    assert GNEWS not in block  # it worked again in the last run
+    summary = html[html.index("data-failing-sources") : html.index("</p>", html.index("data-failing-sources"))]
+    assert "1 source failed in the last 3 or more runs in a row" in text_of(summary)
+    row = source_row(html, BROKEN)
+    assert 'data-state="failed"' in row and "is-failing" in row
+    assert "Failed in the last 3 runs in a row:" in text_of(row)
+    assert 'href="/r/2026-11-03-0800/feed-errors"' in row
+    assert "<script>" not in row and "&lt;script&gt;" in row  # the last error is escaped
+    assert 'data-state="ok"' in source_row(html, GNEWS)  # it worked again in the last run
 
 
 def test_settings_does_not_flag_short_streaks_or_sources_no_longer_fetched(data_dir):
@@ -346,12 +351,12 @@ def test_names_that_clean_would_change_are_flagged_and_listed(tmp_path):
 
     escaped = ("Le  Monde", "Tom&amp;amp;Co", "Ars &lt;Tech&gt;")
     html = site.get("/settings/sources").text
-    block = html[
-        html.index("data-failing-sources") : html.index('<div class="form-foot">', html.index("data-failing-sources"))
-    ]
+    assert "3 sources failed in the last 3 or more runs in a row" in text_of(html)
     for name in escaped:
-        assert f"<strong>{name}</strong>: failed in the last 3 runs in a row" in block
-    assert "<Tech>" not in block
+        row = source_row(html, name)
+        assert f'<div class="row-title">{name}</div>' in row
+        assert "Failed in the last 3 runs in a row" in row
+    assert "<Tech>" not in html
 
     page = site.get(f"/r/{V2_RUN}/feed-errors").text
     for name in escaped:

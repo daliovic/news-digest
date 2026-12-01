@@ -3,7 +3,8 @@
 The digest pipeline calls `record()` once per run, after a fetch that was not cancelled, with the outcome of
 each source it read (`pipeline.brief.source_outcomes`). A source with an error gets one more failed run in a
 row; a source read without an error loses its row. Sources that were not read (muted, Reddit skipped) keep
-their row as it is. Settings shows the sources with at least FAILING_RUNS failed runs in a row.
+their row as it is. Settings > Sources shows each row's streak in its source list, and counts the sources with at
+least FAILING_RUNS failed runs in a row.
 """
 
 import sqlite3

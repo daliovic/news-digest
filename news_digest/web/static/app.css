@@ -722,3 +722,35 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
 .auth-card { display: flex; flex-direction: column; gap: var(--space-4); }
 .auth-card .form-foot { margin-top: 0; }
 .sidebar-foot .logout { padding: 2px 4px; }
+
+/* Settings > Sources: the source list (grouped by section) and the folded JSON editor. */
+.src-notes > * + * { margin-top: var(--space-2); }
+.src-notes .form-errors { margin-bottom: 0; }
+.src-section { padding: var(--space-2) var(--space-5); font-size: 12.5px; font-weight: 600; color: var(--text-3);
+  text-transform: uppercase; letter-spacing: 0.04em; background: var(--surface-2); border-top: 1px solid var(--border); }
+.card-head.pad + .src-section { border-top: 0; }
+.src-list > li { border-top: 1px solid var(--border); }
+.src-list form { margin: 0; }
+.src-row.is-muted .row-title { color: var(--text-3); text-decoration: line-through; }
+.src-error { color: var(--watch-fg); overflow-wrap: anywhere; }
+.src-error .icon { vertical-align: -2px; margin-inline-end: 4px; }
+.src-error a { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.src-row.is-failing .src-error { font-weight: 500; }
+.tag { font-size: 11.5px; color: var(--text-2); border: 1px solid var(--border-strong); border-radius: var(--radius-pill);
+  padding: 0 7px; }
+.fold > summary { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-4) var(--space-5);
+  cursor: pointer; list-style: none; font-size: 14px; font-weight: 600; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary .icon { transition: transform 0.15s; color: var(--text-3); }
+.fold[open] > summary .icon { transform: rotate(90deg); }
+.fold > summary .hint { font-weight: 400; color: var(--text-3); font-size: 13px; margin-inline-start: auto; text-align: end; }
+.fold > .fold-body { padding: 0 var(--space-5) var(--space-5); }
+@media (max-width: 640px) {
+  .src-section { padding-inline: var(--space-4); }
+  .fold > summary { flex-wrap: wrap; padding: var(--space-3) var(--space-4); }
+  .fold > summary .hint { margin-inline-start: 22px; text-align: start; width: 100%; }
+  .fold > .fold-body { padding: 0 var(--space-4) var(--space-4); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .fold > summary .icon { transition: none; }
+}

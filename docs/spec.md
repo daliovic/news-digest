@@ -491,7 +491,8 @@ WAL mode. Migrations are numbered SQL files run on start.
 
 `window`, `schedule_enabled`, `schedule_time` (`HH:MM`), `radio_auto` (bool), `music` (one of the bundled tracks or
 the config path), edited in Settings > General; `muted_sources` and `muted_topics` (lists), edited in Settings >
-Feedback (and the "Mute" button of a digest item). Defaults come from config; a value in prefs wins over config.
+Feedback (and the "Mute" button of a digest item; `muted_sources` also by the Mute and Unmute buttons of Settings >
+Sources). Defaults come from config; a value in prefs wins over config.
 `schedule_enabled` and `schedule_time` have no config keys: their built-in defaults are off and `08:00`. The daily
 run time is checked only when the daily run is on; with it off, a missing or bad time keeps the saved one.
 
@@ -549,7 +550,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
-| `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
+| `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources`, `POST /settings/sources/mute`, `POST /settings/sources/unmute` | the settings forms (mute and unmute: field `source`, section 6, Sources); a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
@@ -645,6 +646,34 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     episode after each digest and the music; when `[radio] enabled` is false the group is replaced by one line
     that says how to turn radio on, and the form sends the saved radio choices back as hidden fields so a save keeps
     them. Appearance (its own card, no form): the theme, which changes at once and is kept by this browser only.
+  - **Sources**: a list of the sources in `sources.json`, grouped by section in file order (a section with no
+    source is not shown). Each row has the source name, its type (RSS, Hacker News, Lobsters, Reddit), its status
+    and a Mute or Unmute button. The status is, in this order: "Muted" (the name is in `muted_sources`, without
+    case, as a run matches it; the row is struck through); failed, from the `source_failures` row (4.3) of any
+    streak ("Failed in the last N runs in a row" and the last error, linked to that run's feed errors page; a
+    streak of 3 or more, `FAILING_RUNS` in `store/source_failures.py`, is shown stronger); else the outcome in
+    the newest run folder with a readable `raw.json` (with or without a digest): "OK in the last run, N items"
+    (`counts`, the items kept after the window and duplicates), "Failed in the last run" with its error, or "Not
+    read in the last run" (`not_read`, a subreddit while Reddit is not set up); else "Not in the last run" (a new
+    source, or no run yet). A failure row wins over the newest `raw.json`, because a newer run without a failure
+    row for the source can only be a cancelled fetch, which says nothing about it. The page makes no network call.
+    Above the list: the form errors of a refused mute, one quiet note when `sources.json` has subreddits and
+    config has no `[reddit]` table ("N subreddits skipped: Reddit is not set up", with a link to the GitHub page
+    of `docs/reddit-setup.md`; the app has no docs route), and one line with the number of sources that failed in
+    the last 3 or more runs in a row (only sources still in `sources.json` and not muted; one or two failures are
+    often a short outage). A source read again without an error loses its failure row and starts from 0; a
+    cancelled fetch, a muted source and a subreddit not read change nothing.
+    Mute (`POST /settings/sources/mute`, field `source`) takes only a name of `sources.json` (so a typo cannot
+    mute nothing; outlets are muted from a digest item) and adds it to `muted_sources`, like the digest's Mute
+    button. Unmute (`POST /settings/sources/unmute`) removes every entry equal to the name without case. Both are
+    plain forms with the page token (no JS needed) and redirect to the tab with a saved notice; anyone who may
+    use Settings may use them, as the muted list of Feedback (login mode: users too, the page shows no server
+    paths). Below the list: "Find new sources" with a "Find sources" button (it opens the confirm page, section
+    10) and the pending proposals, each with its feed title, URL (as text, not a link), area, language, recent
+    items, the model's reason, a section select and Accept and Reject buttons. Last, "Edit sources.json
+    (advanced)": the JSON editor (`POST /settings/sources`, unchanged) folded in a `<details>`. It opens by itself
+    when there is something to fix: no `sources.json`, a file that does not pass the checks, or a refused save.
+    A small "Add a feed" form is planned for later. (Daly, 2026-12-02, Settings redesign PR 9.)
   - **Feedback**: the muted sources and topics form (`POST /settings/mutes`, one per line) and recent feedback
     with Undo per event.
   - **Server** (read only): where the app listens ("Listens on": `bind:port`, "all addresses" for `0.0.0.0`; in
@@ -655,7 +684,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     server details"; Daly, 2026-12-01), the restart notice when
     the file's `[server]`, `data_dir` or `timezone` differ from the running ones, and a pointer to
     `news-digest doctor`. These change only by hand, then a restart.
-  - The other content: profile and sources editors, the
+  - The other content: the profile editor, the
   provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
   one line per provider when a fallback is set), and for API
@@ -663,18 +692,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   environment variable name; a key file that does not exist, or that group or others can read, shows a warning next to its field.
   The provider block shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
   provider form is read only too, and in login mode it needs an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
-  field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
-  table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the
-  GitHub page of `docs/reddit-setup.md` (the app has no docs route).
-  The sources card also flags each source that failed in the last 3 or more runs in a row (`FAILING_RUNS` in
-  `store/source_failures.py`, a constant: one or two failures are often a short outage), with the number of runs
-  and its last error, linked to that run's feed errors page. The count comes from the `source_failures` table
-  (4.3), which each run updates after its fetch, so the page reads no run files and makes no network call. A
-  source read again without an error is no longer flagged and starts from 0. A cancelled fetch, a muted source and
-  a subreddit not read (Reddit skipped) change nothing. Only sources still in `sources.json` and not muted are shown.
-  The sources card also has a "Find sources" button (it opens the confirm page, section 10) and the list of
-  pending proposals, each with its feed title, URL (as text, not a link), area, language, recent items, the
-  model's reason, a section select and Accept and Reject buttons. The provider form has a `[source_finder]`
+  field, even when the file fails the checks. The provider form has a `[source_finder]`
   block with its own "Test" button. Every block with a model field has a "Fetch models" button (section 3,
   "Model lists").
 - **About**: version, MIT license, music credits with links, a note on third-party content.

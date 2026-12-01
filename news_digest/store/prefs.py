@@ -58,6 +58,15 @@ def add_muted(conn: sqlite3.Connection, kind: str, value: str) -> list[str]:
     return current
 
 
+def remove_muted(conn: sqlite3.Connection, kind: str, value: str) -> list[str]:
+    """Remove one source or topic from its muted list (case-insensitive, every copy). Returns the new list."""
+    current = muted_list(conn, kind)
+    kept = [v for v in current if v.strip().lower() != value.strip().lower()]
+    if kept != current:
+        set_pref(conn, MUTE_KINDS[kind], kept)
+    return kept
+
+
 def clean_entry(value: object) -> str | None:
     """One muted source or topic: one line of text, control characters removed, spaces joined, at most
     MAX_MUTE_CHARS characters. None when nothing is left or it is too long."""

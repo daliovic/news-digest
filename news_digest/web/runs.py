@@ -66,6 +66,19 @@ class RunStore:
         """The run's raw.json, or None when it is missing or broken."""
         return _dict_or_none(self._json(self.run_dir(run_id) / "raw.json"))
 
+    def latest_raw(self) -> tuple[str, dict] | None:
+        """(run id, raw.json) of the newest run folder with a readable raw.json, with or without a digest (a run
+        that failed after its fetch counts). The source list of Settings > Sources reads its outcomes."""
+        try:
+            entries = list(self.runs_dir.iterdir())
+        except OSError:
+            return None
+        for run_id in sorted((p.name for p in entries if RUN_ID.fullmatch(p.name)), reverse=True):
+            raw = self.raw(run_id)
+            if raw is not None and isinstance(raw.get("counts"), dict):
+                return run_id, raw
+        return None
+
     def files(self, run_id: str) -> RunFiles | None:
         """All files a digest page needs, or None when the run has no readable digest.json."""
         folder = self.run_dir(run_id)
