@@ -92,9 +92,21 @@ def site(config_path):
     return make_site(config_path)
 
 
-def form_of(html: str) -> dict[str, str]:
-    """The provider form as the page shows it (inputs, selects and textareas), like a browser would send it."""
-    start = html.index('action="/settings/providers"')
+FIELD_JOBS = {s.name(f): pv.job_of(s.id) for s, f in pv.all_fields()}
+
+
+def job_of_field(name: str) -> str:
+    """The card (job) a form field belongs to: a config field, or `secret.<table>` / `secret_remove.<table>` /
+    `preset.<table>` / `preset_url.<table>` of one table."""
+    if name in FIELD_JOBS:
+        return FIELD_JOBS[name]
+    return pv.job_of(name.split(".", 1)[1])
+
+
+def form_of(html: str, job: str = "text") -> dict[str, str]:
+    """The form of one AI providers card as the page shows it (inputs, selects and textareas), like a browser
+    would send it."""
+    start = html.index(f'action="/settings/providers/{job}"')
     part = html[start : html.index("</form>", start)]
     out = {}
     for m in re.finditer(r'<input class="[^"]*" id="[^"]*" name="([^"]+)" value="([^"]*)"', part):
@@ -109,15 +121,26 @@ def form_of(html: str) -> dict[str, str]:
     return out
 
 
-def page_form(client) -> dict[str, str]:
-    return form_of(client.get("/settings/providers").text)
+def all_forms(html: str) -> dict[str, str]:
+    """The fields of every card form on the page."""
+    return {k: v for job in pv.JOB_IDS for k, v in form_of(html, job).items()}
 
 
-def save(client, **changes):
-    data = page_form(client)
-    for key, value in changes.items():
-        data[key.replace("__", ".")] = value
-    return client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+def page_form(client, job: str = "text") -> dict[str, str]:
+    return form_of(client.get("/settings/providers").text, job)
+
+
+def save(client, job: str | None = None, **changes):
+    """Save one card with `changes` (`text__timeout_s` for `text.timeout_s`). The card is the one of the changed
+    fields (they must all belong to one card), or `job`."""
+    names = [key.replace("__", ".") for key in changes]
+    jobs = {job_of_field(n) for n in names}
+    job = job or (jobs.pop() if len(jobs) == 1 else "text")
+    assert not jobs or jobs == {job}, f"fields of several cards: {names}"
+    data = page_form(client, job)
+    for name, value in zip(names, changes.values(), strict=True):
+        data[name] = value
+    return client.post(f"/settings/providers/{job}", data=data, headers=FORM, follow_redirects=False)
 
 
 # --- the page ---------------------------------------------------------------------------------------------
@@ -492,23 +515,25 @@ def tailscale_sites(tmp_path, key_file):
 def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp_path, key_file):
     path, main, local = tailscale_sites(tmp_path, key_file)
     html = main.get("/settings/providers").text
-    assert "data-providers-read-only" in html and "Edit providers from this machine" in html
-    assert "Save providers" not in html and 'name="text.model" value="google/gemini-3-flash"' in html
-    assert re.search(r'name="text\.model"[^>]*disabled', html)
-    data = form_of(html)
+    assert "data-providers-read-only" in html and "AI providers can only be changed on this computer" in html
+    # the one action that unlocks it: the same page on the local listener
+    assert 'href="http://127.0.0.1:18791/settings/providers">Open on this computer</a>' in html
+    # read only: the cards show the saved settings as text, with Test, and no form at all
+    assert "<form" not in html.split('id="providers-h"', 1)[1]
+    assert 'name="text.model"' not in html and "data-job-edit" not in html
+    assert "google/gemini-3-flash" in html and 'data-provider-test="text"' in html
+    local_html = local.get("/settings/providers").text
+    data = form_of(local_html)
     data["text.timeout_s"] = "900"
     before = path.read_bytes()
-    r = main.post("/settings/providers", data=data, headers=FORM)
+    r = main.post("/settings/providers/text", data=data, headers=FORM)
     assert r.status_code == 403 and "Edit providers from this machine" in r.text
     assert path.read_bytes() == before and not ce.backups(path)
 
     # the local listener of the same app saves
-    local_html = local.get("/settings/providers").text
-    assert "data-providers-read-only" not in local_html and "Save providers" in local_html
-    data = form_of(local_html)
-    data["text.timeout_s"] = "900"
+    assert "data-providers-read-only" not in local_html and "Save Writing" in local_html
     r = local.post(
-        "/settings/providers", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
+        "/settings/providers/text", data=data, headers={"Origin": "http://127.0.0.1:18791"}, follow_redirects=False
     )
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
 
@@ -639,7 +664,7 @@ def test_the_fallback_test_without_a_fallback_says_so(site):
 
 
 def preset(client, section, preset_id, url="", **changes):
-    data = page_form(client)
+    data = page_form(client, pv.job_of(section))
     for key, value in changes.items():
         data[key.replace("__", ".")] = value
     data.update({"preset_for": section, f"preset.{section}": preset_id, f"preset_url.{section}": url})

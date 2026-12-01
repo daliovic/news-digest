@@ -485,6 +485,30 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .provider-fields summary .help { font-weight: 400; }
 .provider-fixed { margin-top: var(--space-3); }
 
+/* Settings > AI providers: one card per AI job (Writing, Voice, Finding sources). The header shows the saved
+   settings in words; "Change" opens the card's own form and Save. A banner above the cards says why they are read
+   only, with the one action that unlocks them. */
+.lede-sm { margin: calc(-1 * var(--space-2)) 0 var(--space-4); font-size: 14px; color: var(--text-2); }
+.banner { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4); border-radius: var(--radius); background: var(--watch-bg);
+  color: var(--watch-fg); font-size: 14px; }
+.banner > .icon { flex: none; }
+.banner .text { flex: 1 1 260px; }
+.banner .text b { display: block; color: var(--text); font-weight: 600; }
+.banner.info { background: var(--surface-2); color: var(--text-2); }
+.ai-job + .ai-job { margin-top: var(--space-4); }
+.ai-job .row-title { font-weight: 600; font-size: 16px; }
+.job-sub { font-size: 13px; color: var(--text-3); margin-top: 1px; }
+.ai-job .provider .kv { margin-top: var(--space-2); }
+.state-ok { display: inline-flex; align-items: center; gap: 4px; color: var(--ok-fg); }
+.job-edit { border-top: 1px solid var(--border); }
+.job-edit > summary { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; cursor: pointer;
+  padding: var(--space-3) var(--space-5); list-style: none; }
+.job-edit > summary::-webkit-details-marker { display: none; }
+.job-edit > summary .btn { pointer-events: none; }
+.job-edit .form-foot { margin-top: 0; border-top: 1px solid var(--border); }
+.confirm-again { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+
 /* Settings tab bar: one link per sub-page. It wraps to a second line on a narrow screen, so every tab stays in
    view (a row that scrolls sideways hid the last tabs with no sign that it scrolls). */
 .tabs { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); border-bottom: 1px solid var(--border); }
@@ -566,6 +590,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
   .provider { grid-template-columns: auto minmax(0, 1fr); padding: var(--space-4); }
   .provider > .btn { grid-column: 2; justify-self: start; }
   .provider .result { grid-column: 1 / -1; }
+  .job-edit > summary { padding-inline: var(--space-4); }
 }
 
 @media (prefers-reduced-motion: reduce) {
