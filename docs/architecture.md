@@ -125,10 +125,10 @@ tests/
   link to the run page. The provider and model writes follow the provider rules of section 7 (local listener in
   tailscale mode; an admin with a fresh password in login mode); the example copy and the profile follow the
   profile rules. **The rule**: `/` sends the browser to `/setup` (303) only while there is no digest yet and the
-  install is not set up. Set up means, from the files and the config only (no network call, no decryption):
+  install is not set up. Set up means, from the files and the config only (no network call):
   `profile.md` has text, `sources.json` exists, and `[text]` can run: `claude_cli` or `codex_cli` with its command
   on the PATH (never in the Docker image), or an API method whose key variable is set, or whose saved key is in
-  the store for the same server, or whose key file is a non-empty file, or that names no key at all (a local
+  the store for the same server and opens with the current master key, or whose key file is a non-empty file, or that names no key at all (a local
   server). Once a digest exists, `/` never redirects; `/setup` stays reachable by its URL and from the empty home
   page.
 - Config reload: after a save, `App.apply_config` loads the file again and hands the new `Config` to the page

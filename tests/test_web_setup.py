@@ -30,7 +30,8 @@ NEW_ROUTES = ("/setup/example", "/setup/profile", "/setup/provider", "/setup/che
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))  # the preset key files (~/.config/...) do not exist
-    for var in (keystore.ENV_MASTER_KEY, keystore.ENV_MASTER_KEY_FILE, ENV_IN_CONTAINER, "OPENROUTER_API_KEY"):
+    names = (keystore.ENV_MASTER_KEY, keystore.ENV_MASTER_KEY_FILE, keystore.ENV_MASTER_KEY_DIR, ENV_IN_CONTAINER)
+    for var in (*names, "OPENROUTER_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
 
@@ -119,6 +120,8 @@ def test_setup_state_rules(tmp_path, monkeypatch):
     assert "for another server" in su.setup_state(cfg, {}).provider
     keystore.save_key(data / "keys.json", path.parent / "master.key", "text", "https://openrouter.ai:443", KEY, {})
     assert su.setup_state(cfg, {}).provider is None
+    (path.parent / "master.key").write_text(keystore.new_master_line() + "\n")  # another master key
+    assert "cannot be used" in su.setup_state(cfg, {}).provider
 
 
 # --- example copy -----------------------------------------------------------------------------------------------
@@ -306,8 +309,10 @@ def test_login_mode_provider_needs_an_admin_with_a_fresh_password(tmp_path, monk
 
 
 def test_docker_layout_with_init_docker(tmp_path, monkeypatch):
-    """`init --docker`: config, data and (by default) the master key in one folder, like /data in the image."""
+    """`init --docker`: config and data in one folder, like /data in the image, and the master key in its own
+    folder (`NEWS_DIGEST_MASTER_KEY_DIR`, /keys in the image)."""
     monkeypatch.setenv(ENV_IN_CONTAINER, "1")
+    monkeypatch.setenv(keystore.ENV_MASTER_KEY_DIR, str(tmp_path / "keys"))
     monkeypatch.setenv("TZ", "UTC")
     data = tmp_path / "data"
     report = init.init_files(data / "config.toml", "generic", examples_dir(), timezone="UTC", docker=True)
@@ -335,5 +340,6 @@ def test_docker_layout_with_init_docker(tmp_path, monkeypatch):
     assert "Kept profile.md" in r.text  # init already copied the generic example
     data_form = {"token": token, "config_sha": sha_of(html), "preset": "openrouter", "secret.text": KEY}
     assert c.post("/setup/provider", data=data_form, headers=origin, follow_redirects=False).status_code == 303
-    assert (data / "keys.json").is_file() and (data / "master.key").is_file()  # doctor warns about this one
+    assert (data / "keys.json").is_file() and (tmp_path / "keys" / "master.key").is_file()
+    assert not (data / "master.key").exists()  # a backup of the data folder never holds it
     assert c.get("/", follow_redirects=False).status_code == 200
