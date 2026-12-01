@@ -5,7 +5,8 @@ Spec section 3 ("Edited in Settings") lists the keys. Each config table is a `Se
 here plus its keys in `config.py`. The TTS fallback and `[source_finder]` (W11) were added this way.
 
 Safety rules (architecture sections 5 and 7):
-- Key fields hold a file path or an environment variable name. A key file is never opened: only its mode is read
+- Key fields hold a file path or an environment variable name, or (the write-only API key field) a key that is
+  saved encrypted (keystore.py) and never shown. A key file is never opened: only its mode is read
   (`key_file_note`).
 - The new file must pass `config.parse_config` (the load rules: unknown keys, key values refused, every value
   check) before anything is written. Errors name the key, never the value.
@@ -80,7 +81,13 @@ class Section:
 
 def _key_fields(env_example: str) -> tuple[Field, ...]:
     return (
-        Field("api_key_file", "Key file", widget="path", help="Path to a file that holds the key (mode 600)."),
+        Field(
+            "api_key_name",
+            "API key",
+            widget="saved",
+            help="Write only: a saved key is never shown again. It is stored encrypted, for this server only.",
+        ),
+        Field("api_key_file", "Key file", widget="path", help="Or: path to a file that holds the key (mode 600)."),
         Field(
             "api_key_env",
             "Key variable",
@@ -401,24 +408,25 @@ def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_
     kind = "provider" if section.startswith("tts") else "method"
     old = (values.get(f"{section}.{kind}", "").strip(), _server(values.get(f"{section}.base_url", ""), section))
     new = (filled[kind], _server(filled["base_url"], section))
+    key_names = (f"{section}.api_key_name", f"{section}.api_key_file", f"{section}.api_key_env")
     if section == "text" and old != new:
         mixed = _mixed_overrides(values)
         if mixed:
             return PresetResult(out, mixed)
     for key, value in filled.items():
         out[f"{section}.{key}"] = value
-    key_names = (f"{section}.api_key_file", f"{section}.api_key_env")
     kept = old == new and any(out.get(k, "").strip() for k in key_names)
     if not kept:
+        out[f"{section}.api_key_name"] = ""  # a saved key belongs to its server (the save removes it)
         out[f"{section}.api_key_file"] = preset.key_file
         out[f"{section}.api_key_env"] = ""
     parts = [f"Filled from the preset {preset.label}. Nothing is saved yet."]
     if preset.note:
         parts.append(preset.note)
     if kept:
-        parts.append("The key file and key variable stay as they were (same server).")
+        parts.append("The key stays as it was (same server).")
     elif preset.key_file:
-        parts.append(f"Put the key in {preset.key_file} (mode 600), or set a key variable.")
+        parts.append(f"Paste the key in the API key field, or put it in {preset.key_file} (mode 600).")
     else:
         parts.append("No key is set; add a key file if your server needs one.")
     parts.append("Save, then use Fetch models to pick a model from the server's list, and save again.")
@@ -447,7 +455,7 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
     for task in TEXT_TASKS:
         prefix = f"text.tasks.{task}."
         has_url = bool(values.get(prefix + "base_url", "").strip())
-        has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_file", "api_key_env"))
+        has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_name", "api_key_file", "api_key_env"))
         if has_key and not has_url:
             errors.append(
                 f"{prefix[:-1]} has its own key source but takes the server URL from [text]: with this preset its "
@@ -460,6 +468,113 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
                 "fill again"
             )
     return errors
+
+
+# --- saved keys (keystore.py) -----------------------------------------------------------------------------
+#
+# The "API key" field of a block is write only: the page never shows a saved key, only that one is saved (and for
+# which server). A typed key is saved encrypted as the entry named after the block (its section id) and the
+# block's `api_key_name` names it; the block's key file is then emptied (a table uses one of the two).
+SECRET_PREFIX = "secret."
+REMOVE_PREFIX = "secret_remove."
+
+
+def key_sections() -> tuple[Section, ...]:
+    return tuple(s for s in SECTIONS if any(f.key == "api_key_name" for f in s.fields))
+
+
+def effective_url(values: Mapping[str, str], section: str) -> str:
+    """The URL a block sends its key to: its own `base_url`, else (a task) the one of [text], else the Gemini URL
+    for a gemini TTS block."""
+    url = values.get(f"{section}.base_url", "").strip()
+    if not url and section.startswith("text.tasks."):
+        url = values.get("text.base_url", "").strip()
+    if not url and section.startswith("tts") and values.get(f"{section}.provider", "").strip() in ("", "gemini"):
+        url = GEMINI_TTS_URL
+    return url
+
+
+@dataclass
+class KeyPlan:
+    """What a provider save does to the saved keys. `values`: the provider values to save (a changed copy of the
+    submitted ones). `save`: (entry name, server, value) to encrypt before the config is written. `remove`: entry
+    names to delete after it is written. `notes`: said after the save."""
+
+    values: dict[str, str] = field(default_factory=dict)
+    save: list[tuple[str, str, str]] = field(default_factory=list)
+    remove: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+
+    def __bool__(self) -> bool:
+        return bool(self.save or self.remove)
+
+
+def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: Mapping[str, str]) -> KeyPlan:
+    """Read the write-only key fields of the form and make `plan.values`: the submitted provider fields changed to
+    match. `submitted` is not changed, so a refused form shows what was sent.
+
+    - A typed key: saved as the block's entry for the block's new server; `api_key_name` names it and the key
+      file is emptied.
+    - "Remove": `api_key_name` is emptied and the entry deleted.
+    - A block whose server changed (`old` holds the values of the file) and that keeps its saved key without a
+      new one typed: the saved key is dropped, so a changed `base_url` can never receive it.
+    - An entry that `old` names but no block names any more (a preset that changed the server emptied it): deleted.
+    An entry still named by another block is not deleted. The typed values are never put in a message."""
+    from news_digest import keystore
+
+    values = dict(submitted)
+    plan = KeyPlan(values=values)
+    for s in key_sections():
+        name_field = f"{s.id}.api_key_name"
+        typed = form.get(SECRET_PREFIX + s.id) or []
+        value = typed[0] if len(typed) == 1 else ""
+        remove = (form.get(REMOVE_PREFIX + s.id) or [""])[0] == "on"
+        new_server = keystore.server_of(effective_url(values, s.id))
+        current = values.get(name_field, "").strip()
+        if value.strip():
+            try:
+                keystore.check_value(value)
+            except keystore.KeyStoreError as e:
+                plan.errors.append(f"{s.id}: {e}")
+                continue
+            plan.save.append((s.id, new_server, value.strip()))
+            values[name_field] = s.id
+            values[f"{s.id}.api_key_file"] = ""
+            if current and current != s.id:
+                plan.remove.append(current)
+            continue
+        if not current:
+            continue
+        if remove:
+            values[name_field] = ""
+            plan.remove.append(current)
+            plan.notes.append(f"The saved key of [{s.id}] was removed.")
+        elif new_server != keystore.server_of(effective_url(old, s.id)):
+            values[name_field] = ""
+            plan.remove.append(current)
+            plan.notes.append(f"[{s.id}] now uses another server, so its saved key was removed. Enter the key again.")
+    still_named = {values.get(f"{s.id}.api_key_name", "").strip() for s in key_sections()}
+    for s in key_sections():
+        name = old.get(f"{s.id}.api_key_name", "").strip()
+        if name and name not in still_named and name not in plan.remove:
+            plan.remove.append(name)
+            plan.notes.append(f"[{s.id}] no longer uses its saved key, so it was removed.")
+    plan.remove = [n for n in dict.fromkeys(plan.remove) if n not in still_named]
+    return plan
+
+
+def saved_keys(values: Mapping[str, str], store: Path, master_default: Path) -> dict[str, Any]:
+    """For each block that names a saved key: its `keystore.KeyStatus` (the info without the value, and why the
+    current master key cannot read it), or None when the entry is missing."""
+    from news_digest import keystore
+
+    out: dict[str, Any] = {}
+    for s in key_sections():
+        name = values.get(f"{s.id}.api_key_name", "").strip()
+        if name:
+            out[s.id] = keystore.key_status(store, master_default, name)
+    return out
 
 
 # --- showing ----------------------------------------------------------------------------------------------

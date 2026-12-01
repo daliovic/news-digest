@@ -484,6 +484,14 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .provider-fields .field label .help { font-weight: 400; margin-inline-start: 4px; }
 .provider-fields summary .help { font-weight: 400; }
 .provider-fixed { margin-top: var(--space-3); }
+
+/* Settings tab bar: one link per sub-page. It wraps to a second line on a narrow screen, so every tab stays in
+   view (a row that scrolls sideways hid the last tabs with no sign that it scrolls). */
+.tabs { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); border-bottom: 1px solid var(--border); }
+.tabs a { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-2);
+  font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; }
+.tabs a:hover { color: var(--text); text-decoration: none; }
+.tabs a[aria-current="page"] { color: var(--text); border-bottom-color: var(--text); }
 .provider-fixed .kv { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 6px 0; font-size: 13px; color: var(--text-3); }
 .provider-fixed .kv b { color: var(--text-2); font-weight: 500; }
 

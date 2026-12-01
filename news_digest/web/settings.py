@@ -2,8 +2,8 @@
 
 Profile and sources are files in the data folder (spec 4.5). They are saved only when they pass the checks:
 sources go through `parse_sources` of `pipeline/fetch.py` (the same rules as a run), and the profile must be
-non-empty UTF-8 text. A profile whose decision area ids differ from `[digest] areas` is saved with a warning
-(the same rule `doctor` warns about).
+non-empty UTF-8 text. A profile that does not name every area of `[digest] areas` (by its id in backticks or its
+title) is saved with a warning: the same rule as `doctor`, from `news_digest/profile.py`.
 
 The "Test" checks never call a model and never use quota (architecture 3.5): `claude auth status` for
 `claude_cli`, `check_connection()` of the API adapters, and `tts.connection.check_connection()` (one GET).
@@ -12,7 +12,6 @@ The "Test" checks never call a model and never use quota (architecture 3.5): `cl
 import datetime as dt
 import json
 import os
-import re
 import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from typing import Any
 from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
 from news_digest.pipeline.fetch import SourcesError, parse_sources
+from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
 from news_digest.store.source_failures import Failing
@@ -29,8 +29,6 @@ from news_digest.textgen.base import MAX_ATTEMPTS
 
 MAX_PROFILE_CHARS = 100_000
 MAX_SOURCES_CHARS = 1_000_000
-AREA_LINE = re.compile(r"^\s*[-*]\s*`?([a-z]+(?:-[a-z]+)*)`?\s*:", re.MULTILINE)
-AREA_HEADING = re.compile(r"^#{1,6}\s.*\barea", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -114,35 +112,17 @@ def check_profile(text: str, cfg: Config) -> FormResult:
     return FormResult(notes=(area_note(text, cfg),))
 
 
-def profile_area_ids(text: str) -> list[str]:
-    """Area ids listed as "- id: ..." under a heading that names areas ("Decision areas")."""
-    ids, inside = [], False
-    for line in text.splitlines():
-        if line.lstrip().startswith("#"):
-            inside = bool(AREA_HEADING.match(line.strip()))
-            continue
-        m = AREA_LINE.match(line) if inside else None
-        if m and m[1] not in ids:
-            ids.append(m[1])
-    return ids
-
-
 def area_note(text: str, cfg: Config) -> str:
-    """One line on how the profile's area ids match `[digest] areas` (a warning, never an error)."""
-    want = [a.id for a in cfg.digest.areas]
-    found = profile_area_ids(text)
-    if not found:
-        return "No decision areas found in the profile (a heading with 'areas' and lines like '- money: ...')"
-    missing = [a for a in want if a not in found]
-    extra = [a for a in found if a not in want]
-    if not missing and not extra:
-        return f"All {len(want)} areas match the config"
-    parts = []
-    if missing:
-        parts.append("missing in the profile: " + ", ".join(missing))
-    if extra:
-        parts.append("not in [digest] areas: " + ", ".join(extra))
-    return "Area ids differ from the config (" + "; ".join(parts) + ")"
+    """One line on whether the profile names every area of `[digest] areas` (a warning, never an error). The same
+    rule as `news-digest doctor` (`profile.missing_areas`)."""
+    missing = missing_areas(text, cfg.digest.areas)
+    if not missing:
+        return f"All {len(cfg.digest.areas)} areas of the config are named in the profile"
+    return (
+        "Areas of the config not named in the profile: "
+        + ", ".join(missing)
+        + " (write each area's id in backticks, like `money`, or its title)"
+    )
 
 
 def check_sources(text: str) -> FormResult:

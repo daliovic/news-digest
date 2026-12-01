@@ -10,10 +10,12 @@ What is in the image:
 
 - Python 3.12 (Debian slim), ffmpeg, and the app with the `[radio]` extra, installed with uv from `uv.lock`.
 - A non-root user `app` (uid and gid 10001).
-- One volume, `/data`, with everything the app keeps: `config.toml`, the accounts, the runs, the episodes and the
-  caches. `NEWS_DIGEST_CONFIG=/data/config.toml`, so every `news-digest` command in the container finds it.
+- Two volumes. `/data` holds everything the app keeps: `config.toml`, the accounts, the runs, the episodes, the
+  caches and the saved keys (encrypted). `NEWS_DIGEST_CONFIG=/data/config.toml`, so every `news-digest` command in
+  the container finds it. `/keys` holds only the master key of the saved keys (see "Master key").
 - A health check on `GET /healthz` (port 8765). The bundled music and the example profiles and sources.
-- No key and no config. Keys come from files that you mount, or from environment variables.
+- No key and no config. Keys are typed in Settings > Providers (saved encrypted in `/data`), or come from files
+  that you mount, or from environment variables.
 
 Not in the image: `claude_cli` and `codex_cli`. The Claude Code and Codex CLIs and their logins are not in it, so
 `[text] method = "claude_cli"` or `"codex_cli"` does not work there (`news-digest doctor` says so). Use an API
@@ -89,7 +91,11 @@ Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others
 
 ## Keys
 
-Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Two ways:
+Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Three ways:
+
+**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings >
+Providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
+server it was saved for. Read "Master key" below: the key that opens them is in the `keys` volume.
 
 **Key files (recommended).** `compose.yaml` mounts `./secrets` read only at `/run/secrets`. Put one key per file
 there, readable only by the container's user (uid 10001). Copy a key file you already have, rather than typing the
@@ -119,6 +125,53 @@ api_key_file = "/run/secrets/openrouter-api-key"
 uncomment `env_file: .env` in `compose.yaml`, and name the variable in the config with
 `api_key_env = "OPENROUTER_API_KEY"`. Anyone who can run `docker inspect` on the host can read these variables,
 so key files are better.
+
+## Master key
+
+Saved keys are encrypted with a master key. The image keeps it in its own volume, `/keys`
+(`NEWS_DIGEST_MASTER_KEY_DIR=/keys`): the first save creates `/keys/master.key` (mode 600), and `compose.yaml`
+mounts the named volume `keys` there. So a backup of the `data` volume holds the encrypted keys but not the key
+that opens them. Back up the `keys` volume too, but keep that copy apart from the data backups: without the master
+key the saved keys cannot be read and must be typed again. The app refuses to make a new master key while
+`keys.json` holds saved keys, so a lost `keys` volume gives a clear error, not silently unreadable keys.
+
+`docker compose exec app news-digest doctor` names the master key source, and Settings > Providers warns when the
+master key in use sits in the data folder (for example `NEWS_DIGEST_MASTER_KEY_FILE` pointing into `/data`).
+
+Upgrading from a pre-release image that kept the master key at `/data/master.key`: the new image looks for
+`/keys/master.key`, so until you move the old file the saved keys cannot be read (Settings and doctor say so):
+
+```sh
+docker compose exec app mv /data/master.key /keys/
+```
+
+To keep the master key in a Docker secret instead:
+
+1. Copy it out of the volume, into the `secrets` folder:
+
+   ```sh
+   docker compose exec -T app cat /keys/master.key > master.key
+   sudo install -m 600 -o 10001 -g 10001 master.key secrets/master.key
+   rm master.key
+   ```
+
+   No key saved yet? Make a new one first: `docker compose exec app news-digest keys new-master /keys/master.key`.
+2. Uncomment `NEWS_DIGEST_MASTER_KEY_FILE: /run/secrets/master.key` under `environment:` in `compose.yaml`, run
+   `docker compose up -d`, and check with `docker compose exec app news-digest doctor`.
+3. Remove the old copy: `docker compose exec app rm /keys/master.key`.
+
+To change the master key: when the app can write the master key file (the default `/keys/master.key`), run
+`docker compose exec app news-digest keys rotate --new`. For a secret file: put the new key on the first line and
+the old key on the second (`news-digest keys new-master PATH` writes a new key file), run `docker compose exec app
+news-digest keys rotate`, then remove the old line. `news-digest keys list` shows the saved keys (never their
+values).
+
+What it protects: a copy of the `data` volume without the master key (a backup, a moved disk). What it does not:
+someone who controls the running container or the host account can read the keys, because the app must decrypt
+them to use them.
+
+A hosted version for many users (Option B, later) must not create the master key by itself: it must refuse to
+save keys until a secret or `NEWS_DIGEST_MASTER_KEY` is set.
 
 ## Setup A: Caddy on a VPS
 
@@ -152,7 +205,7 @@ Traefik reaches the container over a Docker network, so do not publish the port 
 
 **Coolify.** Create a resource from this repo (Docker Compose build pack, or the Dockerfile), and in the UI set the
 domain of the `app` service with the container port, for example `https://news.example.com:8765`. Coolify writes
-the Traefik labels. Add the `/data` volume and the `/run/secrets` mount (a "File Mount" or a directory on the
+the Traefik labels. Add the `/data` and `/keys` volumes and the `/run/secrets` mount (a "File Mount" or a directory on the
 server) in the UI, and the `TZ` variable.
 
 **Traefik with labels** (without Coolify), on a network Traefik is attached to:

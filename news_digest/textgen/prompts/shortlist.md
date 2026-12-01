@@ -47,7 +47,8 @@ Group items about the same event across outlets and languages first. Then, for e
 
 ## What to return
 
-JSON only, no other text: `{"for_you": [{"ref": "<brief ref>", "reason": "<one short line>"}]}`.
+Bare JSON only, no other text and no Markdown code block:
+`{"for_you": [{"ref": "<brief ref>", "reason": "<one short line>"}]}`.
 
 - 0 to {{for_you_max}} refs, `act` stories first, then `watch`, then a strong `know`. For a story covered by
   several items, give the ref of the item with the best text (it will be read in full).

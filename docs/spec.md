@@ -34,7 +34,7 @@ Made by Daly (2026-11-28):
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
 | Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Fetch models" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Radio script and digest relevance | Radio (Daly, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (Daly: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", Daly, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page shows and takes key file paths and key variable names only, never key values. A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -247,10 +247,10 @@ never changes it:
 
 | Table | Keys |
 |---|---|
-| `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_file`, `api_key_env` |
+| `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
 | `[text.tasks.<task>]` (`shortlist`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
-| `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
+| `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_name`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
 | `[tts.fallback.prices]` | `checked`, `input`, `output` |
@@ -276,6 +276,16 @@ Save rules:
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
   check). On any error the page shows the errors and nothing is written. Errors name the key, never the value.
 - The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
+- **Saved keys** (Daly, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
+  `[tts.fallback]`, `[source_finder]`) has a write-only "API key" field. A typed key (one line of printable ASCII
+  without spaces, at most 4096 characters) is saved encrypted as the entry named after the block, for the block's
+  server, before the config is written; the block gets `api_key_name = "<block id>"` and its `api_key_file` is
+  removed (a table uses one of the two). The page shows only "A key is saved for <server> (<date>)", a field to
+  paste a new one, and "Remove the saved key". A refused form drops the typed key. A save that changes a block's
+  server (scheme, host or port of its `base_url`; for a task without its own, the `[text]` one) without a new key
+  removes the block's saved key and says so; a preset that changes the server empties it in the form. The key is
+  never in a page, a message, a log, an event or a run file. Storage, master key and rotation:
+  architecture section 5.
 - The page carries a hash of the file it showed. When the file changed on disk since (a hand edit), the save is
   refused with "config.toml changed on disk, reload the page".
 - Before each write the current file is copied to `config.toml.bak-<UTC time>` (mode 600) next to it; only the
@@ -488,7 +498,8 @@ from config; a value in prefs wins over config. `schedule_enabled` and `schedule
 
 `<data_dir>/profile.md`: free Markdown, same idea as today's `profile.md` (who, what I use, decision areas, how to
 judge). The profile should name every area of `[digest] areas`, by its id in backticks (for example `` `money` ``)
-or by its title; `doctor` warns about each area it names in neither way.
+or by its title; `doctor` warns about each area it names in neither way, and the Settings profile card shows the
+same warning (one shared check, `news_digest/profile.py`).
 `<data_dir>/sources.json`: today's format, but Reddit becomes normal entries, `"type": "reddit"` with `"subreddit"`
 and `"limit"` (today it is a separate `"reddit": {section: [subs]}` map; `import` converts it). Both are edited in
 the app (textarea with validation) or by hand.
@@ -531,7 +542,8 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /story/{slug}` | timeline of a developing story across runs |
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
-| `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
+| `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
+| `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
@@ -607,13 +619,18 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   music credit, cost and voice info. When the fallback made some sections, the footer names it and the sections it
   made ("Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 3 to 7"), and each of those chapter chips
   says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
-- **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
+- **Settings**: six sub-pages with a tab bar under the page title (it wraps to two lines on a phone), one URL
+  each: General (`/settings`: the preferences form), Profile, Sources (with the source finder and its proposals),
+  Feedback (recent feedback), AI providers (the provider form) and Server (`[server]` and `data_dir`, read only).
+  The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
+  settings (`/settings#providers-h`, `#profile-h`, `#sources-h`, `#proposals`, `#feedback-h`) are sent to their
+  tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.) The content: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
   sources and topics one per line), recent feedback with Undo per event, profile and sources editors, the
   provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
   one line per provider when a fallback is set), and for API
-  text methods the worst case of one run. Key fields take a file path or an environment variable name, never a
-  key; a key file that does not exist, or that group or others can read, shows a warning next to its field.
+  text methods the worst case of one run. Key fields take a key (write only, saved encrypted), a file path or an
+  environment variable name; a key file that does not exist, or that group or others can read, shows a warning next to its field.
   `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. Through Tailscale the
   provider form is read only too, and in login mode it needs an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
   field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`

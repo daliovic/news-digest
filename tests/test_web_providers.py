@@ -110,7 +110,7 @@ def form_of(html: str) -> dict[str, str]:
 
 
 def page_form(client) -> dict[str, str]:
-    return form_of(client.get("/settings").text)
+    return form_of(client.get("/settings/providers").text)
 
 
 def save(client, **changes):
@@ -125,7 +125,7 @@ def save(client, **changes):
 
 def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file):
     client, _ = site
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     data = form_of(html)
     assert data["text.method"] == "openai_compat"
     assert data["text.models"] == "google/gemini-3-flash\ngoogle/gemini-3-pro"
@@ -138,27 +138,28 @@ def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file)
     assert FAKE_KEY not in html
     # [server] and data_dir are shown read only, not as fields
     assert not any(k.startswith("server.") or k == "data_dir" for k in data)
-    assert "Server and data folder (read only)" in html and "<b>18790</b>" in html
+    server = client.get("/settings/server").text  # the Server tab
+    assert "Server and data folder (read only)" in server and "<b>18790</b>" in server
     assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
 
 
 def test_key_file_mode_and_missing_file_warnings(site, config_path, key_file, tmp_path):
     client, _ = site
-    assert "data-key-file-note" not in client.get("/settings").text
+    assert "data-key-file-note" not in client.get("/settings/providers").text
     key_file.chmod(0o644)
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "Group or others can access this file (mode 644)" in html and f"chmod 600 {key_file}" in html
     key_file.chmod(0o600)
     r = save(client, text__tasks__digest__api_key_file=str(tmp_path / "keys" / "none"))
     assert r.status_code == 303
-    assert "No file at this path yet." in client.get("/settings").text
-    assert FAKE_KEY not in client.get("/settings").text
+    assert "No file at this path yet." in client.get("/settings/providers").text
+    assert FAKE_KEY not in client.get("/settings/providers").text
 
 
 def test_missing_config_file_shows_a_note_and_no_form_fields(config_path):
     client, _ = make_site(config_path)
     config_path.unlink()
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "config file not found" in html and "The provider form needs this file" in html
     assert 'name="text.model"' not in html and "Save providers" not in html
 
@@ -170,7 +171,7 @@ def test_save_changes_only_the_changed_lines(site, config_path):
     client, _ = site
     before = config_path.read_text()
     r = save(client, text__timeout_s="900", tts__voice="Kore", tts__style="calm news")
-    assert r.status_code == 303 and r.headers["location"] == "/settings?saved=providers#providers-h"
+    assert r.status_code == 303 and r.headers["location"] == "/settings/providers?saved=providers"
     after = config_path.read_text()
     assert after == before.replace("timeout_s = 600", "timeout_s = 900").replace(
         'voice = "Aoede"', 'voice = "Kore"'
@@ -178,7 +179,7 @@ def test_save_changes_only_the_changed_lines(site, config_path):
         "daily_request_cap = 10               # counts failed requests too\n",
         'daily_request_cap = 10               # counts failed requests too\nstyle = "calm news"\n',
     )
-    assert "Providers saved and in use" in client.get("/settings?saved=providers").text
+    assert "Providers saved and in use" in client.get("/settings/providers?saved=providers").text
 
 
 def test_empty_fields_remove_keys_and_empty_tables(site, config_path):
@@ -346,7 +347,7 @@ def test_save_reloads_the_app_and_a_running_job_keeps_its_config(config_path):
     assert handlers.cfg.text.timeout_s == 900 and handlers.checks.cfg.tts.voice == "Kore"
     assert runner.cfg.text.timeout_s == 900 and scheduler.cfg.tts.voice == "Kore"
     assert handlers.views.cfg is handlers.cfg
-    assert "<b>Kore</b>" in client.get("/settings").text
+    assert "<b>Kore</b>" in client.get("/settings/providers").text
 
     job.gate.set()
     assert runner.wait(running.id, WAIT_S)
@@ -364,17 +365,17 @@ def test_restart_only_changes_are_kept_and_noted(site, config_path):
     client, handlers = site
     text = config_path.read_text().replace("port = 18790", "port = 18791")
     config_path.write_text(text)
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "Restart the app to use the new [server] from config.toml" in html
     assert save(client, text__timeout_s="900").status_code == 303
     assert handlers.cfg.server.port == 18790 and handlers.cfg.text.timeout_s == 900
-    assert "Restart the app to use the new [server]" in client.get("/settings").text
+    assert "Restart the app to use the new [server]" in client.get("/settings/providers").text
 
 
 def test_a_broken_file_on_disk_is_reported(site, config_path):
     client, handlers = site
     config_path.write_text(config_path.read_text() + "\n[surprise]\nx = 1\n")
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "config.toml on disk has errors" in html and "surprise: unknown key" in html
     assert save(client, text__timeout_s="900").status_code == 400
     assert handlers.cfg.text.timeout_s == 600
@@ -464,7 +465,7 @@ def test_a_hand_edited_key_like_value_never_reaches_the_page(site, config_path, 
     else:
         text = text.replace('models = ["google/gemini-3-flash", "google/gemini-3-pro"]', line)
     config_path.write_text(text)
-    r = client.get("/settings")
+    r = client.get("/settings/providers")
     assert r.status_code == 200
     assert "config.toml on disk has errors" in r.text  # the file fails the checks, and the form still renders
     assert LEAK not in r.text
@@ -488,7 +489,7 @@ def tailscale_sites(tmp_path, key_file):
 
 def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp_path, key_file):
     path, main, local = tailscale_sites(tmp_path, key_file)
-    html = main.get("/settings").text
+    html = main.get("/settings/providers").text
     assert "data-providers-read-only" in html and "Edit providers from this machine" in html
     assert "Save providers" not in html and 'name="text.model" value="google/gemini-3-flash"' in html
     assert re.search(r'name="text\.model"[^>]*disabled', html)
@@ -500,7 +501,7 @@ def test_the_tailscale_listener_shows_providers_read_only_and_refuses_a_save(tmp
     assert path.read_bytes() == before and not ce.backups(path)
 
     # the local listener of the same app saves
-    local_html = local.get("/settings").text
+    local_html = local.get("/settings/providers").text
     assert "data-providers-read-only" not in local_html and "Save providers" in local_html
     data = form_of(local_html)
     data["text.timeout_s"] = "900"
@@ -536,7 +537,7 @@ class FallbackHttp:
 
 def test_the_fallback_section_is_folded_and_empty_without_a_fallback(site):
     client, _ = site
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     data = form_of(html)
     assert data["tts.fallback.provider"] == "" and data["tts.fallback.model"] == ""
     assert "Speech fallback: not set" in html and 'data-provider-test="tts_fallback"' not in html
@@ -563,7 +564,7 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
     assert "# counts failed requests too" in text  # comments kept
     fb = handlers.cfg.tts.fallback
     assert fb is not None and fb.model == "google/gemini-3.8-flash-tts" and fb.prices.output == 20.0
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert "Speech fallback: openai_compat" in html and 'data-provider-test="tts_fallback"' in html
     assert "0 of 10 requests (local count)" in html  # its own counter line
     assert FAKE_KEY not in html
@@ -645,7 +646,7 @@ def preset(client, section, preset_id, url="", **changes):
 
 def test_presets_are_offered_without_js(site):
     client, _ = site
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     for section in ("text", "tts", "tts.fallback"):
         assert f'name="preset.{section}"' in html
         assert f'formaction="/settings/providers/preset" name="preset_for" value="{section}"' in html
@@ -707,7 +708,7 @@ def test_same_server_keeps_the_key_source(site, key_file):
     data = form_of(r.text)
     assert data["text.api_key_file"] == str(key_file)
     assert data["text.structured"] == "json_schema"
-    assert "stay as they were" in r.text
+    assert "key stays as it was" in r.text
 
 
 def test_anthropic_preset_removes_token_param_and_tts_preset(site):
@@ -731,7 +732,7 @@ def test_unknown_preset_or_section_is_refused(site):
 
 def test_the_tailscale_listener_refuses_a_preset(tmp_path, key_file):
     _, main, _ = tailscale_sites(tmp_path, key_file)
-    html = main.get("/settings").text
+    html = main.get("/settings/providers").text
     assert 'name="preset.text"' not in html
     data = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
     assert main.post("/settings/providers/preset", data=data, headers=FORM).status_code == 403
@@ -799,10 +800,10 @@ def test_another_scheme_is_another_server():
     values = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k"}
     plain = pv.apply_preset(values, "text", "9router-remote", "http://r.example.test/v1")
     assert plain.values["text.api_key_file"] == "~/.config/9router/api-key"
-    assert "stay as they were" not in plain.note
+    assert "key stays as it was" not in plain.note
     # https with the default port written out is the same server
     same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
-    assert same.values["text.api_key_file"] == "~/k" and "stay as they were" in same.note
+    assert same.values["text.api_key_file"] == "~/k" and "key stays as it was" in same.note
 
 
 def test_malformed_urls_give_a_form_error_not_a_crash(site):
@@ -862,7 +863,7 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     before = path.read_bytes()
 
     user = client("user@example.com")
-    data = form_of(user.get("/settings").text)
+    data = form_of(user.get("/settings/providers").text)
     data["text.base_url"] = "https://evil.example/v1"
     r = user.post("/settings/providers", data=data, headers=origin)
     assert r.status_code == 403 and path.read_bytes() == before
@@ -871,7 +872,7 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
 
     admin = client("admin@example.com")
     clock.advance(REAUTH_S + 1)
-    html = admin.get("/settings").text
+    html = admin.get("/settings/providers").text
     assert "Save providers" not in html and "confirm your password" in html
     assert 'name="preset.text"' not in html
     data = form_of(html)
@@ -884,7 +885,7 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
 
     r = admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
     assert r.status_code == 200  # followed back to the settings page
-    html = admin.get("/settings").text
+    html = admin.get("/settings/providers").text
     assert "Save providers" in html and 'name="preset.text"' in html
     fill = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
     assert admin.post("/settings/providers/preset", data=fill, headers=origin).status_code == 200

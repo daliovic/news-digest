@@ -50,7 +50,7 @@ def _adapter(
         "clock": clock,
         "fallback": fallback,
     }
-    key = read_api_key(t.api_key_file, t.api_key_env, environ, table)
+    key = read_api_key(t.api_key_file, t.api_key_env, environ, table, t.api_key_saved)
     if t.provider == "gemini":
         from .gemini import GeminiTts
 

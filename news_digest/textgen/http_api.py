@@ -2,7 +2,8 @@
 
 - `Transport`: one HTTP request with a total timeout and a cancel flag. `HttpTransport` is the real one (standard
   library `http.client`); tests give a fake transport with recorded responses, so tests never use the network.
-- `load_key()`: the API key from the environment variable named in `api_key_env`, else from `api_key_file`.
+- `load_key()`: the API key from the environment variable named in `api_key_env`, else the saved key named by
+  `api_key_name` (keystore.py), else `api_key_file`.
 - `raise_for_status()`: maps HTTP errors to the textgen errors (401/403 AuthError, 429 and 5xx retryable
   ProviderError, other 4xx ProviderError that is not retryable).
 - `Redactor`: removes the key from every message that comes from a provider.
@@ -151,16 +152,24 @@ def _abort(conn: http.client.HTTPConnection) -> None:
 def load_key(cfg: TextConfig, environ: Mapping[str, str] | None = None) -> str | None:
     """The API key, or None when the config names no key (local servers such as Ollama need none).
 
-    The variable named in `api_key_env` wins when it is set and not empty. Otherwise the key comes from
-    `api_key_file`. Errors name the variable or the file, never the value.
+    The variable named in `api_key_env` wins when it is set and not empty. Otherwise the key comes from the saved
+    key (`api_key_name`), else from `api_key_file`. Errors name the variable, the entry or the file, never the
+    value.
     """
     env = os.environ if environ is None else environ
     if cfg.api_key_env:
         value = env.get(cfg.api_key_env, "").strip()
         if value:
             return _checked_key(value, f"the environment variable {cfg.api_key_env} (api_key_env)")
-        if cfg.api_key_file is None:
+        if cfg.api_key_file is None and cfg.api_key_saved is None:
             raise ConfigError(f"the environment variable {cfg.api_key_env} (api_key_env) is not set")
+    if cfg.api_key_saved is not None:
+        from news_digest import keystore
+
+        try:
+            return keystore.read_key(cfg.api_key_saved, env)
+        except keystore.KeyStoreError as e:
+            raise ConfigError(str(e)) from None
     if cfg.api_key_file is None:
         return None
     path = Path(cfg.api_key_file)

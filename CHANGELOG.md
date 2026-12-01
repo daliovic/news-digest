@@ -14,6 +14,16 @@ All notable changes to this project are listed here. The format follows
   [docs/source-finder.md](docs/source-finder.md) and [docs/remote-access.md](docs/remote-access.md). The Tailscale
   sidecar files are in `deploy/tailscale/`.
 
+- Saved provider keys: each provider block in Settings > Providers has a write-only API key field. A typed key is saved
+  encrypted (AES-256-GCM) in `keys.json` in the data folder, never in config.toml and never shown again; config
+  names it with the new `api_key_name`. The master key comes from `NEWS_DIGEST_MASTER_KEY`, then
+  `NEWS_DIGEST_MASTER_KEY_FILE`, then `master.key` in `NEWS_DIGEST_MASTER_KEY_DIR` or next to config.toml (made on the first save, never while
+  keys are saved; the Docker image keeps it in its own `/keys` volume). A saved key is
+  used only for the server it was saved for, and a block whose server changes loses it. New command
+  `news-digest keys` (`list`, `rotate [--new]`, `new-master PATH`); `news-digest doctor` checks saved keys and
+  warns when the master key sits in the data folder. Key files and key variables work as before
+  (`api_key_env` first, then the saved key, then `api_key_file`). New dependency: cryptography.
+
 - Docker image, the install path for a server: `Dockerfile` (Python 3.12 slim, ffmpeg, the app with `[radio]` from
   `uv.lock`, non-root user 10001, one `/data` volume for the config and the data, a health check on `/healthz`),
   `compose.yaml` (port on `127.0.0.1` only, `restart: unless-stopped`, key files mounted read only at
@@ -35,6 +45,16 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Settings: the profile area check now uses the same rule as `news-digest doctor` (an area's id in backticks or
+  its title). Before, it looked for `- money: ...` lines, so the example profiles showed "No decision areas found"
+  right after `init`.
+- Text answers that are only one Markdown code block (```` ```json ... ``` ````) are read without the fence and
+  then checked as before. With `structured = "none"` (for example a Gemini model behind 9router) a digest came
+  back fenced on both attempts and the run failed, although the JSON inside was valid. Text before or after the
+  block, or two blocks, is still an error. The digest and radio prompts no longer show their JSON example in a
+  code block, and every JSON prompt asks for bare JSON with no Markdown code block.
+- docs/9router.md checked again with 9router v0.5.123, and a warning that Anthropic models with an Anthropic API
+  key do not work through 9router (use the `anthropic_compat` preset directly).
 - Model ids in the docs and examples come from the providers' model lists now. `google/gemini-3-flash` (spec,
   README and example config) does not exist on OpenRouter and is now `google/gemini-3.8-flash`; the source finder
   example `anthropic/claude-sonnet-5-5` is now `anthropic/claude-sonnet-5.5`. `google/gemini-3.8-flash-tts` is
@@ -94,6 +114,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Settings is split into six pages with a tab bar: General (`/settings`), Profile, Sources, Feedback, AI providers
+  and Server (`/settings/<tab>`). The forms and their fields did not change; a save returns to its tab, and old
+  links like `/settings#providers-h` go to the right tab.
 - The text "Test" of an OpenAI-compatible server other than OpenRouter says "accepted the key" when the server
   refuses `GET /models` without the key (one more GET without the key), instead of "key not checked". A server
   that answers without a key still gets "key not checked"; one with no key set gets "no key set".

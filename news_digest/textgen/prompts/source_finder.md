@@ -39,8 +39,8 @@ feed of the same site and topic.
 
 ## What to return
 
-JSON only, no other text: `{"candidates": [{"url": "...", "site_name": "...", "area": "...", "section": "...",
-"language": "...", "reason": "..."}]}`.
+Bare JSON only, no other text and no Markdown code block:
+`{"candidates": [{"url": "...", "site_name": "...", "area": "...", "section": "...", "language": "...", "reason": "..."}]}`.
 
 - At most {{max_candidates}} candidates, best first. Fewer is fine; none is fine when nothing fits.
 - `url`: the feed URL itself (http or https), not the home page. Never repeat a URL.

@@ -262,7 +262,7 @@ def record_runs(data_dir, outcomes_per_run):
 
 def test_settings_flags_a_source_that_keeps_failing(data_dir):
     record_runs(data_dir, [{BROKEN: "HTTP 404", GNEWS: "asked to wait"}] * 2 + [{BROKEN: HOSTILE, GNEWS: None}]).close()
-    html = site_for(data_dir).get("/settings").text
+    html = site_for(data_dir).get("/settings/sources").text
     block = html[
         html.index("data-failing-sources") : html.index('<div class="form-foot">', html.index("data-failing-sources"))
     ]
@@ -280,14 +280,14 @@ def test_settings_does_not_flag_short_streaks_or_sources_no_longer_fetched(data_
     sf.record(conn, "2026-11-04-0800", {BROKEN: None})
     sf.record(conn, "2026-11-05-0800", {BROKEN: "down again"})
     conn.close()
-    assert "data-failing-sources" not in site_for(data_dir).get("/settings").text
+    assert "data-failing-sources" not in site_for(data_dir).get("/settings/sources").text
 
 
 def test_settings_works_with_a_database_before_the_migration(data_dir):
     conn = db.connect(data_dir / db.DB_NAME)
     conn.execute("DROP TABLE source_failures")
     conn.close()
-    r = site_for(data_dir).get("/settings")
+    r = site_for(data_dir).get("/settings/sources")
     assert r.status_code == 200 and "data-failing-sources" not in r.text
 
 
@@ -345,7 +345,7 @@ def test_names_that_clean_would_change_are_flagged_and_listed(tmp_path):
     site = site_for(data_dir)
 
     escaped = ("Le  Monde", "Tom&amp;amp;Co", "Ars &lt;Tech&gt;")
-    html = site.get("/settings").text
+    html = site.get("/settings/sources").text
     block = html[
         html.index("data-failing-sources") : html.index('<div class="form-foot">', html.index("data-failing-sources"))
     ]

@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from news_digest import keystore
 from news_digest.accounts import accounts_db_path
 from news_digest.config import (
     API_TEXT_METHODS,
@@ -41,6 +42,7 @@ from news_digest.config import (
     load_config,
 )
 from news_digest.ports import port_free
+from news_digest.profile import missing_areas
 
 MIN_PYTHON = (3, 12)
 SHOWN_ERRORS = 5  # sources.json errors shown before "and N more"
@@ -130,6 +132,7 @@ def run_doctor(config_arg: str | None, probes: Probes | None = None) -> list[Che
     checks += [Check(WARN, "config", w) for w in cfg.warnings]
     checks += _check_radio_tools(cfg, p)
     checks += _check_keys(cfg, p)
+    checks += _check_master_key(cfg, p)
     checks += _check_data(cfg)
     checks += _check_text(cfg, p)
     checks += _check_tts(cfg, p)
@@ -202,30 +205,46 @@ def _text_configs(cfg: Config) -> list[tuple[str, TextConfig]]:
 
 def _check_keys(cfg: Config, p: Probes) -> list[Check]:
     out = []
-    seen: set[tuple[Path | None, str | None]] = set()
+    seen: set[tuple[Any, ...]] = set()
     for where, tc in _text_configs(cfg):
-        if tc.method not in API_TEXT_METHODS or (tc.api_key_file, tc.api_key_env) in seen:
+        source = (tc.api_key_file, tc.api_key_env, tc.api_key_saved)
+        if tc.method not in API_TEXT_METHODS or source in seen:
             continue
-        seen.add((tc.api_key_file, tc.api_key_env))
-        if tc.api_key_file is None and tc.api_key_env is None:
+        seen.add(source)
+        if tc.api_key_file is None and tc.api_key_env is None and tc.api_key_saved is None:
             out.append(Check(INFO, f"{where} key", "none set (fine for a local server that needs no key)"))
         else:
-            out.append(_key_check(f"{where} key", tc.api_key_file, tc.api_key_env, "api_key", p))
+            out.append(_key_check(f"{where} key", tc.api_key_file, tc.api_key_env, "api_key", p, tc.api_key_saved))
     if cfg.radio.enabled:
-        out.append(_key_check("tts key", cfg.tts.api_key_file, cfg.tts.api_key_env, "api_key", p))
+        t = cfg.tts
+        out.append(_key_check("tts key", t.api_key_file, t.api_key_env, "api_key", p, t.api_key_saved))
         fb = cfg.tts.fallback
         if fb is not None:
-            out.append(_key_check("tts fallback key", fb.api_key_file, fb.api_key_env, "api_key", p))
+            out.append(_key_check("tts fallback key", fb.api_key_file, fb.api_key_env, "api_key", p, fb.api_key_saved))
     if cfg.reddit is not None:
         r = cfg.reddit
         out.append(_key_check("reddit secret", r.client_secret_file, r.client_secret_env, "client_secret", p))
     return out
 
 
-def _key_check(name: str, key_file: Path | None, key_env: str | None, field_name: str, p: Probes) -> Check:
+def _key_check(
+    name: str,
+    key_file: Path | None,
+    key_env: str | None,
+    field_name: str,
+    p: Probes,
+    saved: keystore.KeyRef | None = None,
+) -> Check:
     """Where the key comes from and whether it is there. The value is never shown."""
     if key_env and p.environ.get(key_env, "").strip():
         return Check(OK, name, f"from the environment variable {key_env} (set)")
+    if saved is not None:
+        prefix = f"{key_env} is not set; " if key_env else ""
+        try:
+            keystore.read_key(saved, p.environ)  # decrypts, to prove the master key fits; the value is dropped
+        except keystore.KeyStoreError as e:
+            return Check(FAIL, name, f"{prefix}{e}")
+        return Check(OK, name, f"{prefix}saved key {saved.name!r} (encrypted, for {saved.server or 'its provider'})")
     if key_file is None:
         return Check(FAIL, name, f"the environment variable {key_env} is not set and no {field_name}_file is given")
     prefix = f"{key_env} is not set; " if key_env else ""
@@ -249,6 +268,29 @@ def _key_check(name: str, key_file: Path | None, key_env: str | None, field_name
 
 
 # --- data folder -------------------------------------------------------------------------------------------
+
+
+def _check_master_key(cfg: Config, p: Probes) -> list[Check]:
+    """Where the master key of the saved keys comes from, and a warning when it sits with the data it protects."""
+    store = keystore.store_path(cfg.data_dir)
+    try:
+        entries = keystore.list_keys(store)
+    except keystore.KeyStoreError as e:
+        return [Check(FAIL, "saved keys", str(e))]
+    source = keystore.master_source(keystore.default_master_path(cfg.path, p.environ), p.environ)
+    if not entries and source.kind == "default" and not (source.path and source.path.exists()):
+        return [Check(INFO, "master key", "no saved keys yet (the master key is made on the first save)")]
+    try:
+        masters = keystore.load_master(source, p.environ)
+    except keystore.KeyStoreError as e:
+        return [Check(FAIL, "master key", str(e))]
+    if masters is None:
+        return [Check(FAIL, "master key", f"{source.describe()} does not exist, so the saved keys cannot be read")]
+    detail = f"{source.describe()}, {len(entries)} saved key{'s' if len(entries) != 1 else ''}"
+    note = keystore.master_note(keystore.default_master_path(cfg.path, p.environ), cfg.data_dir, p.environ)
+    if note:
+        return [Check(WARN, "master key", f"{detail}. {note}")]
+    return [Check(OK, "master key", detail)]
 
 
 def _check_data(cfg: Config) -> list[Check]:
@@ -279,9 +321,8 @@ def _check_profile(cfg: Config, path: Path) -> Check:
         )
     except (OSError, UnicodeDecodeError) as e:
         return Check(FAIL, "profile", f"cannot read {path} ({e.__class__.__name__})")
-    lower = text.lower()
     # Spec 4.5: the profile should name every area of [digest] areas, by its id in backticks or by its title.
-    missing = [a.id for a in cfg.digest.areas if f"`{a.id}`" not in text and a.title.lower() not in lower]
+    missing = missing_areas(text, cfg.digest.areas)
     if missing:
         return Check(
             WARN,

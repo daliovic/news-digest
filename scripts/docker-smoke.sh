@@ -8,16 +8,17 @@ image="${1:?usage: scripts/docker-smoke.sh <image> [host port]}"
 port="${2:-18765}"
 name="nd-smoke-$$"
 volume="nd-smoke-$$"
+keys_volume="nd-smoke-keys-$$"
 base="http://127.0.0.1:${port}"
 
 cleanup() {
   docker rm -f "$name" >/dev/null 2>&1 || true
-  docker volume rm "$volume" >/dev/null 2>&1 || true
+  docker volume rm "$volume" "$keys_volume" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
 start() {
-  docker run -d --name "$name" --init -e TZ=Africa/Tunis -p "127.0.0.1:${port}:8765" -v "${volume}:/data" "$image" >/dev/null
+  docker run -d --name "$name" --init -e TZ=Africa/Tunis -p "127.0.0.1:${port}:8765" -v "${volume}:/data" -v "${keys_volume}:/keys" "$image" >/dev/null
 }
 
 wait_healthy() {
@@ -71,4 +72,6 @@ if grep -q 'first start' <<<"$(docker logs "$name" 2>&1)"; then
 fi
 grep -q '^smoke@example.com  admin  active' <<<"$(docker exec "$name" news-digest user list)"
 test "$(curl -s -o /dev/null -w '%{http_code}' "${base}/login")" = 200
+# The master key of saved keys goes to its own volume, not to /data.
+grep -q 'master key: /keys/master.key' <<<"$(docker exec "$name" news-digest keys list)"
 echo "smoke test passed"

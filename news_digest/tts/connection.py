@@ -38,7 +38,7 @@ def check_connection(
 ) -> TtsCheck:
     """Check one TTS provider (`[tts]`, or `[tts.fallback]` with `table="tts.fallback"`) without using quota.
     Raises TtsError subclasses on failure."""
-    key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ, table)
+    key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ, table, cfg.api_key_saved)
     client = http or UrllibClient()
     if cfg.provider == "gemini":
         return _gemini(cfg, key, client, table)

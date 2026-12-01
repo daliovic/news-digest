@@ -1,0 +1,63 @@
+{% extends "settings.html" %}
+{% from "_macros.html" import icon %}
+{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% block tab %}
+      <section aria-labelledby="prefs-h">
+        <div class="section-head"><h2 id="prefs-h">Preferences</h2></div>
+        <form class="card card-pad" action="/settings/prefs" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("prefs") }}
+          <div class="form-grid">
+            <div class="field">
+              <label for="window">Time window</label>
+              <select class="select" id="window" name="window">
+                {% for value, label in window_choices %}<option value="{{ value }}"{% if value == prefs.window %} selected{% endif %}>{{ label }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="model">Model</label>
+              <select class="select" id="model" name="model">
+                {% for m in cfg.text.models %}<option{% if m == prefs.model %} selected{% endif %}>{{ m }}</option>{% endfor %}
+              </select>
+              <span class="help">From <span class="mono">[text] models</span> in config.</span>
+            </div>
+            <div class="field">
+              <span class="label">Daily run</span>
+              <label class="switch"><input type="checkbox" name="schedule_enabled"{% if prefs.schedule_enabled %} checked{% endif %}> Every day at</label>
+              <input class="input" type="time" name="schedule_time" value="{{ prefs.schedule_time }}" aria-label="Run time" required>
+            </div>
+            <div class="field">
+              <span class="label">Radio</span>
+              <label class="switch"><input type="checkbox" name="radio_auto"{% if prefs.radio_auto %} checked{% endif %}> Make the episode after each digest</label>
+              {% if not radio_enabled %}<span class="help" data-radio-off>Radio is off in config ([radio] enabled). This choice is kept and used once it is on.</span>{% endif %}
+            </div>
+            <div class="field">
+              <label for="music">Radio music</label>
+              <select class="select" id="music" name="music">
+                {% for track in music_choices %}<option value="{{ track.value }}"{% if track.value == prefs.music %} selected{% endif %}>{{ track.label }}</option>{% endfor %}
+              </select>
+              <span class="help">A bundled track, or your own file set in <span class="mono">[radio] music</span>. Credits are on the About page.</span>
+              {% if not radio_enabled %}<span class="help" data-radio-off>Radio is off in config ([radio] enabled).</span>{% endif %}
+            </div>
+            <div class="field">
+              <label for="muted_sources">Muted sources</label>
+              <textarea class="textarea textarea-sm" id="muted_sources" name="muted_sources" spellcheck="false">{{ prefs.muted_sources|join("\n") }}</textarea>
+              <span class="help">One per line. Their items are removed before ranking.</span>
+            </div>
+            <div class="field">
+              <label for="muted_topics">Muted topics</label>
+              <textarea class="textarea textarea-sm" id="muted_topics" name="muted_topics" spellcheck="false">{{ prefs.muted_topics|join("\n") }}</textarea>
+              <span class="help">One per line. Stories about these are dropped.</span>
+            </div>
+            <div class="field">
+              <label for="theme">Theme</label>
+              <select class="select" id="theme" data-theme-select>
+                <option value="system">Follow the system</option><option value="light">Light</option><option value="dark">Dark</option>
+              </select>
+              <span class="help">Only this browser remembers the theme.</span>
+            </div>
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit">Save preferences</button></div>
+        </form>
+      </section>
+{% endblock %}

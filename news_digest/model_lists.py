@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from news_digest.config import Config, TextConfig, TtsConfig
+from news_digest.keystore import KeyRef
 
 CLAUDE_ALIASES = ("fable", "opus", "sonnet", "haiku")  # Claude Code docs, "Model configuration" (2026-11-30)
 CACHE_S = 600.0  # a fetched list is kept this long in memory
@@ -50,6 +51,7 @@ class Target:
     base_url: str | None
     api_key_file: Path | None
     api_key_env: str | None
+    api_key_saved: "KeyRef | None" = None
     table: str = field(default="text", compare=False)  # for messages: the config table
 
     @property
@@ -77,11 +79,11 @@ class ModelList:
 
 
 def text_target(cfg: TextConfig, table: str) -> Target:
-    return Target("text", cfg.method, cfg.base_url, cfg.api_key_file, cfg.api_key_env, table)
+    return Target("text", cfg.method, cfg.base_url, cfg.api_key_file, cfg.api_key_env, cfg.api_key_saved, table)
 
 
 def tts_target(cfg: TtsConfig, table: str) -> Target:
-    return Target("tts", cfg.provider, cfg.base_url, cfg.api_key_file, cfg.api_key_env, table)
+    return Target("tts", cfg.provider, cfg.base_url, cfg.api_key_file, cfg.api_key_env, cfg.api_key_saved, table)
 
 
 def section_target(cfg: Config, section: str) -> tuple[Target, tuple[str, ...]] | None:
@@ -151,10 +153,13 @@ def _key(target: Target, environ: Mapping[str, str] | None) -> str | None:
     if target.kind == "tts":
         from news_digest.tts.base import read_api_key
 
-        return read_api_key(target.api_key_file, target.api_key_env, environ, target.table)
+        return read_api_key(target.api_key_file, target.api_key_env, environ, target.table, target.api_key_saved)
     from news_digest.textgen.http_api import load_key
 
-    return load_key(TextConfig(api_key_file=target.api_key_file, api_key_env=target.api_key_env), environ)
+    tc = TextConfig(
+        api_key_file=target.api_key_file, api_key_env=target.api_key_env, api_key_saved=target.api_key_saved
+    )
+    return load_key(tc, environ)
 
 
 def _get(transport: Any, url: str, headers: dict[str, str], key: str | None, where: str) -> Any:

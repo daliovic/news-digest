@@ -229,17 +229,43 @@ def test_ltr_by_default(site):
     assert '<html lang="en" dir="ltr">' in site.get("/").text
 
 
-@pytest.mark.parametrize("path", ["/settings", "/about", "/stories"])
+@pytest.mark.parametrize("path", ["/settings", "/settings/providers", "/about", "/stories"])
 def test_other_pages_render(site, path):
     assert site.get(path).status_code == 200
 
 
 def test_settings_shows_files_and_providers(site):
     html = site.get("/settings").text
-    assert "Synthetic" in html or "profile" in html
-    assert "Text: claude_cli" in html and "<b>sonnet</b>" in html
     assert '<button class="btn btn-primary" type="submit">Save preferences' in html  # the forms work (T3.2)
-    assert "Server and data folder (read only)" in html  # the provider form is in test_web_providers.py
+    assert 'id="profile"' in site.get("/settings/profile").text
+    html = site.get("/settings/providers").text
+    assert "Text: claude_cli" in html and "<b>sonnet</b>" in html  # the provider form is in test_web_providers.py
+    assert "Server and data folder (read only)" in site.get("/settings/server").text
+
+
+SETTINGS_TABS = {
+    "/settings": "prefs-h",
+    "/settings/profile": "profile-h",
+    "/settings/sources": "sources-h",
+    "/settings/feedback": "feedback-h",
+    "/settings/providers": "providers-h",
+    "/settings/server": "server-h",
+}
+
+
+@pytest.mark.parametrize("path", SETTINGS_TABS)
+def test_each_settings_tab_has_its_own_page_and_the_tab_bar(site, path):
+    html = site.get(path).text
+    assert f'id="{SETTINGS_TABS[path]}"' in html
+    assert sum(f'id="{h}"' in html for h in SETTINGS_TABS.values()) == 1  # only its own section
+    assert f'<a href="{path}" aria-current="page">' in html
+    for other in SETTINGS_TABS:
+        assert f'<a href="{other}"' in html
+
+
+@pytest.mark.parametrize("path", ["/settings/general", "/settings/prefs", "/settings/nope"])
+def test_unknown_settings_tabs_are_not_found(site, path):
+    assert site.get(path).status_code == 404
 
 
 def test_not_found_page_is_html(site):

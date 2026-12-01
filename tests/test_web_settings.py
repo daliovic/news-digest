@@ -16,7 +16,7 @@ from news_digest.config import RedditConfig, parse_config
 from news_digest.store import db
 from news_digest.store.prefs import get_pref, load_prefs
 from news_digest.web import app as web_app
-from news_digest.web.settings import ProviderChecks, profile_area_ids
+from news_digest.web.settings import ProviderChecks
 from tests.textgen_http import FAKE_KEY, FakeTransport, recorded
 from tests.web_data import make_config, make_data_dir
 
@@ -138,15 +138,27 @@ def test_a_saved_model_removed_from_config_falls_back(data_dir):
 
 
 def test_save_profile_and_area_check(site, data_dir):
-    html = site.get("/settings").text
-    assert "All 4 areas match the config" in html
-    text = "# Who\nA reader.\n\n## Decision areas\n- money: banks\n- garden: plants\n"
+    # The test profile writes bare ids ("- money: ..."), which name no area (the doctor rule, spec 4.5); "daily life
+    # in Sampleton" names the life area by its title.
+    html = site.get("/settings/profile").text
+    assert "Areas of the config not named in the profile: money, security, work (write" in html
+    text = "# Who\nA reader.\n\n## Decision areas\n- `money`: banks\n- Daily life: prices\n- `garden`: plants\n"
     r = site.post("/settings/profile", data={"token": "tok", "profile": text}, headers=FORM, follow_redirects=False)
     assert r.status_code == 303
     assert (data_dir / "profile.md").read_text(encoding="utf-8") == text
-    html = site.get("/settings?saved=profile").text
+    html = site.get("/settings/profile?saved=profile").text
     assert "Profile saved" in html
-    assert "missing in the profile: security, work, life" in html and "not in [digest] areas: garden" in html
+    assert "not named in the profile: security, work (write" in html
+
+
+@pytest.mark.parametrize("name", ["profile.example.md", "profile.tunisia.md"])
+def test_example_profiles_pass_the_area_check(site, data_dir, name):
+    text = (Path(__file__).resolve().parent.parent / "examples" / name).read_text(encoding="utf-8")
+    r = site.post("/settings/profile", data={"token": "tok", "profile": text}, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    html = site.get("/settings/profile").text
+    assert "All 4 areas of the config are named in the profile" in html
+    assert "not named in the profile" not in html
 
 
 def test_empty_profile_is_refused(site, data_dir):
@@ -156,23 +168,18 @@ def test_empty_profile_is_refused(site, data_dir):
     assert digest(data_dir / "profile.md") == before
 
 
-def test_profile_area_ids():
-    text = "# Areas\n- money: a\n* `work-tools`: b\n- money: again\n\n# Other\n- life: not an area list\n"
-    assert profile_area_ids(text) == ["money", "work-tools"]
-
-
 # --- sources -----------------------------------------------------------------------------------------------
 
 
 def test_sources_summary_is_shown(site):
-    assert re.search(r"Valid JSON, \d+ feeds, \d+ subreddit", site.get("/settings").text)
+    assert re.search(r"Valid JSON, \d+ feeds, \d+ subreddit", site.get("/settings/sources").text)
 
 
 SETUP_URL = "https://github.com/daliovic/news-digest/blob/main/docs/reddit-setup.md"
 
 
 def test_reddit_not_set_up_shows_one_quiet_note(site):
-    page = site.get("/settings").text
+    page = site.get("/settings/sources").text
     [note] = re.findall(r"<span class=\"help\" data-reddit-note>(.*?)</span>", page)
     assert note.startswith("1 subreddit skipped: Reddit is not set up (no [reddit] table in config).")
     assert f'href="{SETUP_URL}"' in note and 'rel="noopener noreferrer"' in note
@@ -181,11 +188,11 @@ def test_reddit_not_set_up_shows_one_quiet_note(site):
 def test_no_reddit_note_when_reddit_is_set_up_or_unused(data_dir, tmp_path):
     cfg = make_config(data_dir)
     with_reddit = dataclasses.replace(cfg, reddit=RedditConfig("abcdefgh1234", tmp_path / "reddit-secret"))
-    assert "data-reddit-note" not in client(with_reddit)[0].get("/settings").text
+    assert "data-reddit-note" not in client(with_reddit)[0].get("/settings/sources").text
     (data_dir / "sources.json").write_text('{"sections": {"tech": "Tech"}, "sources": []}', encoding="utf-8")
-    assert "data-reddit-note" not in client(cfg)[0].get("/settings").text
+    assert "data-reddit-note" not in client(cfg)[0].get("/settings/sources").text
     (data_dir / "sources.json").write_text("{not json", encoding="utf-8")
-    assert "data-reddit-note" not in client(cfg)[0].get("/settings").text
+    assert "data-reddit-note" not in client(cfg)[0].get("/settings/sources").text
 
 
 def test_invalid_sources_json_is_refused_and_the_file_is_unchanged(site, data_dir):
@@ -228,7 +235,7 @@ def test_valid_sources_are_saved_as_written(site, data_dir):
     r = site.post("/settings/sources", data={"token": "tok", "sources": text}, headers=FORM, follow_redirects=False)
     assert r.status_code == 303
     assert (data_dir / "sources.json").read_text(encoding="utf-8") == text
-    assert "Valid JSON, 1 feed" in site.get("/settings").text
+    assert "Valid JSON, 1 feed" in site.get("/settings/sources").text
     assert not [p for p in data_dir.iterdir() if p.name.startswith(".sources.json.")]  # no temp file left
 
 
@@ -363,7 +370,7 @@ def test_tts_test_reads_the_model_and_uses_no_quota(data_dir, key_file):
         assert conn.execute("SELECT COUNT(*) FROM tts_usage").fetchone()[0] == 0
     finally:
         conn.close()
-    assert "0 of 10 requests (local count)" in site.get("/settings").text
+    assert "0 of 10 requests (local count)" in site.get("/settings/providers").text
 
 
 def test_tts_test_error_never_returns_the_key(data_dir, key_file):
@@ -378,7 +385,7 @@ def test_tts_test_error_never_returns_the_key(data_dir, key_file):
 
 def test_settings_page_shows_key_paths_never_keys(data_dir, key_file):
     site, _ = client(api_config(data_dir, key_file))
-    html = site.get("/settings").text
+    html = site.get("/settings/providers").text
     assert str(key_file) in html
     assert FAKE_KEY not in html
     # API methods have no spend cap, so the page shows the worst case: 2 tasks, 2 attempts each
@@ -391,9 +398,11 @@ def test_provider_test_refuses_an_unknown_kind(site):
 
 
 def test_settings_page_renders_without_a_database(site, data_dir):
-    html = site.get("/settings").text
-    assert "No feedback yet" in html
+    assert "No feedback yet" in site.get("/settings/feedback").text
+    html = site.get("/settings/providers").text
     assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
+    for path in ("/settings", "/settings/profile", "/settings/sources", "/settings/server"):
+        assert site.get(path).status_code == 200
     assert not (data_dir / db.DB_NAME).exists()
 
 
