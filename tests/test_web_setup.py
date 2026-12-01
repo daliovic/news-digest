@@ -170,7 +170,10 @@ def test_provider_with_a_typed_key_is_saved_encrypted_and_never_shown(tmp_path, 
     assert (path.parent / "master.key").is_file()  # next to the config, outside the data folder
     page = client.get("/setup").text
     assert "A key is saved for https://openrouter.ai:443" in page and 'value=""' in page
-    assert su.setup_state(handlers.cfg, {}).provider is None
+    # a new provider: the old model ("haiku") is removed, and setup is not done until step 3 saves one
+    assert "model =" not in path.read_text().split("[text]")[1].split("[")[0]
+    assert su.setup_state(handlers.cfg, {}).provider == "Pick a model from the provider's list (step 3)"
+    assert "data-run-link" not in page and client.get("/", follow_redirects=False).status_code == 303
     for text in (page, caplog.text, (tmp_path / "data" / "keys.json").read_text()):
         assert KEY not in text
 
@@ -342,4 +345,42 @@ def test_docker_layout_with_init_docker(tmp_path, monkeypatch):
     assert c.post("/setup/provider", data=data_form, headers=origin, follow_redirects=False).status_code == 303
     assert (data / "keys.json").is_file() and (tmp_path / "keys" / "master.key").is_file()
     assert not (data / "master.key").exists()  # a backup of the data folder never holds it
+    assert c.get("/", follow_redirects=False).headers["location"] == "/setup"  # no model picked yet
+    handlers = app.app.state.handlers
+    handlers.model_lists = ml.ModelLists(FakeTransport([recorded(LIST_FIXTURES, "openrouter_text.json")]), {})
+    sha = sha_of(c.get("/setup").text)
+    model = {"token": token, "config_sha": sha, "model": "google/gemini-3.8-flash"}
+    assert c.post("/setup/model", data=model, headers=origin, follow_redirects=False).status_code == 303
     assert c.get("/", follow_redirects=False).status_code == 200
+
+
+def test_home_checks_the_saved_key_without_the_master_key(tmp_path, monkeypatch):
+    path = example_config(tmp_path)
+    client, handlers = site(path, monkeypatch=monkeypatch)
+    init.copy_examples(tmp_path / "data", "generic", examples_dir())
+    provider(client, key=KEY)
+    handlers.model_lists = ml.ModelLists(FakeTransport([recorded(LIST_FIXTURES, "openrouter_text.json")]), {})
+    data = {"token": "tok", "config_sha": sha_of(client.get("/setup").text), "model": "google/gemini-3.8-flash"}
+    client.post("/setup/model", data=data, headers=FORM)
+
+    def no_master(*args, **kwargs):
+        raise AssertionError("Home read the master key")
+
+    monkeypatch.setattr(keystore, "load_master", no_master)
+    assert client.get("/", follow_redirects=False).status_code == 200
+    assert su.setup_state(handlers.cfg, decrypt=False).done
+
+
+def test_same_provider_keeps_the_model_and_a_failed_list_keeps_the_other_models(tmp_path, monkeypatch):
+    path = example_config(tmp_path)
+    client, handlers = site(path, monkeypatch=monkeypatch)
+    provider(client, preset="local", preset_url="http://localhost:11434/v1")
+    handlers.model_lists = ml.ModelLists(FakeTransport([recorded(LIST_FIXTURES, "openrouter_error_401.json")] * 3), {})
+    text = path.read_text().replace("[text]\n", '[text]\nmodel = "a"\nmodels = ["a", " b ", "c"]\n', 1)
+    path.write_text(text)
+    handlers.apply_config(load_config_file(path))
+    data = {"token": "tok", "config_sha": sha_of(client.get("/setup").text), "model": "my/model"}
+    assert client.post("/setup/model", data=data, headers=FORM, follow_redirects=False).status_code == 303
+    assert 'models = ["my/model", "a", "b", "c"]' in path.read_text()
+    r = provider(client, preset="local", preset_url="http://localhost:11434/v1")  # same server: model kept
+    assert r.status_code == 303 and 'model = "my/model"' in path.read_text()

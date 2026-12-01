@@ -21,6 +21,7 @@ by `keystore.py`); a key file path or a key variable name is the advanced path.
 import os
 import shutil
 import stat
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -60,10 +61,16 @@ def setup_state(
     cfg: Config,
     environ: Mapping[str, str] | None = None,
     which: Callable[[str], str | None] | None = None,
+    *,
+    decrypt: bool = True,
 ) -> SetupState:
+    """`decrypt`: open a saved key with the master key to tell whether it can be used (the setup page). Home passes
+    False: it only checks that an entry exists for the same server, so no page load before the first digest reads
+    the master key."""
     which = which or shutil.which
     sources = None if (cfg.data_dir / "sources.json").exists() else "No sources.json in the data folder yet"
-    return SetupState(_profile_problem(cfg.data_dir / "profile.md"), sources, _provider_problem(cfg, environ, which))
+    provider = _provider_problem(cfg, environ, which, decrypt) or _model_problem(cfg)
+    return SetupState(_profile_problem(cfg.data_dir / "profile.md"), sources, provider)
 
 
 def _profile_problem(path: Path) -> str | None:
@@ -76,7 +83,9 @@ def _profile_problem(path: Path) -> str | None:
     return None if text.strip() else "profile.md is empty"
 
 
-def _provider_problem(cfg: Config, environ: Mapping[str, str] | None, which: Callable[[str], str | None]) -> str | None:
+def _provider_problem(
+    cfg: Config, environ: Mapping[str, str] | None, which: Callable[[str], str | None], decrypt: bool
+) -> str | None:
     environ = os.environ if environ is None else environ
     tc = cfg.text
     if tc.method in CLI_COMMANDS:
@@ -88,13 +97,17 @@ def _provider_problem(cfg: Config, environ: Mapping[str, str] | None, which: Cal
         return None
     if tc.api_key_saved is not None:
         ref = tc.api_key_saved
-        status = keystore.key_status(ref.store, ref.master_default, ref.name, environ)
-        if status is None:
+        if decrypt:
+            status = keystore.key_status(ref.store, ref.master_default, ref.name, environ)
+            info, problem = (status.info, status.problem) if status else (None, None)
+        else:
+            info, problem = keystore.key_info(ref.store, ref.name), None
+        if info is None:
             return "No API key saved yet"
-        if status.info.server != ref.server:
+        if info.server != ref.server:
             return "The saved API key is for another server; enter it again"
-        if status.problem:
-            return f"The saved API key cannot be used: {status.problem}"
+        if problem:
+            return f"The saved API key cannot be used: {problem}"
         return None
     if tc.api_key_file is None:
         if tc.api_key_env:
@@ -109,6 +122,22 @@ def _provider_problem(cfg: Config, environ: Mapping[str, str] | None, which: Cal
     if not stat.S_ISREG(info.st_mode) or info.st_size == 0:
         return f"The key file {tc.api_key_file} is empty or not a regular file"
     return None
+
+
+def _model_problem(cfg: Config) -> str | None:
+    """An API method needs a model picked for it: `[text] model` written in the file. A provider change on this
+    page removes `model` and `models` (`provider_values`), so the setup is not done until step 3 saves a model from
+    the new provider's list (the default model is a Claude alias, which other providers do not have)."""
+    if cfg.text.method in CLI_COMMANDS:
+        return None
+    try:
+        data = tomllib.loads(cfg.path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+        return None  # the config check reports it
+    text = data.get("text")
+    if isinstance(text, dict) and "model" in text:
+        return None
+    return "Pick a model from the provider's list (step 3)"
 
 
 def current_preset(values: Mapping[str, str]) -> str:
@@ -139,6 +168,11 @@ def provider_values(
     if result.errors:
         return {}, {}, result.errors
     values = result.values
+    old_server = (file_values.get("text.method", "").strip(), keystore.server_of(file_values.get("text.base_url", "")))
+    new_server = (values.get("text.method", "").strip(), keystore.server_of(values.get("text.base_url", "")))
+    if old_server != new_server:  # another provider: its model is picked in step 3, from its own list
+        values["text.model"] = ""
+        values["text.models"] = ""
     key_form: dict[str, list[str]] = {}
     key_file, key_env = typed.get("api_key_file", ""), typed.get("api_key_env", "")
     if key.strip():

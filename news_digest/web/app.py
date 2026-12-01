@@ -311,7 +311,7 @@ class App:
     async def home(self, request: Request) -> Response:
         digest = self._latest_digest()
         if digest is None:
-            if not su.setup_state(self.cfg).done:
+            if not su.setup_state(self.cfg, decrypt=False).done:
                 return RedirectResponse("/setup", status_code=303)
             return self.render(request, "first_run.html", "home", "Home")
         with self._read_db() as conn:
@@ -945,7 +945,8 @@ class App:
         values, key_form, errors = su.provider_values(pv.file_values(doc), typed, (form.get(su.KEY_FIELD) or [""])[0])
         if errors:
             return refuse(errors)
-        errors, changed, keys = await run_in_threadpool(self._write_providers, sha, values, key_form)
+        # called on the event loop like the Settings save: no await between its hash check and its write
+        errors, changed, keys = self._write_providers(sha, values, key_form)
         if errors:
             return refuse(errors)
         note = "provider" if changed or keys else "provider-same"
@@ -994,10 +995,11 @@ class App:
         except ce.EditError as e:
             return self._setup_page(request, status=400, form="model", errors=[str(e)])
         values = pv.file_values(doc)
-        others = [m for m in values["text.models"].splitlines() if m.strip() and m.strip() != model]
+        others = [m.strip() for m in values["text.models"].splitlines() if m.strip() and m.strip() != model]
         values["text.model"] = model
-        values["text.models"] = "\n".join([model, *(m for m in others if m in ids)])
-        errors, changed, _ = await run_in_threadpool(self._write_providers, sha, values, {})
+        # with a list, keep only the models it names; without one (the fetch failed), keep the others as they are
+        values["text.models"] = "\n".join([model, *(m for m in others if not ids or m in ids)])
+        errors, changed, _ = self._write_providers(sha, values, {})  # on the event loop, like the Settings save
         if errors:
             return self._setup_page(request, status=400, form="model", errors=errors)
         return RedirectResponse(f"/setup?saved={'model' if changed else 'model-same'}#model-h", status_code=303)

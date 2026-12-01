@@ -128,8 +128,13 @@ tests/
   install is not set up. Set up means, from the files and the config only (no network call):
   `profile.md` has text, `sources.json` exists, and `[text]` can run: `claude_cli` or `codex_cli` with its command
   on the PATH (never in the Docker image), or an API method whose key variable is set, or whose saved key is in
-  the store for the same server and opens with the current master key, or whose key file is a non-empty file, or that names no key at all (a local
-  server). Once a digest exists, `/` never redirects; `/setup` stays reachable by its URL and from the empty home
+  the store for the same server, or whose key file is a non-empty file, or that names no key at all (a local
+  server); an API method also needs `model` written in `[text]`. Saving another provider (method or server) on the
+  setup page removes `model` and `models`, so the setup is not done, and "Run now" is not shown, until step 3 saves
+  a model from the new provider's list. Home checks a saved key only by its entry and server (it never reads the
+  master key); `/setup` also decrypts it to tell whether the current master key opens it. Both setup writes call
+  `_write_providers` on the event loop, like Settings, so no await falls between its hash check and its write. Once
+  a digest exists, `/` never redirects; `/setup` stays reachable by its URL and from the empty home
   page.
 - Config reload: after a save, `App.apply_config` loads the file again and hands the new `Config` to the page
   handlers (views, provider checks) and to `JobRunner.set_config`; the scheduler reads the runner's config, so it

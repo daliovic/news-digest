@@ -571,7 +571,8 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Setup** (`/setup`, A2): what the app does and what is missing (profile, sources, text provider), then five
   steps: 1. copy the generic or the Tunisia example (files that exist are kept), 2. the text provider (a `[text]`
   preset, its server URL when it needs one, and the write-only API key; a key file or key variable under "Use a
-  key file or a key variable instead"), 3. "Test and list models" and the model from the fetched list (a typed id
+  key file or a key variable instead"), 3. "Test and list models" and the model from the fetched list (a new provider removes the old model, so this
+  step is needed before "Run now") (a typed id
   only when the list cannot be fetched), 4. the profile in a text box (the example text until a profile exists),
   5. "Run now" (a link to the run page) once everything is set up. Home opens it while there is no digest and
   something is missing (the rule is in architecture section 3.2). It uses the forms, token and write rules of
