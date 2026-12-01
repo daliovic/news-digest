@@ -255,7 +255,7 @@ def read_api_key(
             raise ConfigError(f"{table}: {e}") from None
     if key_file is None:
         raise ConfigError(
-            f"no TTS key: save one in Settings > Providers, or set {table}.api_key_file (or {table}.api_key_env)"
+            f"no TTS key: save one in Settings > AI providers, or set {table}.api_key_file (or {table}.api_key_env)"
         )
     try:
         key = key_file.read_text(encoding="utf-8").strip()

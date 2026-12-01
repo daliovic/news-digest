@@ -73,7 +73,12 @@ server.
 - Text methods `claude_cli` (Claude Code with your subscription, uv install only), `openai_compat` (OpenRouter,
   Gemini, a local server, 9router) and `anthropic_compat`, each with a free "Test". Per-task models with
   `[text.tasks.<task>]`. `codex_cli` is planned and does not work yet.
-- Settings > AI providers edits the provider tables in a form, with presets (OpenRouter, Google Gemini, Anthropic,
+- Settings > AI providers has one card per AI job: Writing, Voice (with the backup voice) and Finding sources. The
+  card header shows the saved settings in plain words (the provider by name, the model, the key source), and
+  "Change" opens the card's own form and Save, which changes only that job's tables. When providers cannot be
+  changed, a banner says why with the one action that unlocks it ("Open on this computer" on the Tailscale address,
+  "Confirm password" in login mode) and the cards show no form; an admin sees until when providers can be changed.
+  The forms have presets (OpenRouter, Google Gemini, Anthropic,
   9router on this machine or on a server, a local OpenAI-compatible server, and Gemini or OpenRouter for speech).
   A preset never picks the model: "Fetch models" asks the provider for its free model list. A save is checked with
   the config rules, keeps the comments of `config.toml` and the last 5 backups, and takes effect without a

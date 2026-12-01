@@ -175,7 +175,7 @@ def _fallback_defaults(cfg: Config) -> TtsConfig:
 TTS_FALLBACK_SECTIONS = (
     Section(
         "tts.fallback",
-        "Speech fallback",
+        "Backup voice",
         TTS_FIELDS,
         defaults=_fallback_defaults,
         note=(

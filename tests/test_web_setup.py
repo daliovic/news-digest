@@ -1,5 +1,5 @@
 """The first-run setup page (A2): the redirect rule, the example copy, the provider and key, the model from the
-provider's list, the profile, and the same write rules as Settings > Providers. No network: fake transports."""
+provider's list, the profile, and the same write rules as Settings > AI providers. No network: fake transports."""
 
 import json
 import logging

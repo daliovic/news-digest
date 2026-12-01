@@ -34,7 +34,7 @@ Made by Daly (2026-11-28):
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
 | Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Fetch models" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Radio script and digest relevance | Radio (Daly, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (Daly: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", Daly, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (Daly, 2026-12-01, Settings redesign PR 4) |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -244,7 +244,7 @@ the host interval. Never more than one retry. When a paced host still asks to wa
 `Retry-After`, after the retry or with a `Retry-After` over 60 s), its other sources are not sent in this run and
 each gets the error "`<host>` asked to wait, not sent". Reddit keeps its own spacing (architecture 3.4).
 
-**Edited in Settings** (the Providers form, section 6). Only these keys; every other key is file-only and the form
+**Edited in Settings** (the AI providers tab, section 6). Only these keys; every other key is file-only and the form
 never changes it:
 
 | Table | Keys |
@@ -259,6 +259,19 @@ never changes it:
 | `[source_finder]` | the `[text]` keys except `models`, plus `max_candidates`, `min_recent_items`, `search_max_uses`, `search_max_results`, `search_price_usd` |
 | `[source_finder.prices]` | `checked`, `input`, `output` |
 
+The tab has one card per AI job, and each card is its own form with its own Save
+(`POST /settings/providers/<job>`):
+
+| Card (`<job>`) | Tables |
+|---|---|
+| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]` |
+| Voice (`tts`) | `[tts]`, `[tts.prices]`, `[tts.fallback]` (the backup voice), `[tts.fallback.prices]` |
+| Finding sources (`source_finder`) | `[source_finder]`, `[source_finder.prices]` |
+
+A card's save changes only its own tables: fields of another card in the request are ignored, and the other
+tables stay as written in the file. The page hash (below) is the hash of the whole file, so two cards saved one
+after the other both work: the page after the first save carries the new hash.
+
 Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`, `bind`,
 `secure_cookies`, `trusted_proxies`) and `data_dir`.
 These decide where the app listens and where its data lives, so they change only by hand and need a restart.
@@ -266,13 +279,20 @@ These decide where the app listens and where its data lives, so they change only
 Save rules:
 
 - Only the local listener saves (127.0.0.1: `port` with `remote_access = "off"`, or `local_port` in tailscale
-  mode). The Tailscale listener shows the form read only, with the note "edit providers from this machine", and
-  answers 403 to `POST /settings/providers`: with `base_url` and the key source changed together, the "Test"
-  button would send the key to any server. (Coordinator for Daly, 2026-11-30, after the PR #3 review.)
+  mode). On the Tailscale listener the cards show only their saved settings (no form, no "Change"), under a
+  banner "AI providers can only be changed on this computer" with an "Open on this computer" link to the same tab
+  on the local listener, and `POST /settings/providers/<job>` answers 403: with `base_url` and the key source
+  changed together, the "Test" button would send the key to any server. "Test" stays: it checks the saved config.
+  (Coordinator for Daly, 2026-11-30, after the PR #3 review; banner: Settings redesign PR 4.)
 - In login mode (`remote_access = "login"`, no local listener) only an admin saves, and only after entering the
   password in the last 10 minutes in this session (the login counts; later, the "Confirm password" page at
-  `/account/confirm`). Until then the form is read only with a link to that page, and a save answers 403 with
-  "Confirm your password". A user who is not an admin sees the form read only and gets 403. (S1, 2026-12-01.)
+  `/account/confirm`). Until then the cards are read only under a banner "Confirm your password to change AI
+  providers" with a "Confirm password" button, and a save answers 403 with "Confirm your password". A save that
+  comes after the 10 minutes (the form was opened before) gets the same 403 with that card's form, the typed
+  values (never a typed key) and a "Confirm password" button that opens in a new tab, so Save works again after
+  it. While the window is open the tab says until when ("You can change AI providers until 14:52"). A user who
+  is not an admin sees the cards read only under the banner "Only an admin can change AI providers" and gets
+  403. (S1, 2026-12-01; banners and window: Settings redesign PR 4.)
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
@@ -298,14 +318,14 @@ Save rules:
   and `timezone` are read only at start: when the file's values differ from the running ones (a hand edit), the
   page says a restart is needed for them.
 - New provider tables are added to the form as one more table in its field list, with the same rules.
-  The TTS fallback was added this way: a "Speech fallback" block with its own "Test" button (the free
+  The TTS fallback was added this way: a "Backup voice" block in the Voice card with its own "Test" button (the free
   check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
-  `[source_finder]` (W11) was added the same way, with its own "Test" button.
+  `[source_finder]` (W11) was added the same way, as the Finding sources card with its own "Test" button.
 
 **Presets** (S1). The `[text]`, `[tts]` and `[tts.fallback]` blocks of the form have a "Preset" choice and a
 "Fill fields" button (a submit button with `formaction="/settings/providers/preset"`, so it works without JS). It
-posts the whole form; the page comes back with that block filled and **nothing written**. "Save providers" then
-saves as usual. A preset fills only the provider keys, never `model` or `models`: the user saves, then picks the
+posts the card's form; the page comes back with that block filled in its open card and **nothing written**. The
+card's Save then saves as usual. A preset fills only the provider keys, never `model` or `models`: the user saves, then picks the
 model with "Fetch models" (model ids come from the provider's list, never from the app).
 
 | Preset (`[text]`) | `method` | `base_url` | `structured` | `token_param` | key file |
@@ -552,7 +572,8 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /search?q=` | search headlines and summaries |
 | `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
 | `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
-| `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
+| `POST /settings/providers/{job}` | the form of one AI providers card, `job` = `text`, `tts` or `source_finder` (section 3, "Edited in Settings"): saves only that job's tables; a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) and in login mode without an admin's recent password; 404 for another `job`. The old single-form `POST /settings/providers` is removed (405). |
+| `POST /settings/providers/preset` | the "Fill fields" button of a block (section 3, "Presets"): the card comes back filled, nothing written |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
@@ -638,7 +659,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
 - **Settings**: six sub-pages with a tab bar under the page title (it wraps to two lines on a phone), one URL
   each: General (`/settings`), Profile, Sources (with the source finder and its proposals), Feedback, AI providers
-  (the provider form) and Server (read only).
+  (one card per AI job) and Server (read only).
   The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
   settings (`/settings#providers-h`, `#profile-h`, `#sources-h`, `#proposals`, `#feedback-h`) are sent to their
   tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.)
@@ -657,14 +678,19 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     server details"; Daly, 2026-12-01), the restart notice when
     the file's `[server]`, `data_dir` or `timezone` differ from the running ones, and a pointer to
     `news-digest doctor`. These change only by hand, then a restart.
-  - The other content: profile and sources editors, the
-  provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
+  - **AI providers**: one card per job, Writing (`[text]`, its task overrides and prices), Voice (`[tts]`, the
+    backup voice `[tts.fallback]` and their prices) and Finding sources (`[source_finder]`). Each card header
+    says in plain words what the job does and its saved settings (the provider by name, such as "OpenRouter" or
+    "Claude Code", the model, the key source); "Change" (a `<details>`, no JS needed) opens the card's own form
+    and Save (section 3), and a refused save comes back with that card open. When the page may not save
+    providers, a banner at the top says why with the one action that unlocks it, and the cards have no form.
+  - The other content: profile and sources editors, a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
   one line per provider when a fallback is set), and for API
   text methods the worst case of one run. Key fields take a key (write only, saved encrypted), a file path or an
   environment variable name; a key file that does not exist, or that group or others can read, shows a warning next to its field.
-  The provider block shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
-  provider form is read only too, and in login mode it needs an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
+  The Writing card shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
+  AI providers cards are read only too, and in login mode they need an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
   field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
   table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the
   GitHub page of `docs/reddit-setup.md` (the app has no docs route).
@@ -676,8 +702,8 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   a subreddit not read (Reddit skipped) change nothing. Only sources still in `sources.json` and not muted are shown.
   The sources card also has a "Find sources" button (it opens the confirm page, section 10) and the list of
   pending proposals, each with its feed title, URL (as text, not a link), area, language, recent items, the
-  model's reason, a section select and Accept and Reject buttons. The provider form has a `[source_finder]`
-  block with its own "Test" button. Every block with a model field has a "Fetch models" button (section 3,
+  model's reason, a section select and Accept and Reject buttons. The Finding sources card edits
+  `[source_finder]` and has its own "Test" button. Every block with a model field has a "Fetch models" button (section 3,
   "Model lists").
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 
@@ -734,6 +760,11 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
   `THIRD_PARTY.md`.
 - **Radio player**: a wide card with a large round play button, a waveform-like progress bar, and chapter chips
   under it.
+- **Summary card** (Settings redesign, AI providers): a card whose header shows the saved state in words (title,
+  one line on what it does, the values as text) with its "Test" button; "Change" (a `<details>`) opens the
+  card's own form and Save below the header. A read-only page shows the headers only, under a **banner**: a
+  soft warning box with the reason in two lines (bold first line) and one button for the action that unlocks it
+  (`.banner`; `.banner.info` is the grey variant for a note).
 - No build step: plain CSS with custom properties for colors and spacing.
 
 ## 7. Radio pipeline (detail)

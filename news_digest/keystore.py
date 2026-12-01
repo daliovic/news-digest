@@ -467,7 +467,7 @@ def read_key(ref: KeyRef, environ: Mapping[str, str] | None = None) -> str:
     entries = _read_store(ref.store)
     entry = entries.get(ref.name)
     if entry is None:
-        raise KeyStoreError(f"no saved key {ref.name!r} in {ref.store}; enter the key in Settings > Providers")
+        raise KeyStoreError(f"no saved key {ref.name!r} in {ref.store}; enter the key in Settings > AI providers")
     if entry["server"] != ref.server:
         raise KeyStoreError(
             f"the saved key {ref.name!r} is for {entry['server'] or 'another provider'}, not "

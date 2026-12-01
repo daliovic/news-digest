@@ -43,7 +43,7 @@ api_key_file = "~/.config/anthropic/api-key"
 
 Settings > AI providers has **presets** that fill the method, server URL, structured output and key file for
 OpenRouter, Google Gemini, Anthropic, 9router and a local OpenAI-compatible server. Choose one and click **Fill
-fields**; nothing is saved until you click **Save providers**. A preset never picks the model: use **Fetch models**
+fields**; nothing is saved until you click the card's **Save** (each job, Writing, Voice and Finding sources, has its own card and Save). A preset never picks the model: use **Fetch models**
 after saving.
 
 To spread tasks over several providers with automatic fallback, you can run [9router](9router.md) yourself

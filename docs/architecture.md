@@ -115,7 +115,11 @@ tests/
   `parse_config` (the load rules). Only then `config_edit.save_config` writes it: backup
   `config.toml.bak-<UTC time>` (last 5 kept, mode 600), temp file in the same folder, `fsync`, rename, `fsync` of
   the folder. A form hash (`config_sha`, SHA-256 of the file shown) refuses a save over a file that changed on
-  disk. The "Test" buttons check the running (saved) config.
+  disk. The "Test" buttons check the running (saved) config. The sections are grouped into jobs (`providers.JOBS`:
+  Writing, Voice, Finding sources), one card and one form per job: a save (`POST /settings/providers/<job>`,
+  `providers.job_values`) takes that job's fields from the form and every other field from the file as written,
+  so a card never changes another card's tables. `providers.provider_label` names the provider of a block in the
+  card header (a known server by host, else the kind of server and its host).
 - First-run setup (`/setup`, `web/setup.py`, A2): one page for a new install (uv or Docker) with five steps:
   copy an example set (`init.copy_examples`, the copy step of `news-digest init`: a file that exists is kept), the
   `[text]` provider (a `[text]` preset of Settings and the write-only API key field, saved by the same
@@ -435,7 +439,7 @@ the approved Arabic episode (0.053 s of audio and 0.55 input tokens per characte
 | `openai_compat` | `POST {base_url}/audio/speech` | local checks (length, non-empty voice) | mainly OpenRouter (serves the same Gemini model). OpenAI's own TTS models shut down on 6 Jan 2027 |
 
 The "Test" check is `tts/connection.py` `check_connection(cfg.tts)` (and `check_connection(cfg.tts.fallback)` for
-the fallback, the Settings "Test" of the "Speech fallback" block and a `doctor` line): one GET with the key in a header, never
+the fallback, the Settings "Test" of the "Backup voice" block and a `doctor` line): one GET with the key in a header, never
 countTokens or generateContent, and it never writes to `tts_usage` or touches the quota counter. Gemini: `GET
 {base_url}/models/<model>` (checks the key and the model name). `openai_compat`: OpenRouter `GET {base_url}/key`;
 other servers `GET {base_url}/models` ("key not checked"). The key is removed from every message, and a network
@@ -534,7 +538,7 @@ database. Backup is one copy of the two folders.
   never values. `rotate` holds the store lock from start to end (a save loads the master keys under the same lock),
   and every step replaces one file, with the old master keys kept until the last step, so a crash leaves the store
   readable. `doctor` decrypts each named key (the value is dropped), names the master key source, and warns when the
-  master key is in the data folder or readable by group or others; Settings > Providers shows the same warning and,
+  master key is in the data folder or readable by group or others; Settings > AI providers shows the same warning and,
   per block, a saved key that the current master key cannot read.
 - **Limit**: encryption at rest protects copies of the data folder (backups, a leaked volume or disk image) as long
   as the master key is not copied with it. It does not protect against someone who controls the running app or
@@ -687,15 +691,16 @@ data model ready for many users (Option B).
   In login mode the token is per session: it is derived from the session token (HMAC), shown in the pages of that
   session, and only its SHA-256 is stored with the session. The per-start token and another session's token are
   refused. `POST /login` has no session yet, so it needs only the Host and Origin checks.
-- **Config writes**: only `POST /settings/providers` writes `config.toml` and saves or removes keys in
+- **Config writes**: only the AI providers cards (`POST /settings/providers/<job>`, each card writes only its own
+  tables) write `config.toml` and saves or removes keys in
   `keys.json` (a typed key is saved before the config that names it, and a removed one after), with the same Host, Origin and token
   checks as every write, and only on the local listener (127.0.0.1 without Tailscale: `port` in "off" mode,
-  `local_port` in tailscale mode). The Tailscale listener shows the provider form read only and answers 403 to a
+  `local_port` in tailscale mode). The Tailscale listener shows the cards read only (no form) and answers 403 to a
   save: a page user who could change `base_url` and the key source together would make "Test" send the key to a
   server of their choice. `SecurityMiddleware` puts its `Listener` in the request scope; a request without one
   counts as remote. In login mode there is no local listener: an admin may save, but only after entering the
   password in the last 10 minutes in this session (the login counts, then the "Confirm password" page); a user
-  who is not an admin gets the form read only and 403. Form fields never show a value that looks like a key, also when it was written by hand in a
+  who is not an admin gets the cards read only and 403. Form fields never show a value that looks like a key, also when it was written by hand in a
   file that fails the checks. It can change only the provider keys (spec section 3), never `[server]` (listeners,
   Tailscale logins, hosts) or `data_dir`, so a page cannot open the app to more people or move its data. The
   new file must pass the config load rules before it is written (key values refused). Writes are atomic, keep

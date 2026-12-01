@@ -383,7 +383,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if secrets:
         raise ConfigError(
             [
-                f"{path}: {key}: key values are not allowed in config; enter the key in Settings > Providers (saved "
+                f"{path}: {key}: key values are not allowed in config; enter the key in Settings > AI providers (saved "
                 "encrypted), put it in a file (mode 600) and set api_key_file, or name an environment variable with "
                 "api_key_env"
                 for key in secrets
@@ -1164,7 +1164,7 @@ def _check_reddit_user(value: str) -> str | None:
 def _check_key_name(value: str) -> str | None:
     if keystore.NAME.match(value):
         return None
-    return "must be a saved key name: lower-case letters, digits, '.', '_' or '-' (Settings > Providers sets it)"
+    return "must be a saved key name: lower-case letters, digits, '.', '_' or '-' (Settings > AI providers sets it)"
 
 
 def _check_env_name(value: str) -> str | None:

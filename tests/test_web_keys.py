@@ -1,4 +1,4 @@
-"""The write-only key field of Settings > Providers: a typed key is saved encrypted (keystore.py) and never comes
+"""The write-only key field of Settings > AI providers: a typed key is saved encrypted (keystore.py) and never comes
 back in a page, a message or a log; a block whose server changes loses it; the usual provider write rules apply."""
 
 import json

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
 {#- The first-run setup page (A2, web/setup.py). Every form posts with the page token and works without JS. The
-    API key field is write only, like in Settings > Providers: it is never filled back. -#}
+    API key field is write only, like in Settings > AI providers: it is never filled back. -#}
 {% macro form_errors(name) -%}
 {% if form == name and errors %}
 <div class="form-errors" role="alert">
