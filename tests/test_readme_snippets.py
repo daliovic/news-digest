@@ -1,6 +1,6 @@
-"""The README, MUSIC.md and docs/9router.md stay true to the code: every `toml` block loads with the config
-loader, every `news-digest` command in a `sh` block parses with the CLI parser, and every inline `news-digest ...`
-code span in the README names a real command and real flags."""
+"""The README, MUSIC.md, docs/9router.md and docs/docker.md stay true to the code: every `toml` block loads with
+the config loader, every `news-digest` command in a `sh` block parses with the CLI parser, and every inline
+`news-digest ...` code span in the README names a real command and real flags."""
 
 import argparse
 import re
@@ -14,7 +14,7 @@ from news_digest import cli, config
 from news_digest.config import parse_config
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ("README.md", "MUSIC.md", "docs/9router.md")
+DOCS = ("README.md", "MUSIC.md", "docs/9router.md", "docs/docker.md")
 FENCE = re.compile(r"^```(\w+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
