@@ -260,7 +260,9 @@ def generate(task: str, inputs: dict, cfg: TextConfig,
 
 `generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. The retry sends
 the same input plus a `<previous_answer_errors>` block with the error list (at most 30 errors), not the previous
-answer. It writes `inputs/<task>.json` (system prompt and every user input) and `outputs/<task>-<attempt>.txt`.
+answer. It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
+`outputs/<task>-<attempt>.meta.json` (the model asked for, the model the answer named, the usage). The API adapters
+return the `model` field of the answer, so a router's fallback model shows in the job log and the `done` event.
 Prompts live in `prompts/<task>.md` with `{{areas}}`, `{{for_you_max}}` and `{{language}}` filled from config, so
 no area is written in the prompt files; `prompts/safety.md` holds the safety rule both tasks share. The reader
 profile goes in `<reader_profile>`; brief lines, articles, history and feedback go in `<untrusted_data>` as JSON
@@ -291,7 +293,9 @@ via `anyOf` with null). Lengths and counts are checked in app code.
 
 A "Test" button per method never calls a model and never uses quota: `claude auth status`, `codex login status`,
 OpenRouter `GET /api/v1/key`, Anthropic `GET /v1/models` (needs the key), Gemini `GET v1beta/models/<model>`. For
-other OpenAI-compatible servers, `GET {base_url}/models` checks the server only, and the page says "key not checked".
+other OpenAI-compatible servers, `GET {base_url}/models` with the key; when a key is set, a second `GET /models`
+without it shows whether the server checks keys: a 401 or 403 there means the key was accepted (9router with
+`REQUIRE_API_KEY`), an answer means the server may ignore keys, and the page says "key not checked".
 
 The model lists (spec section 3, "Model lists"; `model_lists.py`) use the same transport, key rules and redaction
 as these checks: OpenRouter `GET /models` (text) and `GET /models?output_modalities=speech` (TTS), other

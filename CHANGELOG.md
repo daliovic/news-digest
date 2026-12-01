@@ -23,6 +23,21 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Provider presets (S1): Settings > Providers has a "Preset" choice and a "Fill fields" button for `[text]`
+  (OpenRouter, Google Gemini through its OpenAI-compatible endpoint, Anthropic, 9router on this machine or on a
+  remote server, a local OpenAI-compatible server) and for `[tts]` and `[tts.fallback]` (Gemini, OpenRouter). A
+  preset fills the method, server URL, structured output, output limit field and a key file, never the model, and
+  writes nothing until "Save providers". It works without JavaScript. The key source stays only when the server
+  stays the same.
+- The model that answered: the API adapters read the answer's `model` field. The job log says "model answered by
+  ..." for each call, the "Digest saved" line names the models of the run (`answered_models` in the `done`
+  event), and each attempt gets `outputs/<task>-<attempt>.meta.json`. A 9router combo or an OpenRouter route that
+  falls back to another model is visible now.
+- `news-digest doctor` warns when a text block looks like 9router (port 20128, or a model list with combos) and
+  `structured` is not `none`: 9router drops `response_format` for some providers without an error.
+- docs/9router.md: how to run News Digest through a self-hosted 9router (key, dashboard password, no cloud sync,
+  one combo per task, `structured = "none"`, cost unknown, only API-key providers).
+
 - Model lists (W13): a "Fetch models" button on each provider block of Settings (text, each task override, TTS,
   TTS fallback, source finder) fetches the provider's free model list for the saved settings and offers the ids
   as choices of the model field (free text still works). A saved model that a fetched list does not name gets a
@@ -51,6 +66,10 @@ All notable changes to this project are listed here. The format follows
   and its worst-case cost. Settings has a "Speech fallback" block with a free "Test", and `doctor` checks it.
 
 ### Changed
+
+- The text "Test" of an OpenAI-compatible server other than OpenRouter says "accepted the key" when the server
+  refuses `GET /models` without the key (one more GET without the key), instead of "key not checked". A server
+  that answers without a key still gets "key not checked"; one with no key set gets "no key set".
 
 - Radio: no separate "act now" section. A "For you" story with status `act` is read in its area section with the
   other stories of that area, and its action is one short sentence. `act` is no longer a reserved area id.

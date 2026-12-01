@@ -630,3 +630,186 @@ def test_the_fallback_test_without_a_fallback_says_so(site):
     client, _ = site
     body = client.post("/api/providers/test", json={"kind": "tts_fallback"}, headers={**FORM, "X-ND-Token": "tok"})
     assert body.json()["ok"] is False and "No TTS fallback" in body.json()["message"]
+
+
+# --- presets (spec section 3, "Presets") -------------------------------------------------------------------
+
+
+def preset(client, section, preset_id, url="", **changes):
+    data = page_form(client)
+    for key, value in changes.items():
+        data[key.replace("__", ".")] = value
+    data.update({"preset_for": section, f"preset.{section}": preset_id, f"preset_url.{section}": url})
+    return client.post("/settings/providers/preset", data=data, headers=FORM, follow_redirects=False)
+
+
+def test_presets_are_offered_without_js(site):
+    client, _ = site
+    html = client.get("/settings").text
+    for section in ("text", "tts", "tts.fallback"):
+        assert f'name="preset.{section}"' in html
+        assert f'formaction="/settings/providers/preset" name="preset_for" value="{section}"' in html
+    assert 'name="preset.text.tasks.digest"' not in html and 'name="preset.source_finder"' not in html
+    assert '<option value="9router-local">9router (on this machine)</option>' in html
+    assert "<script>" not in html  # the strict CSP: no inline script
+    # Enter in a field submits with the form's first submit button: it must save, not fill a preset
+    form = html[html.index('action="/settings/providers"') :]
+    first = re.search(r'<button[^>]*type="submit"[^>]*>', form)[0]
+    assert "data-default-save" in first and "formaction" not in first
+
+
+def test_9router_preset_fills_the_form_and_writes_nothing(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = preset(client, "text", "9router-local", text__timeout_s="700")
+    assert r.status_code == 200
+    assert config_path.read_bytes() == before and not ce.backups(config_path)
+    data = form_of(r.text)
+    assert data["text.method"] == "openai_compat"
+    assert data["text.base_url"] == "http://localhost:20128/v1"
+    assert data["text.structured"] == "none"
+    assert data["text.token_param"] == "max_tokens"
+    assert data["text.api_key_file"] == "~/.config/9router/api-key"  # another server: the key source changes
+    assert data["text.api_key_env"] == ""
+    assert data["text.model"] == "google/gemini-3-flash"  # never a model: Fetch models picks it
+    assert data["text.timeout_s"] == "700"  # what was typed stays
+    assert "data-preset-note" in r.text and "Nothing is saved yet" in r.text and "Fetch models" in r.text
+
+    # the filled form saves as usual
+    r = client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert (cfg.text.base_url, cfg.text.structured, cfg.text.token_param) == (
+        "http://localhost:20128/v1",
+        "none",
+        "max_tokens",
+    )
+    assert cfg.text.api_key_file == Path("~/.config/9router/api-key").expanduser()
+
+
+def test_remote_9router_preset_needs_the_typed_url(site, config_path):
+    client, _ = site
+    r = preset(client, "text", "9router-remote")
+    assert r.status_code == 400 and "type the server URL for the preset 9router (remote server)" in r.text
+    assert form_of(r.text)["text.base_url"] == "https://openrouter.ai/api/v1"  # unchanged on an error
+    r = preset(client, "text", "9router-remote", url="ftp://router.example.test")
+    assert r.status_code == 400 and "must be an http(s) URL" in r.text
+    r = preset(client, "text", "9router-remote", url="router.example.test")
+    assert r.status_code == 200
+    data = form_of(r.text)
+    assert data["text.base_url"] == "https://router.example.test/v1"
+    assert data["text.structured"] == "none"
+
+
+def test_same_server_keeps_the_key_source(site, key_file):
+    client, _ = site
+    r = preset(client, "text", "openrouter")
+    data = form_of(r.text)
+    assert data["text.api_key_file"] == str(key_file)
+    assert data["text.structured"] == "json_schema"
+    assert "stay as they were" in r.text
+
+
+def test_anthropic_preset_removes_token_param_and_tts_preset(site):
+    client, _ = site
+    data = form_of(preset(client, "text", "anthropic", text__token_param="max_completion_tokens").text)
+    assert (data["text.method"], data["text.base_url"], data["text.token_param"]) == (
+        "anthropic_compat",
+        "https://api.anthropic.com",
+        "",
+    )
+    data = form_of(preset(client, "tts", "openrouter").text)
+    assert (data["tts.provider"], data["tts.base_url"]) == ("openai_compat", "https://openrouter.ai/api/v1")
+    assert data["tts.api_key_file"] == "~/.config/openrouter/api-key"
+
+
+def test_unknown_preset_or_section_is_refused(site):
+    client, _ = site
+    assert preset(client, "text", "nope").status_code == 400
+    assert preset(client, "source_finder", "openrouter").status_code == 400
+
+
+def test_the_tailscale_listener_refuses_a_preset(tmp_path, key_file):
+    _, main, _ = tailscale_sites(tmp_path, key_file)
+    html = main.get("/settings").text
+    assert 'name="preset.text"' not in html
+    data = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
+    assert main.post("/settings/providers/preset", data=data, headers=FORM).status_code == 403
+
+
+def test_preset_url_and_key_rules():
+    assert pv.preset_url("router.example.test") == "https://router.example.test/v1"
+    assert pv.preset_url("http://10.0.0.2:20128/") == "http://10.0.0.2:20128/v1"
+    assert pv.preset_url("https://r.example.test/api/v1") == "https://r.example.test/api/v1"
+    assert pv.preset_url("") is None and pv.preset_url("https://a b") is None
+    local = pv.apply_preset({}, "text", "local")
+    assert local.values["text.base_url"] == "http://localhost:8080/v1"
+    assert local.values["text.api_key_file"] == "" and not local.errors
+    typed = pv.apply_preset({}, "text", "local", "http://127.0.0.1:1234/v1")
+    assert typed.values["text.base_url"] == "http://127.0.0.1:1234/v1"
+    # a TTS Gemini block with an empty base_url is the same server as the preset: the key source stays
+    kept = pv.apply_preset({"tts.provider": "gemini", "tts.api_key_env": "GEMINI_API_KEY"}, "tts", "gemini").values
+    assert kept["tts.api_key_env"] == "GEMINI_API_KEY"
+    # every preset fills only provider keys, never a model
+    for section, presets in pv.PRESETS.items():
+        for p in presets:
+            assert not {"model", "models"} & set(p.values), (section, p.id)
+
+
+def test_text_preset_refuses_overrides_that_mix_servers():
+    # (A) own key, server from [text]: its key would go to the new 9router server
+    a = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.tasks.digest.api_key_file": "~/.config/other/key"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert len(a.errors) == 1 and "text.tasks.digest has its own key source" in a.errors[0]
+    assert a.values["text.base_url"] == "https://openrouter.ai/api/v1"  # nothing filled
+    # (B) own server, key from [text]: the new 9router key would go to that server
+    b = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.tasks.radio_script.base_url": "https://other.example.test/v1"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert len(b.errors) == 1 and "text.tasks.radio_script has its own server URL" in b.errors[0]
+    # both halves set, or neither: the override is independent, or follows [text] fully
+    ok = pv.apply_preset(
+        {"text.tasks.digest.base_url": "https://other.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert not ok.errors
+    # the same server: no key moves, so a mixed override is not a problem
+    same = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.api_key_file": "~/k", "text.tasks.digest.api_key_file": "~/other"},
+        "text", "openrouter",
+    )  # fmt: skip
+    assert not same.errors and same.values["text.api_key_file"] == "~/k"
+
+
+def test_mixed_override_refusal_through_the_page(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = preset(client, "text", "9router-local", text__tasks__digest__api_key_env="DIGEST_KEY")
+    assert r.status_code == 400 and "text.tasks.digest has its own key source" in unescape(r.text)
+    assert config_path.read_bytes() == before
+
+
+def test_another_scheme_is_another_server():
+    values = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k"}
+    plain = pv.apply_preset(values, "text", "9router-remote", "http://r.example.test/v1")
+    assert plain.values["text.api_key_file"] == "~/.config/9router/api-key"
+    assert "stay as they were" not in plain.note
+    # https with the default port written out is the same server
+    same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
+    assert same.values["text.api_key_file"] == "~/k" and "stay as they were" in same.note
+
+
+def test_malformed_urls_give_a_form_error_not_a_crash(site):
+    assert pv.preset_url("http://[::1") is None
+    values = {"text.method": "openai_compat", "text.base_url": "http://[::1", "text.api_key_file": "~/k"}
+    result = pv.apply_preset(values, "text", "9router-local")
+    assert not result.errors and result.values["text.api_key_file"] == "~/.config/9router/api-key"
+    client, _ = site
+    r = preset(client, "text", "9router-remote", url="http://[::1")
+    assert r.status_code == 400 and "must be an http(s) URL" in r.text
