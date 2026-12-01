@@ -1,0 +1,172 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{#- The first-run setup page (A2, web/setup.py). Every form posts with the page token and works without JS. The
+    API key field is write only, like in Settings > Providers: it is never filled back. -#}
+{% macro form_errors(name) -%}
+{% if form == name and errors %}
+<div class="form-errors" role="alert">
+  <p>{{ icon("circle-alert", "icon-sm") }}Not saved. Fix these first:</p>
+  <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+</div>
+{% endif %}
+{%- endmacro %}
+{% macro step_state(problem) -%}
+{% if problem %}<span class="warn">{{ icon("circle-alert", "icon-sm") }}{{ problem }}</span>
+{% else %}<span class="valid">{{ icon("circle-check", "icon-sm") }}Done</span>{% endif %}
+{%- endmacro %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="setup-h">
+        <div class="eyebrow">Set up</div>
+        <h1 class="page-title" id="setup-h">Set up News Digest</h1>
+        <p class="lede">News Digest reads your news feeds and asks an AI model which stories matter to you.
+          {% if state.done %}Everything it needs is here: run your first digest.{% else %}Before the first digest it needs a profile, a list of sources and a text provider.{% endif %}</p>
+      </section>
+
+      {% if saved and not errors %}<p class="notice valid" role="status" data-saved>{{ icon("circle-check", "icon-sm") }}{{ saved }}</p>{% endif %}
+
+      <section class="card" aria-label="What is missing" data-setup-state>
+        <ul class="list">
+          <li><div class="row-main"><div class="row-title">Profile</div></div><div class="row-end">{{ step_state(state.profile) }}</div></li>
+          <li><div class="row-main"><div class="row-title">Sources</div></div><div class="row-end">{{ step_state(state.sources) }}</div></li>
+          <li><div class="row-main"><div class="row-title">Text provider</div></div><div class="row-end">{{ step_state(state.provider) }}</div></li>
+        </ul>
+      </section>
+
+      <section aria-labelledby="example-h">
+        <div class="section-head"><h2 id="example-h">1. Start from an example</h2></div>
+        <form class="card card-pad" action="/setup/example" method="post" data-setup-example>
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("example") }}
+          <div class="field">
+            <label for="setup-example">Example profile and sources</label>
+            <select class="select" id="setup-example" name="example">
+              {% for id, label, about in examples %}<option value="{{ id }}"{% if id == example %} selected{% endif %}>{{ label }}: {{ about }}</option>{% endfor %}
+            </select>
+            <span class="help">Copies <span class="mono">profile.md</span> and <span class="mono">sources.json</span> into the data folder. A file that is already there is kept, never replaced.</span>
+          </div>
+          {% if copied %}<ul class="help" data-copied>{% for line in copied %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+          <div class="form-foot">
+            <button class="btn {{ 'btn-secondary' if has_profile and has_sources else 'btn-primary' }}" type="submit">Copy the example</button>
+            {% if has_profile and has_sources %}<span class="valid">{{ icon("circle-check", "icon-sm") }}Both files are there</span>{% endif %}
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby="provider-h">
+        <div class="section-head"><h2 id="provider-h">2. Text provider</h2><span class="count mono">[text]</span></div>
+        {% if config_error %}
+        <p class="card card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ config_error }}</p>
+        {% else %}
+        <form class="card card-pad" action="/setup/provider" method="post" data-setup-provider>
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="hidden" name="{{ sha_field }}" value="{{ sha }}">
+          {{ form_errors("provider") }}
+          <p class="help">Now: <b>{{ text.method }}</b>{% if text.base_url %} at <span class="mono">{{ text.base_url }}</span>{% endif %}, model <b>{{ text.model }}</b>.</p>
+          {% if locked == "tailscale" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Set the provider from this machine (http://127.0.0.1:{{ local_port }}/setup): a changed server and key could send a key to another server.</p>
+          {% elif locked == "not_admin" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can set the provider.</p>
+          {% elif locked == "confirm" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/setup%23provider-h">confirm your password</a>: a changed server and key could send a key to another server.</p>{% endif %}
+          <div class="form-grid">
+            <div class="field">
+              <label for="setup-preset">Provider</label>
+              {% set chosen = typed.get("preset") or current_preset %}
+              <select class="select" id="setup-preset" name="preset"{% if locked %} disabled{% endif %}>
+                <option value="">Choose a provider</option>
+                {% for p in presets %}<option value="{{ p.id }}"{% if p.id == chosen %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
+              </select>
+            </div>
+            <div class="field">
+              <label for="setup-url">Server URL</label>
+              <input class="input mono" id="setup-url" name="preset_url" type="text" value="{{ typed.get('preset_url', '') }}" spellcheck="false" autocomplete="off" placeholder="https://your-host/v1"{% if locked %} disabled{% endif %}>
+              <span class="help">Only for {{ presets|selectattr("url", "ne", "fixed")|map(attribute="label")|join(" and ") }}.</span>
+            </div>
+            <div class="field full">
+              <label for="setup-key">API key</label>
+              {% if saved_key and saved_key.problem %}<span class="warn" data-saved-key data-key-broken>{{ icon("circle-alert", "icon-sm") }}A key is saved but cannot be used: {{ saved_key.problem }}</span>
+              {% elif saved_key %}<span class="valid" data-saved-key>{{ icon("circle-check", "icon-sm") }}A key is saved for {{ saved_key.info.server or "this provider" }} ({{ saved_key.info.saved_at[:10] }})</span>{% endif %}
+              <input class="input mono" id="setup-key" name="secret.text" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if saved_key else 'Paste the key' }}"{% if locked %} disabled{% endif %}>
+              <span class="help">Write only: the key is saved encrypted, used only for this provider's server, and never shown again. A local server may need no key.</span>
+            </div>
+          </div>
+          <details class="disclosure provider-fixed"{% if typed.get("api_key_file") or typed.get("api_key_env") %} open{% endif %}>
+            <summary>Use a key file or a key variable instead</summary>
+            <div class="form-grid">
+              <div class="field">
+                <label for="setup-key-file">Key file</label>
+                <input class="input mono" id="setup-key-file" name="api_key_file" type="text" value="{{ typed.get('api_key_file', '') }}" spellcheck="false" autocomplete="off" placeholder="~/.config/openrouter/api-key"{% if locked %} disabled{% endif %}>
+                <span class="help">A file that holds only the key (mode 600).</span>
+              </div>
+              <div class="field">
+                <label for="setup-key-env">Key variable</label>
+                <input class="input mono" id="setup-key-env" name="api_key_env" type="text" value="{{ typed.get('api_key_env', '') }}" spellcheck="false" autocomplete="off" placeholder="OPENROUTER_API_KEY"{% if locked %} disabled{% endif %}>
+                <span class="help">An environment variable of the app. It wins over the other two.</span>
+              </div>
+            </div>
+          </details>
+          {% if not locked %}<div class="form-foot"><button class="btn btn-primary" type="submit">Save provider</button></div>{% endif %}
+        </form>
+        {% endif %}
+      </section>
+
+      <section aria-labelledby="model-h">
+        <div class="section-head"><h2 id="model-h">3. Test and pick a model</h2></div>
+        <div class="card card-pad" data-setup-model>
+          {{ form_errors("model") }}
+          <form action="/setup/check" method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <div class="form-foot">
+              <button class="btn {{ 'btn-primary' if not check else 'btn-secondary' }}" type="submit" data-setup-check>Test and list models</button>
+              <span class="help">Checks the saved provider and lists its models. Free: no model call.</span>
+            </div>
+          </form>
+          {% if check %}
+          <p class="{{ 'valid' if check.ok else 'warn' }}" role="status" data-check-result>{{ icon("circle-check" if check.ok else "circle-alert", "icon-sm") }}{{ check.message }}</p>
+          {% if check.models or check.list_error %}
+          <form action="/setup/model" method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="{{ sha_field }}" value="{{ sha }}">
+            <div class="field">
+              <label for="setup-model">Model</label>
+              {% if check.models %}
+              <select class="select" id="setup-model" name="model"{% if locked %} disabled{% endif %}>
+                {% for m in check.models %}<option{% if m == text.model %} selected{% endif %}>{{ m }}</option>{% endfor %}
+              </select>
+              <span class="help">{{ check.models|length }} models from {{ check.source }}.{% if check.note %} Note: {{ check.note }}.{% endif %}</span>
+              {% else %}
+              <input class="input mono" id="setup-model" name="model" type="text" value="{{ text.model }}" spellcheck="false" autocomplete="off"{% if locked %} disabled{% endif %}>
+              <span class="warn">{{ icon("circle-alert", "icon-sm") }}The model list could not be fetched ({{ check.list_error }}). Type the model id from your provider's page.</span>
+              {% endif %}
+            </div>
+            {% if not locked %}<div class="form-foot"><button class="btn btn-primary" type="submit">Save model</button></div>{% endif %}
+          </form>
+          {% endif %}
+          {% endif %}
+          {% if task_models %}<p class="help" data-task-models>{% for task, model in task_models %}The task {{ task }} keeps its own model <span class="mono">{{ model }}</span>. {% endfor %}If your provider does not have it, change it in <a href="/settings/providers">Settings &gt; AI providers</a>.</p>{% endif %}
+        </div>
+      </section>
+
+      <section aria-labelledby="profile-h">
+        <div class="section-head"><h2 id="profile-h">4. Your profile</h2><span class="count mono">profile.md</span></div>
+        <form class="card card-pad" action="/setup/profile" method="post" data-setup-profile>
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("profile") }}
+          <div class="field">
+            <label for="setup-profile">Who you are and which news matters to you</label>
+            <textarea class="textarea" id="setup-profile" name="profile" spellcheck="false">{{ profile }}</textarea>
+            <span class="help">{% if prefilled %}This is the example text; it is saved only when you press Save profile. {% endif %}Area ids must match <span class="mono">[digest] areas</span> in config: {{ areas|join(", ") }}.</span>
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit">Save profile</button></div>
+        </form>
+      </section>
+
+      <section aria-labelledby="done-h">
+        <div class="section-head"><h2 id="done-h">5. First digest</h2></div>
+        <div class="card card-pad form-foot" data-setup-done>
+          {% if state.done %}
+          <a class="btn btn-primary" href="/run" data-run-link>{{ icon("zap", "icon-sm") }}Run now</a>
+          <span class="help">Starts on the run page. You can change everything later in <a href="/settings">Settings</a>.</span>
+          {% else %}
+          <span class="help">Finish the steps above first. You can also <a href="/run">open the run page</a>.</span>
+          {% endif %}
+        </div>
+      </section>
+{% endblock %}

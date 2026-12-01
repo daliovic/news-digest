@@ -18,7 +18,7 @@ import json
 import logging
 import signal
 import sqlite3
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator, Iterator, Mapping
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -46,9 +46,10 @@ from starlette.templating import Jinja2Templates
 
 from news_digest import __version__, keystore
 from news_digest import config_edit as ce
+from news_digest import init as init_files
 from news_digest import model_lists as ml
 from news_digest.accounts import Accounts, accounts_db_path
-from news_digest.config import Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
+from news_digest.config import API_TEXT_METHODS, Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
 from news_digest.finder import estimate as finder_estimate
 from news_digest.finder import proposals as finder_proposals
 from news_digest.finder.sources_edit import AcceptError, add_feed
@@ -69,6 +70,7 @@ from news_digest.pipeline.refs import REF
 from news_digest.radio import RadioError
 from news_digest.radio import episode as radio
 from news_digest.radio import music as music_lib
+from news_digest.resources import examples_dir
 from news_digest.scheduler import Scheduler
 from news_digest.store import db, source_failures
 from news_digest.store import feedback as fb
@@ -77,6 +79,7 @@ from news_digest.tts.base import TtsError
 from news_digest.tts.quota import QuotaCounter
 from news_digest.web import providers as pv
 from news_digest.web import settings as st
+from news_digest.web import setup as su
 from news_digest.web import views
 from news_digest.web.auth import CSRF_SCOPE_KEY, AuthPages, Gate, parse_networks, request_session
 from news_digest.web.runs import RunStore
@@ -121,6 +124,13 @@ SAVED_NOTES = {
     "rejected": "Proposal rejected; it will not be proposed again",
 }
 CONFIRM_PROVIDERS = "Confirm your password (in the last 10 minutes) before you save providers"
+SETUP_NOTES = {
+    "profile": "Profile saved",
+    "provider": "Provider saved. Now test it and pick a model",
+    "provider-same": "No provider setting changed, nothing was written",
+    "model": "Model saved",
+    "model-same": "This model was already saved, nothing was written",
+}
 SSE_POLL_S = 0.4
 SSE_KEEPALIVE_S = 15.0
 
@@ -301,6 +311,8 @@ class App:
     async def home(self, request: Request) -> Response:
         digest = self._latest_digest()
         if digest is None:
+            if not su.setup_state(self.cfg).done:
+                return RedirectResponse("/setup", status_code=303)
             return self.render(request, "first_run.html", "home", "Home")
         with self._read_db() as conn:
             state = _safe(lambda: fb.run_state(conn, digest.run_id), {}) if conn else {}
@@ -679,6 +691,72 @@ class App:
         st.write_text(self.cfg.data_dir / "profile.md", text)
         return RedirectResponse("/settings/profile?saved=profile", status_code=303)
 
+    def _provider_edit_lock(self, request: Request) -> str | None:
+        """Refuse (403) a provider write from a request that may never edit providers; returns "confirm" when an
+        admin must enter the password again first, else None (see `_providers_locked`)."""
+        locked = self._providers_locked(request)
+        if locked == "tailscale":
+            raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
+        if locked == "not_admin":
+            raise HTTPException(403, "Only an admin can edit providers")
+        return locked
+
+    def _write_providers(
+        self, sha: str, values: dict[str, str], form: Mapping[str, list[str]]
+    ) -> tuple[list[str], list[str], pv.KeyPlan]:
+        """Check the provider values with the load rules, save the typed keys (the write-only fields of `form`,
+        `pv.plan_keys`), back up and write config.toml, then reload the config. `sha` is the hash of the file the
+        page showed: a file changed since then is refused. Returns (errors, changed config keys, key plan);
+        nothing is written when there are errors."""
+        path = self.cfg.path
+        keys = pv.KeyPlan()
+        try:
+            raw, doc = ce.read_document(path)
+        except ce.EditError as e:
+            return [str(e)], [], keys
+        if not sha or sha != ce.file_sha(raw):
+            return [f"{path.name} changed on disk since this page was opened; reload the page"], [], keys
+        keys = pv.plan_keys(form, values, pv.file_values(doc))
+        if keys.errors:
+            return keys.errors, [], keys
+        result = pv.build(doc, keys.values, path)
+        if result.errors or result.text is None:
+            return result.errors, [], keys
+        if not result.changed and not keys:
+            return [], [], keys
+        store = keystore.store_path(self.cfg.data_dir)
+        try:
+            # the keys first, so the config never names a key that is not saved yet; no await between the hash
+            # check and the write, so two saves cannot both pass the check
+            for name, server, value in keys.save:
+                keystore.save_key(store, keystore.default_master_path(path), name, server, value)
+        except (keystore.KeyStoreError, OSError) as e:
+            log.warning("saving a provider key failed: %s", type(e).__name__)
+            message = str(e) if isinstance(e, keystore.KeyStoreError) else f"cannot write {store.name}"
+            return [f"The key was not saved: {message}"], [], keys
+        try:
+            backup = ce.save_config(path, result.text) if result.changed else None
+            loaded = load_config_file(path)
+        except (OSError, ce.EditError) as e:
+            log.warning("saving the provider settings failed: %s", type(e).__name__)
+            return [f"{path.name} could not be written ({getattr(e, 'strerror', None) or e})"], [], keys
+        except ConfigError as e:  # changed between the check and the reload (a hand edit): it is on disk now
+            return [pv.short_error(m, path) for m in e.errors], [], keys
+        for name in keys.remove:
+            try:
+                keystore.remove_key(store, name)
+            except (keystore.KeyStoreError, OSError) as e:  # the config no longer names it: only a leftover
+                log.warning("removing the saved key %s failed: %s", name, type(e).__name__)
+        self.apply_config(loaded)
+        log.info(
+            "provider settings saved (%s); keys saved: %s; keys removed: %s; backup %s",
+            ", ".join(result.changed) or "none",
+            ", ".join(n for n, _, _ in keys.save) or "none",
+            ", ".join(keys.remove) or "none",
+            backup.name if backup else "none",
+        )
+        return [], result.changed, keys
+
     async def save_sources(self, request: Request) -> Response:
         text = _field(await _form(request), "sources")
         result = st.check_sources(text)
@@ -693,11 +771,7 @@ class App:
         # A page user could point base_url and the key source at a server of theirs, and Test would send the key
         # there: providers are edited only from this machine, or in login mode by an admin who just entered the
         # password again (architecture section 7).
-        locked = self._providers_locked(request)
-        if locked == "tailscale":
-            raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
-        if locked == "not_admin":
-            raise HTTPException(403, "Only an admin can edit providers")
+        locked = self._provider_edit_lock(request)
         form = await _form(request)
         values = pv.submitted(form)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]
@@ -714,52 +788,11 @@ class App:
 
         if locked == "confirm":
             return refuse([CONFIRM_PROVIDERS], status=403)
-        path = self.cfg.path
-        try:
-            raw, doc = ce.read_document(path)
-        except ce.EditError as e:
-            return refuse([str(e)])
-        if not sha or sha != ce.file_sha(raw):
-            return refuse([f"{path.name} changed on disk since this page was opened; reload the page"])
-        keys = pv.plan_keys(form, values, pv.file_values(doc))
-        if keys.errors:
-            return refuse(keys.errors)
-        result = pv.build(doc, keys.values, path)
-        if result.errors or result.text is None:
-            return refuse(result.errors)
-        if not result.changed and not keys:
+        errors, changed, keys = self._write_providers(sha, values, form)
+        if errors:
+            return refuse(errors)
+        if not changed and not keys:
             return RedirectResponse("/settings/providers?saved=providers-same", status_code=303)
-        store = keystore.store_path(self.cfg.data_dir)
-        try:
-            # the keys first, so the config never names a key that is not saved yet; no await between the hash
-            # check and the write, so two saves cannot both pass the check
-            for name, server, value in keys.save:
-                keystore.save_key(store, keystore.default_master_path(path), name, server, value)
-        except (keystore.KeyStoreError, OSError) as e:
-            log.warning("saving a provider key failed: %s", type(e).__name__)
-            message = str(e) if isinstance(e, keystore.KeyStoreError) else f"cannot write {store.name}"
-            return refuse([f"The key was not saved: {message}"])
-        try:
-            backup = ce.save_config(path, result.text) if result.changed else None
-            loaded = load_config_file(path)
-        except (OSError, ce.EditError) as e:
-            log.warning("saving the provider settings failed: %s", type(e).__name__)
-            return refuse([f"{path.name} could not be written ({getattr(e, 'strerror', None) or e})"])
-        except ConfigError as e:  # changed between the check and the reload (a hand edit): it is on disk now
-            return refuse([pv.short_error(m, path) for m in e.errors])
-        for name in keys.remove:
-            try:
-                keystore.remove_key(store, name)
-            except (keystore.KeyStoreError, OSError) as e:  # the config no longer names it: only a leftover
-                log.warning("removing the saved key %s failed: %s", name, type(e).__name__)
-        self.apply_config(loaded)
-        log.info(
-            "provider settings saved (%s); keys saved: %s; keys removed: %s; backup %s",
-            ", ".join(result.changed) or "none",
-            ", ".join(n for n, _, _ in keys.save) or "none",
-            ", ".join(keys.remove) or "none",
-            backup.name if backup else "none",
-        )
         note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
         return RedirectResponse(f"/settings/providers?saved={note}", status_code=303)
 
@@ -767,12 +800,7 @@ class App:
         """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the
         block filled from the chosen preset. Nothing is written; "Save providers" saves as usual. Works without
         JS (a submit button with `formaction`)."""
-        locked = self._providers_locked(request)  # the same rule as a save: a preset prepares one
-        if locked == "tailscale":
-            raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
-        if locked == "not_admin":
-            raise HTTPException(403, "Only an admin can edit providers")
-        if locked == "confirm":
+        if self._provider_edit_lock(request) == "confirm":  # the same rule as a save: a preset prepares one
             raise HTTPException(403, CONFIRM_PROVIDERS)
         form = await _form(request)
         section = (form.get("preset_for") or [""])[0]
@@ -793,6 +821,186 @@ class App:
             config_sha=(form.get(pv.SHA_FIELD) or [""])[0],
             provider_note=result.note,
         )
+
+    # --- first-run setup (A2, web/setup.py): the same write rules as Settings
+
+    async def setup(self, request: Request) -> Response:
+        saved = SETUP_NOTES.get(request.query_params.get("saved") or "")
+        example = request.query_params.get("example")
+        return self._setup_page(request, saved=saved, example=example if example in init_files.EXAMPLE_SETS else None)
+
+    def _setup_page(
+        self,
+        request: Request,
+        *,
+        status: int = 200,
+        saved: str | None = None,
+        form: str | None = None,
+        errors: tuple[str, ...] | list[str] = (),
+        example: str | None = None,
+        copied: list[str] | None = None,
+        profile: str | None = None,
+        check: dict | None = None,
+        provider_values: dict[str, str] | None = None,
+    ) -> Response:
+        """The setup page. `check` is the result of "Test and list models"; `provider_values` keeps a refused
+        provider form (without any value that looks like a key)."""
+        state = su.setup_state(self.cfg)
+        profile_file = _read_text(self.cfg.data_dir / "profile.md")
+        example = example or "generic"
+        prefilled = False
+        if profile is None:
+            profile = profile_file
+            if profile is None:  # no profile yet: the chosen example, saved only when the user saves it
+                name = init_files.EXAMPLE_SETS[example][0]
+                profile = _read_text(examples_dir() / name) or ""
+                prefilled = True
+        try:
+            raw, doc = ce.read_document(self.cfg.path)
+        except ce.EditError as e:
+            config_error, sha, values = str(e), "", {}
+        else:
+            config_error, sha, values = None, ce.file_sha(raw), pv.safe_to_show(pv.file_values(doc))
+        typed = provider_values or {}
+        master = keystore.default_master_path(self.cfg.path)
+        saved_key = pv.saved_keys(values, keystore.store_path(self.cfg.data_dir), master).get("text")
+        return self.render(
+            request,
+            "setup.html",
+            "settings",
+            "Set up",
+            status=status,
+            state=state,
+            saved=saved,
+            form=form,
+            errors=tuple(errors),
+            examples=su.EXAMPLES,
+            example=example,
+            copied=copied,
+            has_profile=profile_file is not None,
+            has_sources=(self.cfg.data_dir / "sources.json").exists(),
+            profile=profile,
+            prefilled=prefilled,
+            areas=[a.id for a in self.cfg.digest.areas],
+            config_error=config_error,
+            sha=sha,
+            sha_field=pv.SHA_FIELD,
+            text=self.cfg.text,
+            values=values,
+            typed=typed,
+            presets=pv.TEXT_PRESETS,
+            current_preset=su.current_preset(values),
+            saved_key=saved_key,
+            uses_api=self.cfg.text.method in API_TEXT_METHODS,
+            task_models=su.own_task_models(self.cfg),
+            locked=self._providers_locked(request),
+            local_port=self.cfg.server.local_port,
+            check=check,
+        )
+
+    async def setup_example(self, request: Request) -> Response:
+        """Copy the chosen example profile and sources into the data folder (the copy step of `init`: a file that
+        exists is kept, never overwritten)."""
+        example = _field(await _form(request), "example")
+        if example not in init_files.EXAMPLE_SETS:
+            raise HTTPException(400, "example must be one of " + ", ".join(init_files.EXAMPLE_SETS))
+        try:
+            report = init_files.copy_examples(ensure_data_dir(self.cfg), example, examples_dir())
+        except (init_files.InitError, OSError) as e:
+            errors = e.errors if isinstance(e, init_files.InitError) else [f"could not copy ({e.strerror or e})"]
+            return self._setup_page(request, status=500, form="example", errors=errors, example=example)
+        copied = [f"Copied {p.name}" for p in report.written] + [
+            f"Kept {p.name}: it already exists (edit it below or in Settings)" for p in report.kept
+        ]
+        return self._setup_page(request, example=example, copied=copied)
+
+    async def setup_profile(self, request: Request) -> Response:
+        text = _field(await _form(request), "profile")
+        result = st.check_profile(text, self.cfg)
+        if result.errors:
+            return self._setup_page(request, status=400, form="profile", errors=result.errors, profile=text)
+        st.write_text(self.cfg.data_dir / "profile.md", text)
+        return RedirectResponse("/setup?saved=profile#profile-h", status_code=303)
+
+    async def setup_provider(self, request: Request) -> Response:
+        """Save `[text]` from a preset (spec section 3, "Presets") and the key. The main path is the write-only API
+        key field of Settings (the same `secret.text` field and `pv.plan_keys` rules: saved encrypted for the
+        preset's server); a key file or key variable is the advanced path. The model is picked in the next step,
+        from the provider's list."""
+        locked = self._provider_edit_lock(request)
+        form = await _form(request)
+        typed = {name: (form.get(name) or [""])[0].strip() for name in su.PROVIDER_FIELDS}
+        shown = pv.safe_to_show(typed)
+        sha = (form.get(pv.SHA_FIELD) or [""])[0]
+
+        def refuse(errors: list[str], status: int = 400) -> Response:
+            return self._setup_page(request, status=status, form="provider", errors=errors, provider_values=shown)
+
+        if locked == "confirm":
+            return refuse([CONFIRM_PROVIDERS], status=403)
+        try:
+            _, doc = ce.read_document(self.cfg.path)
+        except ce.EditError as e:
+            return refuse([str(e)])
+        values, key_form, errors = su.provider_values(pv.file_values(doc), typed, (form.get(su.KEY_FIELD) or [""])[0])
+        if errors:
+            return refuse(errors)
+        errors, changed, keys = await run_in_threadpool(self._write_providers, sha, values, key_form)
+        if errors:
+            return refuse(errors)
+        note = "provider" if changed or keys else "provider-same"
+        return RedirectResponse(f"/setup?saved={note}#model-h", status_code=303)
+
+    async def setup_check(self, request: Request) -> Response:
+        """The provider "Test" and "Fetch models" of the saved `[text]` together (both free: no model call, no
+        quota). The key goes only in a request header and is never shown."""
+        await _form(request)  # a form with the token, like the other setup forms
+        result = await run_in_threadpool(self.checks.run, "text")
+        check: dict[str, Any] = {"ok": result.ok, "message": result.message, "models": None, "list_error": None}
+        target, _ = ml.section_target(self.cfg, "text") or (None, ())
+        if target is not None:
+            try:
+                found = await run_in_threadpool(self.model_lists.fetch, target)
+            except ml.ListError as e:
+                check["list_error"] = str(e)
+            else:
+                check.update(models=list(found.ids), source=found.source, note=found.note)
+        return self._setup_page(request, check=check)
+
+    async def setup_model(self, request: Request) -> Response:
+        """Save the `[text]` model. It must be in the provider's list; only when the list cannot be fetched is a
+        typed model taken (the run then says if it is wrong)."""
+        locked = self._provider_edit_lock(request)
+        form = await _form(request)
+        model = _field(form, "model").strip()
+        sha = (form.get(pv.SHA_FIELD) or [""])[0]
+        if locked == "confirm":
+            return self._setup_page(request, status=403, form="model", errors=[CONFIRM_PROVIDERS])
+        if not model:
+            return self._setup_page(request, status=400, form="model", errors=["Choose a model"])
+        target, _ = ml.section_target(self.cfg, "text") or (None, ())
+        ids: tuple[str, ...] = ()
+        if target is not None:
+            try:
+                ids = (await run_in_threadpool(self.model_lists.fetch, target)).ids
+            except ml.ListError:
+                ids = ()  # no list: the typed model is taken
+        if ids and model not in ids:
+            return self._setup_page(
+                request, status=400, form="model", errors=[f"{model} is not in the provider's list; choose one"]
+            )
+        try:
+            _, doc = ce.read_document(self.cfg.path)
+        except ce.EditError as e:
+            return self._setup_page(request, status=400, form="model", errors=[str(e)])
+        values = pv.file_values(doc)
+        others = [m for m in values["text.models"].splitlines() if m.strip() and m.strip() != model]
+        values["text.model"] = model
+        values["text.models"] = "\n".join([model, *(m for m in others if m in ids)])
+        errors, changed, _ = await run_in_threadpool(self._write_providers, sha, values, {})
+        if errors:
+            return self._setup_page(request, status=400, form="model", errors=errors)
+        return RedirectResponse(f"/setup?saved={'model' if changed else 'model-same'}#model-h", status_code=303)
 
     # --- source finder (spec section 10)
 
@@ -1415,6 +1623,12 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/search", handlers.search),
         Route("/settings", handlers.settings),
         Route("/settings/{tab}", handlers.settings),
+        Route("/setup", handlers.setup),
+        Route("/setup/example", handlers.setup_example, methods=["POST"]),
+        Route("/setup/profile", handlers.setup_profile, methods=["POST"]),
+        Route("/setup/provider", handlers.setup_provider, methods=["POST"]),
+        Route("/setup/check", handlers.setup_check, methods=["POST"]),
+        Route("/setup/model", handlers.setup_model, methods=["POST"]),
         Route("/settings/prefs", handlers.save_prefs, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
