@@ -551,7 +551,7 @@ database. Backup is one copy of the two folders.
 
 ```
 curl -LsSf https://astral.sh/uv/install.sh | sh          # once
-uv tool install "news-digest[radio] @ git+<repo url>"     # [radio] adds numpy; ffmpeg comes from the OS
+uv tool install "news-digest[radio] @ git+https://github.com/daliovic/news-digest"  # [radio] adds numpy; ffmpeg comes from the OS
 news-digest init                                           # writes config.toml and copies the example profile/sources
 news-digest doctor                                         # checks Python, ffmpeg, logins, keys, data folder, ports
 news-digest serve                                          # http://127.0.0.1:8765

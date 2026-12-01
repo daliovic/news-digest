@@ -44,7 +44,7 @@ $EDITOR ~/.config/9router/api-key    # paste the 9router client key, save
 
 ## Connect News Digest
 
-In Settings > Providers, in the Text block, choose the preset **9router (on this machine)** or **9router (remote
+In Settings > AI providers, in the Text block, choose the preset **9router (on this machine)** or **9router (remote
 server)** (type the server URL next to it, for example `https://router.example.com/v1`), then click **Fill
 fields**. The preset fills:
 

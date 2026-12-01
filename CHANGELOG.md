@@ -8,6 +8,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- A README for people new to the app: what it is, three install paths (uv, Docker with compose, Docker with a
+  Tailscale sidecar), the first run, the costs to expect and the providers. The long reference sections moved to
+  [docs/providers.md](docs/providers.md), [docs/radio.md](docs/radio.md),
+  [docs/source-finder.md](docs/source-finder.md) and [docs/remote-access.md](docs/remote-access.md). The Tailscale
+  sidecar files are in `deploy/tailscale/`.
+
 - First-run setup page (`/setup`): a new install without a profile, sources or a working text provider opens it
   from Home (only while there is no digest yet). It copies the generic or the Tunisia example (like
   `news-digest init`, never over an existing file), sets the `[text]` provider from a preset with the write-only

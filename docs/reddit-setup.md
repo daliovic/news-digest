@@ -13,6 +13,11 @@ for your own digest.
 
 ## 1. Register an app
 
+Since late 2025, Reddit approves new API apps by hand, so creating one can fail (for example with a "max
+clients" message, or a link to Reddit's API policy). If you already have an app at
+<https://www.reddit.com/prefs/apps>, reuse its client id and secret. Otherwise, request API access from Reddit, or
+leave Reddit off: the subreddits are skipped and everything else works.
+
 1. Log in to Reddit and open <https://www.reddit.com/prefs/apps>.
 2. Click "create another app" (or "are you a developer? create an app").
 3. Name: for example `news-digest`. Type: **script**. Redirect URI: `http://localhost:8080` (it is not used, but
