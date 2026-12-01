@@ -386,7 +386,8 @@ def test_fetch_models_on_the_tailscale_listener(tmp_path):
     transport = FakeTransport([recorded("openrouter_text.json")])
     handlers.model_lists = ml.ModelLists(transport, ENV)
     html = main.get("/settings/providers").text
-    assert "data-providers-read-only" in html and 'data-fetch-models="text"' in html  # read only, still listable
+    assert "data-providers-read-only" in html and 'data-fetch-models="text"' not in html  # read only: no form
+    # the list call of the saved settings still answers (it is free and sends the key only to its own server)
     assert main.post("/api/providers/models", json={"section": "text"}).status_code == 403  # no Origin, no token
     r = main.post("/api/providers/models", json={"section": "text"}, headers=WRITE)
     assert r.status_code == 200 and r.json()["ok"] and "google/gemini-3.8-flash" in r.json()["models"]

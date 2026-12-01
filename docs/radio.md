@@ -64,7 +64,7 @@ output = 9.00
 
 The fallback takes the same keys as `[tts]`; `provider` and `model` are required, and the voice and style default
 to the `[tts]` ones. Before an episode, the estimate also shows the fallback and its worst-case cost (every
-section read by it). Settings > AI providers has a "Speech fallback" block with its own "Test" button. A
+section read by it). Settings > AI providers has a "Backup voice" block in the Voice card with its own "Test" button. A
 `[tts.fallback]` whose key cannot be read stops radio jobs until it is fixed or removed.
 
 **OpenRouter only** (`provider = "openai_compat"` in `[tts]`) also works, without a fallback:

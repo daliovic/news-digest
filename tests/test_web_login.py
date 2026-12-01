@@ -463,9 +463,9 @@ def test_providers_read_only_for_a_user(tmp_path):
     client, _, _ = login_site(tmp_path)
     log_in(client, USER)
     html = client.get("/settings/providers").text
-    assert "only an admin can edit providers" in html
+    assert "Only an admin can change AI providers" in html and "data-job-edit" not in html
     token = page_token(client)
-    r = client.post("/settings/providers", data={"token": token}, headers=ORIGIN)
+    r = client.post("/settings/providers/text", data={"token": token}, headers=ORIGIN)
     assert r.status_code == 403 and "Only an admin" in r.text
 
 
@@ -476,7 +476,7 @@ def test_providers_need_a_recent_password(logged_in, clock):
     html = client.get("/settings/providers").text
     assert "data-providers-read-only" in html and "/account/confirm" in html
     token = page_token(client)
-    r = client.post("/settings/providers", data={"token": token}, headers=ORIGIN)
+    r = client.post("/settings/providers/text", data={"token": token}, headers=ORIGIN)
     assert r.status_code == 403 and "Confirm your password" in r.text
     r = client.post(
         "/account/confirm",

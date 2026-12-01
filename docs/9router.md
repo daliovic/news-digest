@@ -57,7 +57,7 @@ token_param = "max_tokens"
 api_key_file = "~/.config/9router/api-key"
 ```
 
-It does not fill the model. Click **Save providers**, then **Fetch models**: the list shows the models of your
+It does not fill the model. Click **Save Writing** (the Save of that card), then **Fetch models**: the list shows the models of your
 9router providers (with a prefix such as `gemini/...`) and your combos by their names. Pick one, add it to the
 model choices, and save again. Then click **Test**. For a remote 9router with `REQUIRE_API_KEY=true`, it says that
 9router accepted the key (9router refuses remote requests without a key). A 9router on the same machine may answer

@@ -1,12 +1,68 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
 {% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{#- One card per AI job (Writing, Voice, Finding sources; `providers.JOBS`). Each card has a header in plain words
+    with the saved settings, a Test button, and its own form and Save button (POST /settings/providers/<job>) that
+    changes only that job's tables. When the page may not save providers, the cards show the header only and a
+    banner at the top says why, with the one action that unlocks it. -#}
+{% macro key_state(c) -%}
+{% if c.api_key_name %}<span class="state-ok">{{ icon("circle-check", "icon-sm") }}Key saved</span>
+{%- elif c.api_key_file and is_admin %}<span>Key file <b class="mono">{{ c.api_key_file }}</b></span>
+{%- elif c.api_key_file %}<span>Key from <b>a key file</b></span>
+{%- elif c.api_key_env %}<span>Key from <b class="mono">{{ c.api_key_env }}</b></span>{% endif %}
+{%- endmacro %}
+{% macro test_result(kind, what) -%}
+<div class="result muted" data-test-result="{{ kind }}" role="status">Not tested since the app started. {{ what }} It checks the saved settings.</div>
+{%- endmacro %}
+{% macro card_form(job) -%}
+{% set editable = not providers.read_only and not providers.error and (not providers.locked or providers.edit_job == job.id) %}
+{% if editable %}
+<details class="job-edit" data-job-edit="{{ job.id }}"{% if providers.job == job.id or providers.edit_job == job.id %} open{% endif %}>
+  <summary><span class="btn btn-secondary btn-sm">Change</span><span class="help">Edit the {{ job.title|lower }} settings. Saves this card only.</span></summary>
+  <form action="/settings/providers/{{ job.id }}" method="post" data-job-form="{{ job.id }}">
+    <input type="hidden" name="token" value="{{ token }}">
+    <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
+    {#- Enter in a field submits with the first submit button: keep it this card's Save, not a preset's "Fill fields". -#}
+    <button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save {{ job.title }}</button>
+    {% if form == "providers" and errors and providers.job == job.id %}<div class="card-pad">{{ form_errors("providers") }}
+      {% if providers.edit_job == job.id %}<p class="confirm-again"><a class="btn btn-primary btn-sm" href="/account/confirm?next=/settings/providers" target="_blank" rel="noopener">Confirm password</a>
+        <span class="help">It opens in a new tab. Then come back here and press Save again: what you typed stays.</span></p>{% endif %}
+    </div>{% endif %}
+    {% if providers.preset_note and not errors and providers.job == job.id %}<p class="card-pad notice" role="status" data-preset-note>{{ icon("circle-check", "icon-sm") }}{{ providers.preset_note }}</p>{% endif %}
+    {{ provider_sections(job.sections[:2]) if job.id == "tts" else provider_sections(job.sections) }}
+    {% if job.id == "tts" %}{{ provider_sections(job.sections[2:], fold_first=true) }}{% endif %}
+    <div class="form-foot card-pad">
+      <button class="btn btn-primary" type="submit">Save {{ job.title }}</button>
+      <span class="help">Saves this card only. A key typed in an API key field is saved encrypted and never shown again; a block whose server changes loses its saved key. config.toml keeps its comments and gets a backup.</span>
+    </div>
+  </form>
+</details>
+{% endif %}
+{%- endmacro %}
 {% block tab %}
       <section aria-labelledby="providers-h">
         <div class="section-head">
-          <h2 id="providers-h">Providers</h2>
+          <h2 id="providers-h">AI providers</h2>
           <span class="count mono">config.toml</span>
         </div>
+        <p class="lede-sm">The digest uses AI for three jobs, and each job can use a different service.</p>
+        {% if providers.locked == "tailscale" %}
+        <div class="banner" data-providers-read-only>
+          {{ icon("circle-alert") }}
+          <div class="text"><b>AI providers can only be changed on this computer.</b>You opened the Tailscale address. A changed server URL and key source could send a key to another server.</div>
+          <a class="btn btn-secondary btn-sm" href="http://127.0.0.1:{{ providers.local_port }}/settings/providers">Open on this computer</a>
+        </div>
+        {% elif providers.locked == "not_admin" %}
+        <div class="banner info" data-providers-read-only>{{ icon("info") }}<div class="text">Only an admin can change AI providers.</div></div>
+        {% elif providers.locked == "confirm" %}
+        <div class="banner" data-providers-read-only>
+          {{ icon("circle-alert") }}
+          <div class="text"><b>Confirm your password to change AI providers.</b>This protects your API keys: a changed server URL and key source could send a key to another server.</div>
+          <a class="btn btn-primary btn-sm" href="/account/confirm?next=/settings/providers">Confirm password</a>
+        </div>
+        {% elif edit_until %}
+        <div class="banner info" data-edit-until>{{ icon("clock") }}<div class="text">You can change AI providers until {{ edit_until }}. After that, confirm your password again.</div></div>
+        {% endif %}
         {% if providers.restart %}<p class="notice warn" role="status">{{ icon("circle-alert", "icon-sm") }}Restart the app to use the new {{ providers.restart|join(", ") }} from config.toml (<a href="/settings/server">Server</a>).</p>{% endif %}
         {% if providers.file_errors %}
         <div class="form-errors" role="alert">
@@ -14,99 +70,90 @@
           <ul>{% for e in providers.file_errors %}<li>{{ e }}</li>{% endfor %}</ul>
         </div>
         {% endif %}
-        <form class="card" action="/settings/providers" method="post">
-          <input type="hidden" name="token" value="{{ token }}">
-          <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
-          {#- Enter in a field submits with the first submit button: keep it "Save providers", not a preset's "Fill fields". -#}
-          {% if not providers.read_only and not providers.error %}<button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save providers</button>{% endif %}
-          {% if form == "providers" and errors %}<div class="card-pad">{{ form_errors("providers") }}</div>{% endif %}
-          {% if providers.preset_note and not errors %}<p class="card-pad notice" role="status" data-preset-note>{{ icon("circle-check", "icon-sm") }}{{ providers.preset_note }}</p>{% endif %}
-          {% if providers.locked == "tailscale" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>
-          {% elif providers.locked == "not_admin" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can edit providers.</p>
-          {% elif providers.locked == "confirm" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/settings/providers">confirm your password</a>: a changed server URL and key file could send a key to another server.</p>{% endif %}
-          {% if providers.master_note %}<p class="card-pad warn" data-master-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.master_note }}</p>{% endif %}
-          {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
+        {% if providers.master_note %}<p class="notice warn" data-master-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.master_note }}</p>{% endif %}
+        {% if providers.error %}<p class="notice warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
+        {% if form == "providers" and errors and not providers.job %}<div class="card card-pad">{{ form_errors("providers") }}</div>{% endif %}
+
+        {% set t = cfg.text %}
+        <article class="card ai-job" id="job-text" data-provider-block="text">
           <div class="provider">
             <span class="icon-tile">{{ icon("sparkles") }}</span>
             <div>
-              <div class="row-title">Text: {{ cfg.text.method }}</div>
+              <div class="row-title">Writing</div>
+              <div class="job-sub">Picks the stories, writes the digest and the radio script.</div>
               <div class="kv">
-                <span>Model <b>{{ cfg.text.model or "not set" }}</b></span>
-                <span>Timeout <b>{{ cfg.text.timeout_s }} s</b></span>
-                {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
-                {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}
-                {% if cfg.text.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.text.api_key_file %}<span>Key <b>{{ cfg.text.api_key_file }}</b></span>{% endif %}
+                <span><b>{{ provider_label(t.method, t.base_url) }}</b></span>
+                <span>Model <b>{{ t.model or "not set" }}</b></span>
+                {% if t.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(t.max_budget_usd) }} per run</b></span>{% endif %}
+                {{ key_state(t) }}
                 {% if worst_case %}<span>Worst case <b>{{ worst_case }} per run</b></span>{% endif %}
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="text">Test</button>
-            <div class="result muted" data-test-result="text" role="status">Not tested since the app started. {% if cfg.text.method == "claude_cli" %}The test runs <span class="mono">claude auth status</span>{% else %}The test lists the server's models or checks the key{% endif %} and calls no model. It checks the saved settings.</div>
+            {{ test_result("text", ("The test runs <span class=\"mono\">claude auth status</span> and calls no model."|safe) if t.method == "claude_cli" else "The test lists the server's models or checks the key and calls no model.") }}
           </div>
-          {% if not providers.error %}{{ provider_sections(providers.text_sections) }}{% endif %}
+          {{ card_form(provider_jobs[0]) }}
+        </article>
+
+        {% set v = cfg.tts %}{% set fb = cfg.tts.fallback %}
+        <article class="card ai-job" id="job-tts" data-provider-block="tts">
           <div class="provider">
             <span class="icon-tile">{{ icon("audio-lines") }}</span>
             <div>
-              <div class="row-title">Speech: {{ cfg.tts.provider }}</div>
+              <div class="row-title">Voice</div>
+              <div class="job-sub">Reads the radio episode aloud.</div>
               <div class="kv">
-                <span>Model <b>{{ cfg.tts.model }}</b></span>
-                <span>Voice <b>{{ cfg.tts.voice }}</b></span>
-                {% if cfg.tts.base_url %}<span>Server <b>{{ cfg.tts.base_url }}</b></span>{% endif %}
-                {% if cfg.tts.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.tts.api_key_file %}<span>Key <b>{{ cfg.tts.api_key_file }}</b></span>{% endif %}
+                <span><b>{{ provider_label(v.provider, v.base_url) }}</b></span>
+                <span>Model <b>{{ v.model }}</b></span>
+                <span>Voice <b>{{ v.voice }}</b></span>
+                {{ key_state(v) }}
               </div>
               <div class="quota"><span>Today</span><div class="progress"><span class="p-{{ quota.step }}"></span></div><span>{{ quota.used }} of {{ quota.cap }} requests (local count){% if quota.resets %}, resets {{ quota.resets }}{% endif %}</span></div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="tts">Test</button>
-            <div class="result muted" data-test-result="tts" role="status">Not tested since the app started. {% if cfg.tts.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %} It checks the saved settings.</div>
+            {{ test_result("tts", "The test reads the model with the key and uses no speech request." if v.provider == "gemini" else "The test checks the key or the server and uses no speech request.") }}
           </div>
-          {% if not providers.error %}{{ provider_sections(providers.tts_sections) }}{% endif %}
-          {% set fb = cfg.tts.fallback %}
           <div class="provider" data-provider-fallback>
-            <span class="icon-tile">{{ icon("audio-lines") }}</span>
+            <span class="icon-tile">{{ icon("rotate-ccw") }}</span>
             <div>
-              <div class="row-title">Speech fallback: {{ fb.provider if fb else "not set" }}</div>
+              <div class="row-title">Backup voice: {{ provider_label(fb.provider, fb.base_url) if fb else "not set" }}</div>
               {% if fb %}
               <div class="kv">
                 <span>Model <b>{{ fb.model }}</b></span>
                 <span>Voice <b>{{ fb.voice }}</b></span>
-                {% if fb.base_url %}<span>Server <b>{{ fb.base_url }}</b></span>{% endif %}
-                {% if fb.api_key_name %}<span>Key <b>saved</b></span>{% elif fb.api_key_file %}<span>Key <b>{{ fb.api_key_file }}</b></span>{% endif %}
+                {{ key_state(fb) }}
               </div>
               {% if fallback_quota %}<div class="quota"><span>Today</span><div class="progress"><span class="p-{{ fallback_quota.step }}"></span></div><span>{{ fallback_quota.used }} of {{ fallback_quota.cap }} requests (local count){% if fallback_quota.resets %}, resets {{ fallback_quota.resets }}{% endif %}</span></div>{% endif %}
               {% else %}
-              <p class="help">Optional. Used only when the main speech provider fails a section (a 429 or a server error).</p>
+              <p class="help">Optional. Used only when the main voice fails a section (a rate limit or a server error).</p>
               {% endif %}
             </div>
             {% if fb %}
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="tts_fallback">Test</button>
-            <div class="result muted" data-test-result="tts_fallback" role="status">Not tested since the app started. {% if fb.provider == "gemini" %}The test reads the model with the key and uses no TTS request.{% else %}The test checks the key or the server and uses no TTS request.{% endif %} It checks the saved settings.</div>
+            {{ test_result("tts_fallback", "The test reads the model with the key and uses no speech request." if fb.provider == "gemini" else "The test checks the key or the server and uses no speech request.") }}
             {% endif %}
           </div>
-          {% if not providers.error %}
-          {{ provider_sections(providers.tts_fallback_sections, fold_first=true) }}
-          {% endif %}
-          <div class="provider" data-provider-block="source_finder">
+          {{ card_form(provider_jobs[1]) }}
+        </article>
+
+        {% set f = cfg.source_finder %}
+        <article class="card ai-job" id="job-source_finder" data-provider-block="source_finder">
+          <div class="provider">
             <span class="icon-tile">{{ icon("search") }}</span>
             <div>
-              <div class="row-title">Source finder: {{ cfg.source_finder.text.method }}</div>
+              <div class="row-title">Finding sources</div>
+              <div class="job-sub">Searches the web for new feeds when you press Find sources. Never on a schedule.</div>
               <div class="kv">
-                <span>Model <b>{{ cfg.source_finder.text.model or "not set" }}</b></span>
-                <span>Feeds asked <b>{{ cfg.source_finder.max_candidates }}</b></span>
-                {% if cfg.source_finder.text.base_url %}<span>Server <b>{{ cfg.source_finder.text.base_url }}</b></span>{% endif %}
-                {% if cfg.source_finder.text.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.source_finder.text.api_key_file %}<span>Key <b>{{ cfg.source_finder.text.api_key_file }}</b></span>{% endif %}
+                <span><b>{{ provider_label(f.text.method, f.text.base_url) }}</b></span>
+                <span>Model <b>{{ f.text.model or "not set" }}</b></span>
+                <span>Up to <b>{{ f.max_candidates }}</b> feeds per search</span>
+                {{ key_state(f.text) }}
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="source_finder">Test</button>
-            <div class="result muted" data-test-result="source_finder" role="status">Not tested since the app started. The test calls no model and makes no search. It checks the saved settings.</div>
+            {{ test_result("source_finder", "The test calls no model and makes no search.") }}
           </div>
-          {% if not providers.error %}
-          {{ provider_sections(providers.finder_sections) }}
-          {% if not providers.read_only %}
-          <div class="form-foot card-pad">
-            <button class="btn btn-primary" type="submit">Save providers</button>
-            <span class="help">A key typed in an API key field is saved encrypted and never shown again; a block whose server changes loses its saved key. A save keeps the comments in config.toml and a backup of the old file.</span>
-          </div>
-          {% endif %}
-          {% endif %}
-        </form>
+          {{ card_form(provider_jobs[2]) }}
+        </article>
       </section>
 {% endblock %}

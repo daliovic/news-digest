@@ -14,7 +14,7 @@
 The home page sends the browser to `/setup` only while there is no digest yet and one of the two is missing, so a
 working install never sees it unless it opens `/setup` itself.
 
-The key goes through the write-only API key field of Settings > Providers (`providers.plan_keys`, saved encrypted
+The key goes through the write-only API key field of Settings > AI providers (`providers.plan_keys`, saved encrypted
 by `keystore.py`); a key file path or a key variable name is the advanced path.
 """
 

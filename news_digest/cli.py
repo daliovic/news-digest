@@ -544,7 +544,7 @@ def cmd_keys(args: argparse.Namespace) -> int:
             entries = keystore.list_keys(store)
             print(f"master key: {keystore.master_source(master).describe()}")
             if not entries:
-                print("no saved keys yet (enter one in Settings > Providers)")
+                print("no saved keys yet (enter one in Settings > AI providers)")
             for k in entries:
                 print(f"{k.name}  {k.server or '-'}  master key {k.kid}  saved {k.saved_at}")
         elif action == "rotate":
