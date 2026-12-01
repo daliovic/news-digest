@@ -1,0 +1,21 @@
+# News Digest on a server (docs/docker.md). From a checkout: docker compose up -d --build
+# With the published image (once it is public): docker compose pull && docker compose up -d
+# The first start writes /data/config.toml (login mode) and prints the next steps: docker compose logs app
+services:
+  app:
+    image: ghcr.io/daliovic/news-digest:latest
+    build: .                         # from a checkout: docker compose up -d --build (builds and tags the image)
+    restart: unless-stopped
+    init: true                       # reaps ffmpeg and other child processes
+    environment:
+      TZ: UTC                        # your time zone (for example Africa/Tunis), written into the first config
+      # NEWS_DIGEST_EXAMPLES: tunisia  # first start only: the Tunisia profile and feeds (default: generic)
+    # env_file: .env                 # optional: keys named by api_key_env (never write keys in this file)
+    ports:
+      - "127.0.0.1:8765:8765"        # this machine only: a reverse proxy on the host gives HTTPS
+    volumes:
+      - data:/data                   # config.toml, accounts, runs, episodes and caches
+      - ./secrets:/run/secrets:ro    # key files, read only; point api_key_file at /run/secrets/<name>
+
+volumes:
+  data:

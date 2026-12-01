@@ -8,6 +8,18 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Docker image, the install path for a server: `Dockerfile` (Python 3.12 slim, ffmpeg, the app with `[radio]` from
+  `uv.lock`, non-root user 10001, one `/data` volume for the config and the data, a health check on `/healthz`),
+  `compose.yaml` (port on `127.0.0.1` only, `restart: unless-stopped`, key files mounted read only at
+  `/run/secrets`) and [docs/docker.md](docs/docker.md) (Caddy, Coolify or Traefik, and a Tailscale sidecar). On
+  the first start the container runs the new `news-digest init --docker`: a login-mode config with
+  `bind = "0.0.0.0"`, the time zone from `TZ` and the examples from `NEWS_DIGEST_EXAMPLES` (default generic), and
+  the next steps. It never overwrites a file. In the image, `news-digest doctor` says that `claude_cli` and
+  `codex_cli` are not supported there (use an API method or the uv install). CI builds the image and runs a smoke
+  test on every pull request, and a version tag pushes `ghcr.io/daliovic/news-digest:<version>` (linux/amd64
+  and linux/arm64), and `:latest` for a final release only. `docker compose up -d --build` builds the image from
+  a checkout.
+
 - Login mode (`[server] remote_access = "login"`) for a copy on your own server behind a reverse proxy: the app's
   own login with argon2id passwords, 30-day rolling session cookies, a per-session write token, a login rate limit
   per IP and per email, and an Account page (change password, sign out other sessions). New `[server]` keys

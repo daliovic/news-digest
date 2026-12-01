@@ -462,3 +462,34 @@ def test_a_tts_fallback_gets_its_own_key_line_and_free_check(tmp_path):
     assert by_name(checks, "tts fallback (openai_compat)")[0].status == FAIL
     assert by_name(checks, "tts fallback key")[0].status == OK
     assert SECRET not in output(checks)
+
+
+# --- Docker image (NEWS_DIGEST_CONTAINER=1) -----------------------------------------------------------------
+
+IN_IMAGE = {"NEWS_DIGEST_CONTAINER": "1"}
+
+
+@pytest.mark.parametrize("method", ["claude_cli", "codex_cli"])
+def test_cli_methods_fail_clearly_in_the_image(tmp_path, method):
+    calls = Calls()
+    path = write_config(tmp_path, f'[text]\nmethod = "{method}"\nmodel = "m"\nmodels = ["m"]\n')
+    checks = run_doctor(str(path), probes(calls, environ=IN_IMAGE))
+    found = by_name(checks, f"text ({method})")[0]
+    assert found.status == FAIL
+    assert "not supported in the Docker image" in found.detail and "uv install" in found.detail
+    assert calls.claude_auth == 0
+    assert by_name(checks, "uv")[0].status == INFO
+
+
+def test_source_finder_on_claude_cli_warns_in_the_image(tmp_path):
+    key = key_file(tmp_path, "api-key")
+    checks = run_doctor(str(write_config(tmp_path, API_TEXT.format(key=key))), probes(Calls(), environ=IN_IMAGE))
+    assert by_name(checks, "text (openai_compat)")[0].status == OK
+    finder = by_name(checks, "source_finder (claude_cli)")[0]
+    assert finder.status == WARN and "Find sources" in finder.detail
+
+
+def test_outside_the_image_nothing_changes(tmp_path):
+    checks = run_doctor(str(write_config(tmp_path, "")), probes(Calls()))
+    assert not [c for c in checks if c.name == "source_finder (claude_cli)"]
+    assert by_name(checks, "text (claude_cli)")[0].status == OK

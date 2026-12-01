@@ -1,7 +1,8 @@
 """`news-digest doctor`: check the install and the config without using any quota (plan T9.1).
 
 Checks: Python, uv, ffmpeg and numpy for radio, the config, key files, the data folder (profile and sources),
-the free check of each text method, the free TTS check, every configured model against its provider's free model
+the free check of each text method (in the Docker image, claude_cli and codex_cli fail: they are not
+installed there), the free TTS check, every configured model against its provider's free model
 list (spec section 3, "Model lists"), Tailscale (in tailscale mode), the login settings and accounts (in login
 mode) and the ports. With radio off, the radio checks
 (ffmpeg, numpy, the TTS key, the TTS check and the TTS models) are skipped with one info line.
@@ -30,6 +31,7 @@ from typing import Any
 from news_digest.accounts import accounts_db_path
 from news_digest.config import (
     API_TEXT_METHODS,
+    ENV_IN_CONTAINER,
     LOOPBACK_BINDS,
     TEXT_TASKS,
     Config,
@@ -44,6 +46,11 @@ MIN_PYTHON = (3, 12)
 SHOWN_ERRORS = 5  # sources.json errors shown before "and N more"
 
 OK, WARN, FAIL, INFO = "ok", "warn", "fail", "info"
+CLI_METHODS = ("claude_cli", "codex_cli")
+IN_IMAGE = (
+    "{method} is not supported in the Docker image (the CLI and its login are not in it). Use an API method "
+    "(openai_compat or anthropic_compat), or the uv install for {method} (docs/docker.md)"
+)
 RADIO_OFF = "radio is off ([radio] enabled): ffmpeg, numpy and the TTS key and check are skipped"
 
 
@@ -105,6 +112,11 @@ class Probes:
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
 
 
+def in_container(p: Probes) -> bool:
+    """Running in the Docker image (it sets NEWS_DIGEST_CONTAINER=1)."""
+    return p.environ.get(ENV_IN_CONTAINER, "") == "1"
+
+
 def run_doctor(config_arg: str | None, probes: Probes | None = None) -> list[Check]:
     p = probes or Probes()
     checks = [*_check_tools(p)]
@@ -143,6 +155,9 @@ def _check_tools(p: Probes) -> list[Check]:
         if tuple(p.python_version[:2]) >= MIN_PYTHON
         else Check(FAIL, "python", f"{version} is too old (needs {need} or newer)")
     ]
+    if in_container(p):
+        out.append(Check(INFO, "uv", "not needed in the Docker image (upgrade by pulling a newer image)"))
+        return out
     uv = p.which("uv")
     out.append(
         Check(OK, "uv", uv)
@@ -304,8 +319,12 @@ def _check_text(cfg: Config, p: Probes) -> list[Check]:
 
     out = []
     claude_done = False
+    container = in_container(p)
     for where, tc in _text_configs(cfg):
         name = f"{where} ({tc.method})"
+        if container and tc.method in CLI_METHODS:
+            out.append(Check(FAIL, name, IN_IMAGE.format(method=tc.method)))
+            continue
         if tc.method == "claude_cli":
             if claude_done:
                 continue
@@ -331,6 +350,15 @@ def _check_text(cfg: Config, p: Probes) -> list[Check]:
             out.append(Check(OK, name, result.message))
         else:
             out.append(Check(FAIL, name, f"the text method {tc.method} is not available in this version yet"))
+    finder = cfg.source_finder.text
+    if container and finder.method in CLI_METHODS:
+        out.append(
+            Check(
+                WARN,
+                f"source_finder ({finder.method})",
+                "Find sources will not work: " + IN_IMAGE.format(method=finder.method),
+            )
+        )
     return out
 
 

@@ -13,7 +13,16 @@ It is a small app for its author and a few friends. Everything runs on your own 
 
 ## Quick start
 
-You need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg for the radio. uv
+There are three ways to install it:
+
+- **uv**, on a laptop, in WSL, or on any machine where you want `claude_cli` or `codex_cli`: the steps below.
+- **Docker**, on a server: `docker compose up -d` with the `compose.yaml` of this repo. The app then runs in
+  [login mode](#login-mode-your-own-server) behind a reverse proxy (Caddy, Coolify or Traefik). See
+  [docs/docker.md](docs/docker.md). The image has no `claude_cli` or `codex_cli`: use an API method there.
+- **Docker + Tailscale**: the same image with a Tailscale sidecar, reachable only in your tailnet. See
+  [docs/docker.md, setup C](docs/docker.md#setup-c-tailscale-sidecar).
+
+With uv: you need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg for the radio. uv
 installs Python 3.12 or newer when needed. There is no public repo yet: install from a checkout of this repo, or
 from the git URL the author gives you (`"news-digest[radio] @ git+<that URL>"`).
 
@@ -286,7 +295,8 @@ manifest and the icons pass the same checks as every page (Host allowlist and Ta
 ## Login mode (your own server)
 
 To run the app on a server without Tailscale (for example on a VPS behind Caddy or another reverse proxy), use the
-app's own login:
+app's own login. The [Docker image](docs/docker.md) sets it up on its first start; for the uv install, set it by
+hand:
 
 ```toml
 [server]

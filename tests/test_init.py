@@ -235,8 +235,8 @@ def test_examples_follow_the_writing_rules(name):
 # --- the command -------------------------------------------------------------------------------------------
 
 
-def args_for(config: Path, examples: str | None) -> argparse.Namespace:
-    return argparse.Namespace(config=str(config), examples=examples)
+def args_for(config: Path, examples: str | None, docker: bool = False) -> argparse.Namespace:
+    return argparse.Namespace(config=str(config), examples=examples, docker=docker)
 
 
 @pytest.fixture
@@ -339,3 +339,65 @@ def test_the_music_and_its_notice_are_packed_into_the_wheel():
     assert (ROOT / "MUSIC.md").is_file()
     for track in BUNDLED:
         assert (ROOT / track.value).is_file(), track.value
+
+
+# --- init --docker (the first start of the Docker image) ------------------------------------------------------
+
+
+def test_docker_config_is_login_mode_with_the_data_next_to_the_config(tmp_path):
+    folder = tmp_path / "data"
+    config = folder / "config.toml"
+    report = init_files(config, "generic", EXAMPLES, timezone="Europe/Berlin", docker=True)
+    assert report.written == [config, folder / "profile.md", folder / "sources.json"]
+    cfg = load_config_file(config)
+    assert cfg.data_dir == folder
+    assert (cfg.server.remote_access, cfg.server.bind) == ("login", "0.0.0.0")
+    assert cfg.server.secure_cookies is True
+    assert cfg.timezone == "Europe/Berlin"
+    assert cfg.radio.enabled is False
+    changes = changed_lines((EXAMPLES / CONFIG_EXAMPLE).read_text(), config.read_text())
+    assert len(changes) == 7  # data_dir, timezone, remote_access, bind and the three generic radio keys
+    assert any(after.startswith('remote_access = "login"') and "# " in after for _, after in changes)
+
+
+def test_cli_docker_needs_no_terminal_and_reads_the_set_and_time_zone_from_the_environment(
+    tmp_path, monkeypatch, capsys
+):
+    config = tmp_path / "data" / "config.toml"
+    monkeypatch.setenv(cli.ENV_EXAMPLES, "tunisia")
+    monkeypatch.setenv("TZ", "America/Chicago")
+    assert cli.cmd_init(args_for(config, None, docker=True), interactive=False) == 0
+    out = capsys.readouterr().out
+    assert "docker compose exec app news-digest user add --email you@example.com --admin" in out
+    assert "trusted_proxies" in out and "/run/secrets" in out
+    cfg = load_config_file(config)
+    assert cfg.timezone == "America/Chicago"
+    assert cfg.radio.enabled is True  # the tunisia set
+    assert (tmp_path / "data" / "profile.md").read_bytes() == (EXAMPLES / "profile.tunisia.md").read_bytes()
+
+
+def test_cli_docker_flag_wins_over_the_environment(tmp_path, monkeypatch):
+    config = tmp_path / "data" / "config.toml"
+    monkeypatch.setenv(cli.ENV_EXAMPLES, "tunisia")
+    assert cli.cmd_init(args_for(config, "generic", docker=True), interactive=False) == 0
+    assert load_config_file(config).radio.enabled is False
+
+
+def test_cli_docker_refuses_an_unknown_set_in_the_environment(tmp_path, monkeypatch, capsys):
+    config = tmp_path / "data" / "config.toml"
+    monkeypatch.setenv(cli.ENV_EXAMPLES, "mars")
+    assert cli.cmd_init(args_for(config, None, docker=True), interactive=False) == 2
+    assert cli.ENV_EXAMPLES in capsys.readouterr().err
+    assert not config.exists()
+
+
+def test_cli_docker_keeps_an_existing_config(tmp_path, monkeypatch, capsys):
+    monkeypatch.delenv(cli.ENV_EXAMPLES, raising=False)
+    folder = tmp_path / "data"
+    folder.mkdir()
+    config = folder / "config.toml"
+    config.write_text(f'data_dir = "{folder}"\n')
+    assert cli.cmd_init(args_for(config, None, docker=True), interactive=False) == 0
+    assert f"kept  {config}" in capsys.readouterr().out
+    assert config.read_text() == f'data_dir = "{folder}"\n'
+    assert (folder / "profile.md").is_file()  # still copied into the existing config's data folder

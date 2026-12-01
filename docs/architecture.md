@@ -19,7 +19,7 @@ Goals:
 Non-goals (for now):
 
 - No shared server with user accounts. No cloud hosting. No mobile app (the web pages work on a phone).
-- No SPA, no build step, no Docker as the main install path.
+- No SPA, no build step.
 - No local TTS voices (Daly rejected them for quality).
 
 ## 2. Big picture
@@ -531,6 +531,37 @@ news-digest install-service                                # optional: systemd u
   `[server] remote_access = "tailscale"` and `allowed_logins` in config.
 - macOS: `news-digest serve` in a terminal (launchd later). Windows: through WSL with systemd, like Daly.
 - Upgrade: `uv tool upgrade news-digest`. Data and config are outside the install, so upgrades never touch them.
+
+### 6.1 Docker (the server path)
+
+uv stays the path for a laptop or WSL (and for `claude_cli` and `codex_cli`). On a server the main path is the
+Docker image ([docs/docker.md](docker.md)):
+
+- `Dockerfile`, two stages: uv builds `/app/.venv` from `uv.lock` (`--no-dev --extra radio --no-editable`, so the
+  wheel carries the examples and the music inside the package), then `python:3.12-slim` gets that environment,
+  ffmpeg and the user `app` (uid and gid 10001). `.dockerignore` lets in only what the build needs (no config,
+  data, keys, `.git` or tests).
+- One volume `/data`: the config (`/data/config.toml`, named by `NEWS_DIGEST_CONFIG` in the image) and `data_dir`.
+  `NEWS_DIGEST_CONTAINER=1` tells doctor it runs in the image.
+- Entry point `python -m news_digest.container`, default command `serve`. When the config does not exist it first
+  runs `news-digest init --docker`: the usual init, plus `data_dir` = the config's folder, `remote_access =
+  "login"` and `bind = "0.0.0.0"`; the time zone comes from `TZ` and the example set from `--examples`, then
+  `NEWS_DIGEST_EXAMPLES`, then `generic`. It never overwrites a file and prints the next steps (first admin,
+  `hosts`, `trusted_proxies`, an API method and key files).
+- `HEALTHCHECK` calls `GET /healthz` on `127.0.0.1:8765`, so the container keeps `[server] port = 8765`.
+- Keys: files in a folder mounted read only at `/run/secrets` (`api_key_file`), or `api_key_env` with an env file.
+  Never in `compose.yaml` or the image.
+- `compose.yaml`: one service, the volume, the port on `127.0.0.1` only, `restart: unless-stopped`, `init: true`.
+- Not supported in the image: `claude_cli` and `codex_cli` (their CLIs and logins are not in it). Doctor fails
+  `[text]` with these methods in the image and warns for `[source_finder]`.
+- Login mode is used in every container setup, also behind a Tailscale sidecar: the identity header rule of
+  `remote_access = "tailscale"` needs `tailscaled` on the same machine, which is the uv install.
+- CI (`.github/workflows/docker.yml`): every pull request builds the image (linux/amd64, not pushed) and runs
+  `scripts/docker-smoke.sh` (first start, `/healthz`, the login page, `user add`, `doctor` must not crash, data
+  kept over a new container). A `v<version>` tag that matches `__version__` (PEP 440) pushes
+  `ghcr.io/<owner>/news-digest:<version>` for linux/amd64 and linux/arm64 (QEMU), and `:latest` only for a final
+  release (no dev, a, b, rc or post part; `scripts/release_tags.py`). The GHCR package starts private: the owner
+  makes it public once after the first push.
 
 ## 7. Security
 
