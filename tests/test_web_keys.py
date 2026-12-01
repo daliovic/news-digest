@@ -3,6 +3,7 @@ back in a page, a message or a log; a block whose server changes loses it; the u
 
 import json
 import logging
+import re
 
 import pytest
 
@@ -36,7 +37,7 @@ def site(config_path):  # noqa: F811
     return make_site(config_path)
 
 
-def post(client, url="/settings/providers", **changes):
+def post(client, url="/settings/providers/text", **changes):
     data = page_form(client)
     for key, value in changes.items():
         data[key.replace("__", ".")] = value
@@ -154,9 +155,9 @@ def test_the_test_and_model_list_use_the_saved_key_and_redact_it(site, caplog):
 def test_the_tailscale_listener_refuses_a_key(tmp_path, key_file):  # noqa: F811
     path, main, _local = tailscale_sites(tmp_path, key_file)
     html = main.get("/settings/providers").text
-    assert 'name="secret.text"' in html and "disabled" in html.split('name="secret.text"')[1].split(">")[0]
-    data = {**form_of(html), "secret.text": TYPED}
-    r = main.post("/settings/providers", data=data, headers=FORM)
+    assert 'name="secret.text"' not in html  # read only: no form
+    data = {"token": "tok", "secret.text": TYPED}
+    r = main.post("/settings/providers/text", data=data, headers=FORM)
     assert r.status_code == 403 and "api_key_name" not in path.read_text()
     assert not (tmp_path / "data" / "keys.json").exists()
 
@@ -169,17 +170,18 @@ def test_login_mode_needs_an_admin_with_a_fresh_password(tmp_path, key_file):  #
     origin = {"Origin": "https://news.example.com"}
     store = tmp_path / "data" / "keys.json"
     user = client("user@example.com")
-    data = {**form_of(user.get("/settings/providers").text), "secret.text": TYPED}
-    assert user.post("/settings/providers", data=data, headers=origin).status_code == 403
+    token = re.search(r'name="nd-token" content="([^"]+)"', user.get("/settings/providers").text)[1]
+    data = {"token": token, "secret.text": TYPED}
+    assert user.post("/settings/providers/text", data=data, headers=origin).status_code == 403
     admin = client("admin@example.com")
-    clock.advance(REAUTH_S + 1)
     data = {**form_of(admin.get("/settings/providers").text), "secret.text": TYPED}
-    r = admin.post("/settings/providers", data=data, headers=origin)
+    clock.advance(REAUTH_S + 1)
+    r = admin.post("/settings/providers/text", data=data, headers=origin)
     assert r.status_code == 403 and not store.exists()
     assert_no_key(r.text)
     admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
     data = {**form_of(admin.get("/settings/providers").text), "secret.text": TYPED}
-    r = admin.post("/settings/providers", data=data, headers=origin, follow_redirects=False)
+    r = admin.post("/settings/providers/text", data=data, headers=origin, follow_redirects=False)
     assert r.status_code == 303 and 'api_key_name = "text"' in path.read_text()
     assert [k.name for k in keystore.list_keys(store)] == ["text"]
     assert_no_key(
@@ -190,9 +192,9 @@ def test_login_mode_needs_an_admin_with_a_fresh_password(tmp_path, key_file):  #
 def test_a_key_without_a_token_or_origin_is_refused(site):
     client, handlers = site
     data = {**page_form(client), "secret.text": TYPED}
-    assert client.post("/settings/providers", data=data).status_code == 403  # no Origin
+    assert client.post("/settings/providers/text", data=data).status_code == 403  # no Origin
     data.pop("token")
-    assert client.post("/settings/providers", data=data, headers=FORM).status_code == 403
+    assert client.post("/settings/providers/text", data=data, headers=FORM).status_code == 403
     assert not store_of(handlers).exists()
 
 
@@ -206,7 +208,7 @@ def test_a_refused_form_shows_the_submitted_key_source_and_a_second_save_keeps_i
     refused = form_of(r.text)
     assert refused["text.api_key_name"] == "" and refused["text.api_key_file"] == str(key_file)
     data = {**refused, "text.timeout_s": "900"}
-    r = client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
     assert r.status_code == 303
     text = config_path.read_text()
     assert "timeout_s = 900" in text and f'api_key_file = "{key_file}"' in text and "api_key_name" not in text
@@ -218,7 +220,7 @@ def test_a_preset_on_another_server_removes_the_orphan_entry(site, config_path):
     post(client, **{"secret.text": TYPED})
     data = {**page_form(client), "preset_for": "text", "preset.text": "anthropic"}
     filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
-    r = client.post("/settings/providers", data={**filled, "secret.text": "sk-ant-new-key"}, headers=FORM,
+    r = client.post("/settings/providers/text", data={**filled, "secret.text": "sk-ant-new-key"}, headers=FORM,
                     follow_redirects=False)  # fmt: skip
     assert r.status_code == 303
     assert [(k.name, k.server) for k in keystore.list_keys(store_of(handlers))] == [
@@ -227,7 +229,7 @@ def test_a_preset_on_another_server_removes_the_orphan_entry(site, config_path):
     post(client, **{"secret.text": TYPED})
     data = {**page_form(client), "preset_for": "text", "preset.text": "openrouter"}
     filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
-    r = client.post("/settings/providers", data=filled, headers=FORM, follow_redirects=False)
+    r = client.post("/settings/providers/text", data=filled, headers=FORM, follow_redirects=False)
     assert "providers-keys-removed" in r.headers["location"] and keystore.list_keys(store_of(handlers)) == []
 
 
