@@ -3,37 +3,63 @@
 {% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
 {% block tab %}
       <section aria-labelledby="sources-h">
+        {%- set ns = namespace(n=0) %}{% for sec in source_list or () %}{% set ns.n = ns.n + sec.rows|length %}{% endfor %}
         <div class="section-head">
           <h2 id="sources-h">Sources</h2>
-          <span class="count mono">sources.json</span>
+          {% if source_list %}<span class="count">{{ ns.n }} in {{ source_list|length }} section{{ "s" if source_list|length != 1 }}</span>{% endif %}
         </div>
-        <form class="card card-pad" action="/settings/sources" method="post">
-          <input type="hidden" name="token" value="{{ token }}">
-          {{ form_errors("sources") }}
-          <div class="field">
-            <label for="sources">Feeds, sites and subreddits (JSON)</label>
-            <textarea class="textarea" id="sources" name="sources" spellcheck="false">{{ sources or "" }}</textarea>
-            {% if sources_missing %}<span class="help">No sources.json in the data folder yet.</span>{% endif %}
-            {% if reddit_note %}<span class="help" data-reddit-note>{{ reddit_note }}. <a href="{{ reddit_setup_url }}" target="_blank" rel="noopener noreferrer">How to set up Reddit</a></span>{% endif %}
+        {#- The list of sources.json with each source's status and a Mute or Unmute button (spec section 6). -#}
+        <div class="card" id="source-list" data-source-list>
+          <div class="card-head pad">
+            <span class="icon-tile">{{ icon("file-text") }}</span>
+            <div class="row-main">
+              <div class="row-title">Your sources</div>
+              <div class="row-meta"><span>Mute a source to drop its items before ranking. The status is from the last run.</span></div>
+            </div>
           </div>
-          {% if failing_sources %}
-          <div class="failing" data-failing-sources>
-            <span class="warn">{{ icon("circle-alert", "icon-sm") }}{{ failing_sources|length }} source{{ "s" if failing_sources|length != 1 }} failed in the last {{ failing_runs }} or more runs in a row</span>
-            <ul>
-              {% for f in failing_sources %}
-              <li><strong>{{ f.source }}</strong>: failed in the last {{ f.streak }} runs in a row. Last error (<a href="/r/{{ f.last_run }}/feed-errors">run {{ f.last_run }}</a>): <span class="failing-error">{{ f.last_error }}</span></li>
-              {% endfor %}
-            </ul>
+          {% if (form == "source_mute" and errors) or reddit_note or failing_sources %}
+          <div class="card-pad src-notes">
+            {{ form_errors("source_mute") }}
+            {% if reddit_note %}<p><span class="help" data-reddit-note>{{ reddit_note }}. <a href="{{ reddit_setup_url }}" target="_blank" rel="noopener noreferrer">How to set up Reddit</a></span></p>{% endif %}
+            {% if failing_sources %}<p class="warn" data-failing-sources>{{ icon("circle-alert", "icon-sm") }}{{ failing_sources|length }} source{{ "s" if failing_sources|length != 1 }} failed in the last {{ failing_runs }} or more runs in a row</p>{% endif %}
           </div>
           {% endif %}
-          <div class="form-foot">
-            <button class="btn btn-primary" type="submit">Save sources</button>
-            {% if sources_check %}
-            {% if sources_check.errors %}<span class="warn">{{ icon("circle-alert", "icon-sm") }}The file on disk has {{ sources_check.errors|length }} problem{{ "s" if sources_check.errors|length != 1 }}: {{ sources_check.errors[0] }}</span>
-            {% else %}<span class="valid">{{ icon("circle-check", "icon-sm") }}{{ sources_check.notes[0] }}</span>{% endif %}
-            {% endif %}
-          </div>
-        </form>
+          {% if source_list %}
+          {% for sec in source_list %}
+          <h3 class="src-section" id="src-{{ sec.id }}">{{ sec.title }}</h3>
+          <ul class="list src-list" aria-labelledby="src-{{ sec.id }}">
+            {% for r in sec.rows %}
+            <li class="src-row{{ ' is-muted' if r.muted }}{{ ' is-failing' if r.state == 'failed' and r.streak >= failing_runs }}" data-source-row="{{ r.name }}" data-state="{{ r.state }}">
+              <div class="row-main">
+                <div class="row-title">{{ r.name }}</div>
+                <div class="row-meta">
+                  <span class="tag">{{ r.type_label }}</span>
+                  {% if r.state == "muted" %}<span>Muted</span>
+                  {% elif r.state == "ok" %}<span>OK in the last run, {{ r.items }} item{{ "s" if r.items != 1 }}</span>
+                  {% elif r.state == "failed" %}<span class="src-error">{{ icon("circle-alert", "icon-sm") }}{% if r.streak > 1 %}Failed in the last {{ r.streak }} runs in a row{% else %}Failed in the last run{% endif %}: <span class="failing-error">{{ r.error }}</span>{% if r.error_run %} <a href="/r/{{ r.error_run }}/feed-errors">See the run's errors</a>{% endif %}</span>
+                  {% elif r.state == "not_read" %}<span>Not read in the last run</span>
+                  {% elif has_run %}<span>Not in the last run</span>
+                  {% else %}<span>No run yet</span>{% endif %}
+                </div>
+              </div>
+              <form class="row-end" action="/settings/sources/{{ 'unmute' if r.muted else 'mute' }}" method="post">
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="source" value="{{ r.name }}">
+                {% if r.muted %}<button class="btn btn-secondary btn-sm" type="submit">Unmute<span class="sr-only"> {{ r.name }}</span></button>
+                {% else %}<button class="btn btn-secondary btn-sm" type="submit">{{ icon("volume-x", "icon-sm") }}Mute<span class="sr-only"> {{ r.name }}</span></button>{% endif %}
+              </form>
+            </li>
+            {% endfor %}
+          </ul>
+          {% endfor %}
+          {% elif sources_missing %}
+          <p class="empty">No sources.json in the data folder yet. Add sources in "Edit sources.json" below.</p>
+          {% elif source_list is not none %}
+          <p class="empty">sources.json has no sources yet. Add them in "Edit sources.json" below.</p>
+          {% else %}
+          <p class="empty">sources.json does not pass the checks, so the list cannot be shown. Fix it in "Edit sources.json" below.</p>
+          {% endif %}
+        </div>
         {#- Source finder (spec section 10): the model's text is shown escaped, and its URL as text, never a link. -#}
         <div class="card" id="proposals" data-proposals>
           <div class="card-head pad">
@@ -77,5 +103,24 @@
           <p class="empty">No proposals waiting. Find sources asks for new feeds; it runs only when you start it.</p>
           {% endif %}
         </div>
+        {#- The JSON editor, folded unless it has something to fix. -#}
+        <details class="card fold" id="sources-json" data-sources-json{% if form == "sources" or sources_missing or source_list is none or (sources_check and sources_check.errors) %} open{% endif %}>
+          <summary>{{ icon("chevron-right", "icon-sm") }}Edit sources.json (advanced)<span class="hint">Add, remove or change sources as JSON</span></summary>
+          <form class="fold-body" action="/settings/sources" method="post">
+            <input type="hidden" name="token" value="{{ token }}">
+            {{ form_errors("sources") }}
+            <div class="field">
+              <label for="sources">Feeds, sites and subreddits (JSON)</label>
+              <textarea class="textarea" id="sources" name="sources" spellcheck="false">{{ sources or "" }}</textarea>
+            </div>
+            <div class="form-foot">
+              <button class="btn btn-primary" type="submit">Save sources.json</button>
+              {% if sources_check %}
+              {% if sources_check.errors %}<span class="warn">{{ icon("circle-alert", "icon-sm") }}The file on disk has {{ sources_check.errors|length }} problem{{ "s" if sources_check.errors|length != 1 }}: {{ sources_check.errors[0] }}</span>
+              {% else %}<span class="valid">{{ icon("circle-check", "icon-sm") }}{{ sources_check.notes[0] }}</span>{% endif %}
+              {% endif %}
+            </div>
+          </form>
+        </details>
       </section>
 {% endblock %}

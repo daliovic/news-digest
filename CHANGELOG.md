@@ -100,6 +100,9 @@ server.
 - Pages: Home, digest, archive (`/archive`), story timeline for developing stories, search, run page (`/run`),
   radio player, about, and Settings in six tabs (General, Profile, Sources, Feedback, AI providers, Server).
   Pages work without JavaScript for reading. Old links (`/runs`, `/jobs`, `/settings#...`) redirect.
+- Settings > Sources lists your sources by section, each with its type, its status from the last run (items read,
+  or the error and how many runs in a row failed) and a Mute or Unmute button. The JSON editor is still there,
+  folded under "Edit sources.json (advanced)".
 - Security on every page: a Host allowlist, and a page token and an Origin check on every write.
 - Tailscale mode (`remote_access = "tailscale"`): only allowed Tailscale logins on the main port, and a second
   listener on 127.0.0.1 for the machine itself. Providers are saved only from that local listener.

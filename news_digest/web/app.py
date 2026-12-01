@@ -121,6 +121,8 @@ SAVED_NOTES = {
         "Providers saved and in use. A saved key was removed (you removed it, or its block now uses another "
         "server): enter it again where needed"
     ),
+    "source-muted": "Source muted; the next run skips it",
+    "source-unmuted": "Source unmuted; the next run reads it again",
     "accepted": "Feed added to sources.json; the next run reads it",
     "rejected": "Proposal rejected; it will not be proposed again",
 }
@@ -179,6 +181,7 @@ FORM_TABS = {
     "mutes": "feedback",
     "profile": "profile",
     "sources": "sources",
+    "source_mute": "sources",
     "proposals": "sources",
     "providers": "providers",
 }
@@ -429,13 +432,14 @@ class App:
             events = _safe(lambda: fb.recent(conn, RECENT_FEEDBACK), []) if conn else []
             quota = self._quota(conn, self.cfg.tts)
             fallback_quota = self._quota(conn, self.cfg.tts.fallback) if self.cfg.tts.fallback else None
-            failing = _safe(lambda: source_failures.failing(conn), []) if conn else []
             pending = _safe(lambda: finder_proposals.pending(conn), []) if conn else []
             muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
+            failures = _safe(lambda: source_failures.failing(conn, 1), []) if conn else []  # any streak
         profile_text = profile if profile is not None else profile_file
         sources_text = sources if sources is not None else sources_file
         profile_note = st.area_note(profile_file, self.cfg) if profile_file and form != "profile" else None
         sources_check = st.check_sources(sources_file) if sources_file is not None and form != "sources" else None
+        last_raw = self.store.latest_raw() if tab == "sources" else None  # the source list only
         return self.render(
             request,
             f"settings_{tab}.html",
@@ -455,7 +459,11 @@ class App:
             profile_note=profile_note,
             sources_check=sources_check,
             reddit_note=st.reddit_note(sources_file, self.cfg),
-            failing_sources=st.failing_sources(failing, sources_file, muted),
+            failing_sources=st.failing_sources(
+                [f for f in failures if f.streak >= source_failures.FAILING_RUNS], sources_file, muted
+            ),
+            source_list=st.source_list(sources_file, muted, failures, last_raw) if tab == "sources" else None,
+            has_run=last_raw is not None,
             failing_runs=source_failures.FAILING_RUNS,
             proposals=pending,
             source_sections=st.source_sections(sources_file),
@@ -837,6 +845,33 @@ class App:
             return self._settings_page(request, status=400, form="sources", errors=result.errors, sources=text)
         st.write_text(self.cfg.data_dir / "sources.json", text)
         return RedirectResponse("/settings/sources?saved=sources", status_code=303)
+
+    async def mute_source(self, request: Request) -> Response:
+        """The Mute button of a row in Settings > Sources: add the source to the muted list. Only a name of
+        sources.json is taken, so a typo cannot mute nothing (an outlet is muted from a digest item)."""
+        name = _field(await _form(request), "source")
+        names = st.source_names(_read_text(self.cfg.data_dir / "sources.json"))
+        if names is None:
+            errors: tuple[str, ...] = ("Fix sources.json first: it is missing or does not pass the checks",)
+            return self._settings_page(request, status=400, form="source_mute", errors=errors)
+        if name not in names:
+            errors = ("No source with this name in sources.json (it may have changed); reload the page",)
+            return self._settings_page(request, status=400, form="source_mute", errors=errors)
+        if len(name) > prefs_store.MAX_MUTE_CHARS:  # the limit of every muted entry
+            errors = (f"A muted name has at most {prefs_store.MAX_MUTE_CHARS} characters; shorten it in sources.json",)
+            return self._settings_page(request, status=400, form="source_mute", errors=errors)
+        with self._db() as conn:
+            prefs_store.add_muted(conn, "source", name)
+        return RedirectResponse("/settings/sources?saved=source-muted", status_code=303)
+
+    async def unmute_source(self, request: Request) -> Response:
+        """The Unmute button of a muted row in Settings > Sources: remove the name from the muted list."""
+        name = _field(await _form(request), "source")
+        if not name.strip():
+            raise HTTPException(400, "The form needs a source name")
+        with self._db() as conn:
+            prefs_store.remove_muted(conn, "source", name)
+        return RedirectResponse("/settings/sources?saved=source-unmuted", status_code=303)
 
     async def save_providers(self, request: Request) -> Response:
         """The form of one AI providers card (`POST /settings/providers/<job>`, spec section 3, "Edited in
@@ -1731,6 +1766,8 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings/mutes", handlers.save_mutes, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
+        Route("/settings/sources/mute", handlers.mute_source, methods=["POST"]),
+        Route("/settings/sources/unmute", handlers.unmute_source, methods=["POST"]),
         Route("/settings/providers/preset", handlers.apply_provider_preset, methods=["POST"]),
         Route("/settings/providers/{job}", handlers.save_providers, methods=["POST"]),
         Route("/settings/sources/find", handlers.find_sources),

@@ -20,6 +20,7 @@ from typing import Any
 
 from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
+from news_digest.pipeline.brief import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
@@ -182,6 +183,91 @@ def source_sections(text: str | None) -> dict[str, str]:
         return dict(parse_sources(json.loads(text), "sources.json").sections)
     except (json.JSONDecodeError, SourcesError):
         return {}
+
+
+SOURCE_TYPE_LABELS = {"rss": "RSS", "hn": "Hacker News", "lobsters": "Lobsters", "reddit": "Reddit"}
+
+
+@dataclass(frozen=True)
+class SourceRow:
+    """One row of the Sources list. `state`: "muted", "failed" (`streak` failed runs in a row, the last `error`
+    in run `error_run`), "ok" (`items` items in the last run), "not_read" (in the last run but not read, like a
+    subreddit while Reddit is not set up) or "new" (not in the last run, or no run yet)."""
+
+    name: str
+    type_label: str
+    state: str
+    items: int = 0
+    streak: int = 0
+    error: str = ""
+    error_run: str = ""
+
+    @property
+    def muted(self) -> bool:
+        return self.state == "muted"
+
+
+@dataclass(frozen=True)
+class SourceSection:
+    id: str
+    title: str
+    rows: tuple[SourceRow, ...]
+
+
+def source_list(
+    text: str | None, muted: set[str], failures: list[Failing], last_raw: tuple[str, Mapping] | None
+) -> tuple[SourceSection, ...] | None:
+    """The sources of sources.json grouped by section, in file order, each with its status (Settings > Sources).
+    None when the file is missing or does not pass the checks (its errors are shown instead).
+
+    `muted`: the muted names, lowercased. `failures`: every row of `source_failures` (any streak), the record
+    of failed runs in a row. `last_raw`: (run id, raw.json) of the newest run that has one, for the item count
+    and the outcome of sources with no failure row. A source with a failure row shows that row: a newer raw.json
+    without it can only be a cancelled fetch, which says nothing about the source."""
+    if not text:
+        return None
+    try:
+        sources = parse_sources(json.loads(text), "sources.json")
+    except (json.JSONDecodeError, SourcesError):
+        return None
+    failed = {f.source: f for f in failures}
+    run_id, raw = last_raw if last_raw is not None else ("", {})
+    outcomes = source_outcomes(raw)
+    counts = raw.get("counts") if isinstance(raw.get("counts"), dict) else {}
+    not_read = set(raw.get("not_read") or []) if isinstance(raw.get("not_read"), list) else set()
+
+    def row(s: Any) -> SourceRow:
+        label = SOURCE_TYPE_LABELS.get(s.type, s.type)
+        if s.name.lower() in muted:
+            return SourceRow(s.name, label, "muted")
+        if s.name in failed:
+            f = failed[s.name]
+            return SourceRow(s.name, label, "failed", streak=f.streak, error=f.last_error, error_run=f.last_run)
+        if s.name in outcomes:
+            error = outcomes[s.name]
+            if error is not None:
+                return SourceRow(s.name, label, "failed", streak=1, error=error, error_run=run_id)
+            items = counts.get(s.name)
+            return SourceRow(s.name, label, "ok", items=items if isinstance(items, int) else 0)
+        if s.name in not_read:
+            return SourceRow(s.name, label, "not_read")
+        return SourceRow(s.name, label, "new")
+
+    return tuple(
+        SourceSection(sid, title, tuple(row(s) for s in sources.sources if s.section == sid))
+        for sid, title in sources.sections.items()
+        if any(s.section == sid for s in sources.sources)
+    )
+
+
+def source_names(text: str | None) -> set[str] | None:
+    """The source names of sources.json, or None when it is missing or does not pass the checks."""
+    if not text:
+        return None
+    try:
+        return {s.name for s in parse_sources(json.loads(text), "sources.json").sources}
+    except (json.JSONDecodeError, SourcesError):
+        return None
 
 
 def sources_summary(sources: Any) -> str:
