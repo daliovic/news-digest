@@ -70,6 +70,7 @@ class ModelList:
     listed: bool
     fetched_at: float = 0.0  # time.time() of the fetch
     note: str = ""  # a limit of this list, said wherever it is used (Gemini: TTS and text models look the same)
+    combos: tuple[str, ...] = ()  # ids the list marks `owned_by: "combo"` (a 9router combo of several models)
 
     def knows(self, model: str) -> bool:
         return model in self.ids
@@ -121,6 +122,7 @@ def fetch(target: Target, transport: Any = None, environ: Mapping[str, str] | No
     from news_digest.tts.base import TtsError
 
     transport = transport or HttpTransport()
+    combos: list[str] = []
     try:
         key = _key(target, environ)
         if target.kind == "tts" and target.method == "gemini":
@@ -128,13 +130,20 @@ def fetch(target: Target, transport: Any = None, environ: Mapping[str, str] | No
         elif target.method == "anthropic_compat":
             ids = _anthropic(target, key, transport)
         elif target.method == "openai_compat":
-            ids = _openai(target, key, transport)
+            ids, combos = _openai(target, key, transport)
         else:
             raise ListError(f"{target.table}: no model list for {target.method}")
     except (TextGenError, TtsError) as e:
         raise ListError(str(e) or type(e).__name__) from None
     note = GEMINI_TTS_NOTE if target.kind == "tts" and target.method == "gemini" else ""
-    return ModelList(tuple(sorted(set(ids))), target.host, listed=True, fetched_at=time.time(), note=note)
+    return ModelList(
+        tuple(sorted(set(ids))),
+        target.host,
+        listed=True,
+        fetched_at=time.time(),
+        note=note,
+        combos=tuple(sorted(set(combos))),
+    )
 
 
 def _key(target: Target, environ: Mapping[str, str] | None) -> str | None:
@@ -163,14 +172,18 @@ def _base(target: Target) -> str:
     return target.base_url.rstrip("/")
 
 
-def _openai(target: Target, key: str | None, transport: Any) -> list[str]:
+def _openai(target: Target, key: str | None, transport: Any) -> tuple[list[str], list[str]]:
+    """The ids, and the ids marked `owned_by: "combo"` (9router lists its combos this way)."""
     base = _base(target)
     url = f"{base}/models"
     if target.kind == "tts" and target.host == OPENROUTER_HOST:
         url += "?output_modalities=speech"  # OpenRouter lists text output models unless asked
     headers = {"Authorization": f"Bearer {key}"} if key else {}
     data = _get(transport, url, headers, key, f"models: {target.host}")
-    return _ids(data.get("data") if isinstance(data, dict) else None, "id", target)
+    items = data.get("data") if isinstance(data, dict) else None
+    ids = _ids(items, "id", target)
+    combos = [x["id"] for x in items if isinstance(x, dict) and x.get("owned_by") == "combo" and x.get("id") in ids]
+    return ids, combos
 
 
 def _anthropic(target: Target, key: str | None, transport: Any) -> list[str]:

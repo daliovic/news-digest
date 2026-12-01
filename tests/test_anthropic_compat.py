@@ -235,3 +235,13 @@ def test_pause_turn_with_no_searches_left_stops():
     with pytest.raises(ProviderError, match="using all 4 searches"):
         AnthropicCompat(transport, ENV).complete(search_request(), lambda e: None, threading.Event())
     assert len(transport.sent) == 1
+
+
+def test_answer_model_is_returned_and_logged():
+    transport = FakeTransport([recorded("anthropic_messages_ok.json")])
+    events: list[dict] = []
+    cfg = text_cfg("anthropic_compat")
+    result = AnthropicCompat(transport, ENV).complete(adapter_request(cfg), events.append, threading.Event())
+    assert result.model == "claude-haiku-5-5"
+    assert events[-1]["answered_model"] == "claude-haiku-5-5"
+    assert "model answered by claude-haiku-5-5" in events[-1]["detail"]

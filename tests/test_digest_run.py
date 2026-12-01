@@ -105,7 +105,14 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     }
 
     # Files of spec 4.1 and the run row.
-    assert sorted(p.name for p in (folder / "outputs").iterdir()) == ["digest-1.txt", "shortlist-1.txt"]
+    assert sorted(p.name for p in (folder / "outputs").iterdir()) == [
+        "digest-1.meta.json",
+        "digest-1.txt",
+        "shortlist-1.meta.json",
+        "shortlist-1.txt",
+    ]
+    meta = json.loads((folder / "outputs" / "digest-1.meta.json").read_text(encoding="utf-8"))
+    assert meta["attempt"] == 1 and meta["answered_model"] is None  # the fake adapter names no model
     assert sorted(p.name for p in (folder / "inputs").iterdir()) == ["digest.json", "shortlist.json"]
     row = run_row(db)
     assert row["status"] == "ok" and row["error"] is None
@@ -398,6 +405,24 @@ def fake_api_run(cfg, db, cost):
     events = []
     do_run(cfg, db, fake, events=events)
     return events
+
+
+def test_done_event_names_the_models_that_answered(cfg, db):
+    # A router (9router combo, OpenRouter) may answer with another model: the run log says which.
+    from news_digest.jobs import event_text
+
+    fake = FakeText(
+        {"shortlist": [model_shortlist()], "digest": [model_digest()]},
+        usage=Usage(1000, 200, None),
+        answered_models={"shortlist": "gemini-a", "digest": "gemini-b"},
+    )
+    events = []
+    do_run(api_cfg(cfg), db, fake, events=events)
+    done = events[-1]
+    assert done["answered_models"] == ["gemini-a", "gemini-b"]
+    assert event_text(done) == (
+        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]), answered by models gemini-a, gemini-b"
+    )
 
 
 def test_an_api_run_without_text_prices_says_cost_unknown(cfg, db):

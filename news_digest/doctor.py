@@ -121,7 +121,9 @@ def run_doctor(config_arg: str | None, probes: Probes | None = None) -> list[Che
     checks += _check_data(cfg)
     checks += _check_text(cfg, p)
     checks += _check_tts(cfg, p)
-    checks += _check_models(cfg, p)
+    lists: dict[Any, Any] = {}
+    checks += _check_models(cfg, p, lists)
+    checks += _check_9router(cfg, lists)
     checks += _check_server(cfg, p)
     return checks
 
@@ -351,13 +353,13 @@ def _check_tts(cfg: Config, p: Probes) -> list[Check]:
     return out
 
 
-def _check_models(cfg: Config, p: Probes) -> list[Check]:
+def _check_models(cfg: Config, p: Probes, lists: dict[Any, Any]) -> list[Check]:
     """Every configured model against its provider's free list: one line per provider block. A model that the
-    list does not name is a warning (lists can be incomplete), never a failure."""
+    list does not name is a warning (lists can be incomplete), never a failure. `lists` keeps each target's
+    ModelList or ListError, so each provider is asked once."""
     from news_digest import model_lists as ml
 
     out = []
-    lists: dict[Any, Any] = {}  # target -> ModelList or ListError, so each provider is asked once
     seen = set()
     for section in ml.SECTIONS:
         if section.startswith("tts") and not cfg.radio.enabled:
@@ -403,6 +405,43 @@ def _check_models(cfg: Config, p: Probes) -> list[Check]:
         else:
             note = f" ({result.note})" if result.note else ""
             out.append(Check(OK, name, f"{', '.join(models)} listed by {result.source}{note}"))
+    return out
+
+
+NINEROUTER_PORT = 20128
+
+
+def _check_9router(cfg: Config, lists: Mapping[Any, Any]) -> list[Check]:
+    """A text block that looks like 9router (port 20128, or a model list with combos) should use structured
+    "none": 9router drops `response_format` for some providers (its OpenAI to Gemini translation), so the answer
+    is not held to the schema and only the prompt and the app's checks keep it valid (docs/9router.md)."""
+    import urllib.parse
+
+    from news_digest import model_lists as ml
+
+    out = []
+    blocks = [*_text_configs(cfg), ("source_finder", cfg.source_finder.text)]
+    for where, tc in blocks:
+        if tc.method != "openai_compat" or not tc.base_url or tc.structured == "none":
+            continue
+        try:
+            port = urllib.parse.urlsplit(tc.base_url).port
+        except ValueError:
+            port = None
+        found = lists.get(ml.text_target(tc, where))
+        combos = found.combos if isinstance(found, ml.ModelList) else ()
+        if port != NINEROUTER_PORT and not combos:
+            continue
+        why = f"port {NINEROUTER_PORT}" if port == NINEROUTER_PORT else f"its model list has combos ({combos[0]})"
+        out.append(
+            Check(
+                WARN,
+                f"{where} structured",
+                f"{ml.text_target(tc, where).host} looks like 9router ({why}) and structured is {tc.structured!r}: "
+                "9router drops response_format for some providers (Gemini), so the schema is not sent and nothing "
+                'says so. Set structured = "none" (the app still checks every answer); see docs/9router.md',
+            )
+        )
     return out
 
 

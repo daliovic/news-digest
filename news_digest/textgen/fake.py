@@ -16,9 +16,16 @@ Answer = str | dict | list | Callable[[AdapterRequest], Any]
 
 
 class FakeText:
-    def __init__(self, answers: Mapping[str, Sequence[Answer]], usage: Usage | None = None):
+    def __init__(
+        self,
+        answers: Mapping[str, Sequence[Answer]],
+        usage: Usage | None = None,
+        answered_models: Mapping[str, str] | None = None,
+    ):
+        """`answered_models`: per task, the model id the answers name (None: no model, like claude_cli)."""
         self._answers = {task: list(items) for task, items in answers.items()}
         self.usage = usage or Usage(1000, 200, 0.001)
+        self.answered_models = dict(answered_models or {})
         self.requests: list[AdapterRequest] = []
 
     def complete(self, request: AdapterRequest, on_event: OnEvent, cancel: threading.Event) -> AdapterResponse:
@@ -31,7 +38,7 @@ class FakeText:
             answer = answer(request)
         text = answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)
         on_event({"type": "detail", "task": request.task, "detail": "fake model answered"})
-        return AdapterResponse(text, self.usage)
+        return AdapterResponse(text, self.usage, self.answered_models.get(request.task))
 
     def calls(self, task: str) -> list[AdapterRequest]:
         return [r for r in self.requests if r.task == task]

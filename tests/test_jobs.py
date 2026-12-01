@@ -347,6 +347,9 @@ def test_event_text():
     assert event_text({"type": "done", "input_tokens": 10, "output_tokens": 2, "cost_usd": 0.5}) == (
         "Digest saved: 10 tokens in, 2 out, $0.50"
     )
+    assert event_text(
+        {"type": "done", "input_tokens": 10, "output_tokens": 2, "cost_usd": 0.5, "answered_models": ["m-1"]}
+    ) == ("Digest saved: 10 tokens in, 2 out, $0.50, answered by m-1")
     assert event_text({"type": "end", "status": "failed", "error": "boom"}) == "Job failed: boom"
     assert event_text({"type": "end", "status": "ok", "error": None}) == "Job finished"
 

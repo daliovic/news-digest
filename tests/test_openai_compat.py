@@ -197,12 +197,43 @@ def test_check_openrouter_without_key_is_a_config_error():
 
 
 def test_check_other_server_lists_models_and_says_key_not_checked():
-    transport = FakeTransport([recorded("openai_models.json")])
+    # The server answers without a key too, so it may ignore keys.
+    transport = FakeTransport([recorded("openai_models.json"), recorded("openai_models.json")])
     result = check_connection(text_cfg("openai_compat"), transport, ENV)
     assert transport.sent[0].url == "https://api.example.test/v1/models"
     assert transport.sent[0].timeout_s == 30
+    assert "Authorization" in transport.sent[0].headers
+    assert transport.sent[1].url == "https://api.example.test/v1/models"
+    assert "Authorization" not in transport.sent[1].headers
     assert result.key_checked is False
     assert result.message == "api.example.test answered GET /models, 2 models listed (key not checked)"
+
+
+def test_check_server_that_refuses_without_a_key_says_key_accepted():
+    # 9router with REQUIRE_API_KEY: 200 with the key, 401 without it (docs/research 9router test).
+    refused = HttpResponse(401, b'{"error":"API key required for remote API access"}', {})
+    transport = FakeTransport([recorded("openai_models.json"), refused])
+    cfg = text_cfg("openai_compat", base_url="http://localhost:20128/v1")
+    result = check_connection(cfg, transport, ENV)
+    assert len(transport.sent) == 2
+    assert result.key_checked is True
+    assert result.message == "localhost accepted the key: GET /models, 2 models listed"
+    assert "key not checked" not in result.message
+
+
+def test_check_without_a_key_sends_one_request():
+    transport = FakeTransport([recorded("openai_models.json")])
+    result = check_connection(text_cfg("openai_compat", api_key_env=None), transport, {})
+    assert len(transport.sent) == 1
+    assert result.key_checked is False
+    assert result.message == "api.example.test answered GET /models, 2 models listed (no key set)"
+
+
+def test_check_key_probe_failure_falls_back_to_key_not_checked():
+    transport = FakeTransport([recorded("openai_models.json"), ProviderError("network error", retryable=True)])
+    result = check_connection(text_cfg("openai_compat"), transport, ENV)
+    assert result.key_checked is False
+    assert result.message.endswith("(key not checked)")
 
 
 # web search (the source finder only, spec section 10)
@@ -266,3 +297,33 @@ def test_recorded_exa_search_answer_keeps_tokens_searches_and_cost():
     response = OpenAICompat(transport, ENV).complete(search_request(cfg), lambda e: None, threading.Event())
     assert response.usage == Usage(14_200, 3_100, 0.0458, 3)
     assert transport.sent[0].json()["stop_server_tools_when"][0]["step_count"] == 4
+
+
+# the model the answer names (a 9router combo or an OpenRouter route may answer with another model)
+
+
+def test_answer_model_is_returned_and_logged():
+    result, _, events = call([recorded("openai_chat_ok.json")])
+    assert result.model == "gpt-test-mini"
+    answered = events[-1]
+    assert answered["answered_model"] == "gpt-test-mini"
+    assert answered["detail"] == (
+        "model answered by gpt-test-mini (asked for test-model) (1200 input tokens, 80 output tokens)"
+    )
+
+
+def test_answer_without_model_logs_no_model():
+    body = {"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}], "usage": {}}
+    result, _, events = call([HttpResponse(200, json.dumps(body).encode(), {})])
+    assert result.model is None
+    assert events[-1]["answered_model"] is None
+    assert events[-1]["detail"] == "model answered (0 input tokens, 0 output tokens)"
+
+
+def test_answer_model_same_as_asked_and_cut_to_one_line():
+    body = {"model": "test-model", "choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+    _, _, events = call([HttpResponse(200, json.dumps(body).encode(), {})])
+    assert events[-1]["detail"].startswith("model answered by test-model (0 input")
+    body["model"] = "a\nb  " + "x" * 300
+    result, _, _ = call([HttpResponse(200, json.dumps(body).encode(), {})])
+    assert result.model.startswith("a b x") and len(result.model) == 200

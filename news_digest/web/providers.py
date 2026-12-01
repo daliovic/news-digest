@@ -16,6 +16,7 @@ import datetime as dt
 import math
 import stat
 import tomllib
+import urllib.parse
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -30,6 +31,7 @@ from news_digest.config import (
     TEXT_TASKS,
     TOKEN_PARAMS,
     TTS_PROVIDERS,
+    URL,
     Config,
     ConfigError,
     TtsConfig,
@@ -241,6 +243,223 @@ SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTION
 
 def all_fields() -> list[tuple[Section, Field]]:
     return [(s, f) for s in SECTIONS for f in s.fields]
+
+
+# --- presets ----------------------------------------------------------------------------------------------
+#
+# A preset fills the provider keys of one block (spec section 3, "Presets"): never the model, which the user picks
+# with "Fetch models" (model ids come from the provider's list, never from memory). It changes only the form: the
+# page comes back with the fields filled and nothing is written until "Save providers".
+
+NINEROUTER_PORT = 20128  # 9router's default port (docs/9router.md)
+
+
+@dataclass(frozen=True)
+class Preset:
+    """Values for one provider block. `values` holds the provider keys it sets (an empty value removes the key).
+    `key_file` is the suggested key file ("" for a server without a key). `url`: "fixed" uses the URL in
+    `values`; "typed" needs the URL the user types (a remote server); "optional" uses the typed URL, else the one
+    in `values`. `note` is said after the fields were filled."""
+
+    id: str
+    label: str
+    values: Mapping[str, str]
+    key_file: str = ""
+    url: str = "fixed"
+    note: str = ""
+
+
+TEXT_PRESETS = (
+    Preset(
+        "openrouter",
+        "OpenRouter",
+        {
+            "method": "openai_compat",
+            "base_url": "https://openrouter.ai/api/v1",
+            "structured": "json_schema",
+            "token_param": "max_tokens",
+        },
+        key_file="~/.config/openrouter/api-key",
+    ),
+    Preset(
+        "gemini",
+        "Google Gemini (OpenAI-compatible endpoint)",
+        {
+            "method": "openai_compat",
+            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+            "structured": "json_schema",
+            "token_param": "max_tokens",
+        },
+        key_file="~/.config/gemini/api-key",
+    ),
+    Preset(
+        "anthropic",
+        "Anthropic",
+        {
+            "method": "anthropic_compat",
+            "base_url": "https://api.anthropic.com",
+            "structured": "json_schema",
+            "token_param": "",
+        },
+        key_file="~/.config/anthropic/api-key",
+    ),
+    Preset(
+        "9router-local",
+        "9router (on this machine)",
+        {
+            "method": "openai_compat",
+            "base_url": f"http://localhost:{NINEROUTER_PORT}/v1",
+            "structured": "none",
+            "token_param": "max_tokens",
+        },
+        key_file="~/.config/9router/api-key",
+        note="9router drops structured output for some providers, so structured is none (see docs/9router.md).",
+    ),
+    Preset(
+        "9router-remote",
+        "9router (remote server)",
+        {"method": "openai_compat", "base_url": "", "structured": "none", "token_param": "max_tokens"},
+        key_file="~/.config/9router/api-key",
+        url="typed",
+        note="9router drops structured output for some providers, so structured is none (see docs/9router.md).",
+    ),
+    Preset(
+        "local",
+        "Local OpenAI-compatible server",
+        {
+            "method": "openai_compat",
+            "base_url": "http://localhost:8080/v1",
+            "structured": "none",
+            "token_param": "max_tokens",
+        },
+        url="optional",
+        note="Local servers differ: structured is none (the app checks every answer); try json_schema if yours "
+        "supports it.",
+    ),
+)
+TTS_PRESETS = (
+    Preset("gemini", "Google Gemini", {"provider": "gemini", "base_url": ""}, key_file="~/.config/gemini/api-key"),
+    Preset(
+        "openrouter",
+        "OpenRouter",
+        {"provider": "openai_compat", "base_url": "https://openrouter.ai/api/v1"},
+        key_file="~/.config/openrouter/api-key",
+    ),
+)
+PRESETS: dict[str, tuple[Preset, ...]] = {"text": TEXT_PRESETS, "tts": TTS_PRESETS, "tts.fallback": TTS_PRESETS}
+GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an empty [tts] base_url means
+
+
+@dataclass
+class PresetResult:
+    values: dict[str, str]
+    errors: list[str] = field(default_factory=list)
+    note: str = ""
+
+
+def find_preset(section: str, preset_id: str) -> Preset | None:
+    return next((p for p in PRESETS.get(section, ()) if p.id == preset_id), None)
+
+
+def preset_url(typed: str) -> str | None:
+    """The typed server URL of a preset: `https://` is added when no scheme is given and `/v1` when there is no
+    path. None when it is not an http or https URL."""
+    text = typed.strip().rstrip("/")
+    if not text:
+        return None
+    if "://" not in text:
+        text = "https://" + text
+    if not URL.match(text):
+        return None
+    try:
+        path = urllib.parse.urlsplit(text).path
+    except ValueError:  # passes the URL pattern but is not a URL, like http://[::1
+        return None
+    if path in ("", "/"):
+        text += "/v1"
+    return text
+
+
+def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_url: str = "") -> PresetResult:
+    """The form values with one block filled from a preset. The model fields are left as they are. The key
+    source is kept only when the method and the server (scheme, host and port) stay the same, so a key never
+    goes to another server unseen; otherwise the key file becomes the preset's suggestion and the key variable is
+    emptied. A `[text]` preset that changes the server is refused while a task override sets only one of its
+    server and key source: that task would take the other half from `[text]` (see `_mixed_overrides`)."""
+    out = dict(values)
+    preset = find_preset(section, preset_id)
+    if preset is None:
+        return PresetResult(out, [f"{section}: choose a preset first"])
+    filled = dict(preset.values)
+    if preset.url != "fixed":
+        url = preset_url(typed_url)
+        if url is None and (preset.url == "typed" or typed_url.strip()):
+            message = "type the server URL" if not typed_url.strip() else "the server URL must be an http(s) URL"
+            return PresetResult(out, [f"{section}: {message} for the preset {preset.label}"])
+        if url is not None:
+            filled["base_url"] = url
+    kind = "provider" if section.startswith("tts") else "method"
+    old = (values.get(f"{section}.{kind}", "").strip(), _server(values.get(f"{section}.base_url", ""), section))
+    new = (filled[kind], _server(filled["base_url"], section))
+    if section == "text" and old != new:
+        mixed = _mixed_overrides(values)
+        if mixed:
+            return PresetResult(out, mixed)
+    for key, value in filled.items():
+        out[f"{section}.{key}"] = value
+    key_names = (f"{section}.api_key_file", f"{section}.api_key_env")
+    kept = old == new and any(out.get(k, "").strip() for k in key_names)
+    if not kept:
+        out[f"{section}.api_key_file"] = preset.key_file
+        out[f"{section}.api_key_env"] = ""
+    parts = [f"Filled from the preset {preset.label}. Nothing is saved yet."]
+    if preset.note:
+        parts.append(preset.note)
+    if kept:
+        parts.append("The key file and key variable stay as they were (same server).")
+    elif preset.key_file:
+        parts.append(f"Put the key in {preset.key_file} (mode 600), or set a key variable.")
+    else:
+        parts.append("No key is set; add a key file if your server needs one.")
+    parts.append("Save, then use Fetch models to pick a model from the server's list, and save again.")
+    return PresetResult(out, note=" ".join(parts))
+
+
+def _server(url: str, section: str) -> str:
+    """Where a key goes: scheme, host and effective port (`https://h` and `https://h:443` are the same server;
+    `http://h` is not, since the key would travel in plain text)."""
+    url = url.strip() or (GEMINI_TTS_URL if section.startswith("tts") else "")
+    try:
+        parts = urllib.parse.urlsplit(url)
+        scheme = parts.scheme.lower()
+        port = parts.port or {"https": 443, "http": 80}.get(scheme, "")
+        host = parts.hostname or ""
+    except ValueError:  # not a URL (like http://[::1): an unknown server, never the same as a real one
+        return f"unknown server: {url}"
+    return f"{scheme}://{host}:{port}"
+
+
+def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
+    """Errors for the task overrides that set their own key source but not their server, or their own server but
+    not their key source. Each takes the missing half from `[text]`, so after a `[text]` server change its key
+    would go to the new server (or the new key to its server). The user fills or empties the other half first."""
+    errors = []
+    for task in TEXT_TASKS:
+        prefix = f"text.tasks.{task}."
+        has_url = bool(values.get(prefix + "base_url", "").strip())
+        has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_file", "api_key_env"))
+        if has_key and not has_url:
+            errors.append(
+                f"{prefix[:-1]} has its own key source but takes the server URL from [text]: with this preset its "
+                "key would go to the new server. Set its server URL, or empty its key fields, then fill again"
+            )
+        elif has_url and not has_key:
+            errors.append(
+                f"{prefix[:-1]} has its own server URL but takes the key source from [text]: with this preset the "
+                "new key would go to its server. Set its key file or key variable, or empty its server URL, then "
+                "fill again"
+            )
+    return errors
 
 
 # --- showing ----------------------------------------------------------------------------------------------

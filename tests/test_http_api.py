@@ -151,7 +151,7 @@ def test_key_never_in_events_exceptions_or_logs(method, key_source, tmp_path, ca
             seen.append(_exception_text(e))
         seen.append(json.dumps(events))
         try:
-            seen.append(repr(CHECKS[method](cfg, FakeTransport([recorded(name)]), env)))
+            seen.append(repr(CHECKS[method](cfg, FakeTransport([recorded(name), recorded(name)]), env)))
         except TextGenError as e:
             seen.append(_exception_text(e))
     seen.append(caplog.text)

@@ -16,7 +16,8 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
 `{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`, plus `cost_note` ("cost unknown (no
-[text.prices])") when an API method has no cost.
+[text.prices])") when an API method has no cost, and `answered_models` (the model ids the API answers named, so a
+router's fallback model shows) when the method gives them.
 
 After a fetch that was not cancelled, the outcome of each source read goes to the `source_failures` table
 (failed runs in a row per source, for Settings > Sources), also when a later stage fails.
@@ -153,6 +154,8 @@ def run_digest(
         cost_usd=usage.cost_usd,
     )
     done = {"type": "done", "run_id": run_id, **usage.as_dict()}
+    if run.answered_models:
+        done["answered_models"] = run.answered_models
     note = unknown_cost_note([shortlist_cfg, digest_cfg]) if usage.cost_usd is None else None
     if note:
         done["cost_note"] = note
@@ -173,6 +176,7 @@ class _Run:
         self.cancel: threading.Event = cancel
         self.adapter = adapter
         self.usage = Usage(0, 0, 0.0)
+        self.answered_models: list[str] = []  # the models the answers named (a router may change them)
         self.items: int | None = None
         self.feed_errors: int | None = None
         self.warnings: list[str] = []
@@ -244,6 +248,7 @@ class _Run:
             self.usage = self.usage + e.usage
             raise
         self.usage = self.usage + result.usage
+        self.answered_models += [m for m in result.answered_models if m not in self.answered_models]
         return result
 
     def _stage(self, name: str) -> None:
