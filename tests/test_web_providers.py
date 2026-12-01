@@ -208,6 +208,80 @@ def test_save_changes_only_the_changed_lines(site, config_path):
     assert "Providers saved and in use" in client.get("/settings/providers?saved=providers").text
 
 
+def test_each_card_has_its_own_form_and_save(site):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    assert "AI providers" in html
+    for job, title in (("text", "Writing"), ("tts", "Voice"), ("source_finder", "Finding sources")):
+        form = html[html.index(f'action="/settings/providers/{job}"') :]
+        form = form[: form.index("</form>")]
+        assert f"Save {title}</button>" in form and 'name="token"' in form and 'name="config_sha"' in form
+        names = set(re.findall(r'name="([a-z_]+(?:\.[a-z_0-9]+)+)"', form))
+        fields = {n for n in names if n in FIELD_JOBS}
+        assert fields and {FIELD_JOBS[n] for n in fields} == {job}, (job, fields)
+    # the voice card holds the backup voice; the writing card holds the per-step overrides and prices
+    assert "tts.fallback.provider" in form_of(html, "tts") and "text.tasks.digest.model" in form_of(html)
+    # closed until "Change" is pressed (a refused save opens its card, see below)
+    assert html.count('<details class="job-edit"') == 3 and 'job-edit" data-job-edit="text" open' not in html
+
+
+def test_a_card_save_never_changes_another_card(site, config_path):
+    """Fields of another card sent with a save (a forged or an old form) are ignored: that card keeps the file."""
+    client, _ = site
+    before = config_path.read_text()
+    data = {**page_form(client, "text"), "text.timeout_s": "900", "tts.voice": "Kore", "tts.daily_request_cap": ""}
+    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    assert config_path.read_text() == before.replace("timeout_s = 600", "timeout_s = 900")
+    # a voice save without the writing fields keeps them as written (they are not "emptied")
+    r = client.post("/settings/providers/tts", data={**page_form(client, "tts"), "tts.voice": "Kore"}, headers=FORM,
+                    follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.tts.voice == "Kore" and cfg.text.timeout_s == 900 and cfg.text.model == "google/gemini-3-flash"
+    assert cfg.text_for("radio_script").max_output_tokens == 16000
+
+
+def test_an_unknown_card_or_the_old_single_form_is_refused(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    data = page_form(client)
+    assert client.post("/settings/providers/server", data=data, headers=FORM).status_code == 404
+    assert client.post("/settings/providers", data=data, headers=FORM).status_code == 405  # one form per card now
+    assert config_path.read_bytes() == before
+
+
+def test_a_refused_card_comes_back_open_with_its_errors(site):
+    client, _ = site
+    r = save(client, tts__min_interval_s="nan")
+    assert r.status_code == 400
+    assert '<details class="job-edit" data-job-edit="tts" open>' in r.text
+    assert '<details class="job-edit" data-job-edit="text">' in r.text  # the other cards stay closed
+    tts = r.text[r.text.index('action="/settings/providers/tts"') :]
+    assert "Not saved. Fix these first" in tts[: tts.index("</form>")]
+    text = r.text[r.text.index('action="/settings/providers/text"') :]
+    assert "Not saved" not in text[: text.index("</form>")]
+
+
+@pytest.mark.parametrize(
+    ("method", "base_url", "label"),
+    [
+        ("claude_cli", None, "Claude Code"),
+        ("codex_cli", None, "Codex CLI"),
+        ("gemini", None, "Google Gemini"),
+        ("openai_compat", "https://openrouter.ai/api/v1", "OpenRouter"),
+        ("openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai", "Google Gemini"),
+        ("anthropic_compat", "https://api.anthropic.com", "Anthropic"),
+        ("openai_compat", "http://localhost:20128/v1", "9router"),
+        ("openai_compat", "http://localhost:8080/v1", "OpenAI-compatible server (localhost:8080)"),
+        ("anthropic_compat", "https://llm.example.test/v1", "Anthropic-compatible server (llm.example.test)"),
+        ("openai_compat", "", "OpenAI-compatible server"),
+    ],
+)
+def test_provider_label_names_the_provider_in_plain_words(method, base_url, label):
+    assert pv.provider_label(method, base_url) == label
+
+
 def test_empty_fields_remove_keys_and_empty_tables(site, config_path):
     client, _ = site
     r = save(client, text__tasks__radio_script__max_output_tokens="", text__timeout_s="")
@@ -703,6 +777,7 @@ def test_9router_preset_fills_the_form_and_writes_nothing(site, config_path):
     assert data["text.model"] == "google/gemini-3-flash"  # never a model: Fetch models picks it
     assert data["text.timeout_s"] == "700"  # what was typed stays
     assert "data-preset-note" in r.text and "Nothing is saved yet" in r.text and "Fetch models" in r.text
+    assert '<details class="job-edit" data-job-edit="text" open>' in r.text  # the card of the preset stays open
 
     # the filled form saves as usual
     r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
