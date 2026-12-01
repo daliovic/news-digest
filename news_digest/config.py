@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from news_digest.pipeline import gnews
 
 ENV_CONFIG = "NEWS_DIGEST_CONFIG"
+ENV_IN_CONTAINER = "NEWS_DIGEST_CONTAINER"  # "1" in the Docker image (doctor: no claude, codex or uv there)
 DEFAULT_CONFIG_PATH = "~/.config/news-digest/config.toml"
 DEFAULT_DATA_DIR = "~/.local/share/news-digest"
 DEFAULT_MUSIC = "music/nastelbom-breaking-news-news-629327.mp3"

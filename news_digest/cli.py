@@ -21,6 +21,7 @@ from news_digest.service import DEFAULT_UNIT, OLD_UNIT
 from news_digest.store import db
 
 NOT_IMPLEMENTED_EXIT = 2
+ENV_EXAMPLES = "NEWS_DIGEST_EXAMPLES"  # `init --docker`: the example set when --examples is not given
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -41,6 +42,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--examples",
         choices=sorted(EXAMPLE_SETS),
         help="which example profile and sources to copy (asked when not given)",
+    )
+    init.add_argument(
+        "--docker",
+        action="store_true",
+        help="the config of the Docker image: login mode on 0.0.0.0, data next to the config, no questions "
+        f"(examples from --examples, then ${ENV_EXAMPLES}, then generic)",
     )
     commands.add_parser("serve", help="start the web app")
     run = commands.add_parser("run", help="run one digest now (for cron or a systemd timer)")
@@ -331,6 +338,15 @@ def cmd_init(
     from news_digest.resources import examples_dir
 
     choice = args.examples
+    docker = args.docker
+    if choice is None and docker:
+        choice = os.environ.get(ENV_EXAMPLES, "").strip().lower() or "generic"
+        if choice not in EXAMPLE_SETS:
+            print(
+                f"news-digest init: {ENV_EXAMPLES} must be {' or '.join(sorted(EXAMPLE_SETS))}; nothing was written",
+                file=sys.stderr,
+            )
+            return 2
     if choice is None:
         if not (sys.stdin.isatty() if interactive is None else interactive):
             print(
@@ -347,12 +363,15 @@ def cmd_init(
             return 2
     try:
         config_path = resolve_config_path(args.config)
-        report = init_files(config_path, choice, examples_dir())
+        report = init_files(config_path, choice, examples_dir(), docker=docker)
     except (ConfigError, InitError) as e:
         done = e.lines if isinstance(e, InitError) else []
         print("\n".join([*done, *(f"news-digest init: {err}" for err in e.errors)]), file=sys.stderr)
         return 1
     print("\n".join(report.lines()))
+    if docker:
+        print(DOCKER_NEXT.format(config=config_path))
+        return 0
     if report.config is not None:
         free = is_free or port_free
         server = report.config.server
@@ -368,6 +387,18 @@ def cmd_init(
         "`news-digest doctor` and `news-digest serve`."
     )
     return 0
+
+
+DOCKER_NEXT = """
+Next steps (details in docs/docker.md):
+  1. Add the first admin (the password is asked twice):
+       docker compose exec app news-digest user add --email you@example.com --admin
+  2. In {config}, [server]: add the public name the browser uses to hosts (for example "news.example.com"),
+     and the reverse proxy's address or network to trusted_proxies.
+  3. Set [text] to an API method (openai_compat or anthropic_compat): claude_cli and codex_cli do not work in the
+     image. Put each key in a file of the secrets folder (mounted read only at /run/secrets) and point
+     api_key_file at it, for example "/run/secrets/openrouter-api-key".
+  4. Restart and check: docker compose restart app, then docker compose exec app news-digest doctor"""
 
 
 def cmd_doctor(args: argparse.Namespace) -> int:

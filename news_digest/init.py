@@ -10,6 +10,8 @@ Rules:
   becomes the system time zone, and the generic set gets the radio off (`[radio] enabled = false`, Daly's
   decision of 2026-11-29: the radio needs a TTS key), in English with the `plain` script rules, instead of the
   Tunisia values (on, Arabic, `msa-tunisia`).
+- `init --docker` (the first start of the Docker image) also sets login mode for a container: `data_dir` becomes
+  the folder of the config (`/data` in the image), `[server] remote_access = "login"` and `bind = "0.0.0.0"`.
 """
 
 import os
@@ -30,6 +32,12 @@ GENERIC_RADIO: dict[tuple[str, str], str | bool] = {
     ("radio", "enabled"): False,
     ("radio", "language"): "en",
     ("radio", "script_rules"): "plain",
+}
+# Login mode inside a container (`init --docker`): the app listens on every address of the container, and only the
+# published port or the reverse proxy reaches it.
+DOCKER_SERVER: dict[tuple[str, str], str | bool] = {
+    ("server", "remote_access"): "login",
+    ("server", "bind"): "0.0.0.0",
 }
 FILE_MODE = 0o600
 DIR_MODE = 0o700
@@ -54,10 +62,17 @@ class InitReport:
         return out
 
 
-def init_files(config_path: Path, example_set: str, examples: Path, timezone: str | None = None) -> InitReport:
+def init_files(
+    config_path: Path,
+    example_set: str,
+    examples: Path,
+    timezone: str | None = None,
+    docker: bool = False,
+) -> InitReport:
     """Write the config at `config_path` and copy the chosen example set into the config's data folder.
 
-    `timezone` is the IANA name written into the config (default: the system time zone).
+    `timezone` is the IANA name written into the config (default: the system time zone, which reads `TZ` first).
+    `docker` writes the container config: login mode on 0.0.0.0, with the data folder next to the config.
     """
     if example_set not in EXAMPLE_SETS:
         raise InitError([f"unknown example set {example_set!r} (choose: {', '.join(EXAMPLE_SETS)})"])
@@ -70,6 +85,9 @@ def init_files(config_path: Path, example_set: str, examples: Path, timezone: st
     changes: dict[tuple[str, str], str | bool] = {("", "timezone"): timezone or system_timezone()}
     if example_set == "generic":
         changes.update(GENERIC_RADIO)
+    if docker:
+        changes[("", "data_dir")] = str(config_path.absolute().parent)
+        changes.update(DOCKER_SERVER)
     config_text = set_keys(sources[CONFIG_EXAMPLE].read_text(encoding="utf-8"), changes)
 
     report = InitReport()
