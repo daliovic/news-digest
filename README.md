@@ -77,6 +77,15 @@ api_key_file = "~/.config/anthropic/api-key"
 
 `codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
 
+Settings > Providers has **presets** that fill the method, server URL, structured output and key file for
+OpenRouter, Google Gemini, Anthropic, 9router and a local OpenAI-compatible server. Choose one and click **Fill
+fields**; nothing is saved until you click **Save providers**. A preset never picks the model: use **Fetch models**
+after saving.
+
+To spread tasks over several providers with automatic fallback, you can run [9router](docs/9router.md) yourself
+and point News Digest at it. Read [docs/9router.md](docs/9router.md) first: it must have a key, and it needs
+`structured = "none"`.
+
 Model ids change often, so do not guess them. In Settings > Providers, **Fetch models** (next to each model field)
 asks the provider for its list of models (free: no model call) and offers the ids as choices. A saved model that
 the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For

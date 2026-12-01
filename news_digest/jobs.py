@@ -362,6 +362,9 @@ def event_text(event: dict) -> str:
             parts.append(f"${event['cost_usd']:.2f}")
         elif event.get("cost_note"):
             parts.append(str(event["cost_note"]))
+        models = [str(m) for m in event.get("answered_models") or () if m]
+        if models:
+            parts.append(("answered by " if len(models) == 1 else "answered by models ") + ", ".join(models))
         return "Digest saved: " + ", ".join(parts)
     if kind == "end":
         status = event.get("status")

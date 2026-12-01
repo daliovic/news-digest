@@ -219,3 +219,28 @@ def test_retry_input_caps_the_error_list():
 def test_fake_text_without_answers_fails_loudly(cfg):
     with pytest.raises(AssertionError, match="no answer left"):
         run(FakeText({}), cfg)
+
+
+def test_answered_models_and_meta_files(tmp_path):
+    fake = FakeText({"shortlist": [{"n": 0}, {"n": 2}]}, usage=Usage(10, 2, None), answered_models={"shortlist": "m-b"})
+    result = generate(TOY, {"who": "me"}, example_config().text, lambda e: None, threading.Event(), adapter=fake,
+                      run_dir=tmp_path)  # fmt: skip
+    assert result.answered_models == ("m-b",)  # two attempts, one model, no repeat
+    for attempt in (1, 2):
+        meta = json.loads((tmp_path / "outputs" / f"shortlist-{attempt}.meta.json").read_text(encoding="utf-8"))
+        assert meta == {
+            "task": "shortlist",
+            "attempt": attempt,
+            "method": example_config().text.method,
+            "requested_model": example_config().text.model,
+            "answered_model": "m-b",
+            "input_tokens": 10,
+            "output_tokens": 2,
+            "cost_usd": None,
+        }
+
+
+def test_no_answered_model_gives_an_empty_tuple():
+    result = generate(TOY, {"who": "me"}, example_config().text, lambda e: None, threading.Event(),
+                      adapter=FakeText({"shortlist": [{"n": 1}]}))  # fmt: skip
+    assert result.answered_models == ()

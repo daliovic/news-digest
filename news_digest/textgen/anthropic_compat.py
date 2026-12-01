@@ -37,6 +37,8 @@ from news_digest.textgen.http_api import (
     HttpTransport,
     Redactor,
     Transport,
+    answered_detail,
+    answered_model,
     base_headers,
     host_of,
     int_or_zero,
@@ -146,6 +148,7 @@ class AnthropicCompat:
             raw_usage = raw_usage + _usage(data)
         text, stop = _answer_text(data, where, cfg.max_output_tokens)
         usage = priced(raw_usage, cfg)
+        model = answered_model(data, redact)
         warning = stop_warning(request.task, stop, cfg.max_output_tokens, "max_tokens", ("end_turn", None))
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
@@ -153,10 +156,11 @@ class AnthropicCompat:
             {
                 "type": "detail",
                 "task": request.task,
-                "detail": f"model answered ({usage.input_tokens} input tokens, {usage.output_tokens} output tokens)",
+                "detail": answered_detail(model, cfg.model, usage),
+                "answered_model": model,
             }
         )
-        return AdapterResponse(text, usage)
+        return AdapterResponse(text, usage, model)
 
 
 def _answer_text(data: Any, where: str, max_tokens: int) -> tuple[str, str | None]:

@@ -15,7 +15,9 @@ most `max_uses` + 1 model turns (`model_turns`). The key goes in `Authorization:
 local server), no Authorization header is sent.
 
 The "Test" check never calls a model: OpenRouter `GET /key` checks the key; any other server gets
-`GET {base_url}/models`, which checks the server only ("key not checked").
+`GET {base_url}/models` with the key. When a key is set, a second `GET /models` without it tells whether the
+server checks keys: a 401 or 403 there means the first answer accepted the key (9router with `REQUIRE_API_KEY`);
+an answer without a key means the server may ignore keys ("key not checked").
 """
 
 import threading
@@ -29,6 +31,7 @@ from news_digest.textgen.base import (
     ConfigError,
     OnEvent,
     ProviderError,
+    TextGenError,
     Usage,
     priced,
 )
@@ -38,6 +41,8 @@ from news_digest.textgen.http_api import (
     HttpTransport,
     Redactor,
     Transport,
+    answered_detail,
+    answered_model,
     base_headers,
     host_of,
     int_or_zero,
@@ -144,6 +149,7 @@ class OpenAICompat:
         data = parse_json(response, where, redact)
         text, finish = _answer_text(data, where, redact, cfg)
         usage = priced(_usage(data), cfg)
+        model = answered_model(data, redact)
         warning = stop_warning(request.task, finish, cfg.max_output_tokens, "length", ("stop", None), cfg.token_param)
         if warning:
             on_event({"type": "warning", "task": request.task, "message": redact(warning)})
@@ -151,10 +157,11 @@ class OpenAICompat:
             {
                 "type": "detail",
                 "task": request.task,
-                "detail": f"model answered ({usage.input_tokens} input tokens, {usage.output_tokens} output tokens)",
+                "detail": answered_detail(model, cfg.model, usage),
+                "answered_model": model,
             }
         )
-        return AdapterResponse(text, usage)
+        return AdapterResponse(text, usage, model)
 
 
 def _answer_text(data: Any, where: str, redact: Redactor, cfg: TextConfig) -> tuple[str, str | None]:
@@ -220,4 +227,19 @@ def check_connection(
     data = parse_json(response, f"test: {host}", redact)
     models = data.get("data") if isinstance(data, dict) else None
     count = f", {len(models)} models listed" if isinstance(models, list) else ""
+    if not key:
+        return CheckResult(f"{host} answered GET /models{count} (no key set)", key_checked=False)
+    if _refuses_without_key(transport, base, timeout, redact):
+        return CheckResult(f"{host} accepted the key: GET /models{count}", key_checked=True)
     return CheckResult(f"{host} answered GET /models{count} (key not checked)", key_checked=False)
+
+
+def _refuses_without_key(transport: Transport, base: str, timeout: float, redact: Redactor) -> bool:
+    """True when the server answers GET /models without a key with 401 or 403: then the 200 with the key means it
+    accepted the key (9router with REQUIRE_API_KEY, for example). False when it answers anyway (it may ignore
+    keys) or the second request fails."""
+    try:
+        response = transport.request("GET", f"{base}/models", _headers(None), None, timeout, threading.Event(), redact)
+    except TextGenError:
+        return False
+    return response.status in (401, 403)

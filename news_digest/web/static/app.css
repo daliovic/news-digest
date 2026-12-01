@@ -479,6 +479,7 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .quota { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-2); }
 .quota .progress { width: 120px; margin: 0; }
 .provider-fields { border-top: 1px solid var(--border); }
+.preset-row { padding-bottom: var(--space-4); margin-bottom: var(--space-4); border-bottom: 1px dashed var(--border); }
 .provider-fields > .help { margin: 0 0 var(--space-3); }
 .provider-fields .field label .help { font-weight: 400; margin-inline-start: 4px; }
 .provider-fields summary .help { font-weight: 400; }

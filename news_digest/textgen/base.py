@@ -7,6 +7,8 @@ user input, JSON schema) into text plus usage.
 Files written in the run folder (spec 4.1), when `run_dir` is given:
 - `inputs/<task>.json`: the exact system prompt and the user input of every attempt (no secrets).
 - `outputs/<task>-<attempt>.txt`: the raw model output of every attempt, kept when the run fails.
+- `outputs/<task>-<attempt>.meta.json`: the model asked for, the model the answer named (`answered_model`, null
+  when the method gives none) and the usage of that attempt.
 """
 
 import datetime as dt
@@ -160,8 +162,12 @@ class AdapterRequest:
 
 @dataclass(frozen=True)
 class AdapterResponse:
+    """`model`: the model id the answer names (the `model` field of an API answer), or None. A router such as
+    9router or OpenRouter may answer with another model than the one asked for (a combo fallback)."""
+
     text: str
     usage: Usage = field(default_factory=Usage)
+    model: str | None = None
 
 
 class Adapter(Protocol):
@@ -192,6 +198,7 @@ class TextResult:
     attempts: int
     raw_path: Path | None  # raw output of the attempt that passed
     raw_paths: tuple[Path, ...] = ()
+    answered_models: tuple[str, ...] = ()  # the models the answers named, in order, without repeats
 
 
 def generate(
@@ -222,6 +229,7 @@ def generate(
     raw_paths: list[Path] = []
     usage = ZERO_USAGE
     errors: list[str] = []
+    answered: list[str] = []
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if cancel.is_set():
@@ -234,13 +242,18 @@ def generate(
             request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt, web_search)
             response = adapter.complete(request, on_event, cancel)
             usage = usage + response.usage
-            raw_path = _write_output(run_dir, spec.name, attempt, response.text) if run_dir is not None else None
+            if response.model and response.model not in answered:
+                answered.append(response.model)
+            raw_path = None
+            if run_dir is not None:
+                raw_path = _write_output(run_dir, spec.name, attempt, response.text)
+                _write_meta(run_dir, spec.name, attempt, cfg, response)
             if raw_path is not None:
                 raw_paths.append(raw_path)
             on_event({"type": "stage", "stage": "validate", "task": spec.name, "attempt": attempt})
             data, errors = parse_and_check(spec, response.text, inputs)
             if not errors:
-                return TextResult(data, usage, attempt, raw_path, tuple(raw_paths))
+                return TextResult(data, usage, attempt, raw_path, tuple(raw_paths), tuple(answered))
             on_event(
                 {
                     "type": "warning",
@@ -313,6 +326,23 @@ def _write_output(run_dir: Path, task: str, attempt: int, text: str) -> Path:
     path = folder / f"{task}-{attempt}.txt"
     path.write_text(text, encoding="utf-8")
     return path
+
+
+def _write_meta(run_dir: Path, task: str, attempt: int, cfg: TextConfig, response: AdapterResponse) -> None:
+    """`outputs/<task>-<attempt>.meta.json`: the model asked for, the model the answer named and the usage."""
+    u = response.usage
+    body = {
+        "task": task,
+        "attempt": attempt,
+        "method": cfg.method,
+        "requested_model": cfg.model,
+        "answered_model": response.model,
+        "input_tokens": u.input_tokens,
+        "output_tokens": u.output_tokens,
+        "cost_usd": u.cost_usd,
+    }
+    path = run_dir / "outputs" / f"{task}-{attempt}.meta.json"
+    path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
 def get_task(name: str) -> Task:

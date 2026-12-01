@@ -36,18 +36,45 @@
   {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
 </div>
 {%- endmacro %}
+{#- The preset row of a block (spec section 3, "Presets"): a submit button with formaction, so it works
+    without JS. It fills the fields on the server and saves nothing. -#}
+{% macro preset_row(section) -%}
+{% set presets = providers.presets.get(section.id) %}
+{% if presets and not providers.read_only %}{% set pid = "preset-" ~ section.id|replace(".", "-") %}
+<div class="form-grid preset-row" data-preset-block="{{ section.id }}">
+  <div class="field">
+    <label for="{{ pid }}">Preset</label>
+    <select class="select" id="{{ pid }}" name="preset.{{ section.id }}">
+      <option value="">Choose a provider</option>
+      {% for p in presets %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
+    </select>
+    <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="submit" formaction="/settings/providers/preset" name="preset_for" value="{{ section.id }}">Fill fields</button></span>
+    <span class="help">Fills the method, server URL, structured output, output limit field and a key file, and saves nothing. Not the model: pick it with Fetch models after saving.</span>
+  </div>
+  {% if presets|selectattr("url", "ne", "fixed")|list %}
+  <div class="field">
+    <label for="{{ pid }}-url">Server URL for the preset</label>
+    <input class="input mono" id="{{ pid }}-url" name="preset_url.{{ section.id }}" type="text" spellcheck="false" autocomplete="off" placeholder="https://your-host/v1">
+    <span class="help">Needed for {{ presets|selectattr("url", "equalto", "typed")|map(attribute="label")|join(", ") }}. Optional for {{ presets|selectattr("url", "equalto", "optional")|map(attribute="label")|join(", ") }}.</span>
+  </div>
+  {% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
 {#- One block per config table. The first table of a provider is open; prices and task overrides fold, and
     open by themselves when they hold a value. `fold_first` folds the first table too (the optional fallback). -#}
 {% macro provider_sections(sections, fold_first=false) -%}
 {% for section in sections %}
 {% if loop.first and not fold_first %}
 <div class="card-pad provider-fields">
+  {{ preset_row(section) }}
   <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
 </div>
 {% else %}
 <details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
   <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }} <span class="mono help">[{{ section.id }}]</span></summary>
   {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
+  {{ preset_row(section) }}
   <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
 </details>
 {% endif %}
@@ -257,7 +284,10 @@
         <form class="card" action="/settings/providers" method="post">
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
+          {#- Enter in a field submits with the first submit button: keep it "Save providers", not a preset's "Fill fields". -#}
+          {% if not providers.read_only and not providers.error %}<button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save providers</button>{% endif %}
           {% if form == "providers" and errors %}<div class="card-pad">{{ form_errors("providers") }}</div>{% endif %}
+          {% if providers.preset_note and not errors %}<p class="card-pad notice" role="status" data-preset-note>{{ icon("circle-check", "icon-sm") }}{{ providers.preset_note }}</p>{% endif %}
           {% if providers.read_only %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>{% endif %}
           {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
           <div class="provider">

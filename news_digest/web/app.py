@@ -349,6 +349,7 @@ class App:
         sources: str | None = None,
         provider_values: dict[str, str] | None = None,
         config_sha: str | None = None,
+        provider_note: str = "",
     ) -> Response:
         """The settings page. After a refused form, `form` names it and its fields keep the submitted values."""
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
@@ -395,14 +396,18 @@ class App:
             fallback_quota=fallback_quota,
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
-            providers=self._provider_form(provider_values, config_sha, read_only=is_remote(request.scope)),
+            providers=self._provider_form(
+                provider_values, config_sha, read_only=is_remote(request.scope), note=provider_note
+            ),
         )
 
-    def _provider_form(self, values: dict[str, str] | None, sha: str | None, *, read_only: bool) -> dict:
+    def _provider_form(
+        self, values: dict[str, str] | None, sha: str | None, *, read_only: bool, note: str = ""
+    ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
         shown, even one written by hand in a file that fails the checks. `read_only`: the Tailscale listener,
-        which may not save providers."""
+        which may not save providers. `note`: what a preset just filled."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -419,6 +424,8 @@ class App:
             "local_port": self.cfg.server.local_port,
             "model_notes": {},
             "model_choices": {},
+            "presets": pv.PRESETS,
+            "preset_note": note,
         }
         try:
             raw, doc = ce.read_document(self.cfg.path)
@@ -661,6 +668,32 @@ class App:
             backup.name if backup else "none",
         )
         return RedirectResponse("/settings?saved=providers#providers-h", status_code=303)
+
+    async def apply_provider_preset(self, request: Request) -> Response:
+        """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the
+        block filled from the chosen preset. Nothing is written; "Save providers" saves as usual. Works without
+        JS (a submit button with `formaction`)."""
+        if is_remote(request.scope):
+            raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
+        form = await _form(request)
+        section = (form.get("preset_for") or [""])[0]
+        if section not in pv.PRESETS:
+            raise HTTPException(400, "preset_for must be one of " + ", ".join(pv.PRESETS))
+        result = pv.apply_preset(
+            pv.submitted(form),
+            section,
+            (form.get(f"preset.{section}") or [""])[0],
+            (form.get(f"preset_url.{section}") or [""])[0],
+        )
+        return self._settings_page(
+            request,
+            status=400 if result.errors else 200,
+            form="providers",
+            errors=tuple(result.errors),
+            provider_values=pv.safe_to_show(result.values),
+            config_sha=(form.get(pv.SHA_FIELD) or [""])[0],
+            provider_note=result.note,
+        )
 
     # --- source finder (spec section 10)
 
@@ -1266,6 +1299,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
         Route("/settings/providers", handlers.save_providers, methods=["POST"]),
+        Route("/settings/providers/preset", handlers.apply_provider_preset, methods=["POST"]),
         Route("/settings/sources/find", handlers.find_sources),
         Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),
         Route("/settings/sources/proposals/{proposal_id}/reject", handlers.reject_proposal, methods=["POST"]),

@@ -281,6 +281,35 @@ Save rules:
   check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
   `[source_finder]` (W11) was added the same way, with its own "Test" button.
 
+**Presets** (S1). The `[text]`, `[tts]` and `[tts.fallback]` blocks of the form have a "Preset" choice and a
+"Fill fields" button (a submit button with `formaction="/settings/providers/preset"`, so it works without JS). It
+posts the whole form; the page comes back with that block filled and **nothing written**. "Save providers" then
+saves as usual. A preset fills only the provider keys, never `model` or `models`: the user saves, then picks the
+model with "Fetch models" (model ids come from the provider's list, never from the app).
+
+| Preset (`[text]`) | `method` | `base_url` | `structured` | `token_param` | key file |
+|---|---|---|---|---|---|
+| OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` | `json_schema` | `max_tokens` | `~/.config/openrouter/api-key` |
+| Google Gemini (OpenAI-compatible endpoint) | `openai_compat` | `https://generativelanguage.googleapis.com/v1beta/openai` | `json_schema` | `max_tokens` | `~/.config/gemini/api-key` |
+| Anthropic | `anthropic_compat` | `https://api.anthropic.com` | `json_schema` | (removed) | `~/.config/anthropic/api-key` |
+| 9router (on this machine) | `openai_compat` | `http://localhost:20128/v1` | `none` | `max_tokens` | `~/.config/9router/api-key` |
+| 9router (remote server) | `openai_compat` | the typed URL | `none` | `max_tokens` | `~/.config/9router/api-key` |
+| Local OpenAI-compatible server | `openai_compat` | the typed URL, else `http://localhost:8080/v1` | `none` | `max_tokens` | none |
+
+`[tts]` and `[tts.fallback]` presets: Google Gemini (`provider = "gemini"`, `base_url` removed, key file
+`~/.config/gemini/api-key`) and OpenRouter (`openai_compat`, `https://openrouter.ai/api/v1`, key file
+`~/.config/openrouter/api-key`). 9router is not a TTS preset: it only proxies self-hosted TTS servers.
+
+- A typed URL gets `https://` when it has no scheme and `/v1` when it has no path; it must be an http or https URL.
+- The key source (`api_key_file`, `api_key_env`) stays when the method and the server (host and port) stay the
+  same. Otherwise `api_key_file` becomes the preset's suggestion and `api_key_env` is emptied, so a key never goes
+  to another server without the user seeing it in the form.
+- 9router uses `structured = "none"` because it drops `response_format` for some providers (its OpenAI to Gemini
+  translation) without an error; the app's prompt, checks and one retry keep the answer valid
+  ([9router.md](9router.md)). `news-digest doctor` warns when a block that looks like 9router (port 20128, or a
+  model list with `owned_by: "combo"` entries) uses another value.
+- Like a save, it answers 403 on the Tailscale listener, which shows no preset choice.
+
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Fetch
 models" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
@@ -332,6 +361,7 @@ model, never searches and uses no quota.
 | `articles.json` | read step | `aN` refs (in shortlist order): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
+| `outputs/<task>-<attempt>.meta.json` | pipeline | `task`, `attempt`, `method`, `requested_model`, `answered_model` (the `model` field of the API answer, null when the method gives none), `input_tokens`, `output_tokens`, `cost_usd` of that attempt. A router (a 9router combo, OpenRouter) can answer with another model than the one asked for; the "model answered" job log line and the `done` event (`answered_models`) name it too |
 | `digest.json` | pipeline | see 4.2 |
 | `jobs/<job_id>.jsonl` | jobs | events of one job (digest or radio, retries included) |
 | `radio/` | radio job | see 4.6 |

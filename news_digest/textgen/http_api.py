@@ -260,6 +260,23 @@ def require_base_url(cfg: TextConfig) -> str:
     return cfg.base_url.rstrip("/")
 
 
+def answered_model(data: Any, redact: "Redactor") -> str | None:
+    """The `model` field of an API answer, cut to one short line, or None. A router may name another model than
+    the one asked for (a combo fallback), so the run log shows it."""
+    model = data.get("model") if isinstance(data, dict) else None
+    if not isinstance(model, str) or not model.strip():
+        return None
+    return redact(" ".join(model.split()))[:200]
+
+
+def answered_detail(model: str | None, asked: str, usage: Any) -> str:
+    """The "model answered" detail line, with the model the answer named."""
+    who = ""
+    if model:
+        who = f" by {model}" + ("" if model == asked else f" (asked for {asked})")
+    return f"model answered{who} ({usage.input_tokens} input tokens, {usage.output_tokens} output tokens)"
+
+
 def host_of(url: str) -> str:
     return urllib.parse.urlsplit(url).hostname or url
 
