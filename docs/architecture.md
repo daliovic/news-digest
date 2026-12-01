@@ -558,8 +558,10 @@ Docker image ([docs/docker.md](docker.md)):
   `remote_access = "tailscale"` needs `tailscaled` on the same machine, which is the uv install.
 - CI (`.github/workflows/docker.yml`): every pull request builds the image (linux/amd64, not pushed) and runs
   `scripts/docker-smoke.sh` (first start, `/healthz`, the login page, `user add`, `doctor` must not crash, data
-  kept over a new container). A `v<version>` tag that matches `__version__` pushes
-  `ghcr.io/<owner>/news-digest:<version>` and `:latest` for linux/amd64 and linux/arm64 (QEMU).
+  kept over a new container). A `v<version>` tag that matches `__version__` (PEP 440) pushes
+  `ghcr.io/<owner>/news-digest:<version>` for linux/amd64 and linux/arm64 (QEMU), and `:latest` only for a final
+  release (no dev, a, b, rc or post part; `scripts/release_tags.py`). The GHCR package starts private: the owner
+  makes it public once after the first push.
 
 ## 7. Security
 
