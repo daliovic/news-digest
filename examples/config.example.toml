@@ -5,9 +5,13 @@ language = "en"                      # digest language
 [server]
 port = 8765                          # in tailscale mode, the port `tailscale serve` points to
 local_port = 8766                    # tailscale mode only: second listener for this machine, never served by Tailscale
-remote_access = "off"                # "off" (local only) | "tailscale"
+remote_access = "off"                # "off" (local only) | "tailscale" | "login" (own login, behind a reverse proxy)
 allowed_logins = []                  # tailscale mode; empty = the tailnet owner (start fails if it cannot be detected)
 hosts = []                           # extra allowed Host entries as "name[:port]"; the MagicDNS name and serve port are detected
+                                     # login mode: add the public name the browser uses, like "news.example.com"
+bind = "127.0.0.1"                   # listen address; another one (like "0.0.0.0" in a container) only in login mode
+secure_cookies = true                # login mode: the session cookie is HTTPS only; false only for a local HTTP test
+trusted_proxies = []                 # login mode: reverse proxy addresses (or networks) whose X-Forwarded-For is read
 
 [digest]
 window = "24h"

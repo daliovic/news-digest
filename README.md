@@ -274,6 +274,45 @@ window, without the browser bar. Open the HTTPS MagicDNS name first (the `tailsc
 There is no offline mode and no service worker: the app needs Tailscale to be on, like in the browser. The
 manifest and the icons pass the same checks as every page (Host allowlist and Tailscale login).
 
+## Login mode (your own server)
+
+To run the app on a server without Tailscale (for example on a VPS behind Caddy or another reverse proxy), use the
+app's own login:
+
+```toml
+[server]
+port = 8765
+remote_access = "login"
+hosts = ["news.example.com"]         # the public name the browser uses
+bind = "127.0.0.1"                   # "0.0.0.0" only inside a container whose port only the proxy reaches
+trusted_proxies = ["127.0.0.1"]      # the proxy's address, so the login limit sees the real client IP
+secure_cookies = true                # keep it true: the proxy must serve HTTPS
+```
+
+Then add the first account (the password is asked twice, it is never an argument) and start the app:
+
+```sh
+news-digest user add --email you@example.com --admin
+news-digest doctor
+news-digest serve
+```
+
+Point the reverse proxy at `127.0.0.1:8765` with HTTPS, and keep the `Host` header (Caddy does by default). Every
+page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health check) and the static files.
+
+- Sessions last 30 days and are extended while you use them. The Account page changes the password and signs out
+  the other sessions.
+- After 5 failed logins in 15 minutes from one address or for one email, the login waits for a while.
+- Saving providers in Settings needs an admin who entered the password in the last 10 minutes, because a changed
+  server URL and key file could send a key to another server.
+- Manage accounts with `news-digest user list`, `news-digest user passwd --email you@example.com`,
+  `news-digest user disable --email you@example.com` and `news-digest user sessions --email you@example.com --revoke-all`.
+- `news-digest doctor` checks login mode: an active admin, `secure_cookies`, `bind`, `trusted_proxies`, and a
+  public name in `hosts`.
+
+`secure_cookies = false` is only for a test over plain HTTP on your own machine. Details:
+[docs/architecture.md, section 7](docs/architecture.md#7-security).
+
 ## Import an old archive
 
 If you used the old news-digest skill, import its archive (it is only read, never changed):
