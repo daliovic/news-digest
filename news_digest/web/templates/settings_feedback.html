@@ -1,0 +1,29 @@
+{% extends "settings.html" %}
+{% from "_macros.html" import icon %}
+{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% block tab %}
+      <section aria-labelledby="feedback-h">
+        <div class="section-head">
+          <h2 id="feedback-h">Recent feedback</h2>
+          <span class="count">{{ events|length }}</span>
+        </div>
+        <div class="card">
+          {% if events %}
+          <ul class="list" data-feedback-list>
+            {% for e in events %}
+            <li>
+              <span class="fb-kind" title="{{ e.label }}">{{ icon(e.icon, "icon-sm") }}<span class="sr-only">{{ e.label }}</span></span>
+              <div class="row-main">
+                <div class="row-title">{% if e.href %}<a href="{{ e.href }}">{{ e.headline }}</a>{% else %}{{ e.headline }}{% endif %}</div>
+                <div class="row-meta">{% for m in e.meta %}<span>{{ m }}</span>{% endfor %}</div>
+              </div>
+              <div class="row-end"><button class="btn btn-secondary btn-sm" type="button" data-undo="{{ e.id }}">Undo</button></div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No feedback yet. Use More, Less and Done on a digest.</p>
+          {% endif %}
+        </div>
+      </section>
+{% endblock %}

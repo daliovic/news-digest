@@ -43,7 +43,7 @@
           <input type="hidden" name="kind" value="source_finder">
           <input type="hidden" name="confirm" value="1">
           <button class="btn btn-primary" type="submit" data-start-finder{% if running %} disabled title="A job is running"{% elif profile_missing or sources_check is none or sources_check.errors %} disabled title="Fix the problem above first"{% endif %}>{{ icon("search", "icon-sm") }}Find sources</button>
-          <a class="btn btn-secondary" href="/settings#proposals">Cancel</a>
+          <a class="btn btn-secondary" href="/settings/sources#proposals">Cancel</a>
         </form>
       </section>
 {% endblock %}

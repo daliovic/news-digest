@@ -86,14 +86,15 @@ tests/
   the audio player chapters. No build step. htmx is not used in the MVP.
 - Pages read from SQLite and run folders, and render digests on request from `digest.json` (no static HTML files).
 - Page URLs (spec section 5): `/` Home, `/archive`, `/run` (the run page), `/r/{run_id}`, `/radio`, `/stories`,
-  `/settings`. Renamed pages keep a permanent redirect (308, query string kept) from the old URL, so bookmarks
+  `/settings` (with its tabs `/settings/profile`, `/settings/sources`, `/settings/feedback`, `/settings/providers`
+  and `/settings/server`). Renamed pages keep a permanent redirect (308, query string kept) from the old URL, so bookmarks
   still work: `/runs` to `/archive` and `/jobs` to `/run`. API paths (`/api/...`) did not change.
 - Security layer (kept from today's `app/server.py`, see section 7): per-start token on every write, same-origin
   check, security headers, Tailscale login allowlist.
 - Writes: `app.js` sends JSON (`Content-Type: application/json`, at most 16 KB) with the token in `X-ND-Token` for
   feedback, undo, mute and the provider tests. The settings forms are plain HTML forms
   (`application/x-www-form-urlencoded` with the `token` field), so they work without JS; a refused form comes back
-  with status 400, its errors and the submitted text, and a saved one redirects (303) to `/settings`. Pages never
+  with status 400, its errors and the submitted text, and a saved one redirects (303) to its settings tab. Pages never
   create `app.db` (they open it read-only when it exists); the first write creates and migrates it.
 - Feedback (`store/feedback.py`): one `feedback` row per press. Pressing an active kind undoes it; `up` and `down`
   replace each other; `done` is separate. Undo sets `undone_at` and never deletes a row. The area, headline and

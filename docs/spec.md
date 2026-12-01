@@ -542,7 +542,8 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /story/{slug}` | timeline of a developing story across runs |
 | `GET /stories` | list of developing stories (slugs seen in more than one run), the "Stories" sidebar link |
 | `GET /search?q=` | search headlines and summaries |
-| `GET /settings`, `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | settings |
+| `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
+| `POST /settings/prefs`, `POST /settings/profile`, `POST /settings/sources` | the settings forms; a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers` | the provider form (section 3, "Edited in Settings"); a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
@@ -618,7 +619,12 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   music credit, cost and voice info. When the fallback made some sections, the footer names it and the sections it
   made ("Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 3 to 7"), and each of those chapter chips
   says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
-- **Settings**: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
+- **Settings**: six sub-pages with a tab bar under the page title (it wraps to two lines on a phone), one URL
+  each: General (`/settings`: the preferences form), Profile, Sources (with the source finder and its proposals),
+  Feedback (recent feedback), AI providers (the provider form) and Server (`[server]` and `data_dir`, read only).
+  The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
+  settings (`/settings#providers-h`, `#profile-h`, `#sources-h`, `#proposals`, `#feedback-h`) are sent to their
+  tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.) The content: preferences form (window, model from `[text] models`, daily run, radio after digest, muted
   sources and topics one per line), recent feedback with Undo per event, profile and sources editors, the
   provider form (text, text task overrides, TTS, TTS fallback and their prices; section 3) with a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,

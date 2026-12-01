@@ -77,7 +77,7 @@ def status_of(data_dir, proposal_id):
 def test_settings_lists_pending_proposals_escaped(data_dir):
     pid = add_proposal(data_dir, title=EVIL, reason=f"Great {EVIL}", feed_url="https://new.example/feed.xml?a=<b>")
     client, _, _ = site_for(finder_config(data_dir))
-    html = client.get("/settings").text
+    html = client.get("/settings/sources").text
     assert 'href="/settings/sources/find"' in html
     assert f'data-proposal="{pid}"' in html
     assert EVIL not in html and "&lt;script&gt;" in html
@@ -88,7 +88,7 @@ def test_settings_lists_pending_proposals_escaped(data_dir):
 
 def test_settings_without_proposals(data_dir):
     client, _, _ = site_for(finder_config(data_dir))
-    assert "No proposals waiting" in client.get("/settings").text
+    assert "No proposals waiting" in client.get("/settings/sources").text
 
 
 def test_accept_adds_the_feed_and_marks_it(data_dir):
@@ -96,13 +96,13 @@ def test_accept_adds_the_feed_and_marks_it(data_dir):
     client, _, _ = site_for(finder_config(data_dir))
     r = client.post(f"/settings/sources/proposals/{pid}/accept", data={"token": "tok", "section": "security"},
                     headers=FORM, follow_redirects=False)  # fmt: skip
-    assert r.status_code == 303 and r.headers["location"].startswith("/settings?saved=accepted")
+    assert r.status_code == 303 and r.headers["location"].startswith("/settings/sources?saved=accepted")
     data = json.loads((data_dir / "sources.json").read_text())
     [added] = [x for x in data["sources"] if x["name"] == "New Wire"]
     assert added == {"section": "security", "name": "New Wire", "type": "rss", "limit": 10,
                                    "url": "https://new.example/feed.xml"}  # fmt: skip
     assert status_of(data_dir, pid) == "accepted"
-    assert "Feed added to sources.json" in client.get("/settings?saved=accepted").text
+    assert "Feed added to sources.json" in client.get("/settings/sources?saved=accepted").text
     again = client.post(f"/settings/sources/proposals/{pid}/accept", data={"token": "tok", "section": "security"},
                         headers=FORM)  # fmt: skip
     assert again.status_code == 404
@@ -246,12 +246,12 @@ def test_test_button_checks_the_finder_provider(data_dir):
     r = client.post("/api/providers/test", json={"kind": "source_finder"}, headers=WRITE)
     assert r.status_code == 200 and r.json()["ok"] is True
     assert transport.sent[0].url == "https://openrouter.ai/api/v1/key"  # the free check, no model, no search
-    assert 'data-provider-test="source_finder"' in client.get("/settings").text
+    assert 'data-provider-test="source_finder"' in client.get("/settings/providers").text
 
 
 def test_provider_form_saves_the_finder_table(config_path):  # noqa: F811
     client, handlers = make_site(config_path)
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert 'name="source_finder.model"' in html and 'name="source_finder.prices.input"' in html
     r = save(client, source_finder__model="opus", source_finder__max_candidates="6")
     assert r.status_code == 303, r.text

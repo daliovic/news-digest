@@ -226,7 +226,7 @@ def site(tmp_path):
 
 def test_page_has_a_fetch_button_and_datalist_per_model_field(site):
     client, _, transport, _ = site
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     for section in ml.SECTIONS:
         assert f'data-fetch-models="{section}"' in html
         assert f'list="models-{section.replace(".", "-")}"' in html
@@ -242,7 +242,7 @@ def test_fetch_models_answers_the_list_and_warns_on_the_page(site):
     assert data["ok"] and data["listed"] and "google/gemini-3.8-flash" in data["models"]
     assert data["unknown"] == ["google/gemini-3-flash"] and data["source"] == "openrouter.ai"
     assert FAKE_KEY not in r.text
-    html = client.get("/settings").text
+    html = client.get("/settings/providers").text
     assert '<option value="google/gemini-3.8-flash">' in html
     assert 'data-model-note="text.model"' in html and 'data-model-note="text.models"' in html
     assert "Not in the list of openrouter.ai" in html and "only a warning" in html
@@ -385,7 +385,7 @@ def test_fetch_models_on_the_tailscale_listener(tmp_path):
     handlers = main.app.app.state.handlers
     transport = FakeTransport([recorded("openrouter_text.json")])
     handlers.model_lists = ml.ModelLists(transport, ENV)
-    html = main.get("/settings").text
+    html = main.get("/settings/providers").text
     assert "data-providers-read-only" in html and 'data-fetch-models="text"' in html  # read only, still listable
     assert main.post("/api/providers/models", json={"section": "text"}).status_code == 403  # no Origin, no token
     r = main.post("/api/providers/models", json={"section": "text"}, headers=WRITE)

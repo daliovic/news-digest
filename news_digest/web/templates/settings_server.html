@@ -1,0 +1,20 @@
+{% extends "settings.html" %}
+{% from "_macros.html" import icon %}
+{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% block tab %}
+      <section aria-labelledby="server-h">
+        <div class="section-head"><h2 id="server-h">Server</h2></div>
+        <div class="card card-pad provider-fixed">
+          <div class="row-title">Server and data folder (read only)</div>
+          <div class="kv">
+            <span>Port <b>{{ cfg.server.port }}</b></span>
+            {% if cfg.server.remote_access == "tailscale" %}<span>Local port <b>{{ cfg.server.local_port }}</b></span>{% endif %}
+            <span>Remote access <b>{{ cfg.server.remote_access }}</b></span>
+            {% if cfg.server.allowed_logins %}<span>Allowed logins <b>{{ cfg.server.allowed_logins|join(", ") }}</b></span>{% endif %}
+            {% if cfg.server.hosts %}<span>Extra hosts <b>{{ cfg.server.hosts|join(", ") }}</b></span>{% endif %}
+            <span>Data folder <b>{{ cfg.data_dir }}</b></span>
+          </div>
+          <p class="help">Change these by hand in <span class="mono">{{ providers.path }}</span>, then restart the app.</p>
+        </div>
+      </section>
+{% endblock %}

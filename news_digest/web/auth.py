@@ -395,14 +395,14 @@ class AuthPages:
         )
 
     async def confirm_form(self, request: Request) -> Response:
-        return self._confirm_page(request, safe_next(request.query_params.get("next"), "/settings#providers-h"))
+        return self._confirm_page(request, safe_next(request.query_params.get("next"), "/settings/providers"))
 
     async def confirm(self, request: Request) -> Response:
         session = request_session(request)
         if session is None:
             raise HTTPException(401, "Log in first")
         form = await _small_form(request)
-        nxt = safe_next(_one(form, "next", 500), "/settings#providers-h")
+        nxt = safe_next(_one(form, "next", 500), "/settings/providers")
         problem = await self._check_current(request, session, _one(form, "password"))
         if problem:
             status = 429 if problem == TOO_MANY else 400

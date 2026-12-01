@@ -108,6 +108,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Settings is split into six pages with a tab bar: General (`/settings`), Profile, Sources, Feedback, AI providers
+  and Server (`/settings/<tab>`). The forms and their fields did not change; a save returns to its tab, and old
+  links like `/settings#providers-h` go to the right tab.
 - The text "Test" of an OpenAI-compatible server other than OpenRouter says "accepted the key" when the server
   refuses `GET /models` without the key (one more GET without the key), instead of "key not checked". A server
   that answers without a key still gets "key not checked"; one with no key set gets "no key set".

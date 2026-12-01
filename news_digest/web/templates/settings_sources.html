@@ -1,0 +1,81 @@
+{% extends "settings.html" %}
+{% from "_macros.html" import icon %}
+{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% block tab %}
+      <section aria-labelledby="sources-h">
+        <div class="section-head">
+          <h2 id="sources-h">Sources</h2>
+          <span class="count mono">sources.json</span>
+        </div>
+        <form class="card card-pad" action="/settings/sources" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("sources") }}
+          <div class="field">
+            <label for="sources">Feeds, sites and subreddits (JSON)</label>
+            <textarea class="textarea" id="sources" name="sources" spellcheck="false">{{ sources or "" }}</textarea>
+            {% if sources_missing %}<span class="help">No sources.json in the data folder yet.</span>{% endif %}
+            {% if reddit_note %}<span class="help" data-reddit-note>{{ reddit_note }}. <a href="{{ reddit_setup_url }}" target="_blank" rel="noopener noreferrer">How to set up Reddit</a></span>{% endif %}
+          </div>
+          {% if failing_sources %}
+          <div class="failing" data-failing-sources>
+            <span class="warn">{{ icon("circle-alert", "icon-sm") }}{{ failing_sources|length }} source{{ "s" if failing_sources|length != 1 }} failed in the last {{ failing_runs }} or more runs in a row</span>
+            <ul>
+              {% for f in failing_sources %}
+              <li><strong>{{ f.source }}</strong>: failed in the last {{ f.streak }} runs in a row. Last error (<a href="/r/{{ f.last_run }}/feed-errors">run {{ f.last_run }}</a>): <span class="failing-error">{{ f.last_error }}</span></li>
+              {% endfor %}
+            </ul>
+          </div>
+          {% endif %}
+          <div class="form-foot">
+            <button class="btn btn-primary" type="submit">Save sources</button>
+            {% if sources_check %}
+            {% if sources_check.errors %}<span class="warn">{{ icon("circle-alert", "icon-sm") }}The file on disk has {{ sources_check.errors|length }} problem{{ "s" if sources_check.errors|length != 1 }}: {{ sources_check.errors[0] }}</span>
+            {% else %}<span class="valid">{{ icon("circle-check", "icon-sm") }}{{ sources_check.notes[0] }}</span>{% endif %}
+            {% endif %}
+          </div>
+        </form>
+        {#- Source finder (spec section 10): the model's text is shown escaped, and its URL as text, never a link. -#}
+        <div class="card" id="proposals" data-proposals>
+          <div class="card-head pad">
+            <span class="icon-tile">{{ icon("search") }}</span>
+            <div class="row-main">
+              <div class="row-title">Find new sources</div>
+              <div class="row-meta"><span>A model with web search proposes feeds for your profile and areas; the app checks each one first.</span></div>
+            </div>
+            <a class="btn btn-secondary btn-sm" href="/settings/sources/find" data-find-sources>{{ icon("search", "icon-sm") }}Find sources</a>
+          </div>
+          {% if form == "proposals" and errors %}<div class="card-pad">{{ form_errors("proposals") }}</div>{% endif %}
+          {% if proposals %}
+          <ul class="list">
+            {% for p in proposals %}
+            <li data-proposal="{{ p.id }}">
+              <div class="row-main">
+                <div class="row-title">{{ p.name }}</div>
+                <div class="row-meta"><span class="mono">{{ p.feed_url }}</span></div>
+                <div class="row-meta"><span>{{ p.area }}</span><span>{{ p.language }}</span><span>{{ p.check_detail }}</span></div>
+                <p class="muted">{{ p.reason }}</p>
+              </div>
+              <div class="row-end proposal-actions">
+                <form action="/settings/sources/proposals/{{ p.id }}/accept" method="post">
+                  <input type="hidden" name="token" value="{{ token }}">
+                  <label class="sr-only" for="section-{{ p.id }}">Section</label>
+                  <select class="select" id="section-{{ p.id }}" name="section"{% if not source_sections %} disabled{% endif %}>
+                    {% if p.section not in source_sections %}<option value="" selected>Choose a section</option>{% endif %}
+                    {% for sid, title in source_sections.items() %}<option value="{{ sid }}"{% if sid == p.section %} selected{% endif %}>{{ title }}</option>{% endfor %}
+                  </select>
+                  <button class="btn btn-primary btn-sm" type="submit"{% if not source_sections %} disabled title="Fix sources.json first"{% endif %}>{{ icon("check", "icon-sm") }}Accept</button>
+                </form>
+                <form action="/settings/sources/proposals/{{ p.id }}/reject" method="post">
+                  <input type="hidden" name="token" value="{{ token }}">
+                  <button class="btn btn-secondary btn-sm" type="submit">{{ icon("x", "icon-sm") }}Reject</button>
+                </form>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No proposals waiting. Find sources asks for new feeds; it runs only when you start it.</p>
+          {% endif %}
+        </div>
+      </section>
+{% endblock %}

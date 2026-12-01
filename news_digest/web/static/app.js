@@ -91,6 +91,18 @@
     }
   });
 
+  // Old links to a section of the one-page settings (/settings#providers-h) go to its tab (spec section 6).
+  var SETTINGS_ANCHORS = {
+    "#profile-h": "/settings/profile",
+    "#sources-h": "/settings/sources",
+    "#proposals": "/settings/sources#proposals",
+    "#feedback-h": "/settings/feedback",
+    "#providers-h": "/settings/providers",
+  };
+  if (location.pathname === "/settings" && SETTINGS_ANCHORS[location.hash]) {
+    location.replace(SETTINGS_ANCHORS[location.hash]);
+  }
+
   // Settings page: <select data-theme-select> with system | light | dark.
   function syncThemeSelect() {
     var sel = document.querySelector("[data-theme-select]");
