@@ -130,7 +130,14 @@ key the saved keys cannot be read and must be typed again. The app refuses to ma
 `keys.json` holds saved keys, so a lost `keys` volume gives a clear error, not silently unreadable keys.
 
 `docker compose exec app news-digest doctor` names the master key source, and Settings > Providers warns when the
-master key sits in the data folder (for example an older setup with `/data/master.key`).
+master key in use sits in the data folder (for example `NEWS_DIGEST_MASTER_KEY_FILE` pointing into `/data`).
+
+Upgrading from a pre-release image that kept the master key at `/data/master.key`: the new image looks for
+`/keys/master.key`, so until you move the old file the saved keys cannot be read (Settings and doctor say so):
+
+```sh
+docker compose exec app mv /data/master.key /keys/
+```
 
 To keep the master key in a Docker secret instead:
 

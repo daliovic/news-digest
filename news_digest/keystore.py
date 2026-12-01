@@ -249,11 +249,7 @@ def master_for_write(
     if source.kind != "default":
         raise KeyStoreError(f"the master key file {source.describe()} does not exist")
     if saved:
-        raise KeyStoreError(
-            f"keys.json holds {saved} saved key{'s' if saved != 1 else ''} but there is no master key at "
-            f"{source.describe()}: restore that file (or set {ENV_MASTER_KEY_FILE}), or remove keys.json and enter "
-            "the keys again"
-        )
+        raise _missing_master(source, saved)
     assert source.path is not None
     try:
         _write_private(source.path, new_master_line() + "\n", exclusive=True)
@@ -265,6 +261,15 @@ def master_for_write(
     if keys is None:
         raise KeyStoreError(f"the master key {source.path} disappeared")
     return keys
+
+
+def _missing_master(source: MasterSource, saved: int) -> KeyStoreError:
+    """The error when saved keys exist but their master key does not: a new master key would orphan them."""
+    return KeyStoreError(
+        f"keys.json holds {saved} saved key{'s' if saved != 1 else ''} but there is no master key at "
+        f"{source.describe()}: restore that file (or set {ENV_MASTER_KEY_FILE}), or remove keys.json and enter "
+        "the keys again"
+    )
 
 
 def write_new_master(path: Path) -> str:
@@ -495,9 +500,13 @@ def rotate(
             "`news-digest keys new-master PATH`), then run `news-digest keys rotate` without --new"
         )
     with _locked(store):
+        entries = _read_store(store)
         if new:
             assert source.path is not None
-            old = load_master(source, environ) or []
+            old = load_master(source, environ)
+            if old is None and entries:  # a new master key alone would orphan the saved keys
+                raise _missing_master(source, len(entries))
+            old = old or []
             line = new_master_line()
             report.new_kid = line.split(":")[1]
             lines = [line] + [f"{MASTER_PREFIX}:{kid}:{_b64url(key)}" for kid, key in old]
@@ -505,7 +514,6 @@ def rotate(
         masters = load_master(source, environ)
         if masters is None:
             raise KeyStoreError(f"no master key at {source.describe()}")
-        entries = _read_store(store)
         for name, entry in entries.items():
             value = _decrypt(entry, name, masters, source.describe())
             entries[name] = _encrypt(masters[0], name, entry["server"], value)

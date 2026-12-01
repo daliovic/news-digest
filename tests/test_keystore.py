@@ -393,3 +393,17 @@ def test_a_save_waits_for_a_rotation(paths):
         master.write_text(keystore.new_master_line() + "\n" + master.read_text())  # the rotation adds a key
     t.join(5)
     assert done and done[0].kid == master.read_text().split(":")[1]  # the save used the new first key
+
+
+def test_rotate_new_never_replaces_a_missing_master_key_while_keys_are_saved(paths):
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    kept = master.read_text()
+    master.unlink()
+    with pytest.raises(keystore.KeyStoreError, match="restore that file"):
+        keystore.rotate(store, master, NO_ENV, new=True)
+    assert not master.exists()  # nothing written, so a save keeps refusing too
+    with pytest.raises(keystore.KeyStoreError, match="restore that file"):
+        keystore.save_key(store, master, "tts", OPENROUTER, SECRET, NO_ENV)
+    master.write_text(kept)
+    assert keystore.read_key(ref(paths), NO_ENV) == SECRET
