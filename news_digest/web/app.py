@@ -44,7 +44,7 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
 
-from news_digest import __version__
+from news_digest import __version__, keystore
 from news_digest import config_edit as ce
 from news_digest import model_lists as ml
 from news_digest.accounts import Accounts, accounts_db_path
@@ -112,6 +112,11 @@ SAVED_NOTES = {
     "sources": "Sources saved",
     "providers": "Providers saved and in use (a running job keeps the config it started with)",
     "providers-same": "No provider setting changed, nothing was written",
+    "providers-keys": "Providers saved and in use. Saved keys are encrypted and never shown again",
+    "providers-keys-removed": (
+        "Providers saved and in use. A saved key was removed (you removed it, or its block now uses another "
+        "server): enter it again where needed"
+    ),
     "accepted": "Feed added to sources.json; the next run reads it",
     "rejected": "Proposal rejected; it will not be proposed again",
 }
@@ -449,6 +454,7 @@ class App:
             "model_choices": {},
             "presets": pv.PRESETS,
             "preset_note": note,
+            "saved_keys": {},
         }
         try:
             raw, doc = ce.read_document(self.cfg.path)
@@ -457,6 +463,7 @@ class App:
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
+        out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir))
         out["model_choices"], out["model_notes"] = self._model_hints(shown)
         try:
             loaded = load_config_file(self.cfg.path)
@@ -676,27 +683,47 @@ class App:
             return refuse([str(e)])
         if not sha or sha != ce.file_sha(raw):
             return refuse([f"{path.name} changed on disk since this page was opened; reload the page"])
+        keys = pv.plan_keys(form, values, pv.file_values(doc))
+        if keys.errors:
+            return refuse(keys.errors)
         result = pv.build(doc, values, path)
         if result.errors or result.text is None:
             return refuse(result.errors)
-        if not result.changed:
+        if not result.changed and not keys:
             return RedirectResponse("/settings?saved=providers-same#providers-h", status_code=303)
+        store = keystore.store_path(self.cfg.data_dir)
         try:
-            # no await between the hash check and the write, so two saves cannot both pass the check
-            backup = ce.save_config(path, result.text)
+            # the keys first, so the config never names a key that is not saved yet; no await between the hash
+            # check and the write, so two saves cannot both pass the check
+            for name, server, value in keys.save:
+                keystore.save_key(store, keystore.default_master_path(path), name, server, value)
+        except (keystore.KeyStoreError, OSError) as e:
+            log.warning("saving a provider key failed: %s", type(e).__name__)
+            message = str(e) if isinstance(e, keystore.KeyStoreError) else f"cannot write {store.name}"
+            return refuse([f"The key was not saved: {message}"])
+        try:
+            backup = ce.save_config(path, result.text) if result.changed else None
             loaded = load_config_file(path)
         except (OSError, ce.EditError) as e:
             log.warning("saving the provider settings failed: %s", type(e).__name__)
             return refuse([f"{path.name} could not be written ({getattr(e, 'strerror', None) or e})"])
         except ConfigError as e:  # changed between the check and the reload (a hand edit): it is on disk now
             return refuse([pv.short_error(m, path) for m in e.errors])
+        for name in keys.remove:
+            try:
+                keystore.remove_key(store, name)
+            except (keystore.KeyStoreError, OSError) as e:  # the config no longer names it: only a leftover
+                log.warning("removing the saved key %s failed: %s", name, type(e).__name__)
         self.apply_config(loaded)
         log.info(
-            "provider settings saved (%s); backup %s",
-            ", ".join(result.changed),
+            "provider settings saved (%s); keys saved: %s; keys removed: %s; backup %s",
+            ", ".join(result.changed) or "none",
+            ", ".join(n for n, _, _ in keys.save) or "none",
+            ", ".join(keys.remove) or "none",
             backup.name if backup else "none",
         )
-        return RedirectResponse("/settings?saved=providers#providers-h", status_code=303)
+        note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
+        return RedirectResponse(f"/settings?saved={note}#providers-h", status_code=303)
 
     async def apply_provider_preset(self, request: Request) -> Response:
         """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the

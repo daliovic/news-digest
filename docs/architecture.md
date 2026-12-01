@@ -451,9 +451,11 @@ refuses a source finder job without `confirm: true`.
 All user data lives in two places:
 
 ```
-~/.config/news-digest/config.toml      # settings and provider config (no secrets, only key file paths)
+~/.config/news-digest/config.toml      # settings and provider config (no secrets: key file paths or saved key names)
+~/.config/news-digest/master.key       # master key of the saved keys (made on the first save, mode 600)
 ~/.local/share/news-digest/            # data_dir (configurable)
   app.db                               # SQLite, WAL mode
+  keys.json                            # saved provider keys, encrypted (AES-256-GCM), mode 600
   finder/<job_id>/                     # source finder jobs: events.jsonl, inputs/, outputs/
   profile.md                           # the reader profile (editable in the app)
   sources.json                         # feeds (editable in the app)
@@ -478,15 +480,39 @@ database. Backup is one copy of the two folders.
   Settings (spec section 3, "Edited in
   Settings"), with a "Test" button per provider. `[server]` and `data_dir` stay file-only (shown read-only):
   they decide who can reach the app and where it writes.
-- The form takes key file paths and key environment variable names, never key values. It never opens a key file:
-  it only checks that the file exists and its mode, and warns next to the field when the file is missing or group
-  or others can read it. A value that looks like a key in any field is refused by the config rules (the error
-  names the key, never the value), and such a value is not shown back in the refused form.
+- Each provider block has a write-only "Key" field, next to the key file path and the key environment variable
+  name. A typed key is saved encrypted (see "Saved keys" below), never in config.toml, and never shown again: the
+  page says only that a key is saved and for which server, with "Remove". A refused form drops the typed key. The
+  form never opens a key file: it only checks that the file exists and its mode, and warns next to the field when
+  the file is missing or group or others can read it. A value that looks like a key in any other field is refused
+  by the config rules (the error names the key, never the value), and such a value is not shown back in the
+  refused form.
+- **Saved keys** (`news_digest/keystore.py`): `keys.json` in the data folder holds one entry per name: the id of
+  the master key that encrypted it, a random 12-byte nonce (new for every write), the AES-256-GCM ciphertext, the
+  server it was saved for (`scheme://host:port`) and the date. The name, the server and the format version are the
+  associated data, so an entry copied to another name or edited to another server does not decrypt. config.toml
+  names the entry with `api_key_name` (Settings uses the block id: `text`, `tts`, `tts.fallback`,
+  `source_finder`, `text.tasks.<task>`). A table may set `api_key_name` or `api_key_file`, not both. A key is
+  read only for the server it was saved for: a table whose `base_url` (for a task: its own, else the one of
+  `[text]`; for gemini TTS: the Gemini URL) is another server gets an error, never the key. A save that changes a
+  block's server without a new key removes the block's saved key; a preset that changes the server empties it.
+- **Master key**: `NEWS_DIGEST_MASTER_KEY` (the key text), else the file named by `NEWS_DIGEST_MASTER_KEY_FILE`,
+  else `master.key` next to config.toml, which the first save creates (mode 600, folder 700). A file named by the
+  variable is never created (it is often a read-only secret). The file holds lines `nd-mk1:<id>:<32 bytes,
+  base64url>`: the first encrypts, the others only decrypt. `news-digest keys rotate --new` adds a new first line,
+  encrypts every entry again and drops the old lines; `keys rotate` alone re-encrypts with the first key (for a
+  key in the variable: put the new key first, restart, rotate). `keys list` shows names, servers, ids and dates,
+  never values. `doctor` decrypts each named key (the value is dropped), names the master key source, and warns
+  when the master key is in the data folder or readable by group or others.
+- **Limit**: encryption at rest protects copies of the data folder (backups, a leaked volume or disk image) as long
+  as the master key is not copied with it. It does not protect against someone who controls the running app or
+  the account it runs as: the app must decrypt the keys to use them.
 - Preferences the user changes often (window, muted topics and sources, schedule time, radio on/off) are edited in
   the app and stored in the `prefs` table.
-- Secrets: config holds `api_key_file` paths (default convention `~/.config/<service>/api-key`, mode 600). An
-  environment variable named in `api_key_env` may override (useful for CI). The app refuses to start if a key value
-  appears in config. It warns when a key file is readable by group or others. Keys go only in request headers, never
+- Secrets: config holds a saved key name (`api_key_name`) or an `api_key_file` path (default convention
+  `~/.config/<service>/api-key`, mode 600). An environment variable named in `api_key_env` may override (useful for
+  CI). Order: `api_key_env` when set and not empty, then the saved key, then the key file. The app refuses to start
+  if a key value appears in config. It warns when a key file is readable by group or others. Keys go only in request headers, never
   in URLs, logs, run files, events or pages. Error messages from providers are logged without request headers.
 - Agent CLIs (`claude`, `codex`) use their own login. The app never stores Claude or ChatGPT tokens.
 
@@ -549,8 +575,10 @@ Docker image ([docs/docker.md](docker.md)):
   `NEWS_DIGEST_EXAMPLES`, then `generic`. It never overwrites a file and prints the next steps (first admin,
   `hosts`, `trusted_proxies`, an API method and key files).
 - `HEALTHCHECK` calls `GET /healthz` on `127.0.0.1:8765`, so the container keeps `[server] port = 8765`.
-- Keys: files in a folder mounted read only at `/run/secrets` (`api_key_file`), or `api_key_env` with an env file.
-  Never in `compose.yaml` or the image.
+- Keys: saved in Settings (encrypted in `/data/keys.json`), files in a folder mounted read only at `/run/secrets`
+  (`api_key_file`), or `api_key_env` with an env file. Never in `compose.yaml` or the image. The master key of the
+  saved keys is `/data/master.key` unless `NEWS_DIGEST_MASTER_KEY_FILE` names a secret (docs/docker.md, "Master
+  key"); doctor warns while it is in `/data`.
 - `compose.yaml`: one service, the volume, the port on `127.0.0.1` only, `restart: unless-stopped`, `init: true`.
 - Not supported in the image: `claude_cli` and `codex_cli` (their CLIs and logins are not in it). Doctor fails
   `[text]` with these methods in the image and warns for `[source_finder]`.
@@ -623,7 +651,8 @@ data model ready for many users (Option B).
   In login mode the token is per session: it is derived from the session token (HMAC), shown in the pages of that
   session, and only its SHA-256 is stored with the session. The per-start token and another session's token are
   refused. `POST /login` has no session yet, so it needs only the Host and Origin checks.
-- **Config writes**: only `POST /settings/providers` writes `config.toml`, with the same Host, Origin and token
+- **Config writes**: only `POST /settings/providers` writes `config.toml` and saves or removes keys in
+  `keys.json` (a typed key is saved before the config that names it, and a removed one after), with the same Host, Origin and token
   checks as every write, and only on the local listener (127.0.0.1 without Tailscale: `port` in "off" mode,
   `local_port` in tailscale mode). The Tailscale listener shows the provider form read only and answers 403 to a
   save: a page user who could change `base_url` and the key source together would make "Test" send the key to a

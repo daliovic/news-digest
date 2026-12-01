@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from news_digest import keystore
 from news_digest.pipeline import gnews
 
 ENV_CONFIG = "NEWS_DIGEST_CONFIG"
@@ -33,6 +34,7 @@ DEFAULT_CONFIG_PATH = "~/.config/news-digest/config.toml"
 DEFAULT_DATA_DIR = "~/.local/share/news-digest"
 DEFAULT_MUSIC = "music/nastelbom-breaking-news-news-629327.mp3"
 DEFAULT_REDDIT_SECRET_FILE = "~/.config/reddit/client-secret"
+GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an empty [tts] base_url means (gemini)
 
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
@@ -137,6 +139,8 @@ class TextConfig:
     api_key_env: str | None = None
     token_param: str = "max_tokens"  # body field of the output limit (openai_compat)
     prices: TextPrices | None = None  # API methods only; claude_cli reports its own cost
+    api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
+    api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
 
 
 @dataclass(frozen=True)
@@ -174,6 +178,8 @@ class TtsConfig:
     min_interval_s: float = DEFAULT_MIN_INTERVAL_S["gemini"]  # the parser sets the provider's default
     quota_reset: str = "America/Los_Angeles"
     prices: TtsPrices | None = None
+    api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
+    api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
     # [tts.fallback]: a second provider, used only when this one fails a section (spec section 7, step 5). Always
     # None on the fallback itself.
     fallback: "TtsConfig | None" = None
@@ -286,6 +292,7 @@ TEXT_KEYS = {
     "structured",
     "api_key_file",
     "api_key_env",
+    "api_key_name",
     "token_param",
     "prices",
     "tasks",
@@ -312,6 +319,7 @@ TTS_KEYS = {
     "base_url",
     "api_key_file",
     "api_key_env",
+    "api_key_name",
     "daily_request_cap",
     "min_interval_s",
     "quota_reset",
@@ -364,8 +372,9 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if secrets:
         raise ConfigError(
             [
-                f"{path}: {key}: key values are not allowed in config; put the key in a file (mode 600) and set "
-                "api_key_file, or name an environment variable with api_key_env"
+                f"{path}: {key}: key values are not allowed in config; enter the key in Settings > Providers (saved "
+                "encrypted), put it in a file (mode 600) and set api_key_file, or name an environment variable with "
+                "api_key_env"
                 for key in secrets
             ]
         )
@@ -402,6 +411,11 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
 
     if c.errors:
         raise ConfigError(c.errors)
+    keys = _KeyBinder(data_dir, path)
+    text = keys.text(text)
+    tasks = {task: keys.text(tc) for task, tc in tasks.items()}
+    tts = keys.tts(tts)
+    finder = dataclasses.replace(finder, text=keys.text(finder.text))
     key_files = [("text.api_key_file", text.api_key_file), ("tts.api_key_file", tts.api_key_file)]
     if tts.fallback is not None:
         key_files.append(("tts.fallback.api_key_file", tts.fallback.api_key_file))
@@ -571,7 +585,7 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
     budget = c.get(t, "max_budget_usd", p, "float", base.max_budget_usd, check=_float_range(0.0, 1000.0, True))
     base_url = c.get(t, "base_url", p, "str", base.base_url, check=_check_url)
     structured = c.get(t, "structured", p, "str", base.structured, check=_enum(STRUCTURED_MODES))
-    key_file = c.path(t, "api_key_file", p, base.api_key_file)
+    key_file, key_name = _key_source(c, t, p, base.api_key_file, base.api_key_name)
     key_env = c.get(t, "api_key_env", p, "str", base.api_key_env, check=_check_env_name)
     token_param = c.get(t, "token_param", p, "str", base.token_param, check=_enum(TOKEN_PARAMS))
     if base_url is not None:
@@ -598,7 +612,42 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         key_env,
         token_param,
         prices,
+        api_key_name=key_name,
     )
+
+
+def _key_source(
+    c: "_Checker", t: dict, p: str, base_file: Path | None, base_name: str | None
+) -> tuple[Path | None, str | None]:
+    """`api_key_file` and `api_key_name` of one table (one of them, or neither). A table that sets one does not
+    take the other from the table it inherits from (a task from [text])."""
+    if "api_key_file" in t and "api_key_name" in t:
+        c.error(p + "api_key_name", "and api_key_file cannot both be set: use the saved key or the key file")
+    key_file = c.path(t, "api_key_file", p, None if "api_key_name" in t else base_file)
+    name = c.get(t, "api_key_name", p, "str", None if "api_key_file" in t else base_name, check=_check_key_name)
+    return key_file, name
+
+
+class _KeyBinder:
+    """Sets `api_key_saved` of the tables that name a saved key: the store in the data folder, the default master
+    key next to the config, and the server this table sends its key to."""
+
+    def __init__(self, data_dir: Path, config_path: Path):
+        self.store = keystore.store_path(data_dir)
+        self.master = keystore.default_master_path(config_path)
+
+    def _ref(self, name: str | None, url: str | None) -> keystore.KeyRef | None:
+        if name is None:
+            return None
+        return keystore.KeyRef(name, self.store, self.master, keystore.server_of(url))
+
+    def text(self, tc: TextConfig) -> TextConfig:
+        return dataclasses.replace(tc, api_key_saved=self._ref(tc.api_key_name, tc.base_url))
+
+    def tts(self, t: TtsConfig) -> TtsConfig:
+        url = t.base_url or (GEMINI_TTS_URL if t.provider == "gemini" else None)
+        fallback = self.tts(t.fallback) if t.fallback is not None else None
+        return dataclasses.replace(t, api_key_saved=self._ref(t.api_key_name, url), fallback=fallback)
 
 
 def _parse_radio(c: "_Checker", t: dict, language: str) -> RadioConfig:
@@ -667,6 +716,7 @@ def _parse_tts_table(c: "_Checker", t: dict, p: str, d: TtsConfig) -> TtsConfig:
     if provider == "openai_compat" and not base_url and "base_url" not in t:
         c.error(p + "base_url", "is required when provider is 'openai_compat'")
     default_reset = "America/Los_Angeles" if provider == "gemini" else "UTC"
+    key_file, key_name = _key_source(c, t, p, None, None)
     prices = None
     if "prices" in t:
         found = _parse_prices(c, t, p)
@@ -677,7 +727,8 @@ def _parse_tts_table(c: "_Checker", t: dict, p: str, d: TtsConfig) -> TtsConfig:
         voice=c.get(t, "voice", p, "str", d.voice, check=_check_non_empty),
         style=c.get(t, "style", p, "str", d.style),
         base_url=base_url,
-        api_key_file=c.path(t, "api_key_file", p, None),
+        api_key_file=key_file,
+        api_key_name=key_name,
         api_key_env=c.get(t, "api_key_env", p, "str", None, check=_check_env_name),
         daily_request_cap=c.get(t, "daily_request_cap", p, "int", d.daily_request_cap, check=_int_range(1, 100_000)),
         min_interval_s=float(
@@ -1085,6 +1136,12 @@ def _check_reddit_user(value: str) -> str | None:
     if REDDIT_USER.match(value):
         return None
     return "must be a Reddit user name without u/ (3 to 20 letters, digits, _ or -)"
+
+
+def _check_key_name(value: str) -> str | None:
+    if keystore.NAME.match(value):
+        return None
+    return "must be a saved key name: lower-case letters, digits, '.', '_' or '-' (Settings > Providers sets it)"
 
 
 def _check_env_name(value: str) -> str | None:

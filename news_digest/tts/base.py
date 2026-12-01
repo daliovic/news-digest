@@ -14,7 +14,10 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from news_digest.keystore import KeyRef
 
 
 class TtsError(Exception):
@@ -228,18 +231,32 @@ class Clock:
 
 
 def read_api_key(
-    key_file: Path | None, key_env: str | None, environ: Mapping[str, str] | None = None, table: str = "tts"
+    key_file: Path | None,
+    key_env: str | None,
+    environ: Mapping[str, str] | None = None,
+    table: str = "tts",
+    saved: "KeyRef | None" = None,
 ) -> str:
-    """The key from the environment variable named in `api_key_env`, else from `api_key_file`. `table` is the
-    config table the keys come from ("tts" or "tts.fallback"), for the messages.
+    """The key from the environment variable named in `api_key_env`, else the saved key `saved` (`api_key_name`,
+    keystore.py), else `api_key_file`. `table` is the config table the keys come from ("tts" or "tts.fallback"),
+    for the messages.
 
     The key is never logged or put in a message. Errors name only the file or the variable.
     """
     env = os.environ if environ is None else environ
     if key_env and env.get(key_env, "").strip():
         return _checked_key(env[key_env].strip(), f"the environment variable {key_env} ({table}.api_key_env)")
+    if saved is not None:
+        from news_digest import keystore
+
+        try:
+            return keystore.read_key(saved, env)
+        except keystore.KeyStoreError as e:
+            raise ConfigError(f"{table}: {e}") from None
     if key_file is None:
-        raise ConfigError(f"no TTS key: set {table}.api_key_file (or {table}.api_key_env) in config")
+        raise ConfigError(
+            f"no TTS key: save one in Settings > Providers, or set {table}.api_key_file (or {table}.api_key_env)"
+        )
     try:
         key = key_file.read_text(encoding="utf-8").strip()
     except FileNotFoundError:

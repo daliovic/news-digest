@@ -13,7 +13,8 @@ What is in the image:
 - One volume, `/data`, with everything the app keeps: `config.toml`, the accounts, the runs, the episodes and the
   caches. `NEWS_DIGEST_CONFIG=/data/config.toml`, so every `news-digest` command in the container finds it.
 - A health check on `GET /healthz` (port 8765). The bundled music and the example profiles and sources.
-- No key and no config. Keys come from files that you mount, or from environment variables.
+- No key and no config. Keys are typed in Settings > Providers (saved encrypted in `/data`), or come from files
+  that you mount, or from environment variables.
 
 Not in the image: `claude_cli` and `codex_cli`. The Claude Code and Codex CLIs and their logins are not in it, so
 `[text] method = "claude_cli"` or `"codex_cli"` does not work there (`news-digest doctor` says so). Use an API
@@ -83,7 +84,11 @@ Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others
 
 ## Keys
 
-Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Two ways:
+Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Three ways:
+
+**Saved in the browser (the simplest).** An admin pastes the key in the Key field of a provider block in Settings >
+Providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
+server it was saved for. Read "Master key" below: by default the master key sits in `/data` too.
 
 **Key files (recommended).** `compose.yaml` mounts `./secrets` read only at `/run/secrets`. Put one key per file
 there, readable only by the container's user (uid 10001). Copy a key file you already have, rather than typing the
@@ -113,6 +118,36 @@ api_key_file = "/run/secrets/openrouter-api-key"
 uncomment `env_file: .env` in `compose.yaml`, and name the variable in the config with
 `api_key_env = "OPENROUTER_API_KEY"`. Anyone who can run `docker inspect` on the host can read these variables,
 so key files are better.
+
+## Master key
+
+Saved keys are encrypted with a master key. When nothing else is set, the first save creates `/data/master.key`
+(mode 600). It persists with the volume, but then a copy of the volume (a backup) holds the keys and the master key
+together, and `news-digest doctor` warns about it. Keep it outside the volume instead, as a Docker secret:
+
+```sh
+# no key saved yet: make a new master key (keys already saved: use /data/master.key instead of master.key.new)
+docker compose exec app news-digest keys new-master /data/master.key.new
+docker compose exec -T app cat /data/master.key.new > master.key
+sudo install -m 600 -o 10001 -g 10001 master.key secrets/master.key
+rm master.key
+```
+
+Then uncomment `NEWS_DIGEST_MASTER_KEY_FILE: /run/secrets/master.key` under `environment:` in `compose.yaml`,
+run `docker compose up -d`, and check with `docker compose exec app news-digest doctor` (it names the master key
+source). Then remove the copy in the volume: `docker compose exec app rm /data/master.key.new` (or
+`/data/master.key`). Keep a copy of the
+master key somewhere safe and apart from your backups of the volume: without it, the saved keys cannot be read and
+must be typed again.
+
+To change the master key: put the new key on the first line of the master key file and the old key on the second
+(`news-digest keys new-master PATH` writes a new key file), run `docker compose exec app news-digest keys
+rotate`, then remove the old line. When the app itself can write the master key file (the default `/data/master.key`),
+`news-digest keys rotate --new` does all of it. `news-digest keys list` shows the saved keys (never their values).
+
+What it protects: a copy of the volume without the master key (a backup, a moved disk). What it does not: someone
+who controls the running container or the host account can read the keys, because the app must decrypt them to use
+them.
 
 ## Setup A: Caddy on a VPS
 

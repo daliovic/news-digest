@@ -10,6 +10,7 @@ services:
     environment:
       TZ: UTC                        # your time zone (for example Africa/Tunis), written into the first config
       # NEWS_DIGEST_EXAMPLES: tunisia  # first start only: the Tunisia profile and feeds (default: generic)
+      # NEWS_DIGEST_MASTER_KEY_FILE: /run/secrets/master.key  # master key of saved keys (docs/docker.md)
     # env_file: .env                 # optional: keys named by api_key_env (never write keys in this file)
     ports:
       - "127.0.0.1:8765:8765"        # this machine only: a reverse proxy on the host gives HTTPS

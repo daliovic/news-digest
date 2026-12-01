@@ -21,6 +21,15 @@
     {% if value and value not in f.choices %}<option selected>{{ value }}</option>{% endif %}
     {% for c in f.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}
   </select>
+  {% elif f.widget == "saved" %}
+  {#- Write only (keystore.py): the saved key is never put in the page, only whether one is saved and for which
+      server. The hidden field keeps the entry name; a typed key replaces it. -#}
+  {% set info = providers.saved_keys.get(section.id) %}
+  <input type="hidden" name="{{ name }}" value="{{ value }}">
+  {% if value and info %}<span class="valid" data-saved-key="{{ section.id }}">{{ icon("circle-check", "icon-sm") }}A key is saved for {{ info.server or "this provider" }} ({{ info.saved_at[:10] }})</span>
+  {% elif value %}<span class="warn" data-saved-key="{{ section.id }}">{{ icon("circle-alert", "icon-sm") }}config.toml names the saved key {{ value }}, but it is not in the key store: enter the key again</span>{% endif %}
+  <input class="input mono" id="{{ fid }}" name="secret.{{ section.id }}" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if value else 'Paste the key' }}"{% if providers.read_only %} disabled{% endif %}>
+  {% if value and not providers.read_only %}<label class="switch"><input type="checkbox" name="secret_remove.{{ section.id }}"> Remove the saved key</label>{% endif %}
   {% elif f.widget == "textarea" %}
   <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
   {% else %}
@@ -301,7 +310,7 @@
                 <span>Timeout <b>{{ cfg.text.timeout_s }} s</b></span>
                 {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
                 {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}
-                {% if cfg.text.api_key_file %}<span>Key <b>{{ cfg.text.api_key_file }}</b></span>{% endif %}
+                {% if cfg.text.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.text.api_key_file %}<span>Key <b>{{ cfg.text.api_key_file }}</b></span>{% endif %}
                 {% if worst_case %}<span>Worst case <b>{{ worst_case }} per run</b></span>{% endif %}
               </div>
             </div>
@@ -317,7 +326,7 @@
                 <span>Model <b>{{ cfg.tts.model }}</b></span>
                 <span>Voice <b>{{ cfg.tts.voice }}</b></span>
                 {% if cfg.tts.base_url %}<span>Server <b>{{ cfg.tts.base_url }}</b></span>{% endif %}
-                {% if cfg.tts.api_key_file %}<span>Key <b>{{ cfg.tts.api_key_file }}</b></span>{% endif %}
+                {% if cfg.tts.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.tts.api_key_file %}<span>Key <b>{{ cfg.tts.api_key_file }}</b></span>{% endif %}
               </div>
               <div class="quota"><span>Today</span><div class="progress"><span class="p-{{ quota.step }}"></span></div><span>{{ quota.used }} of {{ quota.cap }} requests (local count){% if quota.resets %}, resets {{ quota.resets }}{% endif %}</span></div>
             </div>
@@ -335,7 +344,7 @@
                 <span>Model <b>{{ fb.model }}</b></span>
                 <span>Voice <b>{{ fb.voice }}</b></span>
                 {% if fb.base_url %}<span>Server <b>{{ fb.base_url }}</b></span>{% endif %}
-                {% if fb.api_key_file %}<span>Key <b>{{ fb.api_key_file }}</b></span>{% endif %}
+                {% if fb.api_key_name %}<span>Key <b>saved</b></span>{% elif fb.api_key_file %}<span>Key <b>{{ fb.api_key_file }}</b></span>{% endif %}
               </div>
               {% if fallback_quota %}<div class="quota"><span>Today</span><div class="progress"><span class="p-{{ fallback_quota.step }}"></span></div><span>{{ fallback_quota.used }} of {{ fallback_quota.cap }} requests (local count){% if fallback_quota.resets %}, resets {{ fallback_quota.resets }}{% endif %}</span></div>{% endif %}
               {% else %}
@@ -358,7 +367,7 @@
                 <span>Model <b>{{ cfg.source_finder.text.model }}</b></span>
                 <span>Feeds asked <b>{{ cfg.source_finder.max_candidates }}</b></span>
                 {% if cfg.source_finder.text.base_url %}<span>Server <b>{{ cfg.source_finder.text.base_url }}</b></span>{% endif %}
-                {% if cfg.source_finder.text.api_key_file %}<span>Key <b>{{ cfg.source_finder.text.api_key_file }}</b></span>{% endif %}
+                {% if cfg.source_finder.text.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.source_finder.text.api_key_file %}<span>Key <b>{{ cfg.source_finder.text.api_key_file }}</b></span>{% endif %}
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="source_finder">Test</button>
@@ -369,7 +378,7 @@
           {% if not providers.read_only %}
           <div class="form-foot card-pad">
             <button class="btn btn-primary" type="submit">Save providers</button>
-            <span class="help">Key fields take a file path or a variable name, never the key itself. A save keeps the comments in config.toml and a backup of the old file.</span>
+            <span class="help">A key typed in a Key field is saved encrypted and never shown again; a block whose server changes loses its saved key. A save keeps the comments in config.toml and a backup of the old file.</span>
           </div>
           {% endif %}
           {% endif %}

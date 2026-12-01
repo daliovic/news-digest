@@ -23,6 +23,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from news_digest import keystore
 from news_digest.config import Config, load_config_file, resolve_config_path
 from news_digest.ports import busy_hint, port_free
 
@@ -152,6 +153,13 @@ def env_key_warnings(cfg: Config) -> list[str]:
             "(api_key_file or client_secret_file, mode 600), or add EnvironmentFile=<file with NAME=value lines, "
             "mode 600> to the [Service] part of the unit."
         )
+    for var in (keystore.ENV_MASTER_KEY, keystore.ENV_MASTER_KEY_FILE):
+        if os.environ.get(var, "").strip():
+            out.append(
+                f"warning: {var} is set in your shell, but the service does not see it, so it would not find the "
+                "master key of the saved keys. Add it with EnvironmentFile=<file, mode 600> to the [Service] part "
+                "of the unit, or keep the default master.key next to config.toml."
+            )
     return out
 
 
