@@ -93,7 +93,11 @@ This setup has not been tested end to end yet.
 
 When there is no profile or no provider yet, the web app opens a setup page: pick an example profile, pick a
 provider preset, test it, then edit your profile. On the command line, `news-digest init` does the same, and you
-edit the config and your profile by hand. Then click **Run** (or run `news-digest run`) to make the first digest.
+edit the config (`[text]` for the provider, `[radio]` and `[tts]` for the radio) and your profile by hand, then run
+`news-digest doctor` again. Then click **Run** (or run `news-digest run`) to make the first digest.
+
+Check `timezone` at the top of the config: the daily run and the dates on the pages use it. `init` writes the
+system time zone, and the Docker image writes the `TZ` of `compose.yaml`. Edit it by hand, then restart the app.
 
 ## Costs
 
@@ -117,7 +121,7 @@ paid fallback.
 
 ## Providers
 
-Settings > Providers has presets for each of these. A preset fills the server URL and the method, never the model:
+Settings > Providers has presets for the API providers below (not for Claude Code). A preset fills the server URL and the method, never the model:
 **Fetch models** asks the provider for its list (free, no model call).
 
 - **OpenRouter**: many models with one key, and it reports the cost of each call.
