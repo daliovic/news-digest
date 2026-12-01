@@ -183,7 +183,7 @@
           <div class="field">
             <label for="profile">Who you are and how to judge news</label>
             <textarea class="textarea" id="profile" name="profile" spellcheck="false">{{ profile or "" }}</textarea>
-            <span class="help">{% if profile_missing %}No profile.md in the data folder yet. {% endif %}Area ids must match <span class="mono">[digest] areas</span> in config: {{ cfg.digest.areas|map(attribute="id")|join(", ") }}.</span>
+            <span class="help">{% if profile_missing %}No profile.md in the data folder yet. {% endif %}Name each area of <span class="mono">[digest] areas</span> in config by its id in backticks or by its title: {{ cfg.digest.areas|map(attribute="id")|join(", ") }}.</span>
           </div>
           <div class="form-foot">
             <button class="btn btn-primary" type="submit">Save profile</button>

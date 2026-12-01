@@ -29,6 +29,9 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Settings: the profile area check now uses the same rule as `news-digest doctor` (an area's id in backticks or
+  its title). Before, it looked for `- money: ...` lines, so the example profiles showed "No decision areas found"
+  right after `init`.
 - Text answers that are only one Markdown code block (```` ```json ... ``` ````) are read without the fence and
   then checked as before. With `structured = "none"` (for example a Gemini model behind 9router) a digest came
   back fenced on both attempts and the run failed, although the JSON inside was valid. Text before or after the

@@ -41,6 +41,7 @@ from news_digest.config import (
     load_config,
 )
 from news_digest.ports import port_free
+from news_digest.profile import missing_areas
 
 MIN_PYTHON = (3, 12)
 SHOWN_ERRORS = 5  # sources.json errors shown before "and N more"
@@ -279,9 +280,8 @@ def _check_profile(cfg: Config, path: Path) -> Check:
         )
     except (OSError, UnicodeDecodeError) as e:
         return Check(FAIL, "profile", f"cannot read {path} ({e.__class__.__name__})")
-    lower = text.lower()
     # Spec 4.5: the profile should name every area of [digest] areas, by its id in backticks or by its title.
-    missing = [a.id for a in cfg.digest.areas if f"`{a.id}`" not in text and a.title.lower() not in lower]
+    missing = missing_areas(text, cfg.digest.areas)
     if missing:
         return Check(
             WARN,

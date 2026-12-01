@@ -488,7 +488,8 @@ from config; a value in prefs wins over config. `schedule_enabled` and `schedule
 
 `<data_dir>/profile.md`: free Markdown, same idea as today's `profile.md` (who, what I use, decision areas, how to
 judge). The profile should name every area of `[digest] areas`, by its id in backticks (for example `` `money` ``)
-or by its title; `doctor` warns about each area it names in neither way.
+or by its title; `doctor` warns about each area it names in neither way, and the Settings profile card shows the
+same warning (one shared check, `news_digest/profile.py`).
 `<data_dir>/sources.json`: today's format, but Reddit becomes normal entries, `"type": "reddit"` with `"subreddit"`
 and `"limit"` (today it is a separate `"reddit": {section: [subs]}` map; `import` converts it). Both are edited in
 the app (textarea with validation) or by hand.

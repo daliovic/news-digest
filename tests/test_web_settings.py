@@ -16,7 +16,7 @@ from news_digest.config import RedditConfig, parse_config
 from news_digest.store import db
 from news_digest.store.prefs import get_pref, load_prefs
 from news_digest.web import app as web_app
-from news_digest.web.settings import ProviderChecks, profile_area_ids
+from news_digest.web.settings import ProviderChecks
 from tests.textgen_http import FAKE_KEY, FakeTransport, recorded
 from tests.web_data import make_config, make_data_dir
 
@@ -138,15 +138,27 @@ def test_a_saved_model_removed_from_config_falls_back(data_dir):
 
 
 def test_save_profile_and_area_check(site, data_dir):
+    # The test profile writes bare ids ("- money: ..."), which name no area (the doctor rule, spec 4.5); "daily life
+    # in Sampleton" names the life area by its title.
     html = site.get("/settings").text
-    assert "All 4 areas match the config" in html
-    text = "# Who\nA reader.\n\n## Decision areas\n- money: banks\n- garden: plants\n"
+    assert "Areas of the config not named in the profile: money, security, work (write" in html
+    text = "# Who\nA reader.\n\n## Decision areas\n- `money`: banks\n- Daily life: prices\n- `garden`: plants\n"
     r = site.post("/settings/profile", data={"token": "tok", "profile": text}, headers=FORM, follow_redirects=False)
     assert r.status_code == 303
     assert (data_dir / "profile.md").read_text(encoding="utf-8") == text
     html = site.get("/settings?saved=profile").text
     assert "Profile saved" in html
-    assert "missing in the profile: security, work, life" in html and "not in [digest] areas: garden" in html
+    assert "not named in the profile: security, work (write" in html
+
+
+@pytest.mark.parametrize("name", ["profile.example.md", "profile.tunisia.md"])
+def test_example_profiles_pass_the_area_check(site, data_dir, name):
+    text = (Path(__file__).resolve().parent.parent / "examples" / name).read_text(encoding="utf-8")
+    r = site.post("/settings/profile", data={"token": "tok", "profile": text}, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    html = site.get("/settings").text
+    assert "All 4 areas of the config are named in the profile" in html
+    assert "not named in the profile" not in html
 
 
 def test_empty_profile_is_refused(site, data_dir):
@@ -154,11 +166,6 @@ def test_empty_profile_is_refused(site, data_dir):
     r = site.post("/settings/profile", data={"token": "tok", "profile": "  \n"}, headers=FORM)
     assert r.status_code == 400 and "The profile is empty" in r.text
     assert digest(data_dir / "profile.md") == before
-
-
-def test_profile_area_ids():
-    text = "# Areas\n- money: a\n* `work-tools`: b\n- money: again\n\n# Other\n- life: not an area list\n"
-    assert profile_area_ids(text) == ["money", "work-tools"]
 
 
 # --- sources -----------------------------------------------------------------------------------------------
