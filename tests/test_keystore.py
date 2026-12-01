@@ -258,7 +258,7 @@ def test_doctor_checks_the_saved_key_and_the_master_key_place(tmp_path):
     dpath = docker / "config.toml"
     dpath.write_text(f'data_dir = "{docker}"\ntimezone = "UTC"\n{TEXT}api_key_name = "text"\n')
     keystore.save_key(docker / "keys.json", docker / "master.key", "text", OPENROUTER, SECRET, NO_ENV)
-    assert "it is in the data folder" in doctor_lines(dpath, NO_ENV)
+    assert "is in the data folder" in doctor_lines(dpath, NO_ENV)
     os.chmod(docker / "master.key", 0o644)
     assert "chmod 600" in doctor_lines(dpath, NO_ENV)
 
@@ -286,3 +286,110 @@ def test_install_service_warns_about_a_master_key_from_the_shell(monkeypatch):
     assert env_key_warnings(cfg) == []
     monkeypatch.setenv(keystore.ENV_MASTER_KEY_FILE, "/run/secrets/master.key")
     assert "NEWS_DIGEST_MASTER_KEY_FILE is set in your shell" in env_key_warnings(cfg)[0]
+
+
+# --- review fixes (PR #7) -------------------------------------------------------------------------------------
+
+
+def test_a_missing_master_key_is_never_replaced_while_keys_are_saved(paths):
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    master.unlink()
+    with pytest.raises(keystore.KeyStoreError) as e:
+        keystore.save_key(store, master, "tts", OPENROUTER, SECRET, NO_ENV)
+    assert "keys.json holds 1 saved key but there is no master key" in str(e.value) and "restore" in str(e.value)
+    assert not master.exists() and [k.name for k in keystore.list_keys(store)] == ["text"]
+    status = keystore.key_status(store, master, "text", NO_ENV)
+    assert status.info.server == OPENROUTER and "no master key" in status.problem
+    store.unlink()  # the way out the message names
+    keystore.save_key(store, master, "tts", OPENROUTER, SECRET, NO_ENV)
+    assert keystore.key_status(store, master, "tts", NO_ENV).problem is None
+
+
+def test_key_status_reports_an_entry_the_current_master_cannot_read(paths):
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    assert keystore.key_status(store, master, "nope", NO_ENV) is None
+    master.write_text(keystore.new_master_line() + "\n")
+    status = keystore.key_status(store, master, "text", NO_ENV)
+    assert "does not hold" in status.problem and SECRET not in status.problem
+
+
+def test_the_first_master_key_is_made_once_and_never_half_written(paths, monkeypatch):
+    store, master = paths
+    master.parent.mkdir(parents=True)
+    master.write_text(keystore.new_master_line() + "\n")  # made by another process in the meantime
+    before = master.read_text()
+    with pytest.raises(FileExistsError):
+        keystore._write_private(master, keystore.new_master_line() + "\n", exclusive=True)
+    assert master.read_text() == before and not [p for p in master.parent.iterdir() if p.name.startswith(".")]
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)  # uses the existing one
+    assert master.read_text() == before
+
+
+def test_the_default_master_folder_can_be_moved_by_a_variable(tmp_path):
+    config = tmp_path / "data" / "config.toml"
+    assert keystore.default_master_path(config, {}) == tmp_path / "data" / "master.key"
+    env = {keystore.ENV_MASTER_KEY_DIR: str(tmp_path / "keys")}
+    assert keystore.default_master_path(config, env) == tmp_path / "keys" / "master.key"
+    assert keystore.master_note(tmp_path / "keys" / "master.key", tmp_path / "data", {}) is None
+    keystore.save_key(tmp_path / "data" / "keys.json", tmp_path / "data" / "master.key", "text", OPENROUTER, SECRET, {})
+    assert "is in the data folder" in keystore.master_note(tmp_path / "data" / "master.key", tmp_path / "data", {})
+
+
+def test_a_crash_in_the_middle_of_a_rotation_leaves_a_readable_store(paths, monkeypatch):
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    real = keystore._write_store
+
+    def crash(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(keystore, "_write_store", crash)
+    with pytest.raises(keystore.KeyStoreError, match="No space left"):
+        keystore.rotate(store, master, NO_ENV, new=True)
+    assert master.read_text().count("nd-mk1:") == 2  # the new key first, the old one still there
+    assert keystore.read_key(ref(paths), NO_ENV) == SECRET
+    monkeypatch.setattr(keystore, "_write_store", real)
+    report = keystore.rotate(store, master, NO_ENV, new=True)  # running it again finishes it
+    assert len(report.dropped) == 2 and master.read_text().count("nd-mk1:") == 1
+    assert keystore.read_key(ref(paths), NO_ENV) == SECRET
+
+
+def test_rotate_maps_a_master_write_error(paths, monkeypatch):
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    real = keystore._write_private
+    calls = []
+
+    def fail_last(path, text, **kwargs):
+        calls.append(path)
+        if path == master and len(calls) > 1:
+            raise OSError(13, "Permission denied")
+        return real(path, text, **kwargs)
+
+    monkeypatch.setattr(keystore, "_write_private", fail_last)
+    with pytest.raises(keystore.KeyStoreError, match="cannot write the master key"):
+        keystore.rotate(store, master, NO_ENV, new=True)
+    monkeypatch.setattr(keystore, "_write_private", real)
+    assert keystore.read_key(ref(paths), NO_ENV) == SECRET
+
+
+def test_a_save_waits_for_a_rotation(paths):
+    """The rotation holds the store lock from start to end; a save takes the same lock before it reads the master
+    keys, so it can never write an entry with a master key that the rotation then drops."""
+    import threading
+
+    store, master = paths
+    keystore.save_key(store, master, "text", OPENROUTER, SECRET, NO_ENV)
+    done = []
+    with keystore._locked(store):  # stands for a running rotation
+        t = threading.Thread(
+            target=lambda: done.append(keystore.save_key(store, master, "tts", OPENROUTER, SECRET, NO_ENV))
+        )
+        t.start()
+        t.join(0.5)
+        assert not done
+        master.write_text(keystore.new_master_line() + "\n" + master.read_text())  # the rotation adds a key
+    t.join(5)
+    assert done and done[0].kid == master.read_text().split(":")[1]  # the save used the new first key
