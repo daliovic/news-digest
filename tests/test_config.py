@@ -246,7 +246,12 @@ def test_all_errors_are_reported_together(tmp_path):
             "server.local_port",
             "must differ",
         ),
-        ("[server]\nremote_access = 'funnel'\n", "server.remote_access", "one of: off, tailscale"),
+        ("[server]\nremote_access = 'funnel'\n", "server.remote_access", "one of: off, tailscale, login"),
+        ("[server]\nbind = '0.0.0.0'\n", "server.bind", 'only when remote_access is "login"'),
+        ("[server]\nbind = '0.0.0.0'\nremote_access = 'tailscale'\n", "server.bind", "only when"),
+        ("[server]\nbind = 'example.com'\nremote_access = 'login'\n", "server.bind", "IP address"),
+        ("[server]\nsecure_cookies = 'yes'\n", "server.secure_cookies", "true or false"),
+        ("[server]\ntrusted_proxies = ['proxy']\n", "server.trusted_proxies[0]", "IP address or network"),
         ("[server]\nhosts = ['bad host']\n", "server.hosts[0]", "host entry"),
         ("[server]\nhosts = ['ok', 'box:99999']\n", "server.hosts[1]", "host entry"),
         ("[server]\nallowed_logins = ['']\n", "server.allowed_logins", "empty"),
@@ -858,3 +863,23 @@ def test_fallback_key_file_mode_warns(tmp_path):
         write(tmp_path, f"[tts.fallback]\nprovider = 'gemini'\nmodel = 'm'\napi_key_file = '{path}'\n")
     )
     assert len(cfg.warnings) == 1 and ": tts.fallback.api_key_file: " in cfg.warnings[0]
+
+
+def test_login_mode_server_keys(tmp_path):
+    cfg = load_config_file(
+        write(
+            tmp_path,
+            "[server]\nremote_access = 'login'\nbind = '0.0.0.0'\nsecure_cookies = false\n"
+            "trusted_proxies = ['172.16.0.0/12', '10.0.0.5', '::1']\nhosts = ['news.example.com']\n",
+        )
+    )
+    s = cfg.server
+    assert (s.remote_access, s.bind, s.secure_cookies) == ("login", "0.0.0.0", False)
+    assert s.trusted_proxies == ("172.16.0.0/12", "10.0.0.5", "::1")
+
+
+def test_login_mode_defaults(tmp_path):
+    s = load_config_file(write(tmp_path, "[server]\nremote_access = 'login'\n")).server
+    assert (s.bind, s.secure_cookies, s.trusted_proxies) == ("127.0.0.1", True, ())
+    s = load_config_file(write(tmp_path, "[server]\nbind = 'localhost'\n")).server  # loopback works in any mode
+    assert s.bind == "localhost"

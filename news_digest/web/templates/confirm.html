@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="confirm-h">
+        <h1 class="page-title" id="confirm-h">Confirm your password</h1>
+        <p class="lede">Provider settings can send an API key to another server, so saving them needs your password again. It stays confirmed for 10 minutes in this session.</p>
+      </section>
+      <form class="card card-pad" action="/account/confirm" method="post">
+        <input type="hidden" name="token" value="{{ token }}">
+        <input type="hidden" name="next" value="{{ next }}">
+        {% if error %}<div class="form-errors" role="alert"><p>{{ error }}</p></div>{% endif %}
+        <input type="email" name="email" value="{{ account.email }}" autocomplete="username" hidden>
+        <div class="field">
+          <label for="password">Password</label>
+          <input class="input" id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required autofocus>
+        </div>
+        <div class="form-foot"><button class="btn btn-primary" type="submit">Confirm</button></div>
+      </form>
+{% endblock %}

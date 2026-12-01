@@ -2,7 +2,8 @@
 
 Checks: Python, uv, ffmpeg and numpy for radio, the config, key files, the data folder (profile and sources),
 the free check of each text method, the free TTS check, every configured model against its provider's free model
-list (spec section 3, "Model lists"), Tailscale (in tailscale mode) and the ports. With radio off, the radio checks
+list (spec section 3, "Model lists"), Tailscale (in tailscale mode), the login settings and accounts (in login
+mode) and the ports. With radio off, the radio checks
 (ffmpeg, numpy, the TTS key, the TTS check and the TTS models) are skipped with one info line.
 
 Rules:
@@ -18,6 +19,7 @@ Rules:
 import importlib.util
 import os
 import shutil
+import sqlite3
 import stat
 import sys
 from collections.abc import Callable, Iterable, Mapping
@@ -25,7 +27,17 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from news_digest.config import API_TEXT_METHODS, TEXT_TASKS, Config, ConfigError, TextConfig, TtsConfig, load_config
+from news_digest.accounts import accounts_db_path
+from news_digest.config import (
+    API_TEXT_METHODS,
+    LOOPBACK_BINDS,
+    TEXT_TASKS,
+    Config,
+    ConfigError,
+    TextConfig,
+    TtsConfig,
+    load_config,
+)
 from news_digest.ports import port_free
 
 MIN_PYTHON = (3, 12)
@@ -404,6 +416,8 @@ def _check_server(cfg: Config, p: Probes) -> list[Check]:
     if s.remote_access == "tailscale":
         out += _check_tailscale(cfg, p)
         ports.append(("local_port", s.local_port))
+    if s.remote_access == "login":
+        out += _check_login(cfg)
     for key, port in ports:
         out.append(
             Check(OK, f"server.{key}", f"{port} is free on 127.0.0.1")
@@ -442,3 +456,77 @@ def _check_tailscale(cfg: Config, p: Probes) -> list[Check]:
             )
         )
     return out
+
+
+LOCAL_HOST_NAMES = ("127.0.0.1", "localhost", "[::1]")
+
+
+def _check_login(cfg: Config) -> list[Check]:
+    """remote_access = "login": an active admin, secure cookies, the listen address, the proxies and the public
+    host name. Reads accounts.db read only (never creates or migrates it)."""
+    s = cfg.server
+    out = [_check_admin(cfg)]
+    if s.secure_cookies:
+        out.append(Check(OK, "server.secure_cookies", "the session cookie is Secure (HTTPS only)"))
+    else:
+        out.append(
+            Check(
+                WARN,
+                "server.secure_cookies",
+                "false: the session cookie also goes over plain HTTP. Use this only for a local test, never on a "
+                "public server",
+            )
+        )
+    if s.bind in LOOPBACK_BINDS:
+        out.append(Check(OK, "server.bind", f"{s.bind}: only a reverse proxy on this machine can reach the app"))
+    else:
+        out.append(
+            Check(
+                INFO,
+                "server.bind",
+                f"{s.bind}: the app listens beyond this machine. Publish the port only to the reverse proxy (HTTPS), "
+                "not to the internet",
+            )
+        )
+    if s.trusted_proxies:
+        out.append(Check(OK, "server.trusted_proxies", ", ".join(s.trusted_proxies)))
+    else:
+        out.append(
+            Check(
+                WARN,
+                "server.trusted_proxies",
+                "empty: behind a reverse proxy every client has the proxy's address, so the login limit per IP is "
+                "shared by everyone. Set it to the proxy's address",
+            )
+        )
+    public = [h for h in s.hosts if h.lower().rsplit(":", 1)[0] not in LOCAL_HOST_NAMES]
+    if public:
+        out.append(Check(OK, "server.hosts", f"public name(s): {', '.join(public)}"))
+    else:
+        out.append(
+            Check(
+                FAIL,
+                "server.hosts",
+                "no public name: add the name the browser uses (for example news.example.com) to [server] hosts, "
+                "or every request through the proxy gets 403",
+            )
+        )
+    return out
+
+
+def _check_admin(cfg: Config) -> Check:
+    path = accounts_db_path(cfg.data_dir)
+    hint = "add one with: news-digest user add --email you@example.com --admin"
+    if not path.is_file():
+        return Check(FAIL, "accounts", f"no {path.name} yet, so nobody can log in; {hint}")
+    try:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+        try:
+            row = conn.execute("SELECT COUNT(*) FROM users WHERE role = 'admin' AND status = 'active'").fetchone()
+        finally:
+            conn.close()
+    except sqlite3.Error as e:
+        return Check(FAIL, "accounts", f"{path.name} could not be read: {e}")
+    if not row or not row[0]:
+        return Check(FAIL, "accounts", f"no active admin; {hint}")
+    return Check(OK, "accounts", f"{row[0]} active admin(s)")

@@ -7,8 +7,14 @@ Every request goes through `SecurityMiddleware`, one instance per listener:
 - `remote_access = "tailscale"`: the main listener (the port `tailscale serve` points to) needs
   `Tailscale-User-Login` with an allowed login on every request. A second listener on 127.0.0.1:<local_port>
   serves the browser on the same machine without the header, and refuses Tailscale headers.
+- `remote_access = "login"`: one listener on `[server] bind`:<port> (behind a reverse proxy). Every request but
+  the public paths (`/login`, `/healthz`, `/manifest.webmanifest`, `/static/`) needs a valid session cookie
+  (`web/auth.py`): a page without one is sent to /login, anything else gets 401. Tailscale headers are ignored
+  there (nothing trusts them).
 - Writes (every method other than GET and HEAD) need an `Origin` that is present and matches the request's
-  allowed `Host`, and the per-start token (`X-ND-Token` header or `token` form field).
+  allowed `Host`, and the write token (`X-ND-Token` header or `token` form field): the per-start token in "off"
+  and "tailscale" modes, the session's own token in login mode. `POST /login` has no session yet, so it needs
+  only the Origin.
 - Every response gets the security headers (CSP without inline scripts or styles, no framing, same-origin
   referrer, no MIME sniffing).
 - Path parameters are checked against strict patterns (`check_run_id`, `check_slug`, `check_job_id`,
@@ -26,8 +32,17 @@ from urllib.parse import parse_qs, urlsplit
 
 from starlette.exceptions import HTTPException
 
+from news_digest.accounts import csrf_token
 from news_digest.config import ServerConfig
 from news_digest.radio import SECTION_ID
+from news_digest.web.auth import (
+    COOKIE_SCOPE_KEY,
+    CSRF_SCOPE_KEY,
+    SESSION_SCOPE_KEY,
+    Gate,
+    is_public,
+    login_redirect,
+)
 
 RUN_ID = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9]{4}$")
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
@@ -172,17 +187,20 @@ def _proxies_to(handler: Any, port: int) -> bool:
 
 @dataclass(frozen=True)
 class Listener:
-    """One address the app listens on (always 127.0.0.1) and the rules for requests that reach it."""
+    """One address the app listens on and the rules for requests that reach it. Only login mode listens on
+    another address than 127.0.0.1 (`[server] bind`)."""
 
     name: str  # "main" or "local"
     port: int
     hosts: frozenset[str]
-    require_login: bool = False
+    require_login: bool = False  # Tailscale login header
     allowed_logins: frozenset[str] = field(default_factory=frozenset)
+    require_session: bool = False  # login mode: the app's own login
+    bind: str = "127.0.0.1"
 
     @property
     def refuse_tailscale_headers(self) -> bool:
-        return not self.require_login
+        return not self.require_login and not self.require_session
 
 
 def build_listeners(server: ServerConfig, tailscale: TailscaleInfo | None = None) -> list[Listener]:
@@ -190,6 +208,9 @@ def build_listeners(server: ServerConfig, tailscale: TailscaleInfo | None = None
     extra = tuple(h.lower() for h in server.hosts)
     if server.remote_access == "off":
         return [Listener("main", server.port, _local_hosts(server.port, extra))]
+    if server.remote_access == "login":
+        hosts = _local_hosts(server.port, extra)
+        return [Listener("main", server.port, hosts, require_session=True, bind=server.bind)]
     info = tailscale or TailscaleInfo()
     logins = frozenset(server.allowed_logins) or (frozenset({info.owner}) if info.owner else frozenset())
     if not logins:
@@ -215,20 +236,37 @@ LISTENER_SCOPE_KEY = "news_digest.listener"  # the Listener a request came in on
 
 
 def is_remote(scope: dict) -> bool:
-    """Did the request come in on the Tailscale listener (or on no known listener)? Such requests may read the
-    provider form but not save it (architecture section 7)."""
+    """Did the request come in on the Tailscale listener, the login listener (or on no known listener)? Such
+    requests may read the provider form but not save it, except an admin who confirmed the password in login mode
+    (architecture section 7)."""
     listener = scope.get(LISTENER_SCOPE_KEY)
-    return not isinstance(listener, Listener) or listener.require_login
+    return not isinstance(listener, Listener) or listener.require_login or listener.require_session
+
+
+def is_login_mode(scope: dict) -> bool:
+    listener = scope.get(LISTENER_SCOPE_KEY)
+    return isinstance(listener, Listener) and listener.require_session
 
 
 class SecurityMiddleware:
-    """Pure ASGI middleware: refuses requests that break a rule and adds the security headers."""
+    """Pure ASGI middleware: refuses requests that break a rule and adds the security headers. A listener that
+    requires a session needs `gate` (login mode)."""
 
-    def __init__(self, app: Any, listener: Listener, token: str, max_form_body: int = MAX_FORM_BODY):
+    def __init__(
+        self,
+        app: Any,
+        listener: Listener,
+        token: str,
+        max_form_body: int = MAX_FORM_BODY,
+        gate: Gate | None = None,
+    ):
+        if listener.require_session and gate is None:
+            raise ValueError("a login-mode listener needs a Gate")
         self.app = app
         self.listener = listener
         self.token = token
         self.max_form_body = max_form_body
+        self.gate = gate if listener.require_session else None
 
     async def __call__(self, scope: dict, receive: Callable, send: Callable) -> None:
         if scope["type"] == "lifespan":
@@ -244,13 +282,30 @@ class SecurityMiddleware:
         if problem:
             await _refuse(send, path, *problem)
             return
+        token_ok: Callable[[str | None], bool] = lambda given: _token_ok(given, self.token)  # noqa: E731
+        cookie: str | None = None
+        if self.gate is not None:
+            found = await self.gate.session(headers)
+            session = found[0] if found else None
+            if found:
+                scope[SESSION_SCOPE_KEY] = session
+                scope[CSRF_SCOPE_KEY] = csrf_token(found[2])
+                scope[COOKIE_SCOPE_KEY] = found[2]
+                if found[1]:  # the session end moved forward: send the cookie again (rolling 30 days)
+                    cookie = self.gate.set_cookie(found[2])
+            if session is None and not is_public(path):
+                await _unauthenticated(send, scope, path)
+                return
+            token_ok = session.csrf_ok if session is not None else (lambda given: False)
+            if path == "/login":  # no session yet: the Origin check is the guard
+                token_ok = None
         if scope["method"] not in SAFE_METHODS:
-            result = await self._check_write(scope, headers, receive)
+            result = await self._check_write(scope, headers, receive, token_ok)
             if isinstance(result, tuple):
                 await _refuse(send, path, *result)
                 return
             receive = result
-        await self.app(scope, receive, _with_headers(send, path))
+        await self.app(scope, receive, _with_headers(send, path, cookie))
 
     def _check_request(self, scope: dict, headers: dict[str, str]) -> tuple[int, str] | None:
         host = headers.get("host", "").lower()
@@ -267,14 +322,18 @@ class SecurityMiddleware:
                 return 403, "This Tailscale login is not allowed"
         return None
 
-    async def _check_write(self, scope: dict, headers: dict[str, str], receive: Callable) -> Any:
+    async def _check_write(
+        self, scope: dict, headers: dict[str, str], receive: Callable, token_ok: Callable[[str | None], bool] | None
+    ) -> Any:
+        """`receive` (or a replay of the read body) when the write may pass, else (status, message). `token_ok`
+        None: no token is needed (only `POST /login`)."""
         origin = headers.get("origin", "")
         if not origin:
             return 403, "Origin header required"
         parts = urlsplit(origin)
         if parts.scheme not in ("http", "https") or parts.netloc.lower() != headers.get("host", "").lower():
             return 403, "Cross-origin request"
-        if _token_ok(headers.get(TOKEN_HEADER), self.token):
+        if token_ok is None or token_ok(headers.get(TOKEN_HEADER)):
             return receive
         content_type = headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type != "application/x-www-form-urlencoded":
@@ -283,7 +342,7 @@ class SecurityMiddleware:
         if body is None:
             return 413, "Request body too large"
         values = parse_qs(body.decode("latin-1"), keep_blank_values=True).get(TOKEN_FIELD, [])
-        if len(values) != 1 or not _token_ok(values[0], self.token):
+        if len(values) != 1 or not token_ok(values[0]):
             return 403, "Missing or stale token, reload the page"
         return _replay(body)
 
@@ -336,15 +395,31 @@ def _extra_headers(path: str) -> list[tuple[bytes, bytes]]:
     return [(k.encode(), v.encode()) for k, v in pairs]
 
 
-def _with_headers(send: Callable, path: str) -> Callable:
+def _with_headers(send: Callable, path: str, cookie: str | None = None) -> Callable:
+    """Adds the security headers, and `cookie` (a refreshed session cookie) when the response sets none."""
+
     async def wrapped(message: dict) -> None:
         if message["type"] == "http.response.start":
             present = {k.lower() for k, _ in message.get("headers", [])}
             extra = [(k, v) for k, v in _extra_headers(path) if k not in present]
+            if cookie is not None and b"set-cookie" not in present:
+                extra.append((b"set-cookie", cookie.encode("latin-1")))
             message = {**message, "headers": [*message.get("headers", []), *extra]}
         await send(message)
 
     return wrapped
+
+
+async def _unauthenticated(send: Callable, scope: dict, path: str) -> None:
+    """No valid session: a page (GET or HEAD outside /api/) goes to /login, anything else gets 401."""
+    if scope["method"] in SAFE_METHODS and not path.startswith("/api/"):
+        query = scope.get("query_string", b"").decode("latin-1")
+        location = login_redirect(path, query)
+        headers = [(b"location", location.encode("latin-1")), (b"content-length", b"0"), *_extra_headers(path)]
+        await send({"type": "http.response.start", "status": 303, "headers": headers})
+        await send({"type": "http.response.body", "body": b""})
+        return
+    await _refuse(send, path, 401, "Log in first")
 
 
 async def _refuse(send: Callable, path: str, status: int, message: str) -> None:

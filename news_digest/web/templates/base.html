@@ -38,6 +38,13 @@
     {% endif %}
     <div class="sidebar-foot nav">
       <a href="/about"{% if current == "about" %} aria-current="page"{% endif %}>{{ icon("info") }}About</a>
+      {% if account %}
+      <a href="/account"{% if current == "account" %} aria-current="page"{% endif %}>{{ icon("settings") }}Account</a>
+      <form class="logout" action="/logout" method="post">
+        <input type="hidden" name="token" value="{{ token }}">
+        <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
+      </form>
+      {% endif %}
       <div class="version">v{{ version }} · {{ mode }}</div>
     </div>
   </aside>

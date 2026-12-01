@@ -6,7 +6,7 @@ import pytest
 
 from news_digest import cli
 
-COMMANDS = ["init", "serve", "run", "radio", "doctor", "import", "install-service"]
+COMMANDS = ["init", "serve", "run", "radio", "doctor", "import", "install-service", "user"]
 
 
 def test_help_lists_every_command(capsys):
@@ -104,3 +104,82 @@ def test_radio_with_a_missing_fallback_key_names_the_fallback_table(tmp_path, ca
     config = radio_setup(tmp_path, fallback=fallback)
     assert cli.main(["--config", str(config), "radio", "2026-11-28-0800"]) == 1
     assert "tts.fallback.api_key_file" in capsys.readouterr().err
+
+
+# --- user (login mode accounts) ---------------------------------------------------------------------------
+
+
+def user_setup(tmp_path):
+    from news_digest.accounts import Accounts
+    from tests.auth_helpers import cheap_hasher
+
+    config = tmp_path / "config.toml"
+    config.write_text(f'data_dir = "{tmp_path / "data"}"\n[server]\nremote_access = "login"\n')
+    accounts = Accounts(tmp_path / "data" / "accounts.db", hasher=cheap_hasher())
+    return str(config), accounts
+
+
+def user(config, accounts, *argv, password="correct horse battery"):
+    args = cli.build_parser().parse_args(["--config", config, "user", *argv])
+    return cli.cmd_user(args, ask_password=lambda: password, accounts=accounts)
+
+
+def test_user_add_list_disable_enable(tmp_path, capsys):
+    config, accounts = user_setup(tmp_path)
+    assert user(config, accounts, "add", "--email", "Me@Example.com", "--admin") == 0
+    assert "added me@example.com (admin)" in capsys.readouterr().out
+    assert user(config, accounts, "add", "--email", "me@example.com") == 1
+    assert "already exists" in capsys.readouterr().err
+    assert user(config, accounts, "list") == 0
+    out = capsys.readouterr().out
+    assert "me@example.com  admin  active" in out and "correct horse" not in out
+    assert user(config, accounts, "disable", "--email", "me@example.com") == 0
+    assert accounts.get_user("me@example.com").status == "disabled"
+    assert user(config, accounts, "enable", "--email", "me@example.com") == 0
+    assert accounts.get_user("me@example.com").status == "active"
+
+
+def test_user_add_refuses_a_weak_or_mismatched_password(tmp_path, capsys):
+    config, accounts = user_setup(tmp_path)
+    assert user(config, accounts, "add", "--email", "me@example.com", password="short") == 1
+    assert "at least 10" in capsys.readouterr().err
+    assert user(config, accounts, "add", "--email", "me@example.com", password=None) == 1
+    assert "differ" in capsys.readouterr().err
+    assert accounts.get_user("me@example.com") is None
+
+
+def test_user_password_is_never_an_argument():
+    with pytest.raises(SystemExit):
+        cli.build_parser().parse_args(["user", "add", "--email", "a@b.c", "--password", "x"])
+
+
+def test_ask_new_password_asks_twice():
+    answers = iter(["one password", "one password"])
+    assert cli.ask_new_password(lambda prompt: next(answers)) == "one password"
+    answers = iter(["one password", "another one"])
+    assert cli.ask_new_password(lambda prompt: next(answers)) is None
+
+
+def test_user_passwd_and_sessions(tmp_path, capsys):
+    config, accounts = user_setup(tmp_path)
+    created = accounts.add_user("me@example.com", "correct horse battery", "admin")
+    accounts.create_session(created.id, "Firefox")
+    assert user(config, accounts, "sessions", "--email", "me@example.com") == 0
+    assert "Firefox" in capsys.readouterr().out
+    assert user(config, accounts, "passwd", "--email", "me@example.com", password="a brand new one") == 0
+    assert "1 session(s) ended" in capsys.readouterr().out
+    assert accounts.authenticate("me@example.com", "a brand new one") is not None
+    accounts.create_session(created.id)
+    assert user(config, accounts, "sessions", "--email", "me@example.com", "--revoke-all") == 0
+    assert "1 session(s) ended" in capsys.readouterr().out
+    assert user(config, accounts, "passwd", "--email", "nobody@example.com") == 1
+    assert "no user" in capsys.readouterr().err
+
+
+def test_user_command_uses_the_config_data_folder(tmp_path, monkeypatch, capsys):
+    config, _ = user_setup(tmp_path)
+    monkeypatch.setattr(cli, "ask_new_password", lambda: "correct horse battery")
+    assert cli.main(["--config", config, "user", "add", "--email", "me@example.com", "--admin"]) == 0
+    assert (tmp_path / "data" / "accounts.db").is_file()
+    assert cli.main(["--config", config, "user", "list"]) == 0
+    assert "me@example.com" in capsys.readouterr().out

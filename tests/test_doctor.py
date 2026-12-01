@@ -365,6 +365,41 @@ def test_tailscale_mode(tmp_path):
     assert by_name(checks, "tailscale serve")[0].status == WARN
 
 
+LOGIN = (
+    '[server]\nport = 18001\nremote_access = "login"\nhosts = ["news.example.com"]\ntrusted_proxies = ["10.0.0.5"]\n'
+)
+
+
+def test_login_mode_without_an_admin_fails(tmp_path):
+    checks = run_doctor(str(write_config(tmp_path, LOGIN)), probes(Calls()))
+    [check] = by_name(checks, "accounts")
+    assert check.status == FAIL and "user add" in check.detail
+    assert not (tmp_path / "data" / "accounts.db").exists()  # doctor writes nothing
+
+
+def test_login_mode_all_ok(tmp_path):
+    from news_digest.accounts import Accounts
+    from tests.auth_helpers import PASSWORD, cheap_hasher
+
+    path = write_config(tmp_path, LOGIN)
+    accounts = Accounts(tmp_path / "data" / "accounts.db", hasher=cheap_hasher())
+    accounts.add_user("user@example.com", PASSWORD, "user")
+    assert by_name(run_doctor(str(path), probes(Calls())), "accounts")[0].status == FAIL  # a user is not an admin
+    accounts.add_user("admin@example.com", PASSWORD, "admin")
+    checks = run_doctor(str(path), probes(Calls()))
+    for name in ("accounts", "server.secure_cookies", "server.bind", "server.trusted_proxies", "server.hosts"):
+        assert by_name(checks, name)[0].status == OK, name
+
+
+def test_login_mode_warnings(tmp_path):
+    body = '[server]\nport = 18001\nremote_access = "login"\nsecure_cookies = false\nbind = "0.0.0.0"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls()))
+    assert by_name(checks, "server.secure_cookies")[0].status == WARN
+    assert by_name(checks, "server.bind")[0].status == INFO
+    assert by_name(checks, "server.trusted_proxies")[0].status == WARN
+    assert by_name(checks, "server.hosts")[0].status == FAIL
+
+
 def test_port_probe_sees_a_listening_socket():
     import socket
 

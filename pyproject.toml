@@ -7,6 +7,7 @@ license = "MIT"
 requires-python = ">=3.12"
 authors = [{ name = "Daly", email = "30472228+daliovic@users.noreply.github.com" }]
 dependencies = [
+    "argon2-cffi>=23.1",
     "jinja2>=3.1.6",
     "jsonschema>=4.26.0",
     "starlette>=1.10.0",

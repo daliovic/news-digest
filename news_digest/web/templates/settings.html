@@ -258,7 +258,9 @@
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
           {% if form == "providers" and errors %}<div class="card-pad">{{ form_errors("providers") }}</div>{% endif %}
-          {% if providers.read_only %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>{% endif %}
+          {% if providers.locked == "tailscale" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>
+          {% elif providers.locked == "not_admin" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can edit providers.</p>
+          {% elif providers.locked == "confirm" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/settings%23providers-h">confirm your password</a>: a changed server URL and key file could send a key to another server.</p>{% endif %}
           {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
           <div class="provider">
             <span class="icon-tile">{{ icon("sparkles") }}</span>
