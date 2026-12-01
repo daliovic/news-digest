@@ -7,7 +7,8 @@
     banner at the top says why, with the one action that unlocks it. -#}
 {% macro key_state(c) -%}
 {% if c.api_key_name %}<span class="state-ok">{{ icon("circle-check", "icon-sm") }}Key saved</span>
-{%- elif c.api_key_file %}<span>Key file <b class="mono">{{ c.api_key_file }}</b></span>
+{%- elif c.api_key_file and is_admin %}<span>Key file <b class="mono">{{ c.api_key_file }}</b></span>
+{%- elif c.api_key_file %}<span>Key from <b>a key file</b></span>
 {%- elif c.api_key_env %}<span>Key from <b class="mono">{{ c.api_key_env }}</b></span>{% endif %}
 {%- endmacro %}
 {% macro test_result(kind, what) -%}

@@ -292,7 +292,7 @@ Save rules:
   values (never a typed key) and a "Confirm password" button that opens in a new tab, so Save works again after
   it. While the window is open the tab says until when ("You can change AI providers until 14:52"). A user who
   is not an admin sees the cards read only under the banner "Only an admin can change AI providers" and gets
-  403. (S1, 2026-12-01; banners and window: Settings redesign PR 4.)
+  403. Like the Server tab, that user sees no server path: a key file shows as "a key file", without its path. (S1, 2026-12-01; banners and window: Settings redesign PR 4.)
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value

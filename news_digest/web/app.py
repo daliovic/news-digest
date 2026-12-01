@@ -475,6 +475,7 @@ class App:
                 note=provider_note,
                 job=provider_job,
                 edit_job=edit_job,
+                admin=self._is_admin(request),
             ),
             provider_jobs=pv.JOBS,
             edit_until=self._edit_until(request),
@@ -521,11 +522,14 @@ class App:
         note: str = "",
         job: str | None = None,
         edit_job: str | None = None,
+        admin: bool = True,
     ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
         shown, even one written by hand in a file that fails the checks. `read_only`: why this request may not
-        save providers (see `_providers_locked`), or None. `note`: what a preset just filled."""
+        save providers (see `_providers_locked`), or None. `note`: what a preset just filled. `admin`: False for
+        a login-mode user who is not an admin, who never gets a server path (key files, config file, master key),
+        the same rule as the Server tab."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -551,10 +555,13 @@ class App:
             "saved_keys": {},
             "master_note": None,
         }
+        if not admin:
+            out.update(path=None, placeholders=pv.without_paths(out["placeholders"]))
         try:
             raw, doc = ce.read_document(self.cfg.path)
         except ce.EditError as e:
-            out.update(error=str(e), values={}, notes={}, sha="", open=set())
+            error = str(e) if admin else pv.short_error(str(e), self.cfg.path)
+            out.update(error=error, values={}, notes={}, sha="", open=set())
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
@@ -562,6 +569,8 @@ class App:
         out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir), master)
         out["master_note"] = keystore.master_note(master, self.cfg.data_dir)
         out["model_choices"], out["model_notes"] = self._model_hints(shown)
+        if not admin:
+            out.update(values=pv.without_paths(shown), notes={}, master_note=None)
         try:
             loaded = load_config_file(self.cfg.path)
         except ConfigError as e:

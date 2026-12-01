@@ -78,6 +78,7 @@ server.
   "Change" opens the card's own form and Save, which changes only that job's tables. When providers cannot be
   changed, a banner says why with the one action that unlocks it ("Open on this computer" on the Tailscale address,
   "Confirm password" in login mode) and the cards show no form; an admin sees until when providers can be changed.
+  In login mode only admins see key file paths, as on the Server tab.
   The forms have presets (OpenRouter, Google Gemini, Anthropic,
   9router on this machine or on a server, a local OpenAI-compatible server, and Gemini or OpenRouter for speech).
   A preset never picks the model: "Fetch models" asks the provider for its free model list. A save is checked with

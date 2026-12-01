@@ -1005,6 +1005,30 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
 
 
+def test_login_mode_shows_key_file_paths_to_admins_only(tmp_path, key_file):
+    """The same rule as the Server tab: in login mode a user who is not an admin never sees a server path."""
+    from news_digest.accounts import REAUTH_S
+
+    path, clock, client = login_sites(tmp_path, key_file)
+    user = client("user@example.com")
+    html = user.get("/settings/providers").text
+    assert str(key_file) not in html and str(tmp_path) not in html and str(path) not in html
+    assert "Key from <b>a key file</b>" in html  # the source without the path
+    handlers = user.app.app.state.handlers
+    form = handlers._provider_form(None, None, read_only="not_admin", admin=False)
+    assert not any(str(tmp_path) in v for v in form["values"].values())
+    assert not any(str(tmp_path) in v for v in form["placeholders"].values())
+    assert form["path"] is None and form["notes"] == {} and form["master_note"] is None
+
+    admin = client("admin@example.com")
+    html = admin.get("/settings/providers").text
+    assert f'Key file <b class="mono">{key_file}</b>' in html and "Key from <b>a key file</b>" not in html
+    assert form_of(html)["text.api_key_file"] == str(key_file)
+    clock.advance(REAUTH_S + 1)  # an admin without a recent password still sees them (read only)
+    html = admin.get("/settings/providers").text
+    assert f'Key file <b class="mono">{key_file}</b>' in html
+
+
 def test_the_server_tab_in_tailscale_mode(tmp_path, key_file):
     path, main, local = tailscale_sites(tmp_path, key_file)
     for site in (main, local):

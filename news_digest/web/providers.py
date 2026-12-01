@@ -669,6 +669,9 @@ def file_values(doc: Any) -> dict[str, str]:
     return {s.name(f): form_text(ce.get_value(doc, (*s.path, f.key))) for s, f in all_fields()}
 
 
+PATH_FIELDS = frozenset(s.name(f) for s, f in all_fields() if f.widget == "path")
+
+
 def placeholders(cfg: Config) -> dict[str, str]:
     """What applies to an empty field: the default, or for a task the [text] value."""
     out = {}
@@ -683,6 +686,11 @@ def safe_to_show(values: Mapping[str, str]) -> dict[str, str]:
     """Values to put in the form (from the file or a refused form), without any value that looks like a key
     (checked per line, for the models list)."""
     return {k: ("" if any(SECRET_VALUE.match(line) for line in v.splitlines()) else v) for k, v in values.items()}
+
+
+def without_paths(values: Mapping[str, str]) -> dict[str, str]:
+    """`values` with every file path field (the key files) emptied: in login mode only admins see server paths."""
+    return {k: "" if k in PATH_FIELDS else v for k, v in values.items()}
 
 
 def filled(values: Mapping[str, str]) -> set[str]:
