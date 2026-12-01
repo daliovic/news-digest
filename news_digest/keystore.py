@@ -451,7 +451,7 @@ def master_note(master_default: Path, data_dir: Path, environ: Mapping[str, str]
     if where.parent == data or data in where.parents:
         return (
             f"The master key {source.path} is in the data folder, so a copy of the data folder holds the saved keys "
-            "and the key that opens them. Move it out (docs/docker.md, \"Master key\")."
+            'and the key that opens them. Move it out (docs/docker.md, "Master key").'
         )
     return None
 
