@@ -1,0 +1,48 @@
+name: Bug report
+description: Something does not work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, do not open an issue: see SECURITY.md (private vulnerability reporting).
+        Never paste API keys, passwords, your profile or other personal data here.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `news-digest --version` (in Docker, `docker compose exec app news-digest --version`).
+      placeholder: news-digest 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: Install path
+      options:
+        - uv (uv tool install)
+        - Docker
+        - Docker with the Tailscale sidecar
+        - From a checkout (uv run)
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Steps to reproduce help a lot.
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of news-digest doctor
+      description: >-
+        `news-digest doctor` never prints a key, but check the output before you paste it and remove host names
+        or paths you want to keep private.
+      render: text
+  - type: textarea
+    id: more
+    attributes:
+      label: Anything else
+      description: Logs, the provider and model you use, screenshots. Remove keys and personal data first.
