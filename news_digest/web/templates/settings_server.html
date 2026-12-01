@@ -1,20 +1,26 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
 {% block tab %}
       <section aria-labelledby="server-h">
-        <div class="section-head"><h2 id="server-h">Server</h2></div>
-        <div class="card card-pad provider-fixed">
-          <div class="row-title">Server and data folder (read only)</div>
-          <div class="kv">
-            <span>Port <b>{{ cfg.server.port }}</b></span>
-            {% if cfg.server.remote_access == "tailscale" %}<span>Local port <b>{{ cfg.server.local_port }}</b></span>{% endif %}
-            <span>Remote access <b>{{ cfg.server.remote_access }}</b></span>
-            {% if cfg.server.allowed_logins %}<span>Allowed logins <b>{{ cfg.server.allowed_logins|join(", ") }}</b></span>{% endif %}
-            {% if cfg.server.hosts %}<span>Extra hosts <b>{{ cfg.server.hosts|join(", ") }}</b></span>{% endif %}
-            <span>Data folder <b>{{ cfg.data_dir }}</b></span>
-          </div>
-          <p class="help">Change these by hand in <span class="mono">{{ providers.path }}</span>, then restart the app.</p>
+        <div class="section-head"><h2 id="server-h">Server</h2><span class="count">read only</span></div>
+        {% if providers.restart %}<p class="notice warn" role="status" data-restart-note>{{ icon("circle-alert", "icon-sm") }}Restart the app to use the new {{ providers.restart|join(", ") }} from config.toml. Until then it keeps the values it started with.</p>{% endif %}
+        {% set s = cfg.server %}
+        <div class="card card-pad">
+          <dl class="facts">
+            <dt>Address</dt><dd class="mono">http://{{ s.bind }}:{{ s.port }}</dd>
+            <dt>Remote access</dt>
+            <dd>{% if s.remote_access == "tailscale" %}Tailscale: <span class="mono">tailscale serve</span> points to port {{ s.port }}. This computer also has <span class="mono">http://127.0.0.1:{{ s.local_port }}</span>, the only address that can change AI providers.
+              {% elif s.remote_access == "login" %}Own login, behind a reverse proxy. Each person signs in with an account.
+              {% else %}Off: only this computer can open the app.{% endif %}</dd>
+            {% if s.remote_access == "tailscale" %}<dt>Allowed logins</dt><dd>{{ s.allowed_logins|join(", ") if s.allowed_logins else "the tailnet owner" }}</dd>{% endif %}
+            {% if s.remote_access == "login" %}<dt>Users</dt><dd>Add and manage accounts with <span class="mono">news-digest user</span> (add, list, passwd, disable). Your own account: <a href="/account">Account</a>.</dd>{% endif %}
+            {% if s.hosts %}<dt>Extra hosts</dt><dd class="mono">{{ s.hosts|join(", ") }}</dd>{% endif %}
+            <dt>Data folder</dt><dd class="mono">{{ cfg.data_dir }}</dd>
+            <dt>Config file</dt><dd class="mono">{{ providers.path }}</dd>
+            <dt>Master key</dt><dd class="mono">{{ master_source }}</dd>
+          </dl>
+          <p class="help server-help">These change only in config.toml (or the environment, for the master key), then a restart.
+            For a full check of logins, keys, ports and folders, run <span class="mono">news-digest doctor</span>.</p>
         </div>
       </section>
 {% endblock %}

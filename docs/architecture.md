@@ -102,8 +102,8 @@ tests/
   items take feedback (forum and "Also happening" items have no buttons and are refused).
 - Settings: sources are saved only when they pass `parse_sources` (the rules a run uses), as written (formatting
   kept), by a temp file and rename. The profile must be non-empty; area ids that differ from `[digest] areas` give
-  a warning, not an error. The model list is `[text] models`; a saved model or window that is no longer valid
-  falls back to the config.
+  a warning, not an error. There is no model preference: a run uses `[text] model` unless the Run page picks
+  another of `[text] models`. A saved window or music that is no longer valid falls back to the config.
 - Provider form (`web/providers.py`, `config_edit.py`; spec section 3, "Edited in Settings"): a small field list
   per config table (`Section` with `Field`s: name, kind, label, choices) drives both the HTML and the parsing, so a
   new table (a `[tts.fallback]` provider, a `[source_finder]` provider) is one more `Section` plus its keys in

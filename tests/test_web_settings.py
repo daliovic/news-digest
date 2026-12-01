@@ -55,11 +55,13 @@ def digest(path: Path) -> str:
 PREFS = {
     "token": "tok",
     "window": "48h",
-    "model": "opus",
     "schedule_enabled": "on",
     "schedule_time": "07:30",
     "radio_auto": "on",
     "music": "music/krasnoshchok-news-breaking-news-607255.mp3",
+}
+MUTES = {
+    "token": "tok",
     "muted_sources": "Example Wire\n\n  example wire \nOther Feed",
     "muted_topics": "football\r\nroyal weddings",
 }
@@ -67,23 +69,64 @@ PREFS = {
 
 def test_save_preferences(site, data_dir):
     r = site.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/settings?saved=prefs")
+    assert r.status_code == 303 and r.headers["location"] == "/settings?saved=prefs"
     conn = connect(data_dir)
     try:
         p = load_prefs(conn, make_config(data_dir))
-        assert get_pref(conn, "model") == "opus"
+        assert get_pref(conn, "model") is None  # there is no model preference
     finally:
         conn.close()
-    assert (p.window, p.model, p.schedule_time) == ("48h", "opus", "07:30")
+    assert (p.window, p.schedule_time) == ("48h", "07:30")
     assert p.schedule_enabled and p.radio_auto
-    assert p.muted_sources == ("Example Wire", "Other Feed")
-    assert p.muted_topics == ("football", "royal weddings")
     assert p.music == "music/krasnoshchok-news-breaking-news-607255.mp3"
     html = site.get("/settings?saved=prefs").text
-    assert '<option value="music/krasnoshchok-news-breaking-news-607255.mp3" selected>' in html
     assert "Preferences saved" in html
-    assert "<option selected>opus</option>" in html and '<option value="48h" selected>' in html
-    assert 'name="schedule_enabled" checked' in html and 'value="07:30"' in html
+    assert '<option value="48h" selected>' in html
+    assert "data-schedule-switch checked" in html and 'value="07:30"' in html
+    assert 'id="model"' not in html and "muted_sources" not in html  # model is gone, mutes are on Feedback
+
+
+def test_a_model_field_is_ignored(site, data_dir):
+    site.post("/settings/prefs", data={**PREFS, "model": "opus"}, headers=FORM)
+    conn = connect(data_dir)
+    try:
+        assert get_pref(conn, "model") is None
+    finally:
+        conn.close()
+
+
+def test_general_save_keeps_the_mutes(site, data_dir):
+    site.post("/settings/mutes", data=MUTES, headers=FORM)
+    site.post("/settings/prefs", data=PREFS, headers=FORM)
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert p.muted_sources == ("Example Wire", "Other Feed") and p.muted_topics == ("football", "royal weddings")
+
+
+def test_save_mutes_on_the_feedback_tab(site, data_dir):
+    r = site.post("/settings/mutes", data=MUTES, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/settings/feedback?saved=mutes"
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert p.muted_sources == ("Example Wire", "Other Feed")
+    assert p.muted_topics == ("football", "royal weddings")
+    html = site.get("/settings/feedback?saved=mutes").text
+    assert "Muted sources and topics saved" in html
+    assert ">Example Wire\nOther Feed</textarea>" in html
+
+
+def test_bad_mutes_are_refused_and_shown_again(site, data_dir):
+    r = site.post("/settings/mutes", data={**MUTES, "muted_sources": "x" * 121}, headers=FORM)
+    assert r.status_code == 400
+    assert "Not saved" in r.text and "line 1 is longer than 120 characters" in r.text
+    assert 'id="feedback-h"' in r.text and "x" * 121 in r.text  # the Feedback tab, with what was typed
+    assert not (data_dir / db.DB_NAME).exists()
 
 
 def test_unchecked_boxes_turn_off(site, data_dir):
@@ -98,13 +141,28 @@ def test_unchecked_boxes_turn_off(site, data_dir):
     assert not p.schedule_enabled and not p.radio_auto
 
 
+def test_the_time_is_checked_only_when_the_daily_run_is_on(site, data_dir):
+    site.post("/settings/prefs", data=PREFS, headers=FORM)
+    off = {k: v for k, v in PREFS.items() if k != "schedule_enabled"}
+    for time in ("", "25:00"):
+        r = site.post("/settings/prefs", data={**off, "schedule_time": time}, headers=FORM, follow_redirects=False)
+        assert r.status_code == 303
+    conn = connect(data_dir)
+    try:
+        p = load_prefs(conn, make_config(data_dir))
+    finally:
+        conn.close()
+    assert not p.schedule_enabled and p.schedule_time == "07:30"  # the saved time is kept
+    html = site.get("/settings").text
+    assert "data-schedule-time" in html and " required" not in html.split('id="schedule_time"')[1].split(">")[0]
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        ({"model": "gpt-9"}, "Model: choose one of the models"),
         ({"window": "999h"}, "Time window"),
         ({"schedule_time": "25:00"}, "HH:MM"),
-        ({"muted_sources": "x" * 121}, "line 1 is longer than 120 characters"),
+        ({"schedule_time": ""}, "HH:MM"),
     ],
 )
 def test_bad_preferences_are_refused(site, data_dir, change, message):
@@ -114,22 +172,17 @@ def test_bad_preferences_are_refused(site, data_dir, change, message):
     assert not (data_dir / db.DB_NAME).exists()
 
 
-def test_model_choice_comes_from_text_models(site):
-    html = site.get("/settings").text
-    select = html[html.index('id="model"') : html.index("</select>", html.index('id="model"'))]
-    assert re.findall(r"<option[^>]*>([^<]+)</option>", select) == ["haiku", "sonnet", "opus"]
-    assert "<option selected>sonnet</option>" in select  # the config default until a pref is saved
-
-
-def test_a_saved_model_removed_from_config_falls_back(data_dir):
-    site, _ = client(make_config(data_dir))
-    site.post("/settings/prefs", data={**PREFS, "model": "opus"}, headers=FORM)
-    cfg = dataclasses.replace(
-        make_config(data_dir), text=dataclasses.replace(make_config(data_dir).text, models=("haiku", "sonnet"))
-    )
+def test_the_migration_removes_a_saved_model(data_dir):
+    path = data_dir / db.DB_NAME
+    conn = db.connect(path, [m for m in db.load_migrations() if m.version < 4])
+    try:
+        conn.execute("INSERT INTO prefs (key, value) VALUES ('model', '\"opus\"'), ('window', '\"48h\"')")
+        conn.commit()
+    finally:
+        conn.close()
     conn = connect(data_dir)
     try:
-        assert load_prefs(conn, cfg).model == "sonnet"
+        assert get_pref(conn, "model") is None and get_pref(conn, "window") == "48h"
     finally:
         conn.close()
 
@@ -424,18 +477,25 @@ def test_music_must_be_one_of_the_listed_tracks(site, data_dir):
     assert r.status_code == 400 and "Music: choose one of the listed tracks" in r.text
 
 
-def test_radio_off_notes_the_radio_fields_and_keeps_them(site, data_dir):
-    html = site.get("/settings").text  # make_config leaves [radio] enabled at its default, false
-    assert html.count("data-radio-off") == 2 and "Radio is off in config ([radio] enabled)" in html
-    assert 'name="radio_auto"' in html and 'name="music"' in html
-    r = site.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False)
-    assert r.status_code == 303
+def test_radio_off_hides_the_radio_fields_and_keeps_them(data_dir):
+    cfg = make_config(data_dir)  # make_config leaves [radio] enabled at its default, false
+    on = client(dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=True)))[0]
+    assert on.post("/settings/prefs", data=PREFS, headers=FORM, follow_redirects=False).status_code == 303
+    site = client(cfg)[0]
+    html = site.get("/settings").text
+    assert html.count("data-radio-off") == 1 and "Radio is off. To turn it on" in html
+    assert 'id="music"' not in html and 'type="checkbox" name="radio_auto"' not in html
+    # the form sends the saved radio choices back as hidden fields, so a save keeps them
+    hidden = dict(re.findall(r'<input type="hidden" name="(radio_auto|music)" value="([^"]*)">', html))
+    assert hidden == {"radio_auto": "on", "music": PREFS["music"]}
+    form = {"token": "tok", "window": "24h", "schedule_time": "07:30", **hidden}
+    assert site.post("/settings/prefs", data=form, headers=FORM, follow_redirects=False).status_code == 303
     conn = connect(data_dir)
     try:
-        p = load_prefs(conn, make_config(data_dir))
+        p = load_prefs(conn, cfg)
     finally:
         conn.close()
-    assert p.radio_auto and p.music == PREFS["music"]
+    assert p.radio_auto and p.music == PREFS["music"] and p.window == "24h"
 
 
 def test_radio_on_has_no_off_note(data_dir):

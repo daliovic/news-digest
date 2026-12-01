@@ -108,6 +108,15 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Settings > General, Feedback and Server have their final content. General: the window and the daily run (the
+  time shows only while the daily run is on, and is checked only then), the radio choices (replaced by one line
+  that says how to turn radio on when it is off; the saved choices are kept), and the theme in its own card. The
+  muted sources and topics moved to Feedback (`POST /settings/mutes`), next to recent feedback. Server lists the
+  address, remote access in words, users (login mode), data folder, config file, master key source, the restart
+  notice and a pointer to `news-digest doctor`.
+- The Preferences "Model" is gone: a run uses `[text] model` (set with the providers) unless the Run page picks
+  another of `[text] models` for that run. Before, a saved model silently won over a new `[text] model`. Migration
+  0004 removes the saved value.
 - Settings is split into six pages with a tab bar: General (`/settings`), Profile, Sources, Feedback, AI providers
   and Server (`/settings/<tab>`). The forms and their fields did not change; a save returns to its tab, and old
   links like `/settings#providers-h` go to the right tab.

@@ -108,6 +108,7 @@ RESOLVED_JOBS = 10  # jobs searched for the model the Claude CLI resolved (Fetch
 MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {
     "prefs": "Preferences saved",
+    "mutes": "Muted sources and topics saved; the next run uses them",
     "profile": "Profile saved",
     "sources": "Sources saved",
     "providers": "Providers saved and in use (a running job keeps the config it started with)",
@@ -165,6 +166,7 @@ SETTINGS_TAB_IDS = {t.id for t in SETTINGS_TABS}
 # The tab that shows a refused form again.
 FORM_TABS = {
     "prefs": "general",
+    "mutes": "feedback",
     "profile": "profile",
     "sources": "sources",
     "proposals": "sources",
@@ -426,6 +428,7 @@ class App:
             status=status,
             settings_tabs=SETTINGS_TABS,
             settings_tab=tab,
+            master_source=keystore.master_source(keystore.default_master_path(self.cfg.path)).describe(),
             cfg=self.cfg,
             prefs=current,
             profile=profile_text,
@@ -663,13 +666,30 @@ class App:
     async def save_prefs(self, request: Request) -> Response:
         form = await _form(request)
         windows = tuple(value for value, _ in window_choices(self.cfg.digest.window))
-        prefs, errors = st.parse_prefs(form, self.cfg, windows)
+        current = self._current_prefs()
+        prefs, errors = st.parse_prefs(form, self.cfg, windows, current)
         if prefs is None:
-            submitted = _submitted_prefs(form, self._current_prefs())
+            submitted = _submitted_prefs(form, current)
             return self._settings_page(request, status=400, form="prefs", errors=tuple(errors), prefs=submitted)
         with self._db() as conn:
             prefs_store.save_prefs(conn, prefs)
         return RedirectResponse("/settings?saved=prefs", status_code=303)
+
+    async def save_mutes(self, request: Request) -> Response:
+        """The muted sources and topics (Settings > Feedback)."""
+        form = await _form(request)
+        sources, topics, errors = st.parse_mutes(form)
+        if errors:
+            current = self._current_prefs()
+            submitted = dataclasses.replace(
+                current,
+                muted_sources=_form_lines(form, "muted_sources"),
+                muted_topics=_form_lines(form, "muted_topics"),
+            )
+            return self._settings_page(request, status=400, form="mutes", errors=tuple(errors), prefs=submitted)
+        with self._db() as conn:
+            prefs_store.save_mutes(conn, sources, topics)
+        return RedirectResponse("/settings/feedback?saved=mutes", status_code=303)
 
     async def save_profile(self, request: Request) -> Response:
         text = _field(await _form(request), "profile")
@@ -1310,19 +1330,22 @@ def _submitted_prefs(form: dict[str, list[str]], current: prefs_store.Prefs) -> 
         values = form.get(name) or []
         return values[0] if len(values) == 1 else default
 
-    def lines(name: str) -> tuple[str, ...]:
-        return tuple(x for x in one(name, "").splitlines() if x.strip())
-
     return prefs_store.Prefs(
         window=one("window", current.window),
-        model=one("model", current.model),
         schedule_enabled=one("schedule_enabled", "") == "on",
         schedule_time=one("schedule_time", current.schedule_time),
         radio_auto=one("radio_auto", "") == "on",
         music=one("music", current.music),
-        muted_sources=lines("muted_sources"),
-        muted_topics=lines("muted_topics"),
+        muted_sources=current.muted_sources,
+        muted_topics=current.muted_topics,
     )
+
+
+def _form_lines(form: dict[str, list[str]], name: str) -> tuple[str, ...]:
+    """A refused textarea's lines as shown again (only displayed, never saved)."""
+    values = form.get(name) or []
+    text = values[0] if len(values) == 1 else ""
+    return tuple(x for x in text.splitlines() if x.strip())
 
 
 def _done_count(digest: views.Digest, state: dict) -> int:
@@ -1416,6 +1439,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings", handlers.settings),
         Route("/settings/{tab}", handlers.settings),
         Route("/settings/prefs", handlers.save_prefs, methods=["POST"]),
+        Route("/settings/mutes", handlers.save_mutes, methods=["POST"]),
         Route("/settings/profile", handlers.save_profile, methods=["POST"]),
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
         Route("/settings/providers", handlers.save_providers, methods=["POST"]),

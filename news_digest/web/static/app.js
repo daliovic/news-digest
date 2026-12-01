@@ -116,6 +116,18 @@
   });
   document.addEventListener("DOMContentLoaded", syncThemeSelect);
 
+  // Settings > General: the daily run time shows only while the switch is on (without JS it stays visible; the
+  // server checks the time only when the daily run is on).
+  function syncSchedule() {
+    var box = document.querySelector("[data-schedule-switch]");
+    var time = document.querySelector("[data-schedule-time]");
+    if (box && time) time.hidden = !box.checked;
+  }
+  document.addEventListener("change", function (event) {
+    if (event.target.matches("[data-schedule-switch]")) syncSchedule();
+  });
+  document.addEventListener("DOMContentLoaded", syncSchedule);
+
   // ---- writes ---------------------------------------------------------------------------------------
   function token() {
     var meta = document.querySelector('meta[name="nd-token"]');

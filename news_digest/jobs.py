@@ -607,7 +607,8 @@ class JobRunner:
         return self.saved_prefs().window
 
     def default_model(self) -> str:
-        return self.saved_prefs().model
+        """The model of a run that names none: `[text] model` (there is no model preference)."""
+        return self.cfg.text.model
 
     # --- inside
 
@@ -711,14 +712,14 @@ class JobRunner:
         return jobs
 
     def _digest_options(self, window: str | None, model: str | None) -> tuple[int, str]:
-        """Window and model of a run: the request's, else the saved prefs (which fall back to config)."""
-        saved = self.saved_prefs() if window is None or model is None else None
+        """Window and model of a run: the request's, else the saved window (which falls back to config) and
+        `[text] model`."""
         if window is None:
-            window = saved.window
+            window = self.saved_prefs().window
         elif check_window(window) is not None:
             raise JobError(f"window {window!r} {check_window(window)}", 400)
         if model is None:
-            model = saved.model
+            model = self.cfg.text.model
         elif model not in self.cfg.text.models:
             raise JobError(f"model {model!r} is not one of [text] models", 400)
         return window_hours(window), model
