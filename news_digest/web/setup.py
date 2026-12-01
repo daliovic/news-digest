@@ -59,8 +59,9 @@ def in_container(environ: Mapping[str, str] | None = None) -> bool:
 def setup_state(
     cfg: Config,
     environ: Mapping[str, str] | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> SetupState:
+    which = which or shutil.which
     sources = None if (cfg.data_dir / "sources.json").exists() else "No sources.json in the data folder yet"
     return SetupState(_profile_problem(cfg.data_dir / "profile.md"), sources, _provider_problem(cfg, environ, which))
 

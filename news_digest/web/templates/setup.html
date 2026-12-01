@@ -40,8 +40,9 @@
           <div class="field">
             <label for="setup-example">Example profile and sources</label>
             <select class="select" id="setup-example" name="example">
-              {% for id, label, about in examples %}<option value="{{ id }}"{% if id == example %} selected{% endif %}>{{ label }}: {{ about }}</option>{% endfor %}
+              {% for id, label, about in examples %}<option value="{{ id }}"{% if id == example %} selected{% endif %}>{{ label }}</option>{% endfor %}
             </select>
+            <span class="help">{% for id, label, about in examples %}{{ label }}: {{ about }} {% endfor %}</span>
             <span class="help">Copies <span class="mono">profile.md</span> and <span class="mono">sources.json</span> into the data folder. A file that is already there is kept, never replaced.</span>
           </div>
           {% if copied %}<ul class="help" data-copied>{% for line in copied %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
