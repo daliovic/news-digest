@@ -1,6 +1,6 @@
 # Research: direct feeds to replace Google News sources
 
-Checked on 2026-11-28, between about 20:00 and 20:30 UTC, from Daly's machine (WSL). Part of plan T1.2. Research
+Checked on 2026-11-28, between about 20:00 and 20:30 UTC, from Daly's machine (WSL). Research
 only, no app code.
 
 Spec section 1 says Google News links are not resolved. So the Tunisia example sources should use direct publisher
