@@ -36,4 +36,11 @@ only).
 - Update the docs (`docs/`, `CHANGELOG.md`) when behavior changes.
 - Describe what you changed and how you tested it.
 
+## Releases (maintainer)
+
+A version tag `v<version>` must match `news_digest.__version__`. CI then pushes the Docker image to
+`ghcr.io/daliovic/news-digest`. The first time, the package starts private: make it public once (GitHub >
+Packages > news-digest > Package settings > Change visibility). Until then, `docker compose pull` fails with
+`error from registry: denied`.
+
 By contributing, you agree that your work is under the MIT License of this project (see `LICENSE`).

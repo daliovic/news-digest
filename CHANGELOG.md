@@ -8,6 +8,12 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- A README for people new to the app: what it is, three install paths (uv, Docker with compose, Docker with a
+  Tailscale sidecar), the first run, the costs to expect and the providers. The long reference sections moved to
+  [docs/providers.md](docs/providers.md), [docs/radio.md](docs/radio.md),
+  [docs/source-finder.md](docs/source-finder.md) and [docs/remote-access.md](docs/remote-access.md). The Tailscale
+  sidecar files are in `deploy/tailscale/`.
+
 - Docker image, the install path for a server: `Dockerfile` (Python 3.12 slim, ffmpeg, the app with `[radio]` from
   `uv.lock`, non-root user 10001, one `/data` volume for the config and the data, a health check on `/healthz`),
   `compose.yaml` (port on `127.0.0.1` only, `restart: unless-stopped`, key files mounted read only at
