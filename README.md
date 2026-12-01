@@ -24,15 +24,18 @@ uv installs Python 3.12 or newer when needed.
 
 ```sh
 uv tool install "news-digest[radio] @ git+https://github.com/daliovic/news-digest"
-news-digest init --examples generic     # or --examples tunisia
+news-digest init                        # the generic examples; --examples tunisia for the Tunisia set
 news-digest doctor                      # checks the config, keys, models, ffmpeg, the data folder and ports (no quota)
 news-digest serve                       # open http://127.0.0.1:8765
 news-digest install-service             # optional: shows a systemd user unit; add --yes --enable to write and start it
 ```
 
 - `init` writes `~/.config/news-digest/config.toml` and copies an example profile and sources into the data
-  folder. It never overwrites a file. `generic` gives a profile to fill in and international feeds, with the
-  radio off; `tunisia` gives the author's profile and Tunisia feeds, with an Arabic radio turned on.
+  folder. It never overwrites a file. `generic` (the default, and what `init` uses without a terminal) gives a
+  profile to fill in and international feeds, with the radio off; `tunisia` gives a profile for someone in Tunisia
+  and Tunisian feeds, with an Arabic radio turned on. In a terminal, `init` asks which one (Enter: generic).
+- The config starts with OpenRouter as the text provider and no model: the setup page asks for the key and a
+  model (see "First run"). Until a model is set, `news-digest doctor` fails on it and no digest runs.
 - `[radio]` adds numpy. ffmpeg comes from your OS (for example `sudo apt install ffmpeg`).
 - `news-digest install-service --yes --enable` writes the systemd user unit and starts the service. To keep it
   running after you log out, run `loginctl enable-linger $USER` once.
@@ -41,7 +44,8 @@ news-digest install-service             # optional: shows a systemd user unit; a
 - Other commands: `news-digest run` makes one digest now (for cron), and `news-digest radio <run_id>` makes the
   episode of a run (it shows the cost estimate and asks first). Every command has `--help`. Use
   `news-digest --config <path> <command>` for another config file.
-- This install can also use `claude_cli` (your Claude Code login) as the text model. The Docker image cannot.
+- This install can also use `claude_cli` (your Claude Code login) as the text model: the example config has it
+  as a commented block under `[text]`. The Docker image cannot.
 
 ### B. Docker (server)
 

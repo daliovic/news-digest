@@ -41,7 +41,7 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--examples",
         choices=sorted(EXAMPLE_SETS),
-        help="which example profile and sources to copy (asked when not given)",
+        help="which example profile and sources to copy (default: asked in a terminal, else generic)",
     )
     init.add_argument(
         "--docker",
@@ -339,8 +339,8 @@ EXAMPLE_CHOICES = {
 EXAMPLE_PROMPT = (
     "Which example profile and sources?\n"
     "  1) generic: a profile to fill in, and international feeds\n"
-    "  2) tunisia: Daly's profile and Tunisia feeds\n"
-    "Choose 1 or 2: "
+    "  2) tunisia: a profile for someone in Tunisia, with Tunisian and regional feeds\n"
+    "Choose 1 or 2 (Enter: 1): "
 )
 
 
@@ -366,15 +366,13 @@ def cmd_init(
             return 2
     if choice is None:
         if not (sys.stdin.isatty() if interactive is None else interactive):
-            print(
-                "news-digest init: choose the examples with --examples generic or --examples tunisia", file=sys.stderr
-            )
-            return 2
-        try:
-            answer = ask(EXAMPLE_PROMPT).strip().lower()
-        except EOFError:
-            answer = ""
-        choice = EXAMPLE_CHOICES.get(answer, answer)
+            answer = ""  # no terminal to ask in (a script, a pipe): the generic set
+        else:
+            try:
+                answer = ask(EXAMPLE_PROMPT).strip().lower()
+            except EOFError:
+                answer = ""
+        choice = EXAMPLE_CHOICES.get(answer or "1", answer)
         if choice not in EXAMPLE_SETS:
             print(f"news-digest init: unknown choice {answer!r}; nothing was written", file=sys.stderr)
             return 2
@@ -400,8 +398,8 @@ def cmd_init(
             if not free(port):
                 print(f"\nNote: {busy_hint(key, port, free, avoid=taken)}.")
     print(
-        "\nNext: check timezone, [text] (method and model) and [radio] in the config, then run "
-        "`news-digest doctor` and `news-digest serve`."
+        "\nNext: run `news-digest serve` and open the setup page for the API key and a model (or set [text] in the "
+        "config), check timezone and [radio], then run `news-digest doctor`."
     )
     return 0
 
@@ -412,9 +410,9 @@ Next steps (details in docs/docker.md):
        docker compose exec app news-digest user add --email you@example.com --admin
   2. In {config}, [server]: add the public name the browser uses to hosts (for example "news.example.com"),
      and the reverse proxy's address or network to trusted_proxies.
-  3. Set [text] to an API method (openai_compat or anthropic_compat): claude_cli and codex_cli do not work in the
-     image. Put each key in a file of the secrets folder (mounted read only at /run/secrets) and point
-     api_key_file at it, for example "/run/secrets/openrouter-api-key".
+  3. [text] starts as OpenRouter with no model: set its key and a model on the setup page, or in the config with
+     another API method (claude_cli and codex_cli do not work in the image). For a key file, put it in the secrets
+     folder (mounted read only at /run/secrets) and point api_key_file at it, like "/run/secrets/openrouter-api-key".
   4. Restart and check: docker compose restart app, then docker compose exec app news-digest doctor"""
 
 

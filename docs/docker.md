@@ -66,8 +66,10 @@ Then:
 
 2. Edit `[server]` in the config: `hosts` (the public name the browser uses) and `trusted_proxies` (the reverse
    proxy's address). The sections below give the values for each setup.
-3. Set `[text]` (and `[tts]` if you want the radio) to an API method, with a key file in `/run/secrets` (see
-   "Keys" below). An admin can also set the providers in the browser, in Settings > AI providers.
+3. `[text]` starts as OpenRouter with no model. Set its key and a model, or another API method, with a key file in
+   `/run/secrets` (see "Keys" below), and `[tts]` too if you want the radio. An admin can also do this in the
+   browser, on the setup page or in Settings > AI providers. Until `[text]` has a model, `doctor` fails on it and
+   no digest runs.
 4. Restart and check:
 
    ```sh

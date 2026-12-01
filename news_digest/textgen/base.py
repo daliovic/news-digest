@@ -22,7 +22,7 @@ from typing import Any, Protocol
 
 import jsonschema
 
-from news_digest.config import API_TEXT_METHODS, PRICES_MAX_AGE_DAYS, TextConfig
+from news_digest.config import API_TEXT_METHODS, PRICES_MAX_AGE_DAYS, TextConfig, no_model_message
 
 MAX_ATTEMPTS = 2  # the first try and one retry with the error list
 MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
@@ -220,11 +220,14 @@ def generate(
 
     `web_search` gives the model its provider's web search tool; only a task marked `web_search=True` may get it
     (a ValueError otherwise). Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes
-    adapter errors (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry.
+    adapter errors (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry. A config with no
+    model (an API method without a `model` line) is a ConfigError before any call.
     """
     spec = task if isinstance(task, Task) else get_task(task)
     if web_search is not None and not spec.web_search:
         raise ValueError(f"task {spec.name} may not use web search")
+    if cfg.model is None:
+        raise ConfigError(no_model_message(f"the {spec.name} task", cfg.method))
     if adapter is None:
         adapter = adapter_for(cfg)
     system = spec.system(inputs)

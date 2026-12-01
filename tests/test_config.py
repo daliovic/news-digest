@@ -45,12 +45,15 @@ def one_error(tmp_path: Path, body: str) -> str:
 def test_example_config_loads(fake_home):
     cfg = load_config_file(EXAMPLE)
     assert cfg.data_dir == fake_home / ".local/share/news-digest"
-    assert cfg.timezone == "Africa/Tunis"
+    assert cfg.timezone == "UTC"
     assert cfg.server.port == 8765 and cfg.server.local_port == 8766
     assert [a.id for a in cfg.digest.areas] == ["money", "security", "work", "life"]
     assert cfg.digest.window_hours == 24
-    assert cfg.text.method == "claude_cli" and cfg.text.models == ("haiku", "sonnet", "opus")
-    assert cfg.radio.language == "ar" and cfg.radio.script_rules == "msa-tunisia"
+    assert cfg.text.method == "openai_compat" and cfg.text.base_url == "https://openrouter.ai/api/v1"
+    assert cfg.text.model is None and cfg.text.models == ()  # no default: the setup page asks for one
+    assert cfg.text.api_key_file == fake_home / ".config/openrouter/api-key"
+    assert cfg.radio.enabled is False
+    assert cfg.radio.language == "en" and cfg.radio.script_rules == "plain"
     assert cfg.radio.music == "music/nastelbom-breaking-news-news-629327.mp3"
     assert cfg.radio.min_diacritics_ratio == 0.6
     assert cfg.tts.api_key_file == fake_home / ".config/gemini/api-key"
@@ -130,11 +133,55 @@ def test_window_in_days(tmp_path):
 def test_task_override_merges_with_text(tmp_path):
     cfg = load_config_file(EXAMPLE)
     radio = cfg.text_for("radio_script")
-    assert radio.model == "opus" and radio.max_output_tokens == 16000
-    assert radio.method == "claude_cli" and radio.timeout_s == 600
+    assert radio.max_output_tokens == 16000 and radio.model is None  # the [text] model, not set yet
+    assert radio.method == "openai_compat" and radio.timeout_s == 600
     assert cfg.text_for("digest") is cfg.text
     with pytest.raises(ValueError):
         cfg.text_for("nope")
+
+
+API = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+
+
+def test_an_api_method_without_a_model_has_no_model(tmp_path):
+    """The defaults are Claude Code aliases: an API method never gets one, and the config still loads."""
+    cfg = load_config_file(write(tmp_path, API))
+    assert cfg.text.model is None and cfg.text.models == () and cfg.warnings == ()
+    assert cfg.text_for("digest").model is None
+    cfg = load_config_file(write(tmp_path, API + 'model = "a/b"\n'))
+    assert cfg.text.model == "a/b" and cfg.text.models == ("a/b",)
+
+
+def test_models_without_a_model_is_an_error(tmp_path):
+    """The run page would offer the listed models while doctor and the daily run refuse the missing default."""
+    error = one_error(tmp_path, API + 'models = ["a/b"]\n')
+    assert "text.model: is required when models is set" in error
+
+
+def test_a_cli_task_or_finder_under_an_api_text_without_a_model_gets_the_cli_default(tmp_path):
+    body = API + '[text.tasks.radio_script]\nmethod = "claude_cli"\n[source_finder]\nmethod = "claude_cli"\n'
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.model is None
+    radio = cfg.text_for("radio_script")
+    assert (radio.method, radio.model) == ("claude_cli", "haiku")
+    assert cfg.source_finder.text.model == "sonnet"  # the finder's own default
+    codex = load_config_file(write(tmp_path, API + '[text.tasks.digest]\nmethod = "codex_cli"\n'))
+    assert codex.text_for("digest").model == "haiku"
+
+
+def test_a_cli_method_keeps_the_default_model(tmp_path):
+    cfg = load_config_file(write(tmp_path, '[text]\nmethod = "claude_cli"\n'))
+    assert cfg.text.model == "haiku" and cfg.text.models == ("haiku",)
+
+
+def test_a_task_or_the_finder_on_an_api_method_gets_no_claude_model(tmp_path):
+    body = '[text.tasks.radio_script]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+    body += '[source_finder]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.model == "haiku" and cfg.text_for("radio_script").model is None
+    assert cfg.source_finder.text.model is None and cfg.source_finder.text.models == ()
+    same = load_config_file(write(tmp_path, API + 'model = "a/b"\n[text.tasks.digest]\ntimeout_s = 60\n'))
+    assert same.text_for("digest").model == "a/b"  # same method: the [text] model is kept
 
 
 def test_token_param_default_and_task_override(tmp_path):

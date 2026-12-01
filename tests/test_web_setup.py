@@ -36,7 +36,7 @@ def clean_env(monkeypatch, tmp_path):
 
 
 def example_config(tmp_path: Path, server: str = "port = 18795") -> Path:
-    """The example config of `init` (claude_cli), with a data folder in tmp_path."""
+    """The example config of `init` (OpenRouter, no model yet), with a data folder in tmp_path."""
     text = (examples_dir() / "config.example.toml").read_text()
     text = text.replace('data_dir = "~/.local/share/news-digest"', f'data_dir = "{tmp_path / "data"}"')
     start, end = text.index("[server]\n"), text.index("[digest]")
@@ -76,14 +76,18 @@ def provider(client, preset="openrouter", key="", **extra):
 
 def test_home_sends_a_new_install_to_setup_and_a_ready_one_home(tmp_path, monkeypatch):
     path = example_config(tmp_path)
-    client, _ = site(path, claude=True, monkeypatch=monkeypatch)
+    client, _ = site(path, monkeypatch=monkeypatch)
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/setup"  # no profile, no sources
     init.copy_examples(tmp_path / "data", "generic", examples_dir())
+    assert client.get("/", follow_redirects=False).headers["location"] == "/setup"  # no key file yet
+    key = tmp_path / "home" / ".config" / "openrouter" / "api-key"
+    key.parent.mkdir(parents=True)
+    key.write_text("not-a-real-key\n")
+    assert client.get("/", follow_redirects=False).headers["location"] == "/setup"  # no model yet
+    path.write_text(path.read_text().replace('# model = "provider/model-id"', 'model = "some/model"', 1))
     r = client.get("/", follow_redirects=False)
     assert r.status_code == 200 and "No digest yet" in r.text and 'href="/setup"' in r.text
-    monkeypatch.setattr(su.shutil, "which", lambda name: None)  # claude_cli without the claude command
-    assert client.get("/", follow_redirects=False).headers["location"] == "/setup"
 
 
 def test_home_never_redirects_once_a_digest_exists(tmp_path):
@@ -102,17 +106,27 @@ def test_setup_state_rules(tmp_path, monkeypatch):
     data.mkdir()
     cfg = load_config_file(path)
     state = su.setup_state(cfg, {}, lambda name: None)
-    assert state.profile and state.sources and "claude command is not installed" in state.provider
+    assert state.profile and state.sources and state.provider.startswith("No key file at ")
     (data / "profile.md").write_text("  \n")
     (data / "sources.json").write_text("{}")
-    state = su.setup_state(cfg, {}, lambda name: "/usr/bin/claude")
-    assert state.profile == "profile.md is empty" and state.sources is None and state.provider is None
-    assert "Docker image has no claude" in su.setup_state(cfg, {ENV_IN_CONTAINER: "1"}, lambda n: "/x").provider
+    key = tmp_path / "home" / ".config" / "openrouter" / "api-key"
+    key.parent.mkdir(parents=True)
+    key.write_text("not-a-real-key\n")
+    state = su.setup_state(cfg, {})
+    assert state.profile == "profile.md is empty" and state.sources is None
+    assert state.provider == "Pick a model from the provider's list (step 3)"
 
-    api = path.read_text().replace(
-        'method = "claude_cli"', 'method = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"', 1
-    )
-    path.write_text(api.replace("[text]\n", '[text]\napi_key_name = "text"\napi_key_env = "MY_KEY"\n', 1))
+    cli = path.parent / "cli.toml"
+    cli.write_text(f'data_dir = "{data}"\n[text]\nmethod = "claude_cli"\n')
+    cli.chmod(0o600)
+    cli_cfg = load_config_file(cli)
+    assert "claude command is not installed" in su.setup_state(cli_cfg, {}, lambda name: None).provider
+    assert su.setup_state(cli_cfg, {}, lambda name: "/usr/bin/claude").provider is None  # a CLI needs no model
+    assert "Docker image has no claude" in su.setup_state(cli_cfg, {ENV_IN_CONTAINER: "1"}, lambda n: "/x").provider
+
+    api = path.read_text().replace('# model = "provider/model-id"', 'model = "some/model"', 1)
+    api = api.replace('api_key_file = "~/.config/openrouter/api-key"', 'api_key_name = "text"', 1)
+    path.write_text(api.replace("[text]\n", '[text]\napi_key_env = "MY_KEY"\n', 1))
     cfg = load_config_file(path)
     assert su.setup_state(cfg, {}).provider == "No API key saved yet"
     assert su.setup_state(cfg, {"MY_KEY": "x"}).provider is None  # the variable wins
@@ -170,8 +184,8 @@ def test_provider_with_a_typed_key_is_saved_encrypted_and_never_shown(tmp_path, 
     assert (path.parent / "master.key").is_file()  # next to the config, outside the data folder
     page = client.get("/setup").text
     assert "A key is saved for https://openrouter.ai:443" in page and 'value=""' in page
-    # a new provider: the old model ("haiku") is removed, and setup is not done until step 3 saves one
-    assert "model =" not in path.read_text().split("[text]")[1].split("[")[0]
+    # setup is not done until step 3 saves a model
+    assert not re.search(r"^model =", path.read_text().split("[text]\n")[1].split("\n[")[0], re.MULTILINE)
     assert su.setup_state(handlers.cfg, {}).provider == "Pick a model from the provider's list (step 3)"
     assert "data-run-link" not in page and client.get("/", follow_redirects=False).status_code == 303
     for text in (page, caplog.text, (tmp_path / "data" / "keys.json").read_text()):
@@ -322,7 +336,7 @@ def test_docker_layout_with_init_docker(tmp_path, monkeypatch):
     cfg = report.config
     assert cfg.data_dir == data and (data / "profile.md").is_file()
     state = su.setup_state(cfg)
-    assert state.profile is None and "Docker image has no claude" in state.provider
+    assert state.profile is None and state.provider.startswith("No key file at ")
     text = (data / "config.toml").read_text().replace("hosts = []", 'hosts = ["news.example.com"]')
     (data / "config.toml").write_text(text)
     from news_digest.accounts import Accounts
@@ -384,3 +398,36 @@ def test_same_provider_keeps_the_model_and_a_failed_list_keeps_the_other_models(
     assert 'models = ["my/model", "a", "b", "c"]' in path.read_text()
     r = provider(client, preset="local", preset_url="http://localhost:11434/v1")  # same server: model kept
     assert r.status_code == 303 and 'model = "my/model"' in path.read_text()
+
+
+# --- pages and lists without a [text] model ---------------------------------------------------------------------
+
+FINDER_NO_MODEL = '\n[source_finder]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+
+
+def test_pages_say_not_set_when_there_is_no_model(tmp_path, monkeypatch):
+    path = example_config(tmp_path)  # OpenRouter, no model
+    path.write_text(path.read_text() + FINDER_NO_MODEL)
+    client, handlers = site(path, monkeypatch=monkeypatch)
+    init.copy_examples(tmp_path / "data", "generic", examples_dir())
+    assert handlers.cfg.text.model is None and handlers.cfg.source_finder.text.model is None
+    pages = {
+        "/settings/providers": "Model <b>not set</b>",
+        "/setup": "model <b>not set</b>",
+        "/settings/sources/find": "model <strong>not set</strong>",
+    }
+    for url, shown in pages.items():
+        html = client.get(url).text
+        assert shown in html, url
+        assert ">None<" not in html and 'value="None"' not in html, url
+    assert client.get("/settings/providers").text.count("Model <b>not set</b>") == 2  # [text] and the finder
+
+
+def test_model_lists_name_no_model_for_a_block_without_one(tmp_path):
+    path = example_config(tmp_path)
+    path.write_text(path.read_text() + FINDER_NO_MODEL)
+    cfg = load_config_file(path)
+    for section in ("text", "text.tasks.radio_script", "source_finder"):
+        target, models = ml.section_target(cfg, section)
+        assert models == (), section
+        assert target.method == "openai_compat"

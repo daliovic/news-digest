@@ -40,6 +40,7 @@ from news_digest.config import (
     TextConfig,
     TtsConfig,
     load_config,
+    no_model_message,
 )
 from news_digest.ports import port_free
 from news_digest.profile import missing_areas
@@ -363,6 +364,9 @@ def _check_text(cfg: Config, p: Probes) -> list[Check]:
     container = in_container(p)
     for where, tc in _text_configs(cfg):
         name = f"{where} ({tc.method})"
+        inherited = where != "text" and tc.method == cfg.text.method and cfg.text.model is None
+        if tc.model is None and not inherited:  # a task on the [text] method without a model: [text] says it
+            out.append(Check(FAIL, f"{where} model", no_model_message(f"[{where}]", tc.method)))
         if container and tc.method in CLI_METHODS:
             out.append(Check(FAIL, name, IN_IMAGE.format(method=tc.method)))
             continue
@@ -392,6 +396,9 @@ def _check_text(cfg: Config, p: Probes) -> list[Check]:
         else:
             out.append(Check(FAIL, name, f"the text method {tc.method} is not available in this version yet"))
     finder = cfg.source_finder.text
+    if finder.model is None:
+        message = no_model_message("[source_finder]", finder.method)
+        out.append(Check(WARN, "source_finder model", f"Find sources will not work: {message}"))
     if container and finder.method in CLI_METHODS:
         out.append(
             Check(

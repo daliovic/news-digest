@@ -20,7 +20,7 @@
       <section class="card card-pad" aria-labelledby="sent-h">
         <div class="card-head"><span class="icon-tile">{{ icon("info") }}</span><h2 id="sent-h">What is sent</h2></div>
         <ul class="estimate">
-          <li>Provider <strong>{{ finder.text.method }}</strong> · model <strong>{{ finder.text.model }}</strong>, with its web search tool and no other tool</li>
+          <li>Provider <strong>{{ finder.text.method }}</strong> · model <strong>{{ finder.text.model or "not set" }}</strong>, with its web search tool and no other tool</li>
           <li>Your profile, your decision areas and the sections of sources.json</li>
           <li>The URLs of your current sources and of {{ known_proposals }} earlier proposal{{ "s" if known_proposals != 1 }}, so they are not proposed again</li>
           <li>At most {{ finder.max_candidates }} feeds are asked for; each needs {{ finder.min_recent_items }} items in the last 14 days</li>

@@ -62,7 +62,7 @@
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="{{ sha_field }}" value="{{ sha }}">
           {{ form_errors("provider") }}
-          <p class="help">Now: <b>{{ text.method }}</b>{% if text.base_url %} at <span class="mono">{{ text.base_url }}</span>{% endif %}, model <b>{{ text.model }}</b>.</p>
+          <p class="help">Now: <b>{{ text.method }}</b>{% if text.base_url %} at <span class="mono">{{ text.base_url }}</span>{% endif %}, model <b>{{ text.model or "not set" }}</b>.</p>
           {% if locked == "tailscale" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Set the provider from this machine (http://127.0.0.1:{{ local_port }}/setup): a changed server and key could send a key to another server.</p>
           {% elif locked == "not_admin" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can set the provider.</p>
           {% elif locked == "confirm" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/setup%23provider-h">confirm your password</a>: a changed server and key could send a key to another server.</p>{% endif %}
@@ -133,7 +133,7 @@
               </select>
               <span class="help">{{ check.models|length }} models from {{ check.source }}.{% if check.note %} Note: {{ check.note }}.{% endif %}</span>
               {% else %}
-              <input class="input mono" id="setup-model" name="model" type="text" value="{{ text.model }}" spellcheck="false" autocomplete="off"{% if locked %} disabled{% endif %}>
+              <input class="input mono" id="setup-model" name="model" type="text" value="{{ text.model or '' }}" spellcheck="false" autocomplete="off"{% if locked %} disabled{% endif %}>
               <span class="warn">{{ icon("circle-alert", "icon-sm") }}The model list could not be fetched ({{ check.list_error }}). Type the model id from your provider's page.</span>
               {% endif %}
             </div>

@@ -14,8 +14,13 @@ server.
 - Three install paths: `uv tool install` (laptop, WSL), a Docker image with `compose.yaml` (server), and Docker
   with a Tailscale sidecar (`deploy/tailscale/`). See the README and [docs/docker.md](docs/docker.md).
 - `news-digest init` writes `config.toml` and copies an example profile and sources: the generic set (a profile to
-  fill in, international feeds, radio off) or the Tunisia set (`--examples tunisia`, Arabic radio on). It never
+  fill in, international feeds, radio off) or the Tunisia set (`--examples tunisia`, Arabic radio on). Generic is
+  the default: in a terminal `init` asks (Enter picks generic), and without one it uses generic. It never
   overwrites a file, and the config gets the system time zone.
+- The example config is generic: time zone UTC until `init` writes the system one, radio off, and OpenRouter as
+  the text provider with no model (`claude_cli` is a commented example). An API method never gets a Claude Code
+  alias as its default model: without a `model` line, `doctor` fails on it, a digest job is refused with a message
+  that says where to set it, and the setup page asks for one.
 - First-run setup page (`/setup`): while there is no digest yet and the install is not set up, Home opens it. It
   copies an example set (generic by default), sets the `[text]` provider from a preset with the write-only API key
   (or a key file or key variable), tests it and lists its models for free, saves a model from that list, saves the

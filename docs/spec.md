@@ -12,7 +12,7 @@ Made by Daly (2026-11-28):
 |---|---|
 | License | MIT for code and docs. Music is excluded and has its own notice. |
 | Music | Bundle both Pixabay tracks in `music/` with a `MUSIC.md` notice. Config can point to the user's own file. |
-| Daly's profile and Tunisia feeds | Ship as named examples (`examples/profile.tunisia.md`, `examples/sources.tunisia.json`) next to generic ones. |
+| The author's profile and Tunisia feeds | Ship as named examples (`examples/profile.tunisia.md`, `examples/sources.tunisia.json`) next to generic ones. |
 | Git history | The new repo uses Daly's public name and email from its first commit and is published with its own history (Daly, after first choosing a squash). The old repo is never published. |
 | Pipeline | Option A: the app fetches feeds, Reddit and articles in code. The model has no tools in every method. The one exception is the source finder (below): web search only. |
 | Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
@@ -23,7 +23,7 @@ Made by Daly (2026-11-28):
 | TTS default model | `gemini-3.8-flash-tts` stays the default (Daly, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
 | Radio switch | `[radio] enabled` gates all radio (default `false`). When it is false, every radio job is refused (the API answers 400 "radio is off in config ([radio] enabled)", `news-digest radio` says the same and exits 1), the scheduler starts no radio job, and the pages show a short note instead of the Make radio, Try again, Rewrite script and Regenerate section forms. Episodes made before still play. (Daly, 2026-11-28) |
-| Radio in `init` and `doctor` | `news-digest init --examples generic` writes `[radio] enabled = false`; `--examples tunisia` keeps it on. With radio off, `doctor` skips the radio checks (ffmpeg, numpy, the TTS key and the TTS check) and prints one info line, "radio is off ([radio] enabled)". The README says the radio is optional and needs `[radio] enabled = true` and a TTS key. (Daly, 2026-11-29) |
+| Radio in `init` and `doctor` | `news-digest init --examples generic` writes `[radio] enabled = false` (as in the example config); `--examples tunisia` turns it on, in Arabic with `msa-tunisia`. With radio off, `doctor` skips the radio checks (ffmpeg, numpy, the TTS key and the TTS check) and prints one info line, "radio is off ([radio] enabled)". The README says the radio is optional and needs `[radio] enabled = true` and a TTS key. (Daly, 2026-11-29) |
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
 | UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
@@ -94,7 +94,7 @@ User accounts, shared hosting, local TTS voices, a SPA, a mobile app.
 
 ```toml
 data_dir = "~/.local/share/news-digest"
-timezone = "Africa/Tunis"            # IANA name; default: system time zone
+timezone = "UTC"                     # IANA name, like "Europe/Paris"; `init` writes the system time zone
 language = "en"                      # digest language
 
 [server]
@@ -119,24 +119,20 @@ areas = [                            # decision areas, in priority order (ids: a
   { id = "life",     title = "Daily life" },
 ]
 
+# The text model. The setup page (/setup) and Settings > AI providers set it.
 [text]
-method = "claude_cli"                # claude_cli | openai_compat | anthropic_compat | codex_cli
-model = "haiku"                      # default model
-models = ["haiku", "sonnet", "opus"] # choices offered on the run page (as today)
+method = "openai_compat"             # openai_compat | anthropic_compat | claude_cli | codex_cli
+base_url = "https://openrouter.ai/api/v1"  # OpenAI-compatible includes /v1; Anthropic-compatible does not
+api_key_file = "~/.config/openrouter/api-key"
+# api_key_env = "OPENROUTER_API_KEY" # optional override
+# model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
+#                                    # "Fetch models"); `news-digest doctor` and runs refuse a [text] without a model
+# models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
+structured = "json_schema"           # json_schema | json_object | none
+token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 timeout_s = 600
 max_input_tokens = 100000
 max_output_tokens = 8000             # required by Anthropic-compatible APIs
-max_budget_usd = 1.0                 # claude_cli only
-
-# [text]                             # API example
-# method = "openai_compat"
-# base_url = "https://openrouter.ai/api/v1"
-# model = "google/gemini-3.8-flash"     # real ids: Settings > "Fetch models", or `news-digest doctor` checks them
-# structured = "json_schema"         # json_schema | json_object | none
-# token_param = "max_tokens"         # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
-# api_key_file = "~/.config/openrouter/api-key"
-# api_key_env = "OPENROUTER_API_KEY" # optional override
-# base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
 # [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
 # checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
 # input = 0.00                       # copy the real prices of your model here; the app never guesses them
@@ -144,15 +140,21 @@ max_budget_usd = 1.0                 # claude_cli only
 # A cost the provider reports (OpenRouter) wins. The prices belong to the model of the table that sets them, so a
 # run-page model or a [text.tasks.<task>] model without its own prices table shows "cost unknown".
 
-[text.tasks.radio_script]            # optional per-task override (any [text] key)
-model = "opus"
-max_output_tokens = 16000            # full Arabic diacritics need a lot of tokens
+# [text]                             # Claude Code example: your Claude plan, no API key (not in the Docker image)
+# method = "claude_cli"
+# model = "haiku"                    # a Claude Code alias: haiku | sonnet | opus
+# models = ["haiku", "sonnet", "opus"]
+# max_budget_usd = 1.0               # claude_cli only
 
-[radio]
-enabled = true                       # default false: radio off (no radio jobs at all, see section 1)
+[text.tasks.radio_script]            # optional per-task override (any [text] key)
+# model = "provider/model-id"        # a stronger model for the script, if you want one
+max_output_tokens = 16000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens
+
+[radio]                              # optional; needs a TTS key (see docs/radio.md)
+enabled = false
 auto_after_digest = false
-language = "ar"
-script_rules = "msa-tunisia"         # prompt variant: "msa-tunisia" | "plain"
+language = "en"
+script_rules = "plain"               # prompt variant: "plain" | "msa-tunisia" (needs language "ar")
 music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an absolute path to your own file
 section_break_s = 2.0
 target_minutes = 7

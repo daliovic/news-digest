@@ -1,6 +1,7 @@
 """The job runner (architecture 3.3): one job at a time, job rows, event files, cancel, restart recovery, lock."""
 
 import asyncio
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -182,6 +183,15 @@ def test_bad_requests_are_refused_with_400_and_write_nothing(cfg, clock, kwargs,
     with pytest.raises(JobError) as exc:
         runner.start(kind, "manual", **kwargs)
     assert exc.value.status == 400 and message in str(exc.value)
+    assert runner.recent() == []
+
+
+def test_a_digest_without_a_text_model_is_refused_with_400(cfg, clock):
+    text = dataclasses.replace(cfg.text, method="openai_compat", base_url="https://x.test/v1", model=None, models=())
+    runner = runner_for(dataclasses.replace(cfg, text=text), clock)
+    with pytest.raises(JobError) as exc:
+        runner.start("digest", "manual")
+    assert exc.value.status == 400 and "no model is set for [text] (openai_compat)" in str(exc.value)
     assert runner.recent() == []
 
 
