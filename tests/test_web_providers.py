@@ -707,7 +707,7 @@ def test_same_server_keeps_the_key_source(site, key_file):
     data = form_of(r.text)
     assert data["text.api_key_file"] == str(key_file)
     assert data["text.structured"] == "json_schema"
-    assert "stay as they were" in r.text
+    assert "key stays as it was" in r.text
 
 
 def test_anthropic_preset_removes_token_param_and_tts_preset(site):
@@ -799,10 +799,10 @@ def test_another_scheme_is_another_server():
     values = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k"}
     plain = pv.apply_preset(values, "text", "9router-remote", "http://r.example.test/v1")
     assert plain.values["text.api_key_file"] == "~/.config/9router/api-key"
-    assert "stay as they were" not in plain.note
+    assert "key stays as it was" not in plain.note
     # https with the default port written out is the same server
     same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
-    assert same.values["text.api_key_file"] == "~/k" and "stay as they were" in same.note
+    assert same.values["text.api_key_file"] == "~/k" and "key stays as it was" in same.note
 
 
 def test_malformed_urls_give_a_form_error_not_a_crash(site):
