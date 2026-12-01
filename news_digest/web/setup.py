@@ -199,7 +199,7 @@ def _has_key_source(values: Mapping[str, str]) -> bool:
 
 
 def own_task_models(cfg: Config) -> list[tuple[str, str]]:
-    """Task overrides that keep a model of their own on the `[text]` provider (like the example's
+    """Task overrides that keep a model of their own on the `[text]` provider (like
     `radio_script = "opus"`): after a provider change that model may not exist there."""
     out = []
     for task, tc in cfg.text_tasks.items():

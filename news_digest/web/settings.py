@@ -49,7 +49,7 @@ def parse_prefs(form: Mapping[str, list[str]], cfg: Config, windows: tuple[str, 
     if window not in windows:
         errors.append("Time window: choose one of the listed windows")
     model = _one(form, "model")
-    if model not in cfg.text.models:
+    if model not in cfg.text.models and (cfg.text.models or model):  # no models yet: nothing to choose
         errors.append("Model: choose one of the models in [text] models")
     time = _one(form, "schedule_time") or ""
     if not SCHEDULE_TIME.match(time):

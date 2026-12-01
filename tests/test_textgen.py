@@ -196,6 +196,12 @@ def test_codex_cli_is_not_built_yet(cfg):
         generate("shortlist", {}, codex_cfg, lambda e: None, threading.Event())
 
 
+def test_no_model_is_a_config_error_before_any_call(cfg):
+    no_model = dataclasses.replace(cfg, method="openai_compat", model=None, models=())
+    with pytest.raises(ConfigError, match=r"no model is set for the shortlist task \(openai_compat\).*Settings"):
+        generate("shortlist", {}, no_model, lambda e: None, threading.Event(), adapter=FakeText({}))
+
+
 def test_unknown_task(cfg):
     with pytest.raises(ValueError, match="unknown text task"):
         generate("poem", {}, cfg, lambda e: None, threading.Event(), adapter=FakeText({}))

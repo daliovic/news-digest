@@ -75,7 +75,7 @@ news_digest/
                     # providers.py (provider form fields and checks), templates/*.html, static/app.js,
                     # static/app.css, static/icons/ (app icons), manifest.webmanifest (served at /manifest.webmanifest)
 music/              # the two Pixabay tracks + README.md (license notice)
-examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (Daly's)
+examples/           # config.example.toml, profile.example.md, sources.example.json, *.tunisia.* (a Tunisia set)
 tests/
 ```
 
@@ -558,12 +558,16 @@ news-digest serve                                          # http://127.0.0.1:87
 news-digest install-service                                # optional: systemd user unit + loginctl enable-linger note
 ```
 
-- `init [--examples generic|tunisia]` (asked when not given): writes the config from `examples/config.example.toml`,
+- `init [--examples generic|tunisia]` (asked in a terminal, where Enter or end of input picks generic; without a
+  terminal, generic): writes the config from `examples/config.example.toml`,
   then copies `profile.example.md` and `sources.example.json` (or the `*.tunisia.*` pair) into the data folder of
   that config as `profile.md` and `sources.json`. It never overwrites a file; existing ones are kept and listed.
-  In the written config only a few keys change (comments are kept): `timezone` becomes the system time zone, and
-  the generic choice sets `[radio] enabled = false`, `language = "en"` and `script_rules = "plain"` (the Tunisia
-  choice keeps the radio on, in Arabic with `msa-tunisia`; Daly, 2026-11-29).
+  In the written config only a few keys change (comments are kept): `timezone` becomes the system time zone. The
+  example config is the generic one (radio off, in English with `plain`; 2026-11-29), and the Tunisia choice
+  sets `[radio] enabled = true`, `language = "ar"` and `script_rules = "msa-tunisia"`. Its `[text]` is
+  OpenRouter (`openai_compat`) with a key file and no model: the setup page asks for the key and a model, and
+  until a model is set `doctor` fails on it and a digest job is refused (an API method never gets the default
+  Claude Code alias; 2026-12-01).
 - `doctor` writes nothing and uses no quota: Python, uv, ffmpeg and numpy (when radio is on), the config and its
   warnings, key files (present and not empty; the value is never shown), the data folder, profile (names every
   area of `[digest] areas`) and sources, the free check of each text method (`claude auth status`, or the API

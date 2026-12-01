@@ -127,7 +127,9 @@ class TextPrices:
 @dataclass(frozen=True)
 class TextConfig:
     method: str = "claude_cli"
-    model: str = "haiku"
+    # None: an API method with no `model` line (the defaults are Claude Code aliases, which API providers do not
+    # have). The config loads, so the setup page can ask for a model; a model call refuses it (`no_model_message`).
+    model: str | None = "haiku"
     models: tuple[str, ...] = ("haiku",)
     timeout_s: int = 600
     max_input_tokens: int = 100_000
@@ -205,6 +207,14 @@ class FetchConfig:
     def interval_for(self, host: str | None) -> float:
         """The minimum seconds between the starts of two requests to `host` (a lower-case host name)."""
         return self.host_min_interval_s.get(host or "", self.min_interval_s)
+
+
+def no_model_message(what: str, method: str) -> str:
+    """The error of a text block with no model (see TextConfig.model). `what` names it, like "[text]"."""
+    return (
+        f"no model is set for {what} ({method}): choose one in Settings > AI providers (or on the setup page), "
+        'or add model = "..." to the config'
+    )
 
 
 def _finder_text() -> TextConfig:
@@ -571,11 +581,19 @@ def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:
 def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) -> TextConfig:
     c.unknown_keys(t, TEXT_KEYS if top else TASK_KEYS, p)
     method = c.get(t, "method", p, "str", base.method, check=_enum(TEXT_METHODS))
-    model = c.get(t, "model", p, "str", base.model, check=_check_non_empty)
+    model: str | None
+    if "model" in t:
+        model = c.get(t, "model", p, "str", base.model, check=_check_non_empty)
+    elif method in API_TEXT_METHODS and base.method not in API_TEXT_METHODS:
+        model = None  # never send the default Claude Code alias to an API provider
+    else:
+        model = base.model
     models = base.models
-    if top:
+    if model is None and "models" not in t:
+        models = ()  # no model, so no choices either (the base ones are Claude Code aliases)
+    elif top:
         models = tuple(c.get(t, "models", p, "list[str]", [model], check=_check_models))
-        if model not in models:
+        if model is not None and model not in models:
             c.error(p + "model", "is not in text.models")
     elif "models" in t:
         models = tuple(c.get(t, "models", p, "list[str]", list(base.models), check=_check_models))

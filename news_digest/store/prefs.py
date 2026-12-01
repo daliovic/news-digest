@@ -78,7 +78,7 @@ class Prefs:
     """The preferences the app edits (spec 4.4), with config defaults filled in. A value in prefs wins."""
 
     window: str
-    model: str
+    model: str | None  # None while [text] has no model (an API method without a `model` line)
     schedule_enabled: bool
     schedule_time: str
     radio_auto: bool

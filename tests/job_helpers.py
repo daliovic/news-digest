@@ -1,5 +1,6 @@
 """Shared helpers for the job runner, scheduler and run page tests: a fake clock and a FakeText digest job."""
 
+import dataclasses
 import datetime as dt
 import threading
 
@@ -85,7 +86,9 @@ class FakeDigest:
 
 
 def job_config(tmp_path):
+    """The fixtures' config with the radio on (the example has it off), so radio jobs can start."""
     cfg = example_config(tmp_path / "data")
+    cfg = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, enabled=True))
     cfg.data_dir.mkdir(parents=True, exist_ok=True)
     (cfg.data_dir / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
     return cfg

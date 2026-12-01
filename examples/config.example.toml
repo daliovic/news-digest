@@ -1,5 +1,5 @@
 data_dir = "~/.local/share/news-digest"
-timezone = "Africa/Tunis"            # IANA name; default: system time zone
+timezone = "UTC"                     # IANA name, like "Europe/Paris"; `init` writes the system time zone
 language = "en"                      # digest language
 
 [server]
@@ -24,24 +24,20 @@ areas = [                            # decision areas, in priority order (ids: a
   { id = "life",     title = "Daily life" },
 ]
 
+# The text model. The setup page (/setup) and Settings > AI providers set it.
 [text]
-method = "claude_cli"                # claude_cli | openai_compat | anthropic_compat | codex_cli
-model = "haiku"                      # default model
-models = ["haiku", "sonnet", "opus"] # choices offered on the run page (as today)
+method = "openai_compat"             # openai_compat | anthropic_compat | claude_cli | codex_cli
+base_url = "https://openrouter.ai/api/v1"  # OpenAI-compatible includes /v1; Anthropic-compatible does not
+api_key_file = "~/.config/openrouter/api-key"
+# api_key_env = "OPENROUTER_API_KEY" # optional override
+# model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
+#                                    # "Fetch models"); `news-digest doctor` and runs refuse a [text] without a model
+# models = ["provider/model-id"]     # choices offered on the run page (default: the model alone)
+structured = "json_schema"           # json_schema | json_object | none
+token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 timeout_s = 600
 max_input_tokens = 100000
 max_output_tokens = 8000             # required by Anthropic-compatible APIs
-max_budget_usd = 1.0                 # claude_cli only
-
-# [text]                             # API example
-# method = "openai_compat"
-# base_url = "https://openrouter.ai/api/v1"
-# model = "google/gemini-3.8-flash"     # real ids: Settings > "Fetch models", or `news-digest doctor` checks them
-# structured = "json_schema"         # json_schema | json_object | none
-# token_param = "max_tokens"         # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
-# api_key_file = "~/.config/openrouter/api-key"
-# api_key_env = "OPENROUTER_API_KEY" # optional override
-# base_url rule: OpenAI-compatible includes /v1 (".../api/v1"); Anthropic-compatible does not ("https://api.anthropic.com")
 # [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
 # checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
 # input = 0.00                       # copy the real prices of your model here; the app never guesses them
@@ -49,15 +45,21 @@ max_budget_usd = 1.0                 # claude_cli only
 # A cost the provider reports (OpenRouter) wins. The prices belong to the model of the table that sets them, so a
 # run-page model or a [text.tasks.<task>] model without its own prices table shows "cost unknown".
 
-[text.tasks.radio_script]            # optional per-task override (any [text] key)
-model = "opus"
-max_output_tokens = 16000            # full Arabic diacritics need a lot of tokens
+# [text]                             # Claude Code example: your Claude plan, no API key (not in the Docker image)
+# method = "claude_cli"
+# model = "haiku"                    # a Claude Code alias: haiku | sonnet | opus
+# models = ["haiku", "sonnet", "opus"]
+# max_budget_usd = 1.0               # claude_cli only
 
-[radio]
-enabled = true
+[text.tasks.radio_script]            # optional per-task override (any [text] key)
+# model = "provider/model-id"        # a stronger model for the script, if you want one
+max_output_tokens = 16000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens
+
+[radio]                              # optional; needs a TTS key (see docs/radio.md)
+enabled = false
 auto_after_digest = false
-language = "ar"
-script_rules = "msa-tunisia"         # prompt variant: "msa-tunisia" | "plain"
+language = "en"
+script_rules = "plain"               # prompt variant: "plain" | "msa-tunisia" (needs language "ar")
 music = "music/nastelbom-breaking-news-news-629327.mp3"   # bundled path, or an absolute path to your own file
 section_break_s = 2.0
 target_minutes = 7

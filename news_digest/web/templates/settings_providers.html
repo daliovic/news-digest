@@ -89,7 +89,7 @@
             <div>
               <div class="row-title">Source finder: {{ cfg.source_finder.text.method }}</div>
               <div class="kv">
-                <span>Model <b>{{ cfg.source_finder.text.model }}</b></span>
+                <span>Model <b>{{ cfg.source_finder.text.model or "not set" }}</b></span>
                 <span>Feeds asked <b>{{ cfg.source_finder.max_candidates }}</b></span>
                 {% if cfg.source_finder.text.base_url %}<span>Server <b>{{ cfg.source_finder.text.base_url }}</b></span>{% endif %}
                 {% if cfg.source_finder.text.api_key_name %}<span>Key <b>saved</b></span>{% elif cfg.source_finder.text.api_key_file %}<span>Key <b>{{ cfg.source_finder.text.api_key_file }}</b></span>{% endif %}
