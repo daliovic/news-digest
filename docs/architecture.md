@@ -534,9 +534,13 @@ news-digest install-service                                # optional: systemd u
 
 ## 7. Security
 
-Model: one install per friend, single user, no accounts, no passwords.
+Model: one install per friend, single user. Modes "off" and "tailscale" have no accounts and no passwords. Mode
+"login" (a self-hosted copy behind a reverse proxy, for example Docker on a VPS) has the app's own login, with a
+data model ready for many users (Option B).
 
-- **Network**: listen on 127.0.0.1 only, never 0.0.0.0. No Tailscale Funnel.
+- **Network**: in "off" and "tailscale" modes, listen on 127.0.0.1 only, never 0.0.0.0. `[server] bind` may name
+  another address (like `0.0.0.0` inside a container) only with `remote_access = "login"`; any other mode gets a
+  config error. Login mode has one listener (`port` on `bind`); `local_port` is not used. No Tailscale Funnel.
 - **Host allowlist** (against DNS rebinding): every request, GET included, must have a `Host` in the allowlist:
   `127.0.0.1:<port>`, `localhost:<port>`, and in tailscale mode the MagicDNS name of this machine with the
   port(s) that `tailscale serve status --json` shows for it (for example `name:10000`, or no port for 443). Extra
@@ -551,16 +555,51 @@ Model: one install per friend, single user, no accounts, no passwords.
   are refused; the docs say so. With `remote_access = "off"` (default) there is one local listener, and any request
   that carries Tailscale headers is refused. In tailscale mode the app is opened through the HTTPS MagicDNS name,
   not a Tailscale IP with a TCP forward.
+- **Login mode** (`remote_access = "login"`, `news_digest/accounts.py` and `web/auth.py`):
+  - Accounts in SQLite `accounts.db` (today in `data_dir`; `accounts_db_path` is the one place that decides it, so
+    Option B can move it to a server folder). Tables: `users` (email, argon2id hash, role `admin|user`, status
+    `active|disabled`), `identities` (user, provider, subject; only `password` today, room for OAuth), `sessions`
+    (SHA-256 of the cookie token, SHA-256 of the write token, created, expires, last seen, last password entry,
+    user agent), `invites` (table only: no UI yet). Numbered migrations like `app.db`. The file is mode 600.
+  - Passwords: argon2id with the argon2-cffi defaults, at least 10 characters. An old hash is replaced at the next
+    good login when the parameters change. Accounts are made only with `news-digest user add` (the password is
+    asked twice without echo, never an argument); `user passwd`, `list`, `disable`, `enable` and `sessions
+    --revoke-all` manage them. A disabled user cannot log in and loses every session.
+  - Session cookie: `__Host-nd_session` with `HttpOnly`, `Secure`, `SameSite=Lax`, `Path=/`, 30 days, rolling
+    (a used session moves its end forward, at most once per 5 minutes, and the cookie is sent again). With
+    `secure_cookies = false` (local HTTP tests only; doctor warns) it is `nd_session` without `Secure`. A new
+    login ends the old session of that browser. Logout deletes the session row.
+  - Every request but `/login`, `/healthz`, `/manifest.webmanifest` and `/static/` needs a valid session of an
+    active user: a page (GET or HEAD outside `/api/`) is sent to `/login?next=<path>`, anything else gets 401.
+    `next` is used only when it is a local path. The login page and error pages without a session show nothing
+    of the app (no menu, no areas).
+  - Login failures are counted per client IP and per submitted email: 5 in 15 minutes, then every try for that
+    IP or email gets 429 with `Retry-After` until the oldest failure is 15 minutes old, even with the right
+    password. Unknown email, wrong password and disabled user give the same text and take about the same time.
+    The password change and the confirm step count failures the same way. A try is counted when it starts,
+    before the password check, and a good password clears the count, so parallel tries cannot all pass before
+    one is counted. The count is in memory (one process): anyone who knows an email can keep that account locked
+    (by design); waiting 15 minutes or restarting the app ends it.
+  - Client IP: the socket peer. `X-Forwarded-For` is read only when the peer is in `[server] trusted_proxies`, and
+    then the client is the last address in it that is not a trusted proxy (a client cannot add a fake one in
+    front). uvicorn's own proxy header handling stays off.
+  - Tailscale headers are ignored in login mode (neither needed nor refused), so a Tailscale sidecar can sit in
+    front.
 - **Writes**: per-start token in pages, checked on every write (every method other than GET and HEAD); `Origin`
   must be present on every write and equal to the request's `Host`, which is itself in the allowlist (today a
   missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
   inline scripts; `default-src 'none'`, so the web app manifest needs `manifest-src 'self'`), and `Referrer-Policy: same-origin` (kept from today).
+  In login mode the token is per session: it is derived from the session token (HMAC), shown in the pages of that
+  session, and only its SHA-256 is stored with the session. The per-start token and another session's token are
+  refused. `POST /login` has no session yet, so it needs only the Host and Origin checks.
 - **Config writes**: only `POST /settings/providers` writes `config.toml`, with the same Host, Origin and token
   checks as every write, and only on the local listener (127.0.0.1 without Tailscale: `port` in "off" mode,
   `local_port` in tailscale mode). The Tailscale listener shows the provider form read only and answers 403 to a
   save: a page user who could change `base_url` and the key source together would make "Test" send the key to a
   server of their choice. `SecurityMiddleware` puts its `Listener` in the request scope; a request without one
-  counts as remote. Form fields never show a value that looks like a key, also when it was written by hand in a
+  counts as remote. In login mode there is no local listener: an admin may save, but only after entering the
+  password in the last 10 minutes in this session (the login counts, then the "Confirm password" page); a user
+  who is not an admin gets the form read only and 403. Form fields never show a value that looks like a key, also when it was written by hand in a
   file that fails the checks. It can change only the provider keys (spec section 3), never `[server]` (listeners,
   Tailscale logins, hosts) or `data_dir`, so a page cannot open the app to more people or move its data. The
   new file must pass the config load rules before it is written (key values refused). Writes are atomic, keep

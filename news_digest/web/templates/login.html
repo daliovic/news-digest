@@ -1,0 +1,33 @@
+<!doctype html>
+{#- The login page of remote_access = "login". It does not extend base.html: a visitor who is not logged in sees no
+    menu, no areas and nothing from the digests. The form needs no token (there is no session yet); the Origin check
+    still applies. -#}
+<html lang="{{ lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in · News Digest</title>
+  <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/static/app.css?v={{ version }}">
+  <script src="/static/app.js?v={{ version }}"></script>
+</head>
+<body class="auth-body">
+  <main class="auth-page">
+    <h1 class="auth-title">News Digest</h1>
+    <form class="card card-pad auth-card" action="/login" method="post">
+      <input type="hidden" name="next" value="{{ next }}">
+      {% if error %}<div class="form-errors" role="alert"><p>{{ error }}</p></div>{% endif %}
+      <div class="field">
+        <label for="email">Email</label>
+        <input class="input" id="email" name="email" type="email" autocomplete="username" maxlength="254" value="{{ email }}" required autofocus>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input class="input" id="password" name="password" type="password" autocomplete="current-password" maxlength="1024" required>
+      </div>
+      <div class="form-foot"><button class="btn btn-primary" type="submit">Log in</button></div>
+      <p class="help">No account? The admin adds one with <span class="mono">news-digest user add</span>.</p>
+    </form>
+  </main>
+</body>
+</html>

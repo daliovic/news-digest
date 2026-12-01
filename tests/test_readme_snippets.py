@@ -113,7 +113,12 @@ def test_inline_command_span_names_a_real_command_and_flags(span):
         if words and not words[0].startswith("-") and words[0] not in cli.COMMANDS:
             words.pop(0)  # the flag's value
     assert words and words[0] in cli.COMMANDS, span
-    command_flags = flags_of(subparsers(parser)[words[0]])
+    command = subparsers(parser)[words[0]]
+    nested = [a for a in command._actions if isinstance(a, argparse._SubParsersAction)]
+    if nested:  # a command with actions, like `user add`
+        assert len(words) > 1 and words[1] in nested[0].choices, f"{span}: {words[1:2]} is not an action"
+        command, words = nested[0].choices[words[1]], words[1:]
+    command_flags = flags_of(command)
     for word in words[1:]:
         if word.startswith("-"):
             assert word in command_flags, f"{span}: {word} is not a flag of {words[0]}"

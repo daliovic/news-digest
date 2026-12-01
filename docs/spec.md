@@ -100,9 +100,13 @@ language = "en"                      # digest language
 [server]
 port = 8765                          # in tailscale mode, the port `tailscale serve` points to
 local_port = 8766                    # tailscale mode only: second listener for this machine, never served by Tailscale
-remote_access = "off"                # "off" (local only) | "tailscale"
+remote_access = "off"                # "off" (local only) | "tailscale" | "login" (own login, behind a reverse proxy)
 allowed_logins = []                  # tailscale mode; empty = the tailnet owner (start fails if it cannot be detected)
 hosts = []                           # extra allowed Host entries as "name[:port]"; the MagicDNS name and serve port are detected
+                                     # login mode: add the public name the browser uses, like "news.example.com"
+bind = "127.0.0.1"                   # listen address; another one (like "0.0.0.0" in a container) only in login mode
+secure_cookies = true                # login mode: the session cookie is HTTPS only; false only for a local HTTP test
+trusted_proxies = []                 # login mode: reverse proxy addresses (or networks) whose X-Forwarded-For is read
 
 [digest]
 window = "24h"
@@ -253,7 +257,8 @@ never changes it:
 | `[source_finder]` | the `[text]` keys except `models`, plus `max_candidates`, `min_recent_items`, `search_max_uses`, `search_max_results`, `search_price_usd` |
 | `[source_finder.prices]` | `checked`, `input`, `output` |
 
-Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`) and `data_dir`.
+Shown read-only: `[server]` (`port`, `local_port`, `remote_access`, `allowed_logins`, `hosts`, `bind`,
+`secure_cookies`, `trusted_proxies`) and `data_dir`.
 These decide where the app listens and where its data lives, so they change only by hand and need a restart.
 
 Save rules:
@@ -262,6 +267,10 @@ Save rules:
   mode). The Tailscale listener shows the form read only, with the note "edit providers from this machine", and
   answers 403 to `POST /settings/providers`: with `base_url` and the key source changed together, the "Test"
   button would send the key to any server. (Coordinator for Daly, 2026-11-30, after the PR #3 review.)
+- In login mode (`remote_access = "login"`, no local listener) only an admin saves, and only after entering the
+  password in the last 10 minutes in this session (the login counts; later, the "Confirm password" page at
+  `/account/confirm`). Until then the form is read only with a link to that page, and a save answers 403 with
+  "Confirm your password". A user who is not an admin sees the form read only and gets 403. (S1, 2026-12-01.)
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
@@ -314,7 +323,8 @@ model with "Fetch models" (model ids come from the provider's list, never from t
   translation) without an error; the app's prompt, checks and one retry keep the answer valid
   ([9router.md](9router.md)). `news-digest doctor` warns when a block that looks like 9router (port 20128, or a
   model list with `owned_by: "combo"` entries) uses another value.
-- Like a save, it answers 403 on the Tailscale listener, which shows no preset choice.
+- Like a save, it answers 403 on the Tailscale listener, which shows no preset choice. In login mode it follows
+  the save rule too: only an admin who confirmed the password in the last 10 minutes sees and uses the presets.
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Fetch
@@ -573,6 +583,13 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   section items) get no badge.
   Version 2 pages link only refs the app fetched; a `url` written in a version 2 digest is ignored (only
   version 1 digests carry written URLs).
+- **Login mode** (`remote_access = "login"`): `/login` (email and password; one error text for every failure,
+  so it never says whether an email exists; 5 failures in 15 minutes per IP or per email, then 429 for a while),
+  `POST /logout`, and `/account` (change password, which signs out the other sessions; list of sessions; "Sign
+  out other sessions"; for an admin, a link to `/account/confirm`). The sidebar shows "Account" and "Sign out".
+  The login page does not use the normal layout: it shows nothing of the digests. Accounts are made with
+  `news-digest user add --email you@example.com --admin` (there is no sign-up page). `GET /healthz` answers `ok`
+  in every mode, without a login.
 - **Archive**: runs by date, failed runs shown with their error.
 - **Feed errors** (`/r/{run_id}/feed-errors`): every failed source of the run with its error text (escaped), from
   `raw.json` `errors`. The source is the run source (`counts` key) whose name starts the error, the longest one
@@ -598,7 +615,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   text methods the worst case of one run. Key fields take a file path or an environment variable name, never a
   key; a key file that does not exist, or that group or others can read, shows a warning next to its field.
   `[server]` and `data_dir` are shown read-only, with a note when a restart is needed. Through Tailscale the
-  provider form is read only too (section 3). A value in the file that looks like a key is never shown in a
+  provider form is read only too, and in login mode it needs an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
   field, even when the file fails the checks. When `sources.json` has subreddits and config has no `[reddit]`
   table, the sources card shows one quiet note ("N subreddits skipped: Reddit is not set up") with a link to the
   GitHub page of `docs/reddit-setup.md` (the app has no docs route).
@@ -802,7 +819,11 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
 - **Web** (Starlette `TestClient`): bad `Host` refused on GET and POST; missing or wrong `Origin` refused on POST;
   token checked on every POST; tailscale mode refuses missing or unknown logins on the main port and serves the
   local port without them; start fails in tailscale mode when no owner and no allowlist; off mode refuses Tailscale
-  headers; path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; v1 and v2
+  headers; login mode: no session sends a page to /login and an API call or write to 401, the write token is per
+  session (the start token and another session's token are refused), rate limit per IP and per email, disabled
+  user and expired session refused, rolling cookie, provider save needs an admin with a fresh password, and
+  `bind` other than loopback only in login mode (`tests/test_web_login.py`, `tests/test_accounts.py`);
+  path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; v1 and v2
   digests render; RTL page has `dir="rtl"`; feed error counts link to the run's feed errors page, which lists each
   failed source with its escaped error; Settings flags a source after 3 failed runs in a row and stops when it
   works again (`tests/test_feed_errors.py`).

@@ -1,10 +1,12 @@
 """Command line entry point: `news-digest <command>`.
 
-Every command works: `init`, `serve`, `run`, `radio`, `doctor`, `import` and `install-service`.
+Every command works: `init`, `serve`, `run`, `radio`, `doctor`, `import`, `install-service` and `user` (accounts
+of `remote_access = "login"`).
 """
 
 import argparse
 import contextlib
+import getpass
 import os
 import signal
 import sys
@@ -62,6 +64,31 @@ def build_parser() -> argparse.ArgumentParser:
     svc.add_argument(
         "--enable", action="store_true", help="also run systemctl --user daemon-reload and enable --now (needs --yes)"
     )
+    user = commands.add_parser("user", help='manage the accounts of remote_access = "login"')
+    user_cmds = user.add_subparsers(dest="user_command", metavar="<action>", required=True)
+    add = user_cmds.add_parser(
+        "add",
+        help="add a user (asks the password twice)",
+        description="Add a user. The password is asked twice, without echo. Every account shares the one data "
+        "folder: a user that is not an admin is not read only. It can do everything except save providers: start "
+        "runs (which spend provider quota), edit the profile, sources and preferences, and accept source proposals.",
+    )
+    add.add_argument("--email", required=True)
+    add.add_argument(
+        "--admin",
+        action="store_true",
+        help="give the admin role (can also save providers; without it: everything else)",
+    )
+    passwd = user_cmds.add_parser("passwd", help="set a new password (asks it twice; ends the user's sessions)")
+    passwd.add_argument("--email", required=True)
+    user_cmds.add_parser("list", help="list the users")
+    disable = user_cmds.add_parser("disable", help="disable a user and end their sessions")
+    disable.add_argument("--email", required=True)
+    enable = user_cmds.add_parser("enable", help="enable a disabled user")
+    enable.add_argument("--email", required=True)
+    sessions = user_cmds.add_parser("sessions", help="list a user's sessions, or end them all with --revoke-all")
+    sessions.add_argument("--email", required=True)
+    sessions.add_argument("--revoke-all", action="store_true", help="end every session of the user")
     return parser
 
 
@@ -372,6 +399,84 @@ def cmd_install_service(args: argparse.Namespace, runner=None) -> int:
     return 0
 
 
+def ask_new_password(ask: Callable[[str], str] = getpass.getpass) -> str | None:
+    """The new password, asked twice without echo (never an argument). None when the two do not match."""
+    first = ask("New password: ")
+    if first != ask("New password again: "):
+        return None
+    return first
+
+
+def cmd_user(
+    args: argparse.Namespace,
+    ask_password: Callable[[], str | None] | None = None,
+    accounts=None,
+) -> int:
+    """`news-digest user <action>`: the accounts in `accounts.db` (login mode). Passwords are asked without echo;
+    they are never read from an argument or printed."""
+    from news_digest.accounts import AccountError, Accounts, accounts_db_path
+
+    action = args.user_command
+    if accounts is None:
+        try:
+            cfg = load_config(args.config)
+        except ConfigError as e:
+            print("\n".join(e.errors), file=sys.stderr)
+            return 1
+        if cfg.server.remote_access != "login":
+            print(
+                f'note: [server] remote_access is "{cfg.server.remote_access}"; accounts are used only when it is '
+                '"login"',
+                file=sys.stderr,
+            )
+        accounts = Accounts(accounts_db_path(ensure_data_dir(cfg)))
+    ask = ask_password or ask_new_password
+    try:
+        if action in ("add", "passwd"):
+            if action == "passwd":
+                accounts.require_user(args.email)  # before asking for a password
+            elif accounts.get_user(args.email) is not None:
+                raise AccountError(f"a user with the email {args.email.strip().lower()} already exists")
+            try:
+                password = ask()
+            except (EOFError, KeyboardInterrupt):
+                print(f"\nnews-digest user {action}: no password given, nothing changed", file=sys.stderr)
+                return 1
+            if password is None:
+                print(f"news-digest user {action}: the passwords differ, nothing changed", file=sys.stderr)
+                return 1
+            if action == "add":
+                user = accounts.add_user(args.email, password, "admin" if args.admin else "user")
+                print(f"added {user.email} ({user.role})")
+            else:
+                ended = accounts.set_password(args.email, password)
+                print(f"password changed for {args.email.strip().lower()}; {ended} session(s) ended")
+        elif action == "list":
+            users = accounts.list_users()
+            if not users:
+                print("no users yet; add one with: news-digest user add --email you@example.com --admin")
+            for user, count in users:
+                print(f"{user.email}  {user.role}  {user.status}  created {user.created_at}  {count} session(s)")
+        elif action in ("disable", "enable"):
+            ended = accounts.set_status(args.email, "disabled" if action == "disable" else "active")
+            done = f"disabled; {ended} session(s) ended" if action == "disable" else "enabled"
+            print(f"{args.email.strip().lower()} {done}")
+        elif action == "sessions":
+            user = accounts.require_user(args.email)
+            if args.revoke_all:
+                print(f"{accounts.revoke_user_sessions(user.id)} session(s) ended for {user.email}")
+            else:
+                found = accounts.sessions_for(user.id)
+                if not found:
+                    print(f"no sessions for {user.email}")
+                for s in found:
+                    print(f"started {s.created_at}  last used {s.last_seen}  ends {s.expires_at}  {s.user_agent}")
+    except AccountError as e:
+        print(f"news-digest user {action}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 COMMANDS = {
     "init": cmd_init,
     "serve": cmd_serve,
@@ -380,6 +485,7 @@ COMMANDS = {
     "doctor": cmd_doctor,
     "import": cmd_import,
     "install-service": cmd_install_service,
+    "user": cmd_user,
 }
 
 

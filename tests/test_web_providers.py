@@ -813,3 +813,82 @@ def test_malformed_urls_give_a_form_error_not_a_crash(site):
     client, _ = site
     r = preset(client, "text", "9router-remote", url="http://[::1")
     assert r.status_code == 400 and "must be an http(s) URL" in r.text
+
+
+# --- login mode: an admin saves after entering the password again ------------------------------------------------
+
+
+def login_sites(tmp_path, key_file):
+    from news_digest.accounts import Accounts
+    from news_digest.web.auth import Gate, RateLimiter
+    from tests.auth_helpers import PASSWORD, Clock, cheap_hasher
+
+    path = tmp_path / "conf" / "config.toml"
+    path.parent.mkdir()
+    text = CONFIG.format(data_dir=tmp_path / "data", key_file=key_file).replace(
+        "port = 18790                         # the port I use",
+        'port = 18790\nremote_access = "login"\nhosts = ["news.example.com"]',
+    )
+    path.write_text(text)
+    path.chmod(0o600)
+    cfg = load_config_file(path)
+    clock = Clock()
+    accounts = Accounts(cfg.data_dir / "accounts.db", clock=clock, hasher=cheap_hasher())
+    accounts.add_user("admin@example.com", PASSWORD, "admin")
+    accounts.add_user("user@example.com", PASSWORD, "user")
+    gate = Gate(accounts, limiter=RateLimiter(clock=clock))
+    [(_, app)] = web_app.listener_apps(cfg, "tok", gate=gate)
+
+    def client(email):
+        c = TestClient(app, base_url="https://news.example.com")
+        r = c.post(
+            "/login",
+            data={"email": email, "password": PASSWORD},
+            headers={"Origin": "https://news.example.com"},
+            follow_redirects=False,
+        )
+        assert r.status_code == 303
+        return c
+
+    return path, clock, client
+
+
+def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path, key_file):
+    from news_digest.accounts import REAUTH_S
+    from tests.auth_helpers import PASSWORD
+
+    path, clock, client = login_sites(tmp_path, key_file)
+    origin = {"Origin": "https://news.example.com"}
+    before = path.read_bytes()
+
+    user = client("user@example.com")
+    data = form_of(user.get("/settings").text)
+    data["text.base_url"] = "https://evil.example/v1"
+    r = user.post("/settings/providers", data=data, headers=origin)
+    assert r.status_code == 403 and path.read_bytes() == before
+    fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
+    assert user.post("/settings/providers/preset", data=fill, headers=origin).status_code == 403
+
+    admin = client("admin@example.com")
+    clock.advance(REAUTH_S + 1)
+    html = admin.get("/settings").text
+    assert "Save providers" not in html and "confirm your password" in html
+    assert 'name="preset.text"' not in html
+    data = form_of(html)
+    data["text.timeout_s"] = "900"
+    r = admin.post("/settings/providers", data=data, headers=origin)
+    assert r.status_code == 403 and path.read_bytes() == before and not ce.backups(path)
+    fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
+    r = admin.post("/settings/providers/preset", data=fill, headers=origin)
+    assert r.status_code == 403 and "Confirm your password" in r.text
+
+    r = admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
+    assert r.status_code == 200  # followed back to the settings page
+    html = admin.get("/settings").text
+    assert "Save providers" in html and 'name="preset.text"' in html
+    fill = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
+    assert admin.post("/settings/providers/preset", data=fill, headers=origin).status_code == 200
+    data = form_of(html)
+    data["text.timeout_s"] = "900"
+    r = admin.post("/settings/providers", data=data, headers=origin, follow_redirects=False)
+    assert r.status_code == 303 and "timeout_s = 900" in path.read_text()

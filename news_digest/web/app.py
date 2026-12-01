@@ -32,7 +32,14 @@ from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.responses import (
+    FileResponse,
+    JSONResponse,
+    PlainTextResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 from starlette.templating import Jinja2Templates
@@ -40,6 +47,7 @@ from starlette.templating import Jinja2Templates
 from news_digest import __version__
 from news_digest import config_edit as ce
 from news_digest import model_lists as ml
+from news_digest.accounts import Accounts, accounts_db_path
 from news_digest.config import Config, ConfigError, TtsConfig, ensure_data_dir, load_config_file
 from news_digest.finder import estimate as finder_estimate
 from news_digest.finder import proposals as finder_proposals
@@ -70,6 +78,7 @@ from news_digest.tts.quota import QuotaCounter
 from news_digest.web import providers as pv
 from news_digest.web import settings as st
 from news_digest.web import views
+from news_digest.web.auth import CSRF_SCOPE_KEY, AuthPages, Gate, parse_networks, request_session
 from news_digest.web.runs import RunStore
 from news_digest.web.security import (
     MAX_FORM_BODY,
@@ -85,11 +94,11 @@ from news_digest.web.security import (
     check_section_id,
     check_slug,
     detect_tailscale,
+    is_login_mode,
     is_remote,
     new_token,
 )
 
-HOST = "127.0.0.1"  # never 0.0.0.0 (architecture section 7)
 MAX_QUERY = 200
 MAX_TERMS = 10
 RECENT_RUNS = 5
@@ -106,6 +115,7 @@ SAVED_NOTES = {
     "accepted": "Feed added to sources.json; the next run reads it",
     "rejected": "Proposal rejected; it will not be proposed again",
 }
+CONFIRM_PROVIDERS = "Confirm your password (in the last 10 minutes) before you save providers"
 SSE_POLL_S = 0.4
 SSE_KEEPALIVE_S = 15.0
 
@@ -133,9 +143,10 @@ NAV = (
 class App:
     """Page handlers with their shared state (config, token, run store, templates)."""
 
-    def __init__(self, cfg: Config, token: str, runner: JobRunner | None = None):
+    def __init__(self, cfg: Config, token: str, runner: JobRunner | None = None, gate: Gate | None = None):
         self.cfg = cfg
         self.token = token
+        self.gate = gate  # login mode only
         self.runner = runner if runner is not None else JobRunner(cfg)
         self.store = RunStore(cfg.data_dir)
         self.views = views.Builder(cfg, self.store)
@@ -175,9 +186,10 @@ class App:
             "current": nav,
             "page_title": title,
             "area_links": areas,
-            "token": self.token,
+            "token": request.scope.get(CSRF_SCOPE_KEY) or self.token,
             "version": __version__,
-            "mode": "tailscale" if self.cfg.server.remote_access == "tailscale" else "local",
+            "mode": self.cfg.server.remote_access if self.cfg.server.remote_access != "off" else "local",
+            "account": request_session(request),
             "lang": self.cfg.language,
             "timezone": self.cfg.timezone,
             "radio_enabled": self.cfg.radio.enabled,
@@ -397,17 +409,27 @@ class App:
             worst_case=st.worst_case(self.cfg),
             music_choices=music_lib.choices(self.cfg),
             providers=self._provider_form(
-                provider_values, config_sha, read_only=is_remote(request.scope), note=provider_note
+                provider_values, config_sha, read_only=self._providers_locked(request), note=provider_note
             ),
         )
 
+    def _providers_locked(self, request: Request) -> str | None:
+        """Why this request may not edit providers ("tailscale", "not_admin" or "confirm"), or None when it may.
+        Login mode: an admin who entered the password in the last 10 minutes. Tailscale listener: never."""
+        if is_login_mode(request.scope):
+            session = request_session(request)
+            if session is None or not session.is_admin or self.gate is None:
+                return "not_admin"
+            return None if self.gate.accounts.recently_confirmed(session) else "confirm"
+        return "tailscale" if is_remote(request.scope) else None
+
     def _provider_form(
-        self, values: dict[str, str] | None, sha: str | None, *, read_only: bool, note: str = ""
+        self, values: dict[str, str] | None, sha: str | None, *, read_only: str | None, note: str = ""
     ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
-        shown, even one written by hand in a file that fails the checks. `read_only`: the Tailscale listener,
-        which may not save providers. `note`: what a preset just filled."""
+        shown, even one written by hand in a file that fails the checks. `read_only`: why this request may not
+        save providers (see `_providers_locked`), or None. `note`: what a preset just filled."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -420,7 +442,8 @@ class App:
             "error": None,
             "restart": [],
             "file_errors": [],
-            "read_only": read_only,
+            "read_only": bool(read_only),
+            "locked": read_only,
             "local_port": self.cfg.server.local_port,
             "model_notes": {},
             "model_choices": {},
@@ -622,24 +645,30 @@ class App:
     async def save_providers(self, request: Request) -> Response:
         """The provider form (spec section 3, "Edited in Settings"): check the new file with the load rules, back
         up and write it, then reload the config. Nothing is written when a check fails."""
-        if is_remote(request.scope):
-            # A page user could point base_url and the key source at a server of theirs, and Test would send the
-            # key there: providers are edited only from this machine (architecture section 7).
+        # A page user could point base_url and the key source at a server of theirs, and Test would send the key
+        # there: providers are edited only from this machine, or in login mode by an admin who just entered the
+        # password again (architecture section 7).
+        locked = self._providers_locked(request)
+        if locked == "tailscale":
             raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
+        if locked == "not_admin":
+            raise HTTPException(403, "Only an admin can edit providers")
         form = await _form(request)
         values = pv.submitted(form)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]
 
-        def refuse(errors: list[str]) -> Response:
+        def refuse(errors: list[str], status: int = 400) -> Response:
             return self._settings_page(
                 request,
-                status=400,
+                status=status,
                 form="providers",
                 errors=tuple(errors),
                 provider_values=pv.safe_to_show(values),
                 config_sha=sha,
             )
 
+        if locked == "confirm":
+            return refuse([CONFIRM_PROVIDERS], status=403)
         path = self.cfg.path
         try:
             raw, doc = ce.read_document(path)
@@ -673,8 +702,13 @@ class App:
         """The "Fill" button of a provider block (spec section 3, "Presets"): the form comes back with the
         block filled from the chosen preset. Nothing is written; "Save providers" saves as usual. Works without
         JS (a submit button with `formaction`)."""
-        if is_remote(request.scope):
+        locked = self._providers_locked(request)  # the same rule as a save: a preset prepares one
+        if locked == "tailscale":
             raise HTTPException(403, "Edit providers from this machine (the local listener), not through Tailscale")
+        if locked == "not_admin":
+            raise HTTPException(403, "Only an admin can edit providers")
+        if locked == "confirm":
+            raise HTTPException(403, CONFIRM_PROVIDERS)
         form = await _form(request)
         section = (form.get("preset_for") or [""])[0]
         if section not in pv.PRESETS:
@@ -1031,6 +1065,9 @@ class App:
             log.exception("error on %s", request.url.path, exc_info=exc)
         if request.url.path.startswith("/api/"):
             return JSONResponse({"error": detail}, status_code=status)
+        if is_login_mode(request.scope) and request_session(request) is None:
+            # the error page shows the menu and the latest digest's areas: not for a visitor who is not logged in
+            return PlainTextResponse(f"{detail}\n", status_code=status)
         return self.render(request, "error.html", "", "Error", status=status, code=status, detail=detail)
 
 
@@ -1279,9 +1316,26 @@ async def manifest(request: Request) -> Response:
     return FileResponse(path, media_type=MANIFEST_TYPE)
 
 
-def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Starlette:
-    """The page routes (without the security layer: wrap it with `SecurityMiddleware` per listener)."""
-    handlers = App(cfg, token, runner)
+async def healthz(request: Request) -> Response:
+    """`GET /healthz`: "ok" for a container health check. No login needed, and it says nothing else."""
+    return PlainTextResponse("ok\n")
+
+
+def make_gate(cfg: Config) -> Gate:
+    """The login-mode state: the accounts store in its one place, cookie settings and trusted proxies."""
+    return Gate(
+        Accounts(accounts_db_path(cfg.data_dir)),
+        secure_cookies=cfg.server.secure_cookies,
+        trusted_proxies=parse_networks(cfg.server.trusted_proxies),
+    )
+
+
+def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: Gate | None = None) -> Starlette:
+    """The page routes (without the security layer: wrap it with `SecurityMiddleware` per listener). In login mode
+    the login and account routes are added; `gate` is made from the config when not given."""
+    if cfg.server.remote_access == "login" and gate is None:
+        gate = make_gate(cfg)
+    handlers = App(cfg, token, runner, gate if cfg.server.remote_access == "login" else None)
     routes = [
         Route("/", handlers.home),
         Route("/archive", handlers.archive),
@@ -1316,20 +1370,39 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None) -> Star
         Route("/api/jobs/{job_id}/events", handlers.job_events),
         Route("/api/jobs/{job_id}/cancel", handlers.cancel_job, methods=["POST"]),
         Route("/manifest.webmanifest", manifest),
+        Route("/healthz", healthz),
         Mount("/static", app=StaticFiles(directory=static_dir()), name="static"),
         *(Route(old, _moved(new)) for old, new in MOVED_PAGES.items()),
     ]
+    if handlers.gate is not None:
+        auth = AuthPages(handlers, handlers.gate)
+        routes += [
+            Route("/login", auth.login_form, methods=["GET"]),
+            Route("/login", auth.login, methods=["POST"]),
+            Route("/logout", auth.logout, methods=["POST"]),
+            Route("/account", auth.account),
+            Route("/account/password", auth.change_password, methods=["POST"]),
+            Route("/account/sessions/revoke-others", auth.revoke_others, methods=["POST"]),
+            Route("/account/confirm", auth.confirm_form, methods=["GET"]),
+            Route("/account/confirm", auth.confirm, methods=["POST"]),
+        ]
     app = Starlette(routes=routes, exception_handlers={HTTPException: handlers.error, Exception: handlers.error})
     app.state.handlers = handlers
     return app
 
 
 def listener_apps(
-    cfg: Config, token: str, tailscale: TailscaleInfo | None = None, runner: JobRunner | None = None
+    cfg: Config,
+    token: str,
+    tailscale: TailscaleInfo | None = None,
+    runner: JobRunner | None = None,
+    gate: Gate | None = None,
 ) -> list[tuple[Listener, SecurityMiddleware]]:
     """One app wrapped in the security layer of each listener. Raises StartupError (tailscale mode, no login)."""
-    app = create_app(cfg, token, runner)
-    return [(lis, SecurityMiddleware(app, lis, token)) for lis in build_listeners(cfg.server, tailscale)]
+    if cfg.server.remote_access == "login" and gate is None:
+        gate = make_gate(cfg)
+    app = create_app(cfg, token, runner, gate)
+    return [(lis, SecurityMiddleware(app, lis, token, gate=gate)) for lis in build_listeners(cfg.server, tailscale)]
 
 
 # --- serve -------------------------------------------------------------------------------------------------
@@ -1366,7 +1439,8 @@ async def _run_servers(servers: list[_ListenerServer], on_stop: Callable[[], Any
 
 
 def serve(cfg: Config, tailscale: TailscaleInfo | None = None, runner: JobRunner | None = None) -> None:
-    """Prepare the data folder and database, then serve every listener on 127.0.0.1 until stopped.
+    """Prepare the data folder and database, then serve every listener until stopped (127.0.0.1, or `[server]
+    bind` in login mode).
 
     Before serving, jobs left `running` by an ended app become `failed` (`JobRunner.recover`), then the
     scheduler starts (its first check is the catch-up). On stop, a running job is cancelled and waited for.
@@ -1386,11 +1460,17 @@ def serve(cfg: Config, tailscale: TailscaleInfo | None = None, runner: JobRunner
     ensure_data_dir(cfg)
     db.connect(cfg.data_dir / db.DB_NAME).close()  # runs pending migrations
     runner.recover()
+    if cfg.server.remote_access == "login" and not Accounts(accounts_db_path(cfg.data_dir)).has_active_admin():
+        print(
+            "news-digest: login mode has no active admin yet; add one with: news-digest user add --email "
+            "you@example.com --admin",
+            flush=True,
+        )
     servers = []
     for lis, app in apps:
         config = uvicorn.Config(
             app,
-            host=HOST,
+            host=lis.bind,
             port=lis.port,
             lifespan="off",
             proxy_headers=False,
@@ -1399,8 +1479,13 @@ def serve(cfg: Config, tailscale: TailscaleInfo | None = None, runner: JobRunner
             log_level="info",
         )
         servers.append(_ListenerServer(config))
-        where = "this machine only" if lis.name == "local" or not lis.require_login else "Tailscale logins"
-        print(f"news-digest {lis.name} listener on http://{HOST}:{lis.port} ({where})", flush=True)
+        if lis.require_session:
+            where = "login required"
+        elif lis.name == "local" or not lis.require_login:
+            where = "this machine only"
+        else:
+            where = "Tailscale logins"
+        print(f"news-digest {lis.name} listener on http://{lis.bind}:{lis.port} ({where})", flush=True)
     scheduler = Scheduler(cfg, runner)
     scheduler.start()
     try:

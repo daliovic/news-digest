@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{% block content %}
+      <section class="page-head start" aria-labelledby="account-h">
+        <h1 class="page-title" id="account-h">Account</h1>
+        <p class="lede">{{ account.email }} · {{ account.role }}</p>
+      </section>
+      {% if saved %}<p class="notice valid" role="status">{{ icon("circle-check", "icon-sm") }}{{ saved }}</p>{% endif %}
+      {% if errors %}
+      <div class="form-errors" role="alert">
+        <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      </div>
+      {% endif %}
+
+      <section aria-labelledby="password-h">
+        <div class="section-head"><h2 id="password-h">Change password</h2></div>
+        <form class="card card-pad" action="/account/password" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <input type="email" name="email" value="{{ account.email }}" autocomplete="username" hidden>
+          <div class="form-grid">
+            <div class="field">
+              <label for="current">Current password</label>
+              <input class="input" id="current" name="current" type="password" autocomplete="current-password" maxlength="1024" required>
+            </div>
+            <div class="field"></div>
+            <div class="field">
+              <label for="new">New password</label>
+              <input class="input" id="new" name="new" type="password" autocomplete="new-password" minlength="10" maxlength="1024" required>
+              <span class="help">At least 10 characters.</span>
+            </div>
+            <div class="field">
+              <label for="again">New password again</label>
+              <input class="input" id="again" name="again" type="password" autocomplete="new-password" minlength="10" maxlength="1024" required>
+            </div>
+          </div>
+          <div class="form-foot">
+            <button class="btn btn-primary" type="submit">Change password</button>
+            <span class="help">Your other sessions are signed out.</span>
+          </div>
+        </form>
+      </section>
+
+      <section aria-labelledby="sessions-h">
+        <div class="section-head"><h2 id="sessions-h">Sessions</h2><span class="count">{{ sessions|length }}</span></div>
+        <div class="card">
+          <ul class="list">
+            {% for s in sessions %}
+            <li>
+              <div class="row-main">
+                <div class="row-title">{{ s.user_agent or "Unknown browser" }}{% if s.id == current_session %} (this session){% endif %}</div>
+                <div class="row-meta"><span>Started {{ s.created_at }}</span><span>Last used {{ s.last_seen }}</span><span>Ends {{ s.expires_at }}</span></div>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+        </div>
+        <form class="form-foot" action="/account/sessions/revoke-others" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          <button class="btn btn-secondary" type="submit"{% if sessions|length < 2 %} disabled{% endif %}>Sign out other sessions</button>
+        </form>
+      </section>
+
+      {% if account.is_admin %}
+      <section aria-labelledby="confirm-h">
+        <div class="section-head"><h2 id="confirm-h">Provider settings</h2></div>
+        <p class="help">{% if confirmed %}Password confirmed: you can save providers for a few minutes.{% else %}Saving providers needs your password again (valid 10 minutes). <a href="/account/confirm">Confirm password</a>{% endif %}</p>
+      </section>
+      {% endif %}
+{% endblock %}

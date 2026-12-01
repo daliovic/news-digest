@@ -691,3 +691,11 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
   .chip { min-height: 28px; padding: 0 10px; font-size: 12.5px; }
 }
 .callout .estimate, .callout .estimate-warnings { padding-inline-start: 0; }
+
+/* Login page (remote_access = "login") and the sign out button in the sidebar. */
+.auth-body { min-height: 100vh; display: flex; align-items: center; justify-content: center; }
+.auth-page { width: min(400px, 100% - 2 * var(--space-5)); }
+.auth-title { font-size: 22px; text-align: center; margin-bottom: var(--space-5); }
+.auth-card { display: flex; flex-direction: column; gap: var(--space-4); }
+.auth-card .form-foot { margin-top: 0; }
+.sidebar-foot .logout { padding: 2px 4px; }

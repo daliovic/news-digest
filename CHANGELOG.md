@@ -6,6 +6,15 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Login mode (`[server] remote_access = "login"`) for a copy on your own server behind a reverse proxy: the app's
+  own login with argon2id passwords, 30-day rolling session cookies, a per-session write token, a login rate limit
+  per IP and per email, and an Account page (change password, sign out other sessions). New `[server]` keys
+  `bind`, `secure_cookies` and `trusted_proxies`. New command `news-digest user` (`add`, `passwd`, `list`,
+  `disable`, `enable`, `sessions`). New `GET /healthz`. `news-digest doctor` checks login mode. Saving providers
+  in login mode needs an admin who entered the password in the last 10 minutes. New dependency: argon2-cffi.
+
 ### Fixed
 
 - Model ids in the docs and examples come from the providers' model lists now. `google/gemini-3-flash` (spec,

@@ -13,6 +13,7 @@ Rules:
 import contextlib
 import dataclasses
 import datetime as dt
+import ipaddress
 import os
 import re
 import stat
@@ -39,7 +40,8 @@ TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
 TEXT_TASKS = ("shortlist", "digest", "radio_script")
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
-REMOTE_ACCESS_MODES = ("off", "tailscale")
+REMOTE_ACCESS_MODES = ("off", "tailscale", "login")
+LOOPBACK_BINDS = ("127.0.0.1", "localhost")  # the only [server] bind values allowed outside login mode
 SCRIPT_RULES = ("msa-tunisia", "plain")
 TTS_PROVIDERS = ("gemini", "openai_compat")
 # Default wait between section requests, per provider: the free AI Studio tier has per-minute limits, paid routes
@@ -93,6 +95,9 @@ class ServerConfig:
     remote_access: str = "off"
     allowed_logins: tuple[str, ...] = ()
     hosts: tuple[str, ...] = ()
+    bind: str = "127.0.0.1"  # listen address; another value only in login mode (behind a reverse proxy)
+    secure_cookies: bool = True  # login mode: Secure session cookie (false only for local HTTP tests)
+    trusted_proxies: tuple[str, ...] = ()  # login mode: proxies whose X-Forwarded-For gives the client IP
 
 
 @dataclass(frozen=True)
@@ -256,7 +261,16 @@ TOP_KEYS = {
     "fetch",
     "source_finder",
 }
-SERVER_KEYS = {"port", "local_port", "remote_access", "allowed_logins", "hosts"}
+SERVER_KEYS = {
+    "port",
+    "local_port",
+    "remote_access",
+    "allowed_logins",
+    "hosts",
+    "bind",
+    "secure_cookies",
+    "trusted_proxies",
+}
 DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
 AREA_KEYS = {"id", "title"}
 TEXT_KEYS = {
@@ -471,7 +485,8 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
     port = c.get(t, "port", p, "int", 8765, check=_check_port)
     local_port = c.get(t, "local_port", p, "int", port + 1 if port < 65535 else port - 1, check=_check_port)
     remote_access = c.get(t, "remote_access", p, "str", "off", check=_enum(REMOTE_ACCESS_MODES))
-    # local_port is the second listener of tailscale mode only (spec section 3), so "off" mode never opens it.
+    # local_port is the second listener of tailscale mode only (spec section 3), so "off" and "login" modes never
+    # open it.
     if remote_access == "tailscale" and local_port == port:
         c.error(p + "local_port", "must differ from server.port in tailscale mode")
     logins = c.get(t, "allowed_logins", p, "list[str]", [], check=_check_non_empty_items)
@@ -479,7 +494,26 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
     for i, host in enumerate(hosts):
         if not _is_host_entry(host):
             c.error(f"{p}hosts[{i}]", "is not a host entry like name or name:port")
-    return ServerConfig(port, local_port, remote_access, tuple(logins), tuple(hosts))
+    bind = c.get(t, "bind", p, "str", "127.0.0.1", check=_check_bind)
+    # Listening on another address is for a container or a VPS behind a reverse proxy: only the login mode has a
+    # login of its own there (architecture section 7). "off" and "tailscale" stay on 127.0.0.1.
+    if bind not in LOOPBACK_BINDS and remote_access != "login":
+        c.error(p + "bind", 'may differ from 127.0.0.1 or localhost only when remote_access is "login"')
+    secure_cookies = c.get(t, "secure_cookies", p, "bool", True)
+    proxies = c.get(t, "trusted_proxies", p, "list[str]", [])
+    for i, proxy in enumerate(proxies):
+        if not _is_network(proxy):
+            c.error(f"{p}trusted_proxies[{i}]", "is not an IP address or network like 10.0.0.5 or 172.16.0.0/12")
+    return ServerConfig(
+        port,
+        local_port,
+        remote_access,
+        tuple(logins),
+        tuple(hosts),
+        bind=bind,
+        secure_cookies=secure_cookies,
+        trusted_proxies=tuple(proxies),
+    )
 
 
 def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
@@ -961,6 +995,24 @@ def _check_models(values: list[str]) -> str | None:
     if len(set(values)) != len(values):
         return "must not repeat a model"
     return None
+
+
+def _check_bind(value: str) -> str | None:
+    if value in LOOPBACK_BINDS:
+        return None
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return "must be an IP address (like 127.0.0.1 or 0.0.0.0) or localhost"
+    return None
+
+
+def _is_network(value: str) -> bool:
+    try:
+        ipaddress.ip_network(value, strict=False)
+    except ValueError:
+        return False
+    return True
 
 
 def _is_host_entry(value: str) -> bool:
