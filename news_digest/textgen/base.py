@@ -13,6 +13,7 @@ Files written in the run folder (spec 4.1), when `run_dir` is given:
 
 import datetime as dt
 import json
+import re
 import threading
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -25,6 +26,9 @@ from news_digest.config import API_TEXT_METHODS, PRICES_MAX_AGE_DAYS, TextConfig
 
 MAX_ATTEMPTS = 2  # the first try and one retry with the error list
 MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
+# The whole answer is one Markdown code block (```json ... ```). Models wrap JSON like this when nothing holds
+# them to a schema (structured = "none", for example behind 9router), even when the prompt says "JSON only".
+FENCED_ANSWER = re.compile(r"\A\s*```[A-Za-z]*[ \t]*\n(.*)\n[ \t]*```\s*\Z", re.DOTALL)
 
 OnEvent = Callable[[dict], None]
 
@@ -271,9 +275,13 @@ def generate(
 
 
 def parse_and_check(spec: Task, text: str, inputs: dict) -> tuple[Any, list[str]]:
-    """Parse the JSON text, check the schema, then the app rules. Returns (data, errors)."""
+    """Parse the JSON text, check the schema, then the app rules. Returns (data, errors).
+
+    An answer that is only one Markdown code block is read without the fence; the JSON inside gets the same checks.
+    """
+    fenced = FENCED_ANSWER.match(text) if isinstance(text, str) else None
     try:
-        data = json.loads(text)
+        data = json.loads(fenced.group(1) if fenced else text)
     except (ValueError, TypeError) as e:
         return None, [f"output is not valid JSON ({e})"]
     errors = schema_errors(spec.schema, data)

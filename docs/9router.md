@@ -8,12 +8,20 @@ talks to it with the `openai_compat` method, like any OpenAI-compatible server.
 This page says how to set it up for News Digest. For 9router itself (install, update, its settings), follow its
 own README: <https://github.com/decolua/9router>.
 
+What this page says about 9router's behavior was tested with 9router v0.5.123 and its Gemini (API key) provider.
+9router changes often, so check again after an update.
+
 ## Which providers to put in 9router
 
 Use only providers that you reach with an **API key** (for example the Gemini API, OpenRouter, or another paid or
 free API key). 9router can also route consumer subscriptions such as Claude Pro or Max, ChatGPT (Codex) or GitHub
 Copilot. We do not recommend that: sending a subscription through a proxy may break that provider's terms, and
 the account can be blocked. News Digest already supports Claude Code directly with `method = "claude_cli"`.
+
+**Anthropic models do not work through 9router with an Anthropic API key.** 9router's Anthropic provider sends the
+`anthropic-beta: claude-code-20250219` header (the Claude Code flag) with every request, and the Anthropic API
+does not accept it for a normal API key. Use the app's own **Anthropic** preset (`method = "anthropic_compat"`)
+with your key directly instead.
 
 ## Secure it first
 
@@ -58,10 +66,12 @@ local requests without a key; then Test says "key not checked", which is expecte
 ### Why `structured = "none"`
 
 9router does not pass the structured output request (`response_format`) to every provider. For the Gemini
-provider it drops it without an error, so a `json_schema` or `json_object` setting does nothing and nobody is told.
-Which provider a combo uses can change at any time, so the only setting that is right for every route is `none`.
-That is safe: the prompt asks for JSON, the app checks every answer against the schema and its own rules, and it
-retries once with the list of errors. `news-digest doctor` warns when a server that looks like 9router (port
+provider it drops it without an error (still true in v0.5.123), so a `json_schema` or `json_object` setting does
+nothing and nobody is told. Which provider a combo uses can change at any time, so the only setting that is right
+for every route is `none`. That is safe: the prompt asks for JSON, the app checks every answer against the schema
+and its own rules, and it retries once with the list of errors. Without a schema, models often wrap the JSON in a
+Markdown code block (```` ```json ... ``` ````); the app reads such an answer without the fence and checks it like
+any other. `news-digest doctor` warns when a server that looks like 9router (port
 20128, or a model list with combos) uses another value.
 
 ## One combo per task
@@ -103,6 +113,10 @@ answered by `gemini-...`"), the "Digest saved" line names the models of the run,
 9router does not send a cost. A run shows "cost unknown (no [text.prices])". You can set `[text.prices]` for the
 combo name, but the prices are wrong when a fallback model with other prices answers, so check your providers'
 own dashboards for the real cost.
+
+The token counts that 9router reports include about 2000 extra prompt tokens per call (a one-line question
+counted about 2000 input tokens in our test with a Gemini model). The cause is not known, so the input token counts
+of a run are higher than what the app sent.
 
 ## Speech (radio)
 

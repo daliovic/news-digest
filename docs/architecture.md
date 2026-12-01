@@ -258,7 +258,9 @@ def generate(task: str, inputs: dict, cfg: TextConfig,
 # Errors: ConfigError, AuthError, ProviderError(retryable), Timeout, Cancelled, InvalidOutput(errors)
 ```
 
-`generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. The retry sends
+`generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. An answer that
+is only one Markdown code block (```` ```json ... ``` ````, common with `structured = "none"`) is read without the
+fence; text before or after the block still makes it invalid JSON. The retry sends
 the same input plus a `<previous_answer_errors>` block with the error list (at most 30 errors), not the previous
 answer. It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
 `outputs/<task>-<attempt>.meta.json` (the model asked for, the model the answer named, the usage). The API adapters

@@ -91,9 +91,8 @@ since then, not the whole story again. Otherwise `previous` is null.
 
 ## What to return
 
-JSON only, no other text:
+Bare JSON only, no other text and no Markdown code block (no ```). The shape:
 
-```
 {
   "overview": "Two or three sentences: what, if anything, needs the reader's attention today, then the main context.",
   "for_you": [{
@@ -112,7 +111,6 @@ JSON only, no other text:
     {"id": "also", "items": [{"headline": "...", "ref": "81", "status": null, "note": null, "slug": null}]}
   ]
 }
-```
 
 Area and section ids: {{area_ids}}, plus `forums` and `also`. Status: `act`, `watch` or `know` (or null in
 sections). Length caps: overview 600 characters, headline 140, summary 900, impact 400, action 300, basis 200,
