@@ -38,12 +38,6 @@ All notable changes to this project are listed here. The format follows
 - docs/9router.md: how to run News Digest through a self-hosted 9router (key, dashboard password, no cloud sync,
   one combo per task, `structured = "none"`, cost unknown, only API-key providers).
 
-### Changed
-
-- The text "Test" of an OpenAI-compatible server other than OpenRouter says "accepted the key" when the server
-  refuses `GET /models` without the key (one more GET without the key), instead of "key not checked". A server
-  that answers without a key still gets "key not checked"; one with no key set gets "no key set".
-
 - Model lists (W13): a "Fetch models" button on each provider block of Settings (text, each task override, TTS,
   TTS fallback, source finder) fetches the provider's free model list for the saved settings and offers the ids
   as choices of the model field (free text still works). A saved model that a fetched list does not name gets a
@@ -72,6 +66,10 @@ All notable changes to this project are listed here. The format follows
   and its worst-case cost. Settings has a "Speech fallback" block with a free "Test", and `doctor` checks it.
 
 ### Changed
+
+- The text "Test" of an OpenAI-compatible server other than OpenRouter says "accepted the key" when the server
+  refuses `GET /models` without the key (one more GET without the key), instead of "key not checked". A server
+  that answers without a key still gets "key not checked"; one with no key set gets "no key set".
 
 - Radio: no separate "act now" section. A "For you" story with status `act` is read in its area section with the
   other stories of that area, and its action is one short sentence. `act` is no longer a reserved area id.
