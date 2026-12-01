@@ -14,6 +14,13 @@ All notable changes to this project are listed here. The format follows
   [docs/source-finder.md](docs/source-finder.md) and [docs/remote-access.md](docs/remote-access.md). The Tailscale
   sidecar files are in `deploy/tailscale/`.
 
+- First-run setup page (`/setup`): a new install without a profile, sources or a working text provider opens it
+  from Home (only while there is no digest yet). It copies the generic or the Tunisia example (like
+  `news-digest init`, never over an existing file), sets the `[text]` provider from a preset with the write-only
+  API key (or a key file or key variable), tests it and lists its models for free, saves a model from that list,
+  saves the profile, and links to "Run now". It works with the Docker layout of `init --docker`. Provider writes
+  follow the Settings rules (admin with a fresh password in login mode, local listener in tailscale mode).
+
 - Saved provider keys: each provider block in Settings > Providers has a write-only API key field. A typed key is saved
   encrypted (AES-256-GCM) in `keys.json` in the data folder, never in config.toml and never shown again; config
   names it with the new `api_key_name`. The master key comes from `NEWS_DIGEST_MASTER_KEY`, then
