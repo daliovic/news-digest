@@ -5,7 +5,8 @@ Spec section 3 ("Edited in Settings") lists the keys. Each config table is a `Se
 here plus its keys in `config.py`. The TTS fallback and `[source_finder]` (W11) were added this way.
 
 Safety rules (architecture sections 5 and 7):
-- Key fields hold a file path or an environment variable name. A key file is never opened: only its mode is read
+- Key fields hold a file path or an environment variable name, or (the write-only API key field) a key that is
+  saved encrypted (keystore.py) and never shown. A key file is never opened: only its mode is read
   (`key_file_note`).
 - The new file must pass `config.parse_config` (the load rules: unknown keys, key values refused, every value
   check) before anything is written. Errors name the key, never the value.
@@ -471,7 +472,7 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
 
 # --- saved keys (keystore.py) -----------------------------------------------------------------------------
 #
-# The "Key" field of a block is write only: the page never shows a saved key, only that one is saved (and for
+# The "API key" field of a block is write only: the page never shows a saved key, only that one is saved (and for
 # which server). A typed key is saved encrypted as the entry named after the block (its section id) and the
 # block's `api_key_name` names it; the block's key file is then emptied (a table uses one of the two).
 SECRET_PREFIX = "secret."
