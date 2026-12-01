@@ -81,6 +81,33 @@ def test_fixture_digest_is_valid(digest, ctx):
     assert parse_and_check(DIGEST, _json(digest), {"context": ctx}) == (digest, [])
 
 
+@pytest.mark.parametrize("fence", ["```json\n{}\n```", "```\n{}\n```\n", "\n```JSON \n{}\n  ```  "])
+def test_answer_in_one_code_block_is_read_without_the_fence(digest, ctx, fence):
+    # Seen live: a Gemini model behind 9router (structured = "none") wrapped the whole digest in ```json.
+    text = fence.replace("{}", _json(digest))
+    assert parse_and_check(DIGEST, text, {"context": ctx}) == (digest, [])
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Here is the digest:\n```json\n{}\n```",  # text before the block
+        "```json\n{}\n```\nDone.",  # text after it
+        "```json\n{}",  # no closing fence
+        "```json\n{}\n```\n```json\n{}\n```",  # two blocks
+    ],
+)
+def test_text_around_a_code_block_is_still_invalid_json(digest, ctx, text):
+    _, errors = parse_and_check(DIGEST, text.replace("{}", _json(digest)), {"context": ctx})
+    assert errors and errors[0].startswith("output is not valid JSON")
+
+
+def test_fenced_answer_still_gets_the_schema_check(digest, ctx):
+    digest["for_you"][0]["slug"] = 5
+    _, errors = parse_and_check(DIGEST, "```json\n" + _json(digest) + "\n```", {"context": ctx})
+    assert any("slug" in e for e in errors)
+
+
 def test_fixture_digest_file_passes_app_rules(ctx):
     # The committed fixture omits null fields; the app rules accept that (the schema does not).
     assert check_digest(load(FIXTURES / "digest.v2.json"), ctx) == []

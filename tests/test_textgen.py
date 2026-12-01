@@ -88,9 +88,14 @@ def test_schema_errors_are_retried(cfg):
 
 
 def test_not_json_is_retried(cfg):
-    fake = FakeText({"shortlist": ['```json\n{"n": 1}\n```', '{"n": 1}']})
+    fake = FakeText({"shortlist": ['Here it is:\n```json\n{"n": 1}\n```', '{"n": 1}']})
     assert run(fake, cfg).attempts == 2
     assert "output is not valid JSON" in fake.requests[1].user
+
+
+def test_answer_in_one_code_block_needs_no_retry(cfg):
+    fake = FakeText({"shortlist": ['```json\n{"n": 1}\n```']})
+    assert run(fake, cfg).attempts == 1
 
 
 def test_still_invalid_after_the_retry_fails_and_keeps_the_raw_output(cfg, tmp_path):

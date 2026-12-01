@@ -73,13 +73,11 @@ app."
 
 ## What to return
 
-JSON only, no other text:
+Bare JSON only, no other text and no Markdown code block (no ```). The shape:
 
-```
 {
   "sections": [
     {"id": "intro", "lines": [{"speaker": "A", "text": "..."}]},
     {"id": "<next section id>", "lines": [{"speaker": "A", "text": "..."}, {"speaker": "A", "text": "..."}]}
   ]
 }
-```

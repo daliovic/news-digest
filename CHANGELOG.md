@@ -29,6 +29,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Fixed
 
+- Text answers that are only one Markdown code block (```` ```json ... ``` ````) are read without the fence and
+  then checked as before. With `structured = "none"` (for example a Gemini model behind 9router) a digest came
+  back fenced on both attempts and the run failed, although the JSON inside was valid. Text before or after the
+  block, or two blocks, is still an error. The digest and radio prompts no longer show their JSON example in a
+  code block, and every JSON prompt asks for bare JSON with no Markdown code block.
+- docs/9router.md checked again with 9router v0.5.123, and a warning that Anthropic models with an Anthropic API
+  key do not work through 9router (use the `anthropic_compat` preset directly).
 - Model ids in the docs and examples come from the providers' model lists now. `google/gemini-3-flash` (spec,
   README and example config) does not exist on OpenRouter and is now `google/gemini-3.8-flash`; the source finder
   example `anthropic/claude-sonnet-5-5` is now `anthropic/claude-sonnet-5.5`. `google/gemini-3.8-flash-tts` is
