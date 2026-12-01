@@ -485,10 +485,9 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .provider-fields summary .help { font-weight: 400; }
 .provider-fixed { margin-top: var(--space-3); }
 
-/* Settings tab bar: one link per sub-page; a row that scrolls sideways on a phone */
-.tabs { display: flex; gap: var(--space-1); overflow-x: auto; scrollbar-width: none;
-  border-bottom: 1px solid var(--border); }
-.tabs::-webkit-scrollbar { display: none; }
+/* Settings tab bar: one link per sub-page. It wraps to a second line on a narrow screen, so every tab stays in
+   view (a row that scrolls sideways hid the last tabs with no sign that it scrolls). */
+.tabs { display: flex; flex-wrap: wrap; gap: 0 var(--space-1); border-bottom: 1px solid var(--border); }
 .tabs a { padding: 8px 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; color: var(--text-2);
   font-size: 14px; font-weight: 500; white-space: nowrap; text-decoration: none; }
 .tabs a:hover { color: var(--text); text-decoration: none; }

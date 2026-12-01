@@ -619,7 +619,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   music credit, cost and voice info. When the fallback made some sections, the footer names it and the sections it
   made ("Fallback: openai_compat · google/gemini-3.8-flash-tts, sections 3 to 7"), and each of those chapter chips
   says so in its title. The job estimates show the main provider, and the fallback with its worst-case cost.
-- **Settings**: six sub-pages with a tab bar under the page title (a row that scrolls sideways on a phone), one URL
+- **Settings**: six sub-pages with a tab bar under the page title (it wraps to two lines on a phone), one URL
   each: General (`/settings`: the preferences form), Profile, Sources (with the source finder and its proposals),
   Feedback (recent feedback), AI providers (the provider form) and Server (`[server]` and `data_dir`, read only).
   The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
