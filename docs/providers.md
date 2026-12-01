@@ -41,7 +41,7 @@ api_key_file = "~/.config/anthropic/api-key"
 
 `codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
 
-Settings > Providers has **presets** that fill the method, server URL, structured output and key file for
+Settings > AI providers has **presets** that fill the method, server URL, structured output and key file for
 OpenRouter, Google Gemini, Anthropic, 9router and a local OpenAI-compatible server. Choose one and click **Fill
 fields**; nothing is saved until you click **Save providers**. A preset never picks the model: use **Fetch models**
 after saving.
@@ -50,7 +50,7 @@ To spread tasks over several providers with automatic fallback, you can run [9ro
 and point News Digest at it. Read [9router.md](9router.md) first: it must have a key, and it needs
 `structured = "none"`.
 
-Model ids change often, so do not guess them. In Settings > Providers, **Fetch models** (next to each model field)
+Model ids change often, so do not guess them. In Settings > AI providers, **Fetch models** (next to each model field)
 asks the provider for its list of models (free: no model call) and offers the ids as choices. A saved model that
 the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For
 `claude_cli` the choices are the Claude Code aliases (`fable`, `opus`, `sonnet`, `haiku`), which the CLI resolves
@@ -66,8 +66,21 @@ max_output_tokens = 16000
 
 ## Where keys live
 
-Keys never go in the config: the app refuses to start if it finds one there. Put each key in its own file with
-mode 600 and point to it with `api_key_file`. The convention is `~/.config/<service>/api-key`:
+Keys never go in the config: the app refuses to start if it finds one there. There are three ways to give a key,
+and the app uses the first one that is set: `api_key_env`, then a saved key, then `api_key_file`.
+
+**Saved in the browser (the simplest).** Paste the key in the write-only API key field of a provider block in
+Settings > AI providers, or on the setup page. The app saves it encrypted (AES-256-GCM) in `keys.json` in the data
+folder, names it in the config with `api_key_name`, and never shows it again. A saved key is used only for the
+server it was saved for: a block whose server changes loses it. The master key that opens the saved keys is
+`master.key` next to `config.toml` (made on the first save), or comes from `NEWS_DIGEST_MASTER_KEY` or
+`NEWS_DIGEST_MASTER_KEY_FILE`. `news-digest keys list` shows the saved keys (never their values), and
+`news-digest keys rotate --new` changes the master key. The limit: it protects a copy of the data folder (a backup, a
+moved disk), not someone who can read your files or control the running app, because the app must decrypt the
+keys to use them. Docker: see [docker.md, Master key](docker.md#master-key). Details: [SECURITY.md](../SECURITY.md).
+
+**Key files.** Put each key in its own file with mode 600 and point to it with `api_key_file`. The convention is
+`~/.config/<service>/api-key`:
 
 ```sh
 mkdir -p ~/.config/openrouter
@@ -75,6 +88,9 @@ install -m 600 /dev/null ~/.config/openrouter/api-key
 $EDITOR ~/.config/openrouter/api-key    # paste the key, save
 ```
 
-The app warns when a key file can be read by group or others. `api_key_env` can name an environment variable
-instead (useful for tests; the systemd service does not see your shell variables). `doctor` checks that each key
-file exists, but never shows the key.
+The app warns when a key file can be read by group or others.
+
+**Environment variables.** `api_key_env` can name an environment variable instead (useful for tests; the systemd
+service does not see your shell variables).
+
+`doctor` checks that each key file exists and that each saved key can be opened, but never shows a key.

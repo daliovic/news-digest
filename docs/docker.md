@@ -14,7 +14,7 @@ What is in the image:
   caches and the saved keys (encrypted). `NEWS_DIGEST_CONFIG=/data/config.toml`, so every `news-digest` command in
   the container finds it. `/keys` holds only the master key of the saved keys (see "Master key").
 - A health check on `GET /healthz` (port 8765). The bundled music and the example profiles and sources.
-- No key and no config. Keys are typed in Settings > Providers (saved encrypted in `/data`), or come from files
+- No key and no config. Keys are typed in Settings > AI providers (saved encrypted in `/data`), or come from files
   that you mount, or from environment variables.
 
 Not in the image: `claude_cli` and `codex_cli`. The Claude Code and Codex CLIs and their logins are not in it, so
@@ -67,7 +67,7 @@ Then:
 2. Edit `[server]` in the config: `hosts` (the public name the browser uses) and `trusted_proxies` (the reverse
    proxy's address). The sections below give the values for each setup.
 3. Set `[text]` (and `[tts]` if you want the radio) to an API method, with a key file in `/run/secrets` (see
-   "Keys" below). An admin can also set the providers in the browser, in Settings > Providers.
+   "Keys" below). An admin can also set the providers in the browser, in Settings > AI providers.
 4. Restart and check:
 
    ```sh
@@ -87,14 +87,14 @@ docker compose exec -T app sh -c 'cat > /data/config.toml' < config.toml
 docker compose restart app
 ```
 
-Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others) from the browser.
+Settings > AI providers edits the provider tables (`[text]`, `[tts]` and the others) from the browser.
 
 ## Keys
 
 Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Three ways:
 
-**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings >
-Providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
+**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings > AI
+providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
 server it was saved for. Read "Master key" below: the key that opens them is in the `keys` volume.
 
 **Key files (recommended).** `compose.yaml` mounts `./secrets` read only at `/run/secrets`. Put one key per file
@@ -135,7 +135,7 @@ that opens them. Back up the `keys` volume too, but keep that copy apart from th
 key the saved keys cannot be read and must be typed again. The app refuses to make a new master key while
 `keys.json` holds saved keys, so a lost `keys` volume gives a clear error, not silently unreadable keys.
 
-`docker compose exec app news-digest doctor` names the master key source, and Settings > Providers warns when the
+`docker compose exec app news-digest doctor` names the master key source, and Settings > AI providers warns when the
 master key in use sits in the data folder (for example `NEWS_DIGEST_MASTER_KEY_FILE` pointing into `/data`).
 
 Upgrading from a pre-release image that kept the master key at `/data/master.key`: the new image looks for

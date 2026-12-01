@@ -52,15 +52,17 @@ proxy that gives HTTPS, such as Caddy, Coolify or Traefik.
 ```sh
 mkdir news-digest && cd news-digest
 curl -fsSLO https://raw.githubusercontent.com/daliovic/news-digest/main/compose.yaml
-mkdir -m 700 secrets                    # key files go here, see docs/docker.md#keys
+mkdir -m 700 secrets                    # optional key files (mounted read only at /run/secrets)
 docker compose pull && docker compose up -d
 docker compose logs app                 # the first start writes /data/config.toml and prints the next steps
 docker compose exec app news-digest user add --email you@example.com --admin
 ```
 
-The port is published on `127.0.0.1:8765` only. Then set `[server] hosts` and `trusted_proxies` and an API
-provider, and point your reverse proxy at it. [docs/docker.md](docs/docker.md) has each step, with Caddy, Coolify
-and Traefik examples, key files, upgrades and backups. To build the image yourself, run
+The port is published on `127.0.0.1:8765` only. Compose keeps two volumes: `data` (the config, the accounts and
+the runs) and `keys` (only the master key of the saved API keys; back it up apart from the data). Then set
+`[server] hosts` and `trusted_proxies`, point your reverse proxy at the app, log in, and the setup page asks for an
+API provider. [docs/docker.md](docs/docker.md) has each step, with Caddy, Coolify and Traefik examples, keys, the
+master key, upgrades and backups. To build the image yourself, run
 `docker compose up -d --build` in a checkout of this repo.
 
 ### C. Docker with a Tailscale sidecar (phone access, no open port)
@@ -74,7 +76,7 @@ mkdir news-digest && cd news-digest
 base=https://raw.githubusercontent.com/daliovic/news-digest/main/deploy/tailscale
 curl -fsSLO "$base/compose.yaml"
 curl -fsSL --create-dirs -o tailscale/serve.json "$base/tailscale/serve.json"
-mkdir -m 700 secrets
+mkdir -m 700 secrets                    # optional key files
 install -m 600 /dev/null .env && $EDITOR .env   # one line: TS_AUTHKEY=tskey-auth-...
 docker compose pull && docker compose up -d
 docker compose exec app sed -i 's/^bind = .*/bind = "127.0.0.1"/' /data/config.toml
@@ -84,17 +86,26 @@ docker compose restart app
 docker compose exec app news-digest user add --email you@example.com --admin
 ```
 
-Replace `your-tailnet` with the name of your tailnet. The app then answers on `https://news.your-tailnet.ts.net`.
-The first `sed` line makes the app listen only inside the sidecar's network, so only `tailscale serve` reaches it. Why
-this matters, and a tailnet policy that allows only port 443: [docs/docker.md, setup C](docs/docker.md#setup-c-tailscale-sidecar).
+Replace `your-tailnet` with the name of your tailnet. The app then answers on `https://news.your-tailnet.ts.net`,
+where you log in and the setup page asks for an API provider. The first `sed` line makes the app listen only
+inside the sidecar's network, so only `tailscale serve` reaches it. Why this matters, and a tailnet policy that
+allows only port 443: [docs/docker.md, setup C](docs/docker.md#setup-c-tailscale-sidecar). The volumes are the
+same as in B, plus the Tailscale state.
 This setup has not been tested end to end yet.
 
 ## First run
 
-When there is no profile or no provider yet, the web app opens a setup page: pick an example profile, pick a
-provider preset, test it, then edit your profile. On the command line, `news-digest init` does the same, and you
-edit the config (`[text]` for the provider, `[radio]` and `[tts]` for the radio) and your profile by hand, then run
-`news-digest doctor` again. Then click **Run** (or run `news-digest run`) to make the first digest.
+Open the app. While there is no digest yet and the install is not set up, Home opens the setup page (`/setup`):
+
+1. Copy an example profile and sources (generic or Tunisia). A file that is already there is kept.
+2. Pick a text provider preset and paste its API key (or name a key file or a key variable instead).
+3. Click **Test and list models** (free, no model call) and pick a model from the provider's list.
+4. Edit your profile, then click **Run now** for the first digest.
+
+In login mode, setting the provider needs an admin who entered the password in the last 10 minutes. In Tailscale
+mode, set it from the machine itself (`http://127.0.0.1:8766/setup`). Without the browser, edit the config
+(`[text]` for the provider, `[radio]` and `[tts]` for the radio) and your profile by hand, run
+`news-digest doctor` again, then `news-digest run`.
 
 Check `timezone` at the top of the config: the daily run and the dates on the pages use it. `init` writes the
 system time zone, and the Docker image writes the `TZ` of `compose.yaml`. Edit it by hand, then restart the app.
@@ -121,7 +132,7 @@ paid fallback.
 
 ## Providers
 
-Settings > Providers has presets for the API providers below (not for Claude Code). A preset fills the server URL and the method, never the model:
+Settings > AI providers (and the setup page) has presets for the API providers below (not for Claude Code). A preset fills the server URL and the method, never the model:
 **Fetch models** asks the provider for its list (free, no model call).
 
 - **OpenRouter**: many models with one key, and it reports the cost of each call.
@@ -134,7 +145,10 @@ Settings > Providers has presets for the API providers below (not for Claude Cod
   subscriptions (such as Claude, ChatGPT or Copilot plans), but that may break those providers' terms, and the
   account can be blocked.
 
-Keys never go in the config: each key is in its own file (mode 600), and the config names the file. The config
+Keys never go in the config. Paste a key in the write-only API key field in Settings > AI providers or on the
+setup page: the app saves it encrypted (AES-256-GCM) and never shows it again. A key file (mode 600) or an
+environment variable also works. The limit: the master key that opens the saved keys is on the same machine, so it
+protects a copy of the data folder (a backup), not someone who can read your files or control the app. The config
 blocks for each method, per-task models and where keys live: [docs/providers.md](docs/providers.md).
 
 ## Radio
@@ -192,16 +206,20 @@ news-digest import --archive ~/news-digests --profile <old-profile.md> --sources
 Run `news-digest init` first (the import needs the config). It copies the runs, feedback, profile, sources and some
 settings, and never replaces what is already there, so you can run it again. The one exception: a `profile.md` or
 `sources.json` that is still exactly the example `init` copied (not edited) is replaced by your old one. The daily
-run stays off: turn it on in Settings.
+run stays off: turn it on in Settings > General.
 
 ## Data
 
-`~/.config/news-digest/config.toml` holds the settings (key file paths, never keys). You can edit the text and
-speech providers in Settings: the page takes key file paths, never keys, keeps the comments of the file, and keeps
-the last 5 versions as `config.toml.bak-<time>` next to it. Edit `[server]` and `data_dir` by hand, then restart
-the app. The data folder (`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`,
-`sources.json`, `runs/<run_id>/` (each digest and its radio episode) and `cache/`. To back up, copy those two
-places. In Docker, both are in the `/data` volume.
+`~/.config/news-digest/config.toml` holds the settings (key file paths and saved key names, never keys). You can
+edit the text and speech providers in Settings > AI providers: a typed key goes to the encrypted key store, never
+into the config. The page keeps the comments of the file, and keeps the last 5 versions as
+`config.toml.bak-<time>` next to it. Edit `[server]`, `data_dir` and `timezone` by hand, then restart the app.
+
+The data folder (`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`, `sources.json`,
+`keys.json` (the saved keys, encrypted), `runs/<run_id>/` (each digest and its radio episode) and `cache/`. The
+master key of the saved keys is `master.key` next to `config.toml`. To back up, copy the config folder and the
+data folder, and keep the master key apart from the data backups. In Docker, the config and the data are in the
+`/data` volume and the master key in the `/keys` volume (see [docs/docker.md](docs/docker.md#master-key)).
 
 ## Privacy
 

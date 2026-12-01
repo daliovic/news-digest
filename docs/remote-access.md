@@ -73,8 +73,8 @@ page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health
   minutes), even with the right password. So anyone who knows your email can keep you locked out by trying wrong
   passwords. To get back in, wait 15 minutes, or restart the app (`news-digest serve`): the count is kept in
   memory only.
-- Saving providers in Settings needs an admin who entered the password in the last 10 minutes, because a changed
-  server URL and key file could send a key to another server.
+- Saving providers in Settings > AI providers (or on the setup page) needs an admin who entered the password in
+  the last 10 minutes, because a changed server URL and key file could send a key to another server.
 - Manage accounts with `news-digest user list`, `news-digest user passwd --email you@example.com`,
   `news-digest user disable --email you@example.com`, `news-digest user enable --email you@example.com` and
   `news-digest user sessions --email you@example.com --revoke-all`.

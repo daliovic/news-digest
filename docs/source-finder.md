@@ -9,8 +9,8 @@ pass show under Sources; **Accept** adds one to `sources.json` (in the section y
 never proposed again.
 
 It costs money or plan usage, so it runs only when you start it: the button first shows the worst case and asks
-you to confirm. It never runs on a schedule. The provider is set in `[source_finder]` (also in Settings >
-Providers, with a free "Test" button):
+you to confirm. It never runs on a schedule. The provider is set in `[source_finder]` (also in Settings > AI
+providers, with a free "Test" button):
 
 ```toml
 [source_finder]

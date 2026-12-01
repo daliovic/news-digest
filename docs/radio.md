@@ -17,7 +17,7 @@ max_sections = 7           # one TTS request per section
 Before an episode you start (on a digest page or with `news-digest radio`), the app shows the number of
 requests, the minutes, the cost and the quota left, and asks. It never retries a TTS request on its own, and it
 counts every request (failed ones too) against `[tts] daily_request_cap`. The automatic episode after the daily
-digest (turned on in Settings) does not ask, but it has the same cap. With a `[tts.fallback]`, each provider has
+digest (turned on in Settings > General) does not ask, but it has the same cap. With a `[tts.fallback]`, each provider has
 its own cap, and on automatic runs the fallback's `daily_request_cap` is the only limit on paid fallback requests:
 set it to the number of sections (about 7).
 
@@ -64,7 +64,7 @@ output = 9.00
 
 The fallback takes the same keys as `[tts]`; `provider` and `model` are required, and the voice and style default
 to the `[tts]` ones. Before an episode, the estimate also shows the fallback and its worst-case cost (every
-section read by it). The Settings page has a "Speech fallback" block with its own "Test" button. A
+section read by it). Settings > AI providers has a "Speech fallback" block with its own "Test" button. A
 `[tts.fallback]` whose key cannot be read stops radio jobs until it is fixed or removed.
 
 **OpenRouter only** (`provider = "openai_compat"` in `[tts]`) also works, without a fallback:
