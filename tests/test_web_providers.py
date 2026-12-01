@@ -139,7 +139,7 @@ def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file)
     # [server] and data_dir are shown read only, not as fields
     assert not any(k.startswith("server.") or k == "data_dir" for k in data)
     server = client.get("/settings/server").text  # the Server tab
-    assert "Server and data folder (read only)" in server and "<b>18790</b>" in server
+    assert '<span class="mono">127.0.0.1:18790</span>' in server and str(config_path) in server
     assert 'data-provider-test="text"' in html and 'data-provider-test="tts"' in html
 
 
@@ -370,6 +370,8 @@ def test_restart_only_changes_are_kept_and_noted(site, config_path):
     assert save(client, text__timeout_s="900").status_code == 303
     assert handlers.cfg.server.port == 18790 and handlers.cfg.text.timeout_s == 900
     assert "Restart the app to use the new [server]" in client.get("/settings/providers").text
+    server = client.get("/settings/server").text
+    assert "data-restart-note" in server and "Restart the app to use the new [server] from config.toml" in server
 
 
 def test_a_broken_file_on_disk_is_reported(site, config_path):
@@ -893,3 +895,26 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     data["text.timeout_s"] = "900"
     r = admin.post("/settings/providers", data=data, headers=origin, follow_redirects=False)
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()
+
+
+def test_the_server_tab_in_tailscale_mode(tmp_path, key_file):
+    path, main, local = tailscale_sites(tmp_path, key_file)
+    for site in (main, local):
+        html = site.get("/settings/server").text
+        assert "http://127.0.0.1:18791" in html and "the only address that can change AI providers" in html
+        assert "me@example.com" in html and str(path) in html
+        assert "master.key" in html and "news-digest doctor" in html
+        assert 'Reached through <span class="mono">tailscale serve</span>, not opened directly' in html
+        assert "http://127.0.0.1:18790" not in html  # the main port answers 403 when opened directly
+
+
+def test_the_server_tab_in_login_mode_links_the_account(tmp_path, key_file):
+    path, _, client = login_sites(tmp_path, key_file)
+    html = client("user@example.com").get("/settings/server").text
+    # the file paths are for admins only in login mode
+    assert str(path) not in html and "master.key" not in html and str(tmp_path / "data") not in html
+    assert "Ask an admin for the server details" in html
+    admin = client("admin@example.com").get("/settings/server").text
+    assert str(path) in admin and "master.key" in admin and "Ask an admin" not in admin
+    assert "Own login, behind a reverse proxy" in html and "news.example.com" in html
+    assert '<a href="/account">Account</a>' in html and "news-digest user" in html

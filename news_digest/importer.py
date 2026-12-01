@@ -133,7 +133,7 @@ def import_archive(
     settings = _read_optional_json(archive / "settings.json", {}, report)
     events = _feedback_events(_read_optional_json(archive / "feedback.json", [], report), report)
     plan = _plan_runs(cfg.data_dir, conn, archive, tz, report)
-    new_prefs = _plan_prefs(cfg, conn, settings, report)
+    new_prefs = _plan_prefs(conn, settings, report)
     untouched = _example_files(examples or examples_dir())
 
     # Then write: the database in one transaction, run folders made under a temporary name and renamed.
@@ -335,17 +335,14 @@ def _insert_feedback(conn: sqlite3.Connection, events: list[_Event], report: Imp
 # --- prefs ----------------------------------------------------------------------------------------------------
 
 
-def _plan_prefs(cfg: Config, conn: sqlite3.Connection, settings: Any, report: ImportReport) -> dict[str, Any]:
+def _plan_prefs(conn: sqlite3.Connection, settings: Any, report: ImportReport) -> dict[str, Any]:
     if not isinstance(settings, dict):
         report.notes.append("settings.json is not an object: no settings imported")
         return {}
     out: dict[str, Any] = {}
-    model, window = settings.get("model"), settings.get("window")
-    if model is not None:
-        if model in cfg.text.models:
-            _set_unless_present(conn, "model", model, out, report)
-        else:
-            report.notes.append(f"settings.json model {model!r} is not in [text] models: not imported")
+    window = settings.get("window")
+    if settings.get("model") is not None:  # runs use [text] model (Settings > AI providers, Writing)
+        report.notes.append("settings.json model: model is not a preference any more: not imported")
     if window is not None:
         if isinstance(window, str) and check_window(window) is None:
             _set_unless_present(conn, "window", window, out, report)

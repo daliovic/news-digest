@@ -185,7 +185,8 @@ def test_bad_requests_are_refused_with_400_and_write_nothing(cfg, clock, kwargs,
     assert runner.recent() == []
 
 
-def test_window_and_model_come_from_the_request_then_prefs_then_config(cfg, clock):
+def test_window_comes_from_the_request_then_prefs_then_config_and_model_never_from_prefs(cfg, clock):
+    # There is no model preference (Settings redesign): a saved "model" pref is ignored, a run uses [text] model.
     fake = FakeDigest()
     runner = runner_for(cfg, clock, digest_job=fake)
     finish(runner, runner.start("digest", "manual", window="2d", model="opus"))
@@ -201,7 +202,8 @@ def test_window_and_model_come_from_the_request_then_prefs_then_config(cfg, cloc
     conn.close()
     clock.advance(minutes=1)
     finish(runner, runner.start("digest", "manual"))
-    assert [c[1:] for c in fake.calls] == [(48, "opus"), (48, "sonnet"), (24, cfg.text.model)]
+    assert cfg.text.model != "sonnet"
+    assert [c[1:] for c in fake.calls] == [(48, "opus"), (48, cfg.text.model), (24, cfg.text.model)]
     assert runner.default_model() == cfg.text.model and runner.default_window() == cfg.digest.window
 
 
@@ -428,8 +430,9 @@ def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch, s
     assert runner.wait(newest.id, WAIT_S)
 
 
-def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
-    """Acceptance: the real digest job takes window, model, muted sources and muted topics from prefs."""
+def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, monkeypatch):
+    """Acceptance: the real digest job takes window, muted sources and muted topics from prefs, and the model from
+    [text] model (a saved "model" pref, left by an older version, is ignored)."""
     shutil.copytree(FIXTURES / "runs" / EARLIER_RUN, cfg.data_dir / "runs" / EARLIER_RUN)  # for `previous`
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     prefs.set_pref(conn, "window", "48h")
@@ -457,7 +460,7 @@ def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
     done = finish(runner, runner.start("digest", "manual"))
     assert done.status == "ok", done.error
     assert seen == {"window_hours": 48, "muted": {"example feed"}}
-    assert {r.cfg.model for r in fake.requests} == {"opus"}
+    assert cfg.text.model != "opus" and {r.cfg.model for r in fake.requests} == {cfg.text.model}
     assert all("celebrity gossip" in r.user for r in fake.requests)
     # a model chosen on the run page wins for that run only
     clock.advance(minutes=1)
@@ -465,7 +468,7 @@ def test_a_run_uses_the_saved_window_model_and_mutes(cfg, clock, monkeypatch):
     monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake2)
     assert finish(runner, runner.start("digest", "manual", model="haiku")).status == "ok"
     assert {r.cfg.model for r in fake2.requests} == {"haiku"}
-    assert runner.default_model() == "opus"
+    assert runner.default_model() == cfg.text.model
 
 
 # --- `news-digest run` stopped by a signal ------------------------------------------------------------

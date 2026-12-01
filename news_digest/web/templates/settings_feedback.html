@@ -1,7 +1,28 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% from "_settings_macros.html" import form_errors with context %}
 {% block tab %}
+      <section aria-labelledby="mutes-h">
+        <div class="section-head"><h2 id="mutes-h">Muted sources and topics</h2></div>
+        <form class="card card-pad" action="/settings/mutes" method="post">
+          <input type="hidden" name="token" value="{{ token }}">
+          {{ form_errors("mutes") }}
+          <div class="form-grid">
+            <div class="field">
+              <label for="muted_sources">Muted sources</label>
+              <textarea class="textarea textarea-sm" id="muted_sources" name="muted_sources" spellcheck="false">{{ prefs.muted_sources|join("\n") }}</textarea>
+              <span class="help">One per line, as named in your sources or on a digest. Their items are removed before ranking. The Mute button on a digest item adds one here.</span>
+            </div>
+            <div class="field">
+              <label for="muted_topics">Muted topics</label>
+              <textarea class="textarea textarea-sm" id="muted_topics" name="muted_topics" spellcheck="false">{{ prefs.muted_topics|join("\n") }}</textarea>
+              <span class="help">One per line. Stories about these are dropped.</span>
+            </div>
+          </div>
+          <div class="form-foot"><button class="btn btn-primary" type="submit">Save muted sources and topics</button></div>
+        </form>
+      </section>
+
       <section aria-labelledby="feedback-h">
         <div class="section-head">
           <h2 id="feedback-h">Recent feedback</h2>
