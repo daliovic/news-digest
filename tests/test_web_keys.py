@@ -192,3 +192,55 @@ def test_a_key_without_a_token_or_origin_is_refused(site):
     data.pop("token")
     assert client.post("/settings/providers", data=data, headers=FORM).status_code == 403
     assert not store_of(handlers).exists()
+
+
+# --- review fixes (PR #7) -------------------------------------------------------------------------------------
+
+
+def test_a_refused_form_shows_the_submitted_key_source_and_a_second_save_keeps_it(site, config_path, key_file):  # noqa: F811
+    client, handlers = site
+    r = post(client, **{"secret.text": TYPED, "text.timeout_s": "nope"})
+    assert r.status_code == 400
+    refused = form_of(r.text)
+    assert refused["text.api_key_name"] == "" and refused["text.api_key_file"] == str(key_file)
+    data = {**refused, "text.timeout_s": "900"}
+    r = client.post("/settings/providers", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303
+    text = config_path.read_text()
+    assert "timeout_s = 900" in text and f'api_key_file = "{key_file}"' in text and "api_key_name" not in text
+    assert not store_of(handlers).exists()
+
+
+def test_a_preset_on_another_server_removes_the_orphan_entry(site, config_path):  # noqa: F811
+    client, handlers = site
+    post(client, **{"secret.text": TYPED})
+    data = {**page_form(client), "preset_for": "text", "preset.text": "anthropic"}
+    filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
+    r = client.post("/settings/providers", data={**filled, "secret.text": "sk-ant-new-key"}, headers=FORM,
+                    follow_redirects=False)  # fmt: skip
+    assert r.status_code == 303
+    assert [(k.name, k.server) for k in keystore.list_keys(store_of(handlers))] == [
+        ("text", "https://api.anthropic.com:443")
+    ]
+    post(client, **{"secret.text": TYPED})
+    data = {**page_form(client), "preset_for": "text", "preset.text": "openrouter"}
+    filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
+    r = client.post("/settings/providers", data=filled, headers=FORM, follow_redirects=False)
+    assert "providers-keys-removed" in r.headers["location"] and keystore.list_keys(store_of(handlers)) == []
+
+
+def test_settings_shows_a_key_it_cannot_read_and_a_master_key_in_the_data_folder(site, config_path, monkeypatch):  # noqa: F811
+    client, handlers = site
+    post(client, **{"secret.text": TYPED})
+    master = keystore.default_master_path(config_path)
+    master.write_text(keystore.new_master_line() + "\n")
+    html = client.get("/settings").text
+    assert "data-key-broken" in html and "cannot be used" in html and TYPED not in html
+    assert "data-master-note" not in html  # next to the config, not in the data folder
+    moved = handlers.cfg.data_dir / "master.key"
+    moved.write_text(master.read_text())
+    moved.chmod(0o600)
+    monkeypatch.setenv(keystore.ENV_MASTER_KEY_FILE, str(moved))
+    assert "is in the data folder" in client.get("/settings").text
+    moved.chmod(0o644)
+    assert "Group or others can read the master key" in client.get("/settings").text

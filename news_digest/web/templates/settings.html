@@ -24,9 +24,10 @@
   {% elif f.widget == "saved" %}
   {#- Write only (keystore.py): the saved key is never put in the page, only whether one is saved and for which
       server. The hidden field keeps the entry name; a typed key replaces it. -#}
-  {% set info = providers.saved_keys.get(section.id) %}
+  {% set status = providers.saved_keys.get(section.id) %}{% set info = status.info if status else none %}
   <input type="hidden" name="{{ name }}" value="{{ value }}">
-  {% if value and info %}<span class="valid" data-saved-key="{{ section.id }}">{{ icon("circle-check", "icon-sm") }}A key is saved for {{ info.server or "this provider" }} ({{ info.saved_at[:10] }})</span>
+  {% if value and status and status.problem %}<span class="warn" data-saved-key="{{ section.id }}" data-key-broken>{{ icon("circle-alert", "icon-sm") }}A key is saved but cannot be used: {{ status.problem }}</span>
+  {% elif value and info %}<span class="valid" data-saved-key="{{ section.id }}">{{ icon("circle-check", "icon-sm") }}A key is saved for {{ info.server or "this provider" }} ({{ info.saved_at[:10] }})</span>
   {% elif value %}<span class="warn" data-saved-key="{{ section.id }}">{{ icon("circle-alert", "icon-sm") }}config.toml names the saved key {{ value }}, but it is not in the key store: enter the key again</span>{% endif %}
   <input class="input mono" id="{{ fid }}" name="secret.{{ section.id }}" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if value else 'Paste the key' }}"{% if providers.read_only %} disabled{% endif %}>
   {% if value and not providers.read_only %}<label class="switch"><input type="checkbox" name="secret_remove.{{ section.id }}"> Remove the saved key</label>{% endif %}
@@ -300,6 +301,7 @@
           {% if providers.locked == "tailscale" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Edit providers from this machine (http://127.0.0.1:{{ providers.local_port }}): a changed server URL and key file could send a key to another server.</p>
           {% elif providers.locked == "not_admin" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can edit providers.</p>
           {% elif providers.locked == "confirm" %}<p class="card-pad warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/settings%23providers-h">confirm your password</a>: a changed server URL and key file could send a key to another server.</p>{% endif %}
+          {% if providers.master_note %}<p class="card-pad warn" data-master-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.master_note }}</p>{% endif %}
           {% if providers.error %}<p class="card-pad warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
           <div class="provider">
             <span class="icon-tile">{{ icon("sparkles") }}</span>

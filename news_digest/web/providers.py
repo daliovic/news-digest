@@ -496,9 +496,11 @@ def effective_url(values: Mapping[str, str], section: str) -> str:
 
 @dataclass
 class KeyPlan:
-    """What a provider save does to the saved keys. `save`: (entry name, server, value) to encrypt before the
-    config is written. `remove`: entry names to delete after it is written. `notes`: said after the save."""
+    """What a provider save does to the saved keys. `values`: the provider values to save (a changed copy of the
+    submitted ones). `save`: (entry name, server, value) to encrypt before the config is written. `remove`: entry
+    names to delete after it is written. `notes`: said after the save."""
 
+    values: dict[str, str] = field(default_factory=dict)
     save: list[tuple[str, str, str]] = field(default_factory=list)
     remove: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
@@ -508,18 +510,21 @@ class KeyPlan:
         return bool(self.save or self.remove)
 
 
-def plan_keys(form: Mapping[str, list[str]], values: dict[str, str], old: Mapping[str, str]) -> KeyPlan:
-    """Read the write-only key fields of the form and change `values` (the submitted provider fields) to match.
+def plan_keys(form: Mapping[str, list[str]], submitted: Mapping[str, str], old: Mapping[str, str]) -> KeyPlan:
+    """Read the write-only key fields of the form and make `plan.values`: the submitted provider fields changed to
+    match. `submitted` is not changed, so a refused form shows what was sent.
 
     - A typed key: saved as the block's entry for the block's new server; `api_key_name` names it and the key
       file is emptied.
     - "Remove": `api_key_name` is emptied and the entry deleted.
     - A block whose server changed (`old` holds the values of the file) and that keeps its saved key without a
       new one typed: the saved key is dropped, so a changed `base_url` can never receive it.
+    - An entry that `old` names but no block names any more (a preset that changed the server emptied it): deleted.
     An entry still named by another block is not deleted. The typed values are never put in a message."""
     from news_digest import keystore
 
-    plan = KeyPlan()
+    values = dict(submitted)
+    plan = KeyPlan(values=values)
     for s in key_sections():
         name_field = f"{s.id}.api_key_name"
         typed = form.get(SECRET_PREFIX + s.id) or []
@@ -550,19 +555,25 @@ def plan_keys(form: Mapping[str, list[str]], values: dict[str, str], old: Mappin
             plan.remove.append(current)
             plan.notes.append(f"[{s.id}] now uses another server, so its saved key was removed. Enter the key again.")
     still_named = {values.get(f"{s.id}.api_key_name", "").strip() for s in key_sections()}
+    for s in key_sections():
+        name = old.get(f"{s.id}.api_key_name", "").strip()
+        if name and name not in still_named and name not in plan.remove:
+            plan.remove.append(name)
+            plan.notes.append(f"[{s.id}] no longer uses its saved key, so it was removed.")
     plan.remove = [n for n in dict.fromkeys(plan.remove) if n not in still_named]
     return plan
 
 
-def saved_keys(values: Mapping[str, str], store: Path) -> dict[str, Any]:
-    """For each block that names a saved key: its entry without the value (KeyInfo), or None when it is missing."""
+def saved_keys(values: Mapping[str, str], store: Path, master_default: Path) -> dict[str, Any]:
+    """For each block that names a saved key: its `keystore.KeyStatus` (the info without the value, and why the
+    current master key cannot read it), or None when the entry is missing."""
     from news_digest import keystore
 
     out: dict[str, Any] = {}
     for s in key_sections():
         name = values.get(f"{s.id}.api_key_name", "").strip()
         if name:
-            out[s.id] = keystore.key_info(store, name)
+            out[s.id] = keystore.key_status(store, master_default, name)
     return out
 
 

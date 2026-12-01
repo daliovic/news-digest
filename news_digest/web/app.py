@@ -455,6 +455,7 @@ class App:
             "presets": pv.PRESETS,
             "preset_note": note,
             "saved_keys": {},
+            "master_note": None,
         }
         try:
             raw, doc = ce.read_document(self.cfg.path)
@@ -463,7 +464,9 @@ class App:
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
-        out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir))
+        master = keystore.default_master_path(self.cfg.path)
+        out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir), master)
+        out["master_note"] = keystore.master_note(master, self.cfg.data_dir)
         out["model_choices"], out["model_notes"] = self._model_hints(shown)
         try:
             loaded = load_config_file(self.cfg.path)
@@ -686,7 +689,7 @@ class App:
         keys = pv.plan_keys(form, values, pv.file_values(doc))
         if keys.errors:
             return refuse(keys.errors)
-        result = pv.build(doc, values, path)
+        result = pv.build(doc, keys.values, path)
         if result.errors or result.text is None:
             return refuse(result.errors)
         if not result.changed and not keys:
