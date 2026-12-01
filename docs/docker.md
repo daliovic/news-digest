@@ -248,8 +248,9 @@ volumes:
 ```
 
 `tailscale serve` connects from `127.0.0.1` and adds `X-Forwarded-For`. The first start writes
-`bind = "0.0.0.0"`: change it to `127.0.0.1` (see "Edit the config" above), so that nothing but `tailscale serve`
-reaches the app:
+`bind = "0.0.0.0"`: change it to `127.0.0.1` (see "Edit the config" above) and restart the app before you add the
+first admin, so that nothing but `tailscale serve` reaches the app. Until then nobody can log in (there is no
+account yet). The sidecar cannot simply stay stopped: the app runs in its network, so compose starts both. The config then reads:
 
 ```toml
 [server]

@@ -18,11 +18,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Release tags dry run (which tags a release would push)
+      - name: Release tags dry run (which tags a release would push; a tag that does not match fails)
+        shell: bash
         run: |
           for v in 0.1.0 0.2.0rc1 0.1.0.dev0; do
-            echo "v$v: $(python3 scripts/release_tags.py "v$v" "$v" | paste -sd ' ')"
+            python3 scripts/release_tags.py "v$v" "$v" > "$RUNNER_TEMP/tags.txt"
+            echo "v$v: $(paste -sd ' ' "$RUNNER_TEMP/tags.txt")"
           done
+          # The same form as the publish step: a mismatched tag must stop it before anything is written.
+          if python3 scripts/release_tags.py v9.9.9 0.1.0.dev0 > "$RUNNER_TEMP/tags.txt"; then
+            echo "a mismatched tag passed the check" >&2
+            exit 1
+          fi
+          echo "v9.9.9 with __version__ 0.1.0.dev0: refused, as it should be"
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build the image (linux/amd64, not pushed)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -50,7 +58,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The tag matches __version__; :latest only for a final release
         id: release
-        run: python3 scripts/release_tags.py "${GITHUB_REF_NAME}" | tee -a "$GITHUB_OUTPUT"
+        shell: bash
+        run: |
+          python3 scripts/release_tags.py "${GITHUB_REF_NAME}" > "$RUNNER_TEMP/tags.txt"
+          cat "$RUNNER_TEMP/tags.txt" | tee -a "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
