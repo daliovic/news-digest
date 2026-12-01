@@ -8,6 +8,16 @@ All notable changes to this project are listed here. The format follows
 
 ### Added
 
+- Saved provider keys: each provider block in Settings > Providers has a write-only API key field. A typed key is saved
+  encrypted (AES-256-GCM) in `keys.json` in the data folder, never in config.toml and never shown again; config
+  names it with the new `api_key_name`. The master key comes from `NEWS_DIGEST_MASTER_KEY`, then
+  `NEWS_DIGEST_MASTER_KEY_FILE`, then `master.key` in `NEWS_DIGEST_MASTER_KEY_DIR` or next to config.toml (made on the first save, never while
+  keys are saved; the Docker image keeps it in its own `/keys` volume). A saved key is
+  used only for the server it was saved for, and a block whose server changes loses it. New command
+  `news-digest keys` (`list`, `rotate [--new]`, `new-master PATH`); `news-digest doctor` checks saved keys and
+  warns when the master key sits in the data folder. Key files and key variables work as before
+  (`api_key_env` first, then the saved key, then `api_key_file`). New dependency: cryptography.
+
 - Docker image, the install path for a server: `Dockerfile` (Python 3.12 slim, ffmpeg, the app with `[radio]` from
   `uv.lock`, non-root user 10001, one `/data` volume for the config and the data, a health check on `/healthz`),
   `compose.yaml` (port on `127.0.0.1` only, `restart: unless-stopped`, key files mounted read only at

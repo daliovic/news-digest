@@ -96,6 +96,23 @@ def build_parser() -> argparse.ArgumentParser:
     sessions = user_cmds.add_parser("sessions", help="list a user's sessions, or end them all with --revoke-all")
     sessions.add_argument("--email", required=True)
     sessions.add_argument("--revoke-all", action="store_true", help="end every session of the user")
+    keys = commands.add_parser(
+        "keys",
+        help="list the saved provider keys, or rotate their master key (values are never shown)",
+        description="Provider keys entered in Settings are saved encrypted in keys.json in the data folder. The "
+        "master key comes from $NEWS_DIGEST_MASTER_KEY, then $NEWS_DIGEST_MASTER_KEY_FILE, then master.key next "
+        "to config.toml.",
+    )
+    keys_cmds = keys.add_subparsers(dest="keys_command", metavar="<action>", required=True)
+    keys_cmds.add_parser("list", help="list the saved keys: name, server, master key id, date (never the value)")
+    rotate = keys_cmds.add_parser("rotate", help="encrypt every saved key again with the current master key")
+    rotate.add_argument(
+        "--new",
+        action="store_true",
+        help="first make a new master key in the master key file, then drop the old one (file sources only)",
+    )
+    new_master = keys_cmds.add_parser("new-master", help="write a new master key file (it must not exist yet)")
+    new_master.add_argument("path", help="where to write it (mode 600), for example a Docker secret file")
     return parser
 
 
@@ -508,6 +525,43 @@ def cmd_user(
     return 0
 
 
+def cmd_keys(args: argparse.Namespace) -> int:
+    """`news-digest keys <action>`: the saved provider keys (keystore.py). No value is ever printed."""
+    from news_digest import keystore
+
+    action = args.keys_command
+    try:
+        if action == "new-master":
+            kid = keystore.write_new_master(Path(args.path).expanduser())
+            print(f"wrote master key {kid} to {args.path} (mode 600)")
+            return 0
+        try:
+            cfg = load_config(args.config)
+        except ConfigError as e:
+            print("\n".join(e.errors), file=sys.stderr)
+            return 1
+        store = keystore.store_path(cfg.data_dir)
+        master = keystore.default_master_path(cfg.path)
+        if action == "list":
+            entries = keystore.list_keys(store)
+            print(f"master key: {keystore.master_source(master).describe()}")
+            if not entries:
+                print("no saved keys yet (enter one in Settings > Providers)")
+            for k in entries:
+                print(f"{k.name}  {k.server or '-'}  master key {k.kid}  saved {k.saved_at}")
+        elif action == "rotate":
+            report = keystore.rotate(store, master, new=args.new)
+            if report.new_kid:
+                print(f"new master key {report.new_kid}")
+            print(f"encrypted again: {', '.join(report.reencrypted) or 'no saved keys'}")
+            if report.dropped:
+                print(f"old master keys removed from the file: {', '.join(report.dropped)}")
+    except keystore.KeyStoreError as e:
+        print(f"news-digest keys {action}: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 COMMANDS = {
     "init": cmd_init,
     "serve": cmd_serve,
@@ -517,6 +571,7 @@ COMMANDS = {
     "import": cmd_import,
     "install-service": cmd_install_service,
     "user": cmd_user,
+    "keys": cmd_keys,
 }
 
 

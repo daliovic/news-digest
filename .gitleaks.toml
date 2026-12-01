@@ -13,4 +13,6 @@ regexes = [
   '''abc-unique-1234''',                         # tests/test_config.py: errors name the key, not the value
   '''gsk_abcdefghijklmnop1234''',                # tests/test_config.py: a pasted key is refused
   '''sk-or-v1-fake-provider-form-DO-NOT-LEAK-0a1b''', # tests/test_web_providers.py: a typed key is refused
+  '''sk-or-v1-keystore-SECRET-do-not-leak-7f2a''', # tests/test_keystore.py: a saved key never leaks
+  '''sk-or-v1-typed-in-the-page-DO-NOT-LEAK-55aa''', # tests/test_web_keys.py: a typed key is never shown
 ]
