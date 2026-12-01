@@ -38,6 +38,7 @@ GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an e
 
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
+DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
 TEXT_TASKS = ("shortlist", "digest", "radio_script")
@@ -129,8 +130,8 @@ class TextConfig:
     method: str = "claude_cli"
     # None: an API method with no `model` line (the defaults are Claude Code aliases, which API providers do not
     # have). The config loads, so the setup page can ask for a model; a model call refuses it (`no_model_message`).
-    model: str | None = "haiku"
-    models: tuple[str, ...] = ("haiku",)
+    model: str | None = DEFAULT_CLI_MODEL
+    models: tuple[str, ...] = (DEFAULT_CLI_MODEL,)
     timeout_s: int = 600
     max_input_tokens: int = 100_000
     max_output_tokens: int = 8000
@@ -586,10 +587,14 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         model = c.get(t, "model", p, "str", base.model, check=_check_non_empty)
     elif method in API_TEXT_METHODS and base.method not in API_TEXT_METHODS:
         model = None  # never send the default Claude Code alias to an API provider
+    elif method not in API_TEXT_METHODS and base.model is None:
+        model = DEFAULT_CLI_MODEL  # a CLI task or finder under an API [text] that has no model yet
     else:
         model = base.model
     models = base.models
-    if model is None and "models" not in t:
+    if model is None and top and "models" in t:
+        c.error(p + "model", "is required when models is set (the run page offers models, and a run needs a default)")
+    elif model is None:
         models = ()  # no model, so no choices either (the base ones are Claude Code aliases)
     elif top:
         models = tuple(c.get(t, "models", p, "list[str]", [model], check=_check_models))

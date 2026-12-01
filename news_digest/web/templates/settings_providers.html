@@ -31,7 +31,7 @@
             <div>
               <div class="row-title">Text: {{ cfg.text.method }}</div>
               <div class="kv">
-                <span>Model <b>{{ cfg.text.model }}</b></span>
+                <span>Model <b>{{ cfg.text.model or "not set" }}</b></span>
                 <span>Timeout <b>{{ cfg.text.timeout_s }} s</b></span>
                 {% if cfg.text.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(cfg.text.max_budget_usd) }} per run</b></span>{% endif %}
                 {% if cfg.text.base_url %}<span>Server <b>{{ cfg.text.base_url }}</b></span>{% endif %}

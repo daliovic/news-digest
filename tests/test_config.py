@@ -148,10 +148,25 @@ def test_an_api_method_without_a_model_has_no_model(tmp_path):
     cfg = load_config_file(write(tmp_path, API))
     assert cfg.text.model is None and cfg.text.models == () and cfg.warnings == ()
     assert cfg.text_for("digest").model is None
-    cfg = load_config_file(write(tmp_path, API + 'models = ["a/b"]\n'))
-    assert cfg.text.model is None and cfg.text.models == ("a/b",)
     cfg = load_config_file(write(tmp_path, API + 'model = "a/b"\n'))
     assert cfg.text.model == "a/b" and cfg.text.models == ("a/b",)
+
+
+def test_models_without_a_model_is_an_error(tmp_path):
+    """The run page would offer the listed models while doctor and the daily run refuse the missing default."""
+    error = one_error(tmp_path, API + 'models = ["a/b"]\n')
+    assert "text.model: is required when models is set" in error
+
+
+def test_a_cli_task_or_finder_under_an_api_text_without_a_model_gets_the_cli_default(tmp_path):
+    body = API + '[text.tasks.radio_script]\nmethod = "claude_cli"\n[source_finder]\nmethod = "claude_cli"\n'
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.model is None
+    radio = cfg.text_for("radio_script")
+    assert (radio.method, radio.model) == ("claude_cli", "haiku")
+    assert cfg.source_finder.text.model == "sonnet"  # the finder's own default
+    codex = load_config_file(write(tmp_path, API + '[text.tasks.digest]\nmethod = "codex_cli"\n'))
+    assert codex.text_for("digest").model == "haiku"
 
 
 def test_a_cli_method_keeps_the_default_model(tmp_path):

@@ -32,7 +32,7 @@ api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
 #                                    # "Fetch models"); `news-digest doctor` and runs refuse a [text] without a model
-# models = ["provider/model-id"]     # choices offered on the run page (default: the model alone)
+# models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 timeout_s = 600

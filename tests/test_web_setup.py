@@ -398,3 +398,36 @@ def test_same_provider_keeps_the_model_and_a_failed_list_keeps_the_other_models(
     assert 'models = ["my/model", "a", "b", "c"]' in path.read_text()
     r = provider(client, preset="local", preset_url="http://localhost:11434/v1")  # same server: model kept
     assert r.status_code == 303 and 'model = "my/model"' in path.read_text()
+
+
+# --- pages and lists without a [text] model ---------------------------------------------------------------------
+
+FINDER_NO_MODEL = '\n[source_finder]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\n'
+
+
+def test_pages_say_not_set_when_there_is_no_model(tmp_path, monkeypatch):
+    path = example_config(tmp_path)  # OpenRouter, no model
+    path.write_text(path.read_text() + FINDER_NO_MODEL)
+    client, handlers = site(path, monkeypatch=monkeypatch)
+    init.copy_examples(tmp_path / "data", "generic", examples_dir())
+    assert handlers.cfg.text.model is None and handlers.cfg.source_finder.text.model is None
+    pages = {
+        "/settings/providers": "Model <b>not set</b>",
+        "/setup": "model <b>not set</b>",
+        "/settings/sources/find": "model <strong>not set</strong>",
+    }
+    for url, shown in pages.items():
+        html = client.get(url).text
+        assert shown in html, url
+        assert ">None<" not in html and 'value="None"' not in html, url
+    assert client.get("/settings/providers").text.count("Model <b>not set</b>") == 2  # [text] and the finder
+
+
+def test_model_lists_name_no_model_for_a_block_without_one(tmp_path):
+    path = example_config(tmp_path)
+    path.write_text(path.read_text() + FINDER_NO_MODEL)
+    cfg = load_config_file(path)
+    for section in ("text", "text.tasks.radio_script", "source_finder"):
+        target, models = ml.section_target(cfg, section)
+        assert models == (), section
+        assert target.method == "openai_compat"
