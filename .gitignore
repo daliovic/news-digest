@@ -25,3 +25,6 @@ data/
 *.wav
 episode.mp3
 cache/
+
+# Docker: key files mounted into the container
+secrets/

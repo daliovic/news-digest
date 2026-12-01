@@ -1,0 +1,13 @@
+# Only what the image needs goes into the build context. Everything else stays out, above all config files,
+# data folders, keys, .env files, .git and the tests.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!MUSIC.md
+!examples/
+!music/
+!news_digest/
+**/__pycache__
+**/*.pyc
