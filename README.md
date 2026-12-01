@@ -1,217 +1,168 @@
 # News Digest
 
-A daily news digest that ranks recent news by what it changes for you, not by what is popular.
+A personal news digest that ranks recent news by what each story changes for you, not by what is popular. An
+optional daily radio episode reads it to you.
 
-- It reads RSS feeds, Hacker News, Lobste.rs and Reddit, and a language model sorts the news into your own areas
-  (for example money, security, work and daily life), using a profile you write.
-- Each digest is a local web page, with an archive that follows stories over several days.
-- Optional: a short radio episode of the digest, in Arabic or English, with music. It needs a TTS key.
-
-It is a small app for its author and a few friends. Everything runs on your own machine.
+- It reads RSS feeds, Hacker News, Lobste.rs and Reddit. A language model sorts the news into your own areas (for
+  example money, security, work and daily life), using a profile you write in plain text.
+- Each digest is a web page with an archive that follows stories over several days. You mark stories with "More",
+  "Less" or "Done", and the next digests take it into account.
+- Optional: a short radio episode of the digest, in English or Arabic, with music.
+- It runs on your own machine or server, with your own API keys. There is no account to create and no service in
+  the middle.
 
 ![A digest page, made from the synthetic test data](docs/screenshot.png)
 
-## Quick start
+## Install
 
-There are three ways to install it:
+Pick one of three ways. All of them serve the app on port 8765.
 
-- **uv**, on a laptop, in WSL, or on any machine where you want `claude_cli` or `codex_cli`: the steps below.
-- **Docker**, on a server: `docker compose up -d` with the `compose.yaml` of this repo. The app then runs in
-  [login mode](#login-mode-your-own-server) behind a reverse proxy (Caddy, Coolify or Traefik). See
-  [docs/docker.md](docs/docker.md). The image has no `claude_cli` or `codex_cli`: use an API method there.
-- **Docker + Tailscale**: the same image with a Tailscale sidecar, reachable only in your tailnet. See
-  [docs/docker.md, setup C](docs/docker.md#setup-c-tailscale-sidecar).
+### A. uv (laptop, WSL)
 
-With uv: you need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg for the radio. uv
-installs Python 3.12 or newer when needed. There is no public repo yet: install from a checkout of this repo, or
-from the git URL the author gives you (`"news-digest[radio] @ git+<that URL>"`).
+You need Linux or macOS (Windows through WSL), [uv](https://docs.astral.sh/uv/), and ffmpeg if you want the radio.
+uv installs Python 3.12 or newer when needed.
 
 ```sh
-cd news-digest-app                                    # your checkout
-uv tool install "news-digest[radio] @ file://$PWD"   # [radio] adds numpy; ffmpeg comes from your OS
+uv tool install "news-digest[radio] @ git+https://github.com/daliovic/news-digest"
 news-digest init --examples generic     # or --examples tunisia
 news-digest doctor                      # checks the config, keys, models, ffmpeg, the data folder and ports (no quota)
 news-digest serve                       # open http://127.0.0.1:8765
-news-digest install-service             # optional: shows a systemd user unit; add --yes to write it
+news-digest install-service             # optional: shows a systemd user unit; add --yes --enable to write and start it
 ```
 
 - `init` writes `~/.config/news-digest/config.toml` and copies an example profile and sources into the data
   folder. It never overwrites a file. `generic` gives a profile to fill in and international feeds, with the
   radio off; `tunisia` gives the author's profile and Tunisia feeds, with an Arabic radio turned on.
-- Then edit the config (time zone, `[text]`, `[radio]`) and your profile, and run `doctor` again.
-- `news-digest install-service --yes --enable` also starts the service. To keep it running after you log out,
-  run `loginctl enable-linger $USER` once.
+- `[radio]` adds numpy. ffmpeg comes from your OS (for example `sudo apt install ffmpeg`).
+- `news-digest install-service --yes --enable` writes the systemd user unit and starts the service. To keep it
+  running after you log out, run `loginctl enable-linger $USER` once.
+- Upgrade: `uv tool upgrade news-digest`. For an install from a checkout (`"news-digest[radio] @ file://$PWD"`),
+  pull it and run the same install line again with `--reinstall`. Your config and data are outside the install.
 - Other commands: `news-digest run` makes one digest now (for cron), and `news-digest radio <run_id>` makes the
   episode of a run (it shows the cost estimate and asks first). Every command has `--help`. Use
   `news-digest --config <path> <command>` for another config file.
-- Upgrade: for a `file://` install, pull the checkout, then run the same `uv tool install` line again with
-  `--reinstall`. For a git URL install, run `uv tool upgrade news-digest`. Your config and data are outside the
-  install.
+- This install can also use `claude_cli` (your Claude Code login) as the text model. The Docker image cannot.
 
-## Text model
+### B. Docker (server)
 
-Set `[text] method` in the config. Each block below is a complete `[text]` table.
-
-**`claude_cli`**: uses Claude Code (`claude -p`) with your Claude subscription. Install Claude Code and log in
-once; the app never stores your Claude login. `max_budget_usd` is the most one call may spend.
-
-```toml
-[text]
-method = "claude_cli"
-model = "sonnet"
-models = ["haiku", "sonnet", "opus"]   # the choices on the run page
-max_budget_usd = 1.0
-```
-
-**`openai_compat`**: any OpenAI-compatible API, for example OpenRouter or a local server. `base_url` includes `/v1`.
-
-```toml
-[text]
-method = "openai_compat"
-base_url = "https://openrouter.ai/api/v1"
-model = "google/gemini-3.8-flash"
-api_key_file = "~/.config/openrouter/api-key"
-```
-
-**`anthropic_compat`**: the Anthropic Messages API, or a server that speaks it. `base_url` has no `/v1`.
-
-```toml
-[text]
-method = "anthropic_compat"
-base_url = "https://api.anthropic.com"
-model = "claude-sonnet-5-5"
-max_output_tokens = 8000
-api_key_file = "~/.config/anthropic/api-key"
-```
-
-`codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
-
-Settings > Providers has **presets** that fill the method, server URL, structured output and key file for
-OpenRouter, Google Gemini, Anthropic, 9router and a local OpenAI-compatible server. Choose one and click **Fill
-fields**; nothing is saved until you click **Save providers**. A preset never picks the model: use **Fetch models**
-after saving.
-
-To spread tasks over several providers with automatic fallback, you can run [9router](docs/9router.md) yourself
-and point News Digest at it. Read [docs/9router.md](docs/9router.md) first: it must have a key, and it needs
-`structured = "none"`.
-
-Model ids change often, so do not guess them. In Settings > Providers, **Fetch models** (next to each model field)
-asks the provider for its list of models (free: no model call) and offers the ids as choices. A saved model that
-the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For
-`claude_cli` the choices are the Claude Code aliases (`fable`, `opus`, `sonnet`, `haiku`), which the CLI resolves
-itself; after a run, the button also shows which full model id an alias meant.
-
-One task can use another model, for example a stronger one for the radio script:
-
-```toml
-[text.tasks.radio_script]
-model = "opus"
-max_output_tokens = 16000
-```
-
-### Where keys live
-
-Keys never go in the config: the app refuses to start if it finds one there. Put each key in its own file with
-mode 600 and point to it with `api_key_file`. The convention is `~/.config/<service>/api-key`:
+The image is `ghcr.io/daliovic/news-digest` (linux/amd64 and linux/arm64). On a server, the app runs in
+[login mode](docs/remote-access.md#login-mode-your-own-server) (its own accounts and passwords) behind a reverse
+proxy that gives HTTPS, such as Caddy, Coolify or Traefik.
 
 ```sh
-mkdir -p ~/.config/openrouter
-install -m 600 /dev/null ~/.config/openrouter/api-key
-$EDITOR ~/.config/openrouter/api-key    # paste the key, save
+mkdir news-digest && cd news-digest
+curl -fsSLO https://raw.githubusercontent.com/daliovic/news-digest/main/compose.yaml
+mkdir -m 700 secrets                    # optional key files (mounted read only at /run/secrets)
+docker compose pull && docker compose up -d
+docker compose logs app                 # the first start writes /data/config.toml and prints the next steps
+docker compose exec app news-digest user add --email you@example.com --admin
 ```
 
-The app warns when a key file can be read by group or others. `api_key_env` can name an environment variable
-instead (useful for tests; the systemd service does not see your shell variables). `doctor` checks that each key
-file exists, but never shows the key.
+The port is published on `127.0.0.1:8765` only. Compose keeps two volumes: `data` (the config, the accounts and
+the runs) and `keys` (only the master key of the saved API keys; back it up apart from the data). Then set
+`[server] hosts` and `trusted_proxies`, point your reverse proxy at the app, log in, and the setup page asks for an
+API provider. [docs/docker.md](docs/docker.md) has each step, with Caddy, Coolify and Traefik examples, keys, the
+master key, upgrades and backups. To build the image yourself, run
+`docker compose up -d --build` in a checkout of this repo.
+
+### C. Docker with a Tailscale sidecar (phone access, no open port)
+
+A [Tailscale](https://tailscale.com) container joins your tailnet and serves the app over HTTPS. Nothing is
+published on the host, so you can open the app from your phone without opening a port. You need a Tailscale auth
+key.
+
+```sh
+mkdir news-digest && cd news-digest
+base=https://raw.githubusercontent.com/daliovic/news-digest/main/deploy/tailscale
+curl -fsSLO "$base/compose.yaml"
+curl -fsSL --create-dirs -o tailscale/serve.json "$base/tailscale/serve.json"
+mkdir -m 700 secrets                    # optional key files
+install -m 600 /dev/null .env && $EDITOR .env   # one line: TS_AUTHKEY=tskey-auth-...
+docker compose pull && docker compose up -d
+docker compose exec app sed -i 's/^bind = .*/bind = "127.0.0.1"/' /data/config.toml
+docker compose exec app sed -i 's/^trusted_proxies = .*/trusted_proxies = ["127.0.0.1"]/' /data/config.toml
+docker compose exec app sed -i 's/^hosts = .*/hosts = ["news.your-tailnet.ts.net"]/' /data/config.toml
+docker compose restart app
+docker compose exec app news-digest user add --email you@example.com --admin
+```
+
+Replace `your-tailnet` with the name of your tailnet. The app then answers on `https://news.your-tailnet.ts.net`,
+where you log in and the setup page asks for an API provider. The first `sed` line makes the app listen only
+inside the sidecar's network, so only `tailscale serve` reaches it. Why this matters, and a tailnet policy that
+allows only port 443: [docs/docker.md, setup C](docs/docker.md#setup-c-tailscale-sidecar). The volumes are the
+same as in B, plus the Tailscale state.
+This setup has not been tested end to end yet.
+
+## First run
+
+Open the app. While there is no digest yet and the install is not set up, Home opens the setup page (`/setup`):
+
+1. Copy an example profile and sources (generic or Tunisia). A file that is already there is kept.
+2. Pick a text provider preset and paste its API key (or name a key file or a key variable instead).
+3. Click **Test and list models** (free, no model call) and pick a model from the provider's list.
+4. Edit your profile, then click **Run now** for the first digest.
+
+In login mode, setting the provider needs an admin who entered the password in the last 10 minutes. In Tailscale
+mode, set it from the machine itself (`http://127.0.0.1:8766/setup`). Without the browser, edit the config
+(`[text]` for the provider, `[radio]` and `[tts]` for the radio) and your profile by hand, run
+`news-digest doctor` again, then `news-digest run`.
+
+Check `timezone` at the top of the config: the daily run and the dates on the pages use it. `init` writes the
+system time zone, and the Docker image writes the `TZ` of `compose.yaml`. Edit it by hand, then restart the app.
+
+## Costs
+
+You pay your providers directly. These numbers are approximate, measured on real runs. Prices change, so check
+your provider's page.
+
+| What | Tokens | Cost, about |
+|---|---|---|
+| One digest (shortlist + digest) | 60k input, 2k to 4.5k output | $0.23 with a Sonnet-class model at API prices, a few cents with a flash-class model |
+| Radio script | 5k to 7k input, 8k output | $0.20 with an Opus-class model, much less with a smaller model |
+| Radio voice (Gemini TTS) | about 6 minutes of audio | $0.07 |
+
+The app shows the cost of each run when it knows it: OpenRouter and Claude Code report a cost, and for other API
+providers you add their prices in `[text.prices]` (and `[tts.prices]` for the voice). Without prices, a run shows
+"cost unknown". Before a radio episode you start, the app shows the estimated cost and asks first. With `claude_cli`, a run
+uses your Claude plan, and the cost shown is what Claude Code reports.
+
+Google's Gemini API has a free tier for some text and speech models. It can be enough for one digest and one
+episode a day, but its limits change without notice. See [docs/radio.md](docs/radio.md) for a Gemini voice with a
+paid fallback.
+
+## Providers
+
+Settings > AI providers (and the setup page) has presets for the API providers below (not for Claude Code). A preset fills the server URL and the method, never the model:
+**Fetch models** asks the provider for its list (free, no model call).
+
+- **OpenRouter**: many models with one key, and it reports the cost of each call.
+- **Google Gemini**: text through its OpenAI-compatible endpoint, and the radio voice. Has a free tier.
+- **Anthropic**: the Claude API directly.
+- **A local server** that speaks the OpenAI API (for example llama.cpp, Ollama or vLLM).
+- **Claude Code** (`claude_cli`, uv install only): uses your Claude subscription through `claude -p`.
+- **[9router](docs/9router.md)** (optional): a router you run yourself, to spread tasks over several providers with
+  automatic fallback. Put only providers you reach with an API key in it. 9router can also route consumer
+  subscriptions (such as Claude, ChatGPT or Copilot plans), but that may break those providers' terms, and the
+  account can be blocked.
+
+Keys never go in the config. Paste a key in the write-only API key field in Settings > AI providers or on the
+setup page: the app saves it encrypted (AES-256-GCM) and never shows it again. A key file (mode 600) or an
+environment variable also works. The limit: the master key that opens the saved keys is on the same machine, so it
+protects a copy of the data folder (a backup), not someone who can read your files or control the app. The config
+blocks for each method, per-task models and where keys live: [docs/providers.md](docs/providers.md).
 
 ## Radio
 
-The radio is optional. It turns a digest into a short spoken episode (about 7 minutes by default), one TTS
-request per section, mixed with music. The generic example starts with it off: to use it, set
-`[radio] enabled = true` and add a TTS key (below). While it is off, `doctor` skips the radio checks.
-
-```toml
-[radio]
-enabled = true
-language = "en"            # or "ar"
-script_rules = "plain"     # "msa-tunisia" for Modern Standard Arabic with full diacritics (needs language "ar")
-max_sections = 7           # one TTS request per section
-```
-
-Before an episode you start (on a digest page or with `news-digest radio`), the app shows the number of
-requests, the minutes, the cost and the quota left, and asks. It never retries a TTS request on its own, and it
-counts every request (failed ones too) against `[tts] daily_request_cap`. The automatic episode after the daily
-digest (turned on in Settings) does not ask, but it has the same cap. With a `[tts.fallback]`, each provider has
-its own cap, and on automatic runs the fallback's `daily_request_cap` is the only limit on paid fallback requests:
-set it to the number of sections (about 7).
-
-**Recommended for a daily 7-section episode: Gemini direct, with OpenRouter as the fallback.** Gemini's free
-tier is enough for one episode a day, and the fallback covers the days it is not.
-
-**Gemini direct** (`provider = "gemini"`): a key from Google AI Studio. Each section is first checked with
-`countTokens`, which is free and makes no audio, so a bad request fails before it uses quota.
-
-```toml
-[tts]
-provider = "gemini"
-model = "gemini-3.8-flash-tts"
-voice = "Aoede"
-api_key_file = "~/.config/gemini/api-key"
-daily_request_cap = 10              # the free tier: 10 requests a day per model
-min_interval_s = 35                 # wait between sections, for the free-tier per-minute limit
-quota_reset = "America/Los_Angeles" # Gemini resets at midnight Pacific
-```
-
-The free tier limit, as Google reported it on 2026-11-30: `GenerateRequestsPerDayPerProjectPerModel-FreeTier`,
-10 requests a day per model. A 7-section episode needs 7, so one episode a day fits, with little room for "Try
-again" or "Regenerate section". Free tiers change without notice, so a day can still run out.
-
-**OpenRouter as the fallback** (`[tts.fallback]`), paid with its credits. It is used only when Gemini fails a
-section with a 429 (quota) or a server error: that section and the rest of the episode are then read by the
-fallback. A rejected request (another 4xx) or broken audio does not switch. A section is never sent twice to the
-same provider. Each provider has its own local count and cap, and the player shows which sections the fallback
-read.
-
-```toml
-[tts.fallback]
-provider = "openai_compat"
-base_url = "https://openrouter.ai/api/v1"
-model = "google/gemini-3.8-flash-tts"   # the same voice model, served by OpenRouter
-api_key_file = "~/.config/openrouter/api-key"
-daily_request_cap = 7               # the only limit on paid requests in the automatic episode
-
-[tts.fallback.prices]               # USD per 1M tokens, for the cost estimate
-checked = 2026-11-30
-input = 0.50
-output = 9.00
-```
-
-The fallback takes the same keys as `[tts]`; `provider` and `model` are required, and the voice and style default
-to the `[tts]` ones. Before an episode, the estimate also shows the fallback and its worst-case cost (every
-section read by it). The Settings page has a "Speech fallback" block with its own "Test" button. A
-`[tts.fallback]` whose key cannot be read stops radio jobs until it is fixed or removed.
-
-**OpenRouter only** (`provider = "openai_compat"` in `[tts]`) also works, without a fallback:
-
-```toml
-[tts]
-provider = "openai_compat"
-base_url = "https://openrouter.ai/api/v1"
-model = "google/gemini-3.8-flash-tts"
-voice = "Aoede"
-api_key_file = "~/.config/openrouter/api-key"
-```
-
-The `[tts]` limit `daily_request_cap` (default 10) still applies on this route; raise it if your plan allows more.
-`min_interval_s` (the wait between sections) is 0 by default on this route, so set it only if your provider has
-a per-minute limit.
-
-Add `[tts.prices]` (USD per 1M tokens, with the date you checked them) to see a cost in the estimate. The full
-list of keys, with comments, is in [examples/config.example.toml](examples/config.example.toml).
+The radio turns a digest into a short spoken episode (about 7 minutes by default), one TTS request per section,
+mixed with music. It is off in the generic example: set `[radio] enabled = true` and add a TTS key. The
+recommended setup is Gemini TTS directly (its free tier fits one episode a day), with OpenRouter as a paid
+fallback. The app never retries a TTS request on its own and counts every request against a daily cap. Setup,
+limits and prices: [docs/radio.md](docs/radio.md).
 
 ## Reddit
 
-Reddit needs your own small Reddit app (free, a few minutes). Without it, Reddit sources are skipped quietly and
+Reddit needs your own small Reddit app (free). Reddit now approves new apps by hand, so this can take time or
+fail; an app you already have works. Without it, Reddit sources are skipped quietly and
 everything else works: the digest shows no Reddit warning, and Settings and `news-digest doctor` show one note with
 a link to the setup steps. See [docs/reddit-setup.md](docs/reddit-setup.md). When Reddit is set up, a real problem
 (a failed login or a 429) still shows as a warning in the digest, and a subreddit that cannot be read (403 or 404)
@@ -226,120 +177,21 @@ client_secret_file = "~/.config/reddit/client-secret"
 ## Find new sources
 
 Settings > Sources has a **Find sources** button. A model with web search looks for RSS or Atom feeds that fit
-your profile and decision areas, and the app (not the model) checks each one: a public address only, a real feed
-the app can read, at least 3 items in the last 14 days, not paywall only, and not a feed you have. The feeds that
-pass show under Sources; **Accept** adds one to `sources.json` (in the section you choose), **Reject** means it is
-never proposed again.
+your profile, and the app (not the model) checks each one before you see it. You accept or reject each proposal.
+It costs money or plan usage, so it runs only when you start it, after it shows the worst case. Setup:
+[docs/source-finder.md](docs/source-finder.md).
 
-It costs money or plan usage, so it runs only when you start it: the button first shows the worst case and asks
-you to confirm. It never runs on a schedule. The provider is set in `[source_finder]` (also in Settings >
-Providers, with a free "Test" button):
+## Remote access
 
-```toml
-[source_finder]
-method = "openai_compat"                # or claude_cli (the default) or anthropic_compat
-base_url = "https://openrouter.ai/api/v1"   # openai_compat works with OpenRouter only (its web search tool)
-model = "anthropic/claude-sonnet-5.5"
-api_key_file = "~/.config/openrouter/api-key"
-max_candidates = 10                     # feeds asked for per search
-```
+The app listens only on 127.0.0.1. To open it from another device:
 
-With `openai_compat`, OpenRouter searches with Exa, not the model's own search: only then does OpenRouter stop at
-`search_max_uses` searches. Leave `search_price_usd` unset there: the app uses Exa's price, 0.007 USD per search
-plus 0.001 USD per result above 10 (`search_max_results`). One call can then make up to
-`search_max_uses` + 1 model turns, and the confirm page counts the token limits once per turn. If a job still goes past the worst case it showed
-(more searches, output tokens or cost), the job log says so in a warning.
+- **Tailscale** (uv install): set `[server] remote_access = "tailscale"` and run `tailscale serve`. Every request
+  must come from an allowed Tailscale login.
+- **Login mode** (a server behind a reverse proxy, and the Docker image): set `remote_access = "login"`. The app
+  then has its own accounts (`news-digest user add`, `news-digest user list` and more).
 
-With `anthropic_compat`, leave `structured` unset (it means `none` there): web search adds citations, which the
-Anthropic API refuses together with `json_schema` output. The app checks the JSON answer either way.
-
-This is the one place where a model gets a tool: its provider's web search, and nothing else (no files, no page
-fetch, no code). Web pages could try to steer it, so the app treats what it returns as untrusted: only URLs and
-short labels, checked before you see them and shown as plain text.
-
-## Remote access (phone)
-
-The app listens only on 127.0.0.1. To open it from your phone, use [Tailscale](https://tailscale.com):
-
-```toml
-[server]
-port = 8765
-local_port = 8766                    # for the browser on this machine
-remote_access = "tailscale"
-allowed_logins = ["you@example.com"] # empty: the owner of the tailnet
-```
-
-Then run `tailscale serve --bg 8765` and open the HTTPS MagicDNS name of the machine. Every request on `port` must
-come from an allowed Tailscale login. On the same machine, use `http://127.0.0.1:8766`. Details, and why tagged
-devices are refused: [docs/architecture.md, section 7](docs/architecture.md#7-security).
-
-The local listener trusts every request it gets. If you forward `local_port` to other devices (for example a
-`tailscale serve --tcp` forward from a Windows host), each device that reaches it can do what this machine can,
-including saving providers. Forward it only on a tailnet with your own devices.
-
-The archive is at `/archive` and the run page at `/run`. Bookmarks of the old `/runs` and `/jobs` still work
-(they redirect).
-
-### Add to the home screen
-
-The app has a web app manifest and icons, so you can add it to the phone home screen. It then opens in its own
-window, without the browser bar. Open the HTTPS MagicDNS name first (the `tailscale serve` URL, not the
-`127.0.0.1` one), then:
-
-- **Android (Chrome)**: menu (three dots), then "Add to Home screen" (or "Install app").
-- **iPhone (Safari)**: the Share button, then "Add to Home Screen".
-
-There is no offline mode and no service worker: the app needs Tailscale to be on, like in the browser. The
-manifest and the icons pass the same checks as every page (Host allowlist and Tailscale login).
-
-## Login mode (your own server)
-
-To run the app on a server without Tailscale (for example on a VPS behind Caddy or another reverse proxy), use the
-app's own login. The [Docker image](docs/docker.md) sets it up on its first start; for the uv install, set it by
-hand:
-
-```toml
-[server]
-port = 8765
-remote_access = "login"
-hosts = ["news.example.com"]         # the public name the browser uses
-bind = "127.0.0.1"                   # "0.0.0.0" only inside a container whose port only the proxy reaches
-trusted_proxies = ["127.0.0.1"]      # the proxy's address, so the login limit sees the real client IP
-secure_cookies = true                # keep it true: the proxy must serve HTTPS
-```
-
-Then add the first account (the password is asked twice, it is never an argument) and start the app:
-
-```sh
-news-digest user add --email you@example.com --admin
-news-digest doctor
-news-digest serve
-```
-
-Point the reverse proxy at `127.0.0.1:8765` with HTTPS, and keep the `Host` header (Caddy does by default). Every
-page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health check), the web app manifest
-(`/manifest.webmanifest`) and the static files.
-
-- Sessions last 30 days and are extended while you use them. The Account page changes the password and signs out
-  the other sessions.
-- After 5 failed logins in 15 minutes from one address or for one email, the login waits for a while (up to 15
-  minutes), even with the right password. So anyone who knows your email can keep you locked out by trying wrong
-  passwords. To get back in, wait 15 minutes, or restart the app (`news-digest serve`): the count is kept in
-  memory only.
-- Saving providers in Settings needs an admin who entered the password in the last 10 minutes, because a changed
-  server URL and key file could send a key to another server.
-- Manage accounts with `news-digest user list`, `news-digest user passwd --email you@example.com`,
-  `news-digest user disable --email you@example.com`, `news-digest user enable --email you@example.com` and
-  `news-digest user sessions --email you@example.com --revoke-all`.
-- All accounts share one data folder. An account without `--admin` is not read only: it can do everything except
-  save providers, so it can start runs and radio episodes (which spend your provider quota and money), edit the
-  profile, sources and preferences, and accept source proposals. Give an account only to someone you trust with
-  that.
-- `news-digest doctor` checks login mode: an active admin, `secure_cookies`, `bind`, `trusted_proxies`, and a
-  public name in `hosts`.
-
-`secure_cookies = false` is only for a test over plain HTTP on your own machine. Details:
-[docs/architecture.md, section 7](docs/architecture.md#7-security).
+On a phone, you can add the app to the home screen, and it then opens in its own window. Details for both modes:
+[docs/remote-access.md](docs/remote-access.md).
 
 ## Import an old archive
 
@@ -354,16 +206,20 @@ news-digest import --archive ~/news-digests --profile <old-profile.md> --sources
 Run `news-digest init` first (the import needs the config). It copies the runs, feedback, profile, sources and some
 settings, and never replaces what is already there, so you can run it again. The one exception: a `profile.md` or
 `sources.json` that is still exactly the example `init` copied (not edited) is replaced by your old one. The daily
-run stays off: turn it on in Settings.
+run stays off: turn it on in Settings > General.
 
 ## Data
 
-`~/.config/news-digest/config.toml` holds the settings (key file paths, never keys). You can edit the text and
-speech providers in Settings: the page takes key file paths, never keys, keeps the comments of the file, and keeps
-the last 5 versions as `config.toml.bak-<time>` next to it. Edit `[server]` and `data_dir` by hand, then restart
-the app. The data folder
-(`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`, `sources.json`, `runs/<run_id>/`
-(each digest and its radio episode) and `cache/`. To back up, copy those two places.
+`~/.config/news-digest/config.toml` holds the settings (key file paths and saved key names, never keys). You can
+edit the text and speech providers in Settings > AI providers: a typed key goes to the encrypted key store, never
+into the config. The page keeps the comments of the file, and keeps the last 5 versions as
+`config.toml.bak-<time>` next to it. Edit `[server]`, `data_dir` and `timezone` by hand, then restart the app.
+
+The data folder (`~/.local/share/news-digest/`, set by `data_dir`) holds `app.db`, `profile.md`, `sources.json`,
+`keys.json` (the saved keys, encrypted), `runs/<run_id>/` (each digest and its radio episode) and `cache/`. The
+master key of the saved keys is `master.key` next to `config.toml`. To back up, copy the config folder and the
+data folder, and keep the master key apart from the data backups. In Docker, the config and the data are in the
+`/data` volume and the master key in the `/keys` volume (see [docs/docker.md](docs/docker.md#master-key)).
 
 ## Privacy
 
@@ -386,6 +242,7 @@ MIT, see [LICENSE](LICENSE). The bundled music is not under the MIT License: see
 ## Development
 
 ```sh
+git clone https://github.com/daliovic/news-digest && cd news-digest
 uv sync
 uv run ruff check
 uv run pytest
@@ -409,4 +266,4 @@ uv run --with playwright python scripts/screenshots.py <output folder>
 ```
 
 The design is in [docs/spec.md](docs/spec.md) and [docs/architecture.md](docs/architecture.md).
-See also [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+See also [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).

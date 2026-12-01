@@ -1,10 +1,10 @@
 # Docker
 
 The Docker image is the install path for a server (a VPS, a home server, Coolify). On a laptop or in WSL, use the
-uv install of the [README](../README.md#quick-start) instead.
+uv install of the [README](../README.md#a-uv-laptop-wsl) instead.
 
 The image runs the app in login mode (`[server] remote_access = "login"`): the app's own accounts and passwords,
-behind a reverse proxy that gives HTTPS. See [Login mode](../README.md#login-mode-your-own-server) in the README.
+behind a reverse proxy that gives HTTPS. See [Login mode](remote-access.md#login-mode-your-own-server).
 
 What is in the image:
 
@@ -14,32 +14,38 @@ What is in the image:
   caches and the saved keys (encrypted). `NEWS_DIGEST_CONFIG=/data/config.toml`, so every `news-digest` command in
   the container finds it. `/keys` holds only the master key of the saved keys (see "Master key").
 - A health check on `GET /healthz` (port 8765). The bundled music and the example profiles and sources.
-- No key and no config. Keys are typed in Settings > Providers (saved encrypted in `/data`), or come from files
+- No key and no config. Keys are typed in Settings > AI providers (saved encrypted in `/data`), or come from files
   that you mount, or from environment variables.
 
 Not in the image: `claude_cli` and `codex_cli`. The Claude Code and Codex CLIs and their logins are not in it, so
 `[text] method = "claude_cli"` or `"codex_cli"` does not work there (`news-digest doctor` says so). Use an API
-method (`openai_compat` or `anthropic_compat`, see [Text model](../README.md#text-model)), or use the uv install
+method (`openai_compat` or `anthropic_compat`, see [Text model](providers.md#text-model)), or use the uv install
 for those methods. The same goes for `[source_finder]`: its default method is `claude_cli`, so set it to an API
 method too if you want "Find sources".
 
 ## First start
 
-You need Docker with the compose plugin. From a checkout of this repo (it has `compose.yaml` and the
-`Dockerfile`):
+You need Docker with the compose plugin. With the published image, a server needs only `compose.yaml`:
 
 ```sh
+mkdir news-digest && cd news-digest
+curl -fsSLO https://raw.githubusercontent.com/daliovic/news-digest/main/compose.yaml
 mkdir -m 700 secrets                 # key files go here (see "Keys" below)
-docker compose up -d --build         # builds the image from the checkout, then starts it
+docker compose pull && docker compose up -d
 docker compose logs app              # shows the next steps
 ```
 
-`compose.yaml` has both `image: ghcr.io/daliovic/news-digest:latest` and `build: .`. With `--build`, compose builds
-the image from the checkout and tags it with that name. No image is published yet. After the first version tag,
-CI pushes it to GHCR, but the package starts private: the owner must make it public once (GitHub > Packages >
-news-digest > Package settings > Change visibility). Until then, `docker compose pull` fails with
-`error from registry: denied`. Once it is public, a server needs only `compose.yaml` (remove the `build: .` line)
-and `docker compose pull && docker compose up -d`.
+CI pushes the image to `ghcr.io/daliovic/news-digest` on each version tag (`:<version>`, and `:latest` for a final
+release). To pin a version, change `:latest` in `compose.yaml` to that version, for example `:0.1.0`.
+
+`compose.yaml` has both `image: ghcr.io/daliovic/news-digest:latest` and `build: .`. Once the image is pulled,
+`docker compose up -d` uses it and does not build. To build the image yourself instead, run this in a checkout of
+this repo (it has the `Dockerfile`):
+
+```sh
+mkdir -m 700 secrets
+docker compose up -d --build         # builds the image from the checkout, tags it with that name, then starts it
+```
 
 On the first start (no `/data/config.toml` yet), the container runs `news-digest init --docker`. It writes:
 
@@ -61,7 +67,7 @@ Then:
 2. Edit `[server]` in the config: `hosts` (the public name the browser uses) and `trusted_proxies` (the reverse
    proxy's address). The sections below give the values for each setup.
 3. Set `[text]` (and `[tts]` if you want the radio) to an API method, with a key file in `/run/secrets` (see
-   "Keys" below). An admin can also set the providers in the browser, in Settings > Providers.
+   "Keys" below). An admin can also set the providers in the browser, in Settings > AI providers.
 4. Restart and check:
 
    ```sh
@@ -81,14 +87,14 @@ docker compose exec -T app sh -c 'cat > /data/config.toml' < config.toml
 docker compose restart app
 ```
 
-Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others) from the browser.
+Settings > AI providers edits the provider tables (`[text]`, `[tts]` and the others) from the browser.
 
 ## Keys
 
 Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Three ways:
 
-**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings >
-Providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
+**Saved in the browser (the simplest).** An admin pastes the key in the API key field of a provider block in Settings > AI
+providers. The app saves it encrypted in `/data/keys.json` and never shows it again. It is used only for the
 server it was saved for. Read "Master key" below: the key that opens them is in the `keys` volume.
 
 **Key files (recommended).** `compose.yaml` mounts `./secrets` read only at `/run/secrets`. Put one key per file
@@ -129,7 +135,7 @@ that opens them. Back up the `keys` volume too, but keep that copy apart from th
 key the saved keys cannot be read and must be typed again. The app refuses to make a new master key while
 `keys.json` holds saved keys, so a lost `keys` volume gives a clear error, not silently unreadable keys.
 
-`docker compose exec app news-digest doctor` names the master key source, and Settings > Providers warns when the
+`docker compose exec app news-digest doctor` names the master key source, and Settings > AI providers warns when the
 master key in use sits in the data folder (for example `NEWS_DIGEST_MASTER_KEY_FILE` pointing into `/data`).
 
 Upgrading from a pre-release image that kept the master key at `/data/master.key`: the new image looks for
@@ -251,56 +257,12 @@ Login mode is still used here. The Tailscale identity headers (`remote_access = 
 install, where the app runs next to `tailscaled` on the same machine. In login mode the app ignores those headers,
 so a sidecar in front is fine.
 
-`compose.yaml` (the auth key comes from `.env`, as `TS_AUTHKEY=...`, never in this file):
-
-```yaml
-services:
-  tailscale:
-    image: tailscale/tailscale:stable
-    hostname: news                   # the MagicDNS name: news.<your tailnet>.ts.net
-    env_file: .env                   # TS_AUTHKEY=tskey-auth-...
-    environment:
-      TS_STATE_DIR: /var/lib/tailscale
-      TS_SERVE_CONFIG: /config/serve.json
-      TS_USERSPACE: "false"          # kernel mode: a real tailscale0 interface (see above)
-    cap_add: [NET_ADMIN]
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    volumes:
-      - tailscale:/var/lib/tailscale
-      - ./tailscale:/config:ro
-    restart: unless-stopped
-
-  app:
-    image: ghcr.io/daliovic/news-digest:latest
-    build: .                         # from a checkout: docker compose up -d --build
-    network_mode: service:tailscale  # shares the sidecar's network; no ports here
-    depends_on: [tailscale]
-    restart: unless-stopped
-    init: true
-    environment:
-      TZ: UTC
-    volumes:
-      - data:/data
-      - keys:/keys
-      - ./secrets:/run/secrets:ro
-
-volumes:
-  data:
-  keys:
-  tailscale:
-```
-
-`tailscale/serve.json`:
-
-```json
-{
-  "TCP": { "443": { "HTTPS": true } },
-  "Web": {
-    "${TS_CERT_DOMAIN}:443": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:8765" } } }
-  }
-}
-```
+The files are in this repo: [deploy/tailscale/compose.yaml](../deploy/tailscale/compose.yaml) (the auth key comes
+from `.env`, as `TS_AUTHKEY=...`, never from that file) and
+[deploy/tailscale/tailscale/serve.json](../deploy/tailscale/tailscale/serve.json), which makes `tailscale serve`
+send HTTPS on port 443 to `http://127.0.0.1:8765`. The README has the commands to
+[download and start them](../README.md#c-docker-with-a-tailscale-sidecar-phone-access-no-open-port). To build the
+app image from a checkout instead, run `docker build -t ghcr.io/daliovic/news-digest:latest .` first.
 
 `tailscale serve` connects from `127.0.0.1` and adds `X-Forwarded-For`. The first start writes
 `bind = "0.0.0.0"`: change it to `127.0.0.1` (see "Edit the config" above) and restart the app before you add the

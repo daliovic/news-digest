@@ -1,4 +1,4 @@
-"""The README, MUSIC.md, docs/9router.md and docs/docker.md stay true to the code: every `toml` block loads with
+"""The README, MUSIC.md and the docs/ guides stay true to the code: every `toml` block loads with
 the config loader, every `news-digest` command in a `sh` block parses with the CLI parser, and every inline
 `news-digest ...` code span in the README names a real command and real flags."""
 
@@ -14,7 +14,16 @@ from news_digest import cli, config
 from news_digest.config import parse_config
 
 ROOT = Path(__file__).resolve().parent.parent
-DOCS = ("README.md", "MUSIC.md", "docs/9router.md", "docs/docker.md")
+DOCS = (
+    "README.md",
+    "MUSIC.md",
+    "docs/9router.md",
+    "docs/docker.md",
+    "docs/providers.md",
+    "docs/radio.md",
+    "docs/remote-access.md",
+    "docs/source-finder.md",
+)
 FENCE = re.compile(r"^```(\w+)\n(.*?)^```", re.MULTILINE | re.DOTALL)
 
 
@@ -83,11 +92,11 @@ def test_toml_block_loads_as_a_config_fragment(item, tmp_path):
     assert cfg.warnings == ()
 
 
-def test_readme_text_examples_select_their_method(tmp_path):
+def test_provider_text_examples_select_their_method(tmp_path):
     methods = []
     for name, _, body in TOML_BLOCKS:
         data = tomllib.loads(body)
-        if name == "README.md" and "method" in data.get("text", {}):
+        if name == "docs/providers.md" and "method" in data.get("text", {}):
             methods.append(parse_config(data, tmp_path / "c.toml").text.method)
     assert methods == ["claude_cli", "openai_compat", "anthropic_compat"]
 

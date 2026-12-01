@@ -1,0 +1,38 @@
+# News Digest with a Tailscale sidecar (docs/docker.md, setup C): reachable only in your tailnet, over HTTPS, with
+# no port published on the host. The auth key comes from .env (TS_AUTHKEY=tskey-auth-...), never from this file.
+# Start: docker compose pull && docker compose up -d. Then follow the README or docs/docker.md.
+services:
+  tailscale:
+    image: tailscale/tailscale:stable
+    hostname: news                   # the MagicDNS name: news.<your tailnet>.ts.net
+    env_file: .env                   # TS_AUTHKEY=tskey-auth-...
+    environment:
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "false"          # kernel mode: a real tailscale0 interface (see docs/docker.md)
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    volumes:
+      - tailscale:/var/lib/tailscale
+      - ./tailscale:/config:ro       # tailscale/serve.json
+    restart: unless-stopped
+
+  app:
+    image: ghcr.io/daliovic/news-digest:latest
+    network_mode: service:tailscale  # shares the sidecar's network; no ports here
+    depends_on: [tailscale]
+    restart: unless-stopped
+    init: true                       # reaps ffmpeg and other child processes
+    environment:
+      TZ: UTC                        # your time zone (for example Africa/Tunis), written into the first config
+      # NEWS_DIGEST_MASTER_KEY_FILE: /run/secrets/master.key  # master key of saved keys (docs/docker.md)
+    volumes:
+      - data:/data                   # config.toml, accounts, runs, episodes and caches
+      - keys:/keys                   # only the master key of the saved keys; back it up apart from data
+      - ./secrets:/run/secrets:ro    # key files, read only; point api_key_file at /run/secrets/<name>
+
+volumes:
+  data:
+  keys:
+  tailscale:

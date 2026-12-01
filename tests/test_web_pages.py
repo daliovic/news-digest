@@ -121,8 +121,16 @@ def test_home_shows_a_compact_for_you_list(site):
     assert "Recent runs" in text and "Sat 28 Nov, 08:00" in text
 
 
-def test_home_without_digests_shows_first_steps(tmp_path):
+def test_home_without_digests_shows_first_steps(tmp_path, monkeypatch):
+    from news_digest.web import setup as su
+
+    monkeypatch.setattr(su.shutil, "which", lambda name: "/usr/bin/claude")
     site = client_for(make_config(tmp_path / "empty"))
+    r = site.get("/", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"] == "/setup"  # no profile or sources yet
+    (tmp_path / "empty").mkdir()
+    (tmp_path / "empty" / "profile.md").write_text("me")
+    (tmp_path / "empty" / "sources.json").write_text("{}")
     r = site.get("/")
     assert r.status_code == 200 and "No digest yet" in r.text
     assert site.get("/archive").status_code == 200

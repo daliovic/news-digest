@@ -87,7 +87,8 @@ tests/
 - Pages read from SQLite and run folders, and render digests on request from `digest.json` (no static HTML files).
 - Page URLs (spec section 5): `/` Home, `/archive`, `/run` (the run page), `/r/{run_id}`, `/radio`, `/stories`,
   `/settings` (with its tabs `/settings/profile`, `/settings/sources`, `/settings/feedback`, `/settings/providers`
-  and `/settings/server`). Renamed pages keep a permanent redirect (308, query string kept) from the old URL, so bookmarks
+  and `/settings/server`), `/setup` (first-run setup). Renamed pages keep a permanent redirect (308, query string
+  kept) from the old URL, so bookmarks
   still work: `/runs` to `/archive` and `/jobs` to `/run`. API paths (`/api/...`) did not change.
 - Security layer (kept from today's `app/server.py`, see section 7): per-start token on every write, same-origin
   check, security headers, Tailscale login allowlist.
@@ -115,6 +116,26 @@ tests/
   `config.toml.bak-<UTC time>` (last 5 kept, mode 600), temp file in the same folder, `fsync`, rename, `fsync` of
   the folder. A form hash (`config_sha`, SHA-256 of the file shown) refuses a save over a file that changed on
   disk. The "Test" buttons check the running (saved) config.
+- First-run setup (`/setup`, `web/setup.py`, A2): one page for a new install (uv or Docker) with five steps:
+  copy an example set (`init.copy_examples`, the copy step of `news-digest init`: a file that exists is kept), the
+  `[text]` provider (a `[text]` preset of Settings and the write-only API key field, saved by the same
+  `App._write_providers` and `providers.plan_keys` as Settings; a key file or key variable is the advanced path),
+  "Test and list models" (the free provider check and the free model list, as in Settings), the model (it must be
+  in the fetched list; a typed id only when the list cannot be fetched), and the profile editor. Then a "Run now"
+  link to the run page. The provider and model writes follow the provider rules of section 7 (local listener in
+  tailscale mode; an admin with a fresh password in login mode); the example copy and the profile follow the
+  profile rules. **The rule**: `/` sends the browser to `/setup` (303) only while there is no digest yet and the
+  install is not set up. Set up means, from the files and the config only (no network call):
+  `profile.md` has text, `sources.json` exists, and `[text]` can run: `claude_cli` or `codex_cli` with its command
+  on the PATH (never in the Docker image), or an API method whose key variable is set, or whose saved key is in
+  the store for the same server, or whose key file is a non-empty file, or that names no key at all (a local
+  server); an API method also needs `model` written in `[text]`. Saving another provider (method or server) on the
+  setup page removes `model` and `models`, so the setup is not done, and "Run now" is not shown, until step 3 saves
+  a model from the new provider's list. Home checks a saved key only by its entry and server (it never reads the
+  master key); `/setup` also decrypts it to tell whether the current master key opens it. Both setup writes call
+  `_write_providers` on the event loop, like Settings, so no await falls between its hash check and its write. Once
+  a digest exists, `/` never redirects; `/setup` stays reachable by its URL and from the empty home
+  page.
 - Config reload: after a save, `App.apply_config` loads the file again and hands the new `Config` to the page
   handlers (views, provider checks) and to `JobRunner.set_config`; the scheduler reads the runner's config, so it
   follows. `JobRunner.start` takes the config once and the job thread uses that copy, so a running job keeps the
@@ -531,7 +552,7 @@ database. Backup is one copy of the two folders.
 
 ```
 curl -LsSf https://astral.sh/uv/install.sh | sh          # once
-uv tool install "news-digest[radio] @ git+<repo url>"     # [radio] adds numpy; ffmpeg comes from the OS
+uv tool install "news-digest[radio] @ git+https://github.com/daliovic/news-digest"  # [radio] adds numpy; ffmpeg comes from the OS
 news-digest init                                           # writes config.toml and copies the example profile/sources
 news-digest doctor                                         # checks Python, ffmpeg, logins, keys, data folder, ports
 news-digest serve                                          # http://127.0.0.1:8765
