@@ -15,6 +15,7 @@ Rules:
 """
 
 import ipaddress
+import threading
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterable
@@ -65,7 +66,11 @@ def is_public(path: str) -> bool:
 
 class RateLimiter:
     """Failures per key in a sliding window, in memory (one process serves the app). Old keys are dropped
-    first when there are too many."""
+    first when there are too many.
+
+    A password check takes time (argon2 in a thread), so a try is counted when it starts (`reserve`), not when it
+    fails: parallel tries cannot all pass the check before any of them is counted. A good password then clears
+    the keys."""
 
     def __init__(
         self,
@@ -79,6 +84,7 @@ class RateLimiter:
         self.clock = clock
         self.max_keys = max_keys
         self._failures: OrderedDict[str, list[float]] = OrderedDict()
+        self._lock = threading.Lock()
 
     def _recent(self, key: str, now: float) -> list[float]:
         times = [t for t in self._failures.get(key, ()) if now - t < self.window_s]
@@ -88,8 +94,22 @@ class RateLimiter:
             self._failures.pop(key, None)
         return times
 
+    def reserve(self, keys: Iterable[str]) -> int:
+        """Start a try: 0 when it is allowed (and it is counted now, as a failure until `clear`), else the seconds
+        to wait (nothing is counted). The check and the count are one step."""
+        keys = tuple(keys)
+        with self._lock:
+            wait = self._wait_s(keys)
+            if not wait:
+                self._fail(keys)
+            return wait
+
     def wait_s(self, keys: Iterable[str]) -> int:
         """Seconds until a try is allowed again for every key (0: allowed now)."""
+        with self._lock:
+            return self._wait_s(tuple(keys))
+
+    def _wait_s(self, keys: tuple[str, ...]) -> int:
         now = self.clock()
         wait = 0.0
         for key in keys:
@@ -99,6 +119,10 @@ class RateLimiter:
         return int(wait) + 1 if wait > 0 else 0
 
     def fail(self, keys: Iterable[str]) -> None:
+        with self._lock:
+            self._fail(tuple(keys))
+
+    def _fail(self, keys: tuple[str, ...]) -> None:
         now = self.clock()
         for key in keys:
             times = self._recent(key, now)
@@ -109,8 +133,9 @@ class RateLimiter:
             self._failures.popitem(last=False)
 
     def clear(self, keys: Iterable[str]) -> None:
-        for key in keys:
-            self._failures.pop(key, None)
+        with self._lock:
+            for key in keys:
+                self._failures.pop(key, None)
 
 
 def limit_keys(ip: str, email: str) -> tuple[str, ...]:
@@ -274,14 +299,13 @@ class AuthPages:
         password = _one(form, "password")
         nxt = safe_next(_one(form, "next", 500))
         keys = limit_keys(self._ip(request), email)
-        wait = self.gate.limiter.wait_s(keys)
+        wait = self.gate.limiter.reserve(keys)  # counted before the password check (parallel tries)
         if wait:
             response = self._login_page(request, error=TOO_MANY, email=email, status=429, nxt=nxt)
             response.headers["retry-after"] = str(wait)
             return response
         user = await run_in_threadpool(self.gate.accounts.authenticate, email, password)
-        if user is None:
-            self.gate.limiter.fail(keys)
+        if user is None:  # the try was counted by reserve()
             return self._login_page(request, error=GENERIC_LOGIN_ERROR, email=email, status=401, nxt=nxt)
         self.gate.limiter.clear(keys)
         old = request_session(request)
@@ -330,11 +354,10 @@ class AuthPages:
         """None when `password` is the session user's password, else the error to show (rate limited like
         login)."""
         keys = limit_keys(self._ip(request), session.email)
-        if self.gate.limiter.wait_s(keys):
+        if self.gate.limiter.reserve(keys):  # counted before the password check (parallel tries)
             return TOO_MANY
         ok = await run_in_threadpool(self.gate.accounts.check_password, session.user_id, password)
         if not ok:
-            self.gate.limiter.fail(keys)
             return "The current password is wrong."
         self.gate.limiter.clear(keys)
         return None

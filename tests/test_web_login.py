@@ -503,3 +503,74 @@ def test_off_mode_has_no_login_routes(tmp_path):
     assert client.get("/login").status_code == 404
     assert client.get("/account").status_code == 404
     assert 'action="/logout"' not in client.get("/").text
+
+
+# --- parallel tries: a try is counted before the password check ------------------------------------------------
+
+
+async def _raw_post(app, path: str, body: str, cookie: str = "") -> int:
+    """One POST straight to the ASGI app (no client), so many can run at the same time in one event loop."""
+    headers = [
+        (b"host", b"news.example.com"),
+        (b"origin", PUBLIC.encode()),
+        (b"content-type", b"application/x-www-form-urlencoded"),
+    ]
+    if cookie:
+        headers.append((b"cookie", cookie.encode()))
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "https",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "headers": headers,
+        "client": ("198.51.100.7", 4000),
+        "server": ("news.example.com", 443),
+    }
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body.encode(), "more_body": False}
+
+    status = 0
+
+    async def send(message):
+        nonlocal status
+        if message["type"] == "http.response.start":
+            status = message["status"]
+
+    await app(scope, receive, send)
+    return status
+
+
+def _parallel(app, path: str, body: str, cookie: str = "", count: int = 30) -> list[int]:
+    import asyncio
+
+    async def run():
+        return await asyncio.gather(*(_raw_post(app, path, body, cookie) for _ in range(count)))
+
+    return asyncio.run(run())
+
+
+def test_parallel_bad_logins_are_limited_after_five(site):
+    client, _, _ = site
+    statuses = _parallel(client.app, "/login", f"email={ADMIN}&password=wrong+password%21")
+    assert statuses.count(401) == 5 and statuses.count(429) == 25, statuses
+    assert log_in(client).status_code == 429
+
+
+def test_parallel_bad_confirms_are_limited_after_five(logged_in):
+    client, _, _ = logged_in
+    token = page_token(client, "/account")
+    cookie = f"{SECURE_COOKIE}={client.cookies.get(SECURE_COOKIE)}"
+    statuses = _parallel(client.app, "/account/confirm", f"token={token}&password=wrong+password%21", cookie)
+    assert statuses.count(400) == 5 and statuses.count(429) == 25, statuses
+    body = f"token={token}&current=wrong+password%21&new=a+new+password+1&again=a+new+password+1"
+    assert set(_parallel(client.app, "/account/password", body, cookie, count=3)) == {429}
