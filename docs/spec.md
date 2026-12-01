@@ -303,7 +303,13 @@ model with "Fetch models" (model ids come from the provider's list, never from t
 - A typed URL gets `https://` when it has no scheme and `/v1` when it has no path; it must be an http or https URL.
 - The key source (`api_key_file`, `api_key_env`) stays when the method and the server (host and port) stay the
   same. Otherwise `api_key_file` becomes the preset's suggestion and `api_key_env` is emptied, so a key never goes
-  to another server without the user seeing it in the form.
+  to another server without the user seeing it in the form. The server is the scheme, host and effective port:
+  `https://h` to `http://h` is another server (the key would travel in plain text).
+- A `[text]` preset that changes the method or server is refused (400, nothing filled) while a task override sets
+  only one half of its server and key: its own key source without a `base_url` (its key would go to the new
+  server), or its own `base_url` without a key source (the new `[text]` key would go to its server). The error names
+  the override; the user sets or empties the other half, then fills again. A warning was not chosen, because a
+  save after it would still send the key.
 - 9router uses `structured = "none"` because it drops `response_format` for some providers (its OpenAI to Gemini
   translation) without an error; the app's prompt, checks and one retry keep the answer valid
   ([9router.md](9router.md)). `news-digest doctor` warns when a block that looks like 9router (port 20128, or a

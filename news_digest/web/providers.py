@@ -378,8 +378,10 @@ def preset_url(typed: str) -> str | None:
 
 def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_url: str = "") -> PresetResult:
     """The form values with one block filled from a preset. The model fields are left as they are. The key
-    source is kept only when the method and the server host stay the same, so a key never goes to another
-    server unseen; otherwise the key file becomes the preset's suggestion and the key variable is emptied."""
+    source is kept only when the method and the server (scheme, host and port) stay the same, so a key never
+    goes to another server unseen; otherwise the key file becomes the preset's suggestion and the key variable is
+    emptied. A `[text]` preset that changes the server is refused while a task override sets only one of its
+    server and key source: that task would take the other half from `[text]` (see `_mixed_overrides`)."""
     out = dict(values)
     preset = find_preset(section, preset_id)
     if preset is None:
@@ -393,8 +395,12 @@ def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_
         if url is not None:
             filled["base_url"] = url
     kind = "provider" if section.startswith("tts") else "method"
-    old = (values.get(f"{section}.{kind}", "").strip(), _host(values.get(f"{section}.base_url", ""), section))
-    new = (filled[kind], _host(filled["base_url"], section))
+    old = (values.get(f"{section}.{kind}", "").strip(), _server(values.get(f"{section}.base_url", ""), section))
+    new = (filled[kind], _server(filled["base_url"], section))
+    if section == "text" and old != new:
+        mixed = _mixed_overrides(values)
+        if mixed:
+            return PresetResult(out, mixed)
     for key, value in filled.items():
         out[f"{section}.{key}"] = value
     key_names = (f"{section}.api_key_file", f"{section}.api_key_env")
@@ -415,10 +421,40 @@ def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_
     return PresetResult(out, note=" ".join(parts))
 
 
-def _host(url: str, section: str) -> str:
+def _server(url: str, section: str) -> str:
+    """Where a key goes: scheme, host and effective port (`https://h` and `https://h:443` are the same server;
+    `http://h` is not, since the key would travel in plain text)."""
     url = url.strip() or (GEMINI_TTS_URL if section.startswith("tts") else "")
     parts = urllib.parse.urlsplit(url)
-    return f"{parts.hostname or ''}:{parts.port or ''}"
+    scheme = parts.scheme.lower()
+    try:
+        port = parts.port or {"https": 443, "http": 80}.get(scheme, "")
+    except ValueError:
+        port = ""
+    return f"{scheme}://{parts.hostname or ''}:{port}"
+
+
+def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
+    """Errors for the task overrides that set their own key source but not their server, or their own server but
+    not their key source. Each takes the missing half from `[text]`, so after a `[text]` server change its key
+    would go to the new server (or the new key to its server). The user fills or empties the other half first."""
+    errors = []
+    for task in TEXT_TASKS:
+        prefix = f"text.tasks.{task}."
+        has_url = bool(values.get(prefix + "base_url", "").strip())
+        has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_file", "api_key_env"))
+        if has_key and not has_url:
+            errors.append(
+                f"{prefix[:-1]} has its own key source but takes the server URL from [text]: with this preset its "
+                "key would go to the new server. Set its server URL, or empty its key fields, then fill again"
+            )
+        elif has_url and not has_key:
+            errors.append(
+                f"{prefix[:-1]} has its own server URL but takes the key source from [text]: with this preset the "
+                "new key would go to its server. Set its key file or key variable, or empty its server URL, then "
+                "fill again"
+            )
+    return errors
 
 
 # --- showing ----------------------------------------------------------------------------------------------

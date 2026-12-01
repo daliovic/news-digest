@@ -754,3 +754,52 @@ def test_preset_url_and_key_rules():
     for section, presets in pv.PRESETS.items():
         for p in presets:
             assert not {"model", "models"} & set(p.values), (section, p.id)
+
+
+def test_text_preset_refuses_overrides_that_mix_servers():
+    # (A) own key, server from [text]: its key would go to the new 9router server
+    a = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.tasks.digest.api_key_file": "~/.config/other/key"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert len(a.errors) == 1 and "text.tasks.digest has its own key source" in a.errors[0]
+    assert a.values["text.base_url"] == "https://openrouter.ai/api/v1"  # nothing filled
+    # (B) own server, key from [text]: the new 9router key would go to that server
+    b = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.tasks.radio_script.base_url": "https://other.example.test/v1"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert len(b.errors) == 1 and "text.tasks.radio_script has its own server URL" in b.errors[0]
+    # both halves set, or neither: the override is independent, or follows [text] fully
+    ok = pv.apply_preset(
+        {"text.tasks.digest.base_url": "https://other.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"},
+        "text", "9router-local",
+    )  # fmt: skip
+    assert not ok.errors
+    # the same server: no key moves, so a mixed override is not a problem
+    same = pv.apply_preset(
+        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
+         "text.api_key_file": "~/k", "text.tasks.digest.api_key_file": "~/other"},
+        "text", "openrouter",
+    )  # fmt: skip
+    assert not same.errors and same.values["text.api_key_file"] == "~/k"
+
+
+def test_mixed_override_refusal_through_the_page(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = preset(client, "text", "9router-local", text__tasks__digest__api_key_env="DIGEST_KEY")
+    assert r.status_code == 400 and "text.tasks.digest has its own key source" in unescape(r.text)
+    assert config_path.read_bytes() == before
+
+
+def test_another_scheme_is_another_server():
+    values = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k"}
+    plain = pv.apply_preset(values, "text", "9router-remote", "http://r.example.test/v1")
+    assert plain.values["text.api_key_file"] == "~/.config/9router/api-key"
+    assert "stay as they were" not in plain.note
+    # https with the default port written out is the same server
+    same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
+    assert same.values["text.api_key_file"] == "~/k" and "stay as they were" in same.note
