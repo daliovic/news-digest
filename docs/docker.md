@@ -23,13 +23,21 @@ method too if you want "Find sources".
 
 ## First start
 
-You need Docker with the compose plugin. From a checkout of this repo (it has `compose.yaml`):
+You need Docker with the compose plugin. From a checkout of this repo (it has `compose.yaml` and the
+`Dockerfile`):
 
 ```sh
 mkdir -m 700 secrets                 # key files go here (see "Keys" below)
-docker compose up -d                 # or `docker compose build` first, to build the image from the checkout
+docker compose up -d --build         # builds the image from the checkout, then starts it
 docker compose logs app              # shows the next steps
 ```
+
+`compose.yaml` has both `image: ghcr.io/daliovic/news-digest:latest` and `build: .`. With `--build`, compose builds
+the image from the checkout and tags it with that name. No image is published yet. After the first version tag,
+CI pushes it to GHCR, but the package starts private: the owner must make it public once (GitHub > Packages >
+news-digest > Package settings > Change visibility). Until then, `docker compose pull` fails with
+`error from registry: denied`. Once it is public, a server needs only `compose.yaml` (remove the `build: .` line)
+and `docker compose pull && docker compose up -d`.
 
 On the first start (no `/data/config.toml` yet), the container runs `news-digest init --docker`. It writes:
 
@@ -78,13 +86,17 @@ Settings > Providers edits the provider tables (`[text]`, `[tts]` and the others
 Never write a key in `compose.yaml` or in `config.toml` (the app refuses a key value in the config). Two ways:
 
 **Key files (recommended).** `compose.yaml` mounts `./secrets` read only at `/run/secrets`. Put one key per file
-there, readable only by the container's user (uid 10001):
+there, readable only by the container's user (uid 10001). Copy a key file you already have, rather than typing the
+key in a command (it would stay in your shell history). `install` copies the file and sets its owner and mode in
+one step, so it works also after the folder belongs to uid 10001:
 
 ```sh
-printf '%s' 'your-key' > secrets/openrouter-api-key   # or copy the file in
-sudo chown -R 10001:10001 secrets
-sudo chmod 700 secrets && sudo chmod 600 secrets/*
+sudo install -m 600 -o 10001 -g 10001 ~/.config/openrouter/api-key secrets/openrouter-api-key
+sudo chown 10001:10001 secrets       # once: the folder (mode 700) belongs to the container's user
 ```
+
+To add or replace a key later, run the same `sudo install` line with the new file. To look at the folder, use
+`sudo ls -l secrets` (your own user cannot read it any more).
 
 Then point the config at it:
 
@@ -171,8 +183,16 @@ secure_cookies = true
 
 ## Setup C: Tailscale sidecar
 
+Not tested live yet: this setup is written from the Tailscale and Docker docs, and has not been run end to end.
+
 A Tailscale container joins your tailnet and serves the app over HTTPS with `tailscale serve`. The app shares its
 network, so nothing is published on the host.
+
+The sidecar runs in kernel mode (`TS_USERSPACE: "false"`, with `NET_ADMIN` and `/dev/net/tun`), and the app
+listens on `127.0.0.1` only. Why: in the default userspace mode, a tailnet peer could reach the app's port directly
+and send a made-up `X-Forwarded-For` from the trusted `127.0.0.1`, which gets around the login limit per IP. With a
+real network interface and the app on `127.0.0.1`, only what `tailscale serve` exposes (HTTPS on 443) is reachable
+from the tailnet.
 
 Login mode is still used here. The Tailscale identity headers (`remote_access = "tailscale"`) are only for the uv
 install, where the app runs next to `tailscaled` on the same machine. In login mode the app ignores those headers,
@@ -189,6 +209,10 @@ services:
     environment:
       TS_STATE_DIR: /var/lib/tailscale
       TS_SERVE_CONFIG: /config/serve.json
+      TS_USERSPACE: "false"          # kernel mode: a real tailscale0 interface (see above)
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
     volumes:
       - tailscale:/var/lib/tailscale
       - ./tailscale:/config:ro
@@ -196,6 +220,7 @@ services:
 
   app:
     image: ghcr.io/daliovic/news-digest:latest
+    build: .                         # from a checkout: docker compose up -d --build
     network_mode: service:tailscale  # shares the sidecar's network; no ports here
     depends_on: [tailscale]
     restart: unless-stopped
@@ -222,15 +247,24 @@ volumes:
 }
 ```
 
-`tailscale serve` connects from `127.0.0.1` and adds `X-Forwarded-For`, so:
+`tailscale serve` connects from `127.0.0.1` and adds `X-Forwarded-For`. The first start writes
+`bind = "0.0.0.0"`: change it to `127.0.0.1` (see "Edit the config" above), so that nothing but `tailscale serve`
+reaches the app:
 
 ```toml
 [server]
 remote_access = "login"
-bind = "0.0.0.0"
+bind = "127.0.0.1"                   # only tailscale serve, in the same network namespace, reaches the app
 hosts = ["news.your-tailnet.ts.net"]  # the MagicDNS name of the sidecar
 trusted_proxies = ["127.0.0.1"]
 secure_cookies = true
+```
+
+As extra defense, let the tailnet policy allow only port 443 to this node. For example, tag the sidecar
+(`TS_EXTRA_ARGS: --advertise-tags=tag:news`, with an auth key that may use the tag) and allow only:
+
+```json
+{ "action": "accept", "src": ["autogroup:member"], "dst": ["tag:news:443"] }
 ```
 
 ## Port and hosts
@@ -244,8 +278,9 @@ secure_cookies = true
 
 ## Upgrade, backup and logs
 
-- Upgrade: `docker compose pull && docker compose up -d` (or `git pull && docker compose build && docker compose
-  up -d` for an image built from the checkout). The data and the config are in the volume.
+- Upgrade: `git pull && docker compose up -d --build` for an image built from the checkout, or
+  `docker compose pull && docker compose up -d` for the published image. The data and the config are in the
+  volume.
 - Backup: stop the app, then copy the volume:
 
   ```sh
