@@ -18,7 +18,7 @@ import json
 import logging
 import signal
 import sqlite3
-from collections.abc import Callable, Generator, Iterator, Mapping
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from importlib import resources
 from pathlib import Path
@@ -418,12 +418,14 @@ class App:
         provider_job: str | None = None,
         edit_job: str | None = None,
         backup_off: bool = False,
+        provider_errors: list[pv.FormError] | None = None,
     ) -> Response:
         """A settings tab (`tab`, or the tab of `form`). After a refused form, `form` names it and its fields keep
         the submitted values. `provider_job`: the AI providers card the errors or the Apply note belong to (its
         form starts open). `edit_job`: a card whose form is shown even though the page is read only (a save
         refused because the password must be confirmed again keeps what was typed). `backup_off`: the backup voice
-        switch shows off although `provider_values` keep its fields (a refused "backup off", `pv.card_values`)."""
+        switch shows off although `provider_values` keep its fields (a refused "backup off", `pv.card_values`).
+        `provider_errors`: the errors of a refused provider card by field (`errors` holds their text)."""
         tab = tab or FORM_TABS.get(form or "", "general")
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
         sources_file = _read_text(self.cfg.data_dir / "sources.json")
@@ -487,6 +489,7 @@ class App:
                 edit_job=edit_job,
                 admin=self._is_admin(request),
                 backup_off=backup_off,
+                errors=provider_errors or [],
             ),
             provider_jobs=pv.JOBS,
             edit_until=self._edit_until(request),
@@ -535,13 +538,15 @@ class App:
         edit_job: str | None = None,
         admin: bool = True,
         backup_off: bool = False,
+        errors: list[pv.FormError] | None = None,
     ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
         shown, even one written by hand in a file that fails the checks. `read_only`: why this request may not
         save providers (see `_providers_locked`), or None. `note`: said above the card (the Apply button).
         `admin`: False for a login-mode user who is not an admin, who never gets a server path (key files, config
-        file, master key), the same rule as the Server tab. `backup_off`: see `_settings_page`."""
+        file, master key), the same rule as the Server tab. `backup_off`: see `_settings_page`.
+        `errors`: the errors of a refused card (`pv.label_errors`), shown next to their fields."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -570,6 +575,8 @@ class App:
             "test_urls": {s: f"/settings/providers/{pv.job_of(s)}/test" for s in pv.PROVIDER_SECTIONS},
             "provider_note": note,
             "backup_off": backup_off,
+            "errors": errors or [],
+            "field_errors": {e.field: e for e in errors or [] if e.field},
             "saved_keys": {},
             "master_note": None,
         }
@@ -584,7 +591,10 @@ class App:
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
-        out["open_advanced"] = {name.rsplit(".", 1)[0] for name in out["notes"]}  # a key file warning is in there
+        # a key file warning or an error is in there: the fold starts open
+        wrong = {name.rsplit(".", 1)[0] for name in out["field_errors"]}
+        out["open_advanced"] = {name.rsplit(".", 1)[0] for name in out["notes"]} | wrong
+        out["open"] |= wrong
         master = keystore.default_master_path(self.cfg.path)
         out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir), master)
         out["master_note"] = keystore.master_note(master, self.cfg.data_dir)
@@ -811,12 +821,13 @@ class App:
         return locked
 
     def _write_providers(
-        self, sha: str, values: dict[str, str], form: Mapping[str, list[str]], job: str
+        self, sha: str, values: dict[str, str], form: Mapping[str, list[str]], job: str, errors: Sequence[str] = ()
     ) -> tuple[list[str], list[str], pv.KeyPlan]:
         """Check the provider values with the load rules, save the typed keys (the write-only fields of `form` for
         the tables of the card `job`, `pv.plan_keys`), back up and write config.toml, then reload the config. `sha`
-        is the hash of the file the page showed: a file changed since then is refused. Returns (errors, changed
-        config keys, key plan); nothing is written when there are errors."""
+        is the hash of the file the page showed: a file changed since then is refused. `errors`: those of the
+        form's own checks (`pv.card_values`); the key and load checks still run, so every error shows in one round
+        (F26). Returns (errors, changed config keys, key plan); nothing is written when there are errors."""
         path = self.cfg.path
         keys = pv.KeyPlan()
         try:
@@ -826,11 +837,10 @@ class App:
         if not sha or sha != ce.file_sha(raw):
             return [f"{path.name} changed on disk since this page was opened; reload the page"], [], keys
         keys = pv.plan_keys(form, values, pv.file_values(doc), pv.JOB_IDS[job].sections)
-        if keys.errors:
-            return keys.errors, [], keys
         result = pv.build(doc, keys.values, path)
-        if result.errors or result.text is None:
-            return result.errors, [], keys
+        errors = [*errors, *keys.errors, *result.errors]
+        if errors or result.text is None:
+            return errors, [], keys
         if not result.changed and not keys:
             return [], [], keys
         store = keystore.store_path(self.cfg.data_dir)
@@ -921,11 +931,13 @@ class App:
         values = result.values
 
         def page(errors: list[str], status: int = 400, edit_job: str | None = None, note: str = "") -> Response:
+            labelled = pv.label_errors(errors, pv.placeholders(self.cfg))
             return self._settings_page(
                 request,
                 status=status,
                 form="providers",
-                errors=tuple(errors),
+                errors=tuple(e.text for e in labelled),
+                provider_errors=labelled,
                 provider_values=pv.safe_to_show(values),
                 config_sha=sha,
                 provider_job=job,
@@ -941,9 +953,7 @@ class App:
             if result.changed:
                 note += " Choose a model for it, then Save."
             return page([], status=200, note=" ".join(filter(None, [note, result.note])))
-        if result.errors:
-            return page(result.errors)
-        errors, changed, keys = self._write_providers(sha, values, form, job)
+        errors, changed, keys = self._write_providers(sha, values, form, job, result.errors)
         if errors:
             return page(errors)
         if not changed and not keys:
@@ -983,11 +993,16 @@ class App:
         if not errors:
             cfg, errors = pv.test_config(doc, keys.values, self.cfg.path)
         if errors:
-            return answer(False, "Not tested. Fix these first: " + "; ".join(errors))
+            return answer(False, "Not tested. Fix these first: " + "; ".join(self._labelled(errors)))
         typed = next((value for name, _, value in keys.save if name == section), None)
         checks = self.checks.with_config(pv.with_typed_key(cfg, section, typed))
         result = await run_in_threadpool(checks.run, pv.TEST_KINDS[section])
         return answer(result.ok, result.message)
+
+    def _labelled(self, errors: list[str]) -> list[str]:
+        """The texts of provider errors by field label, with the fix (`pv.label_errors`), for a page or answer that
+        shows them as a list."""
+        return [e.text for e in pv.label_errors(errors, pv.placeholders(self.cfg))]
 
     def _provider_job(self, request: Request) -> str:
         job = request.path_params["job"]
@@ -1122,17 +1137,19 @@ class App:
 
         def page(errors: list[str], status: int = 400) -> Response:
             return self._setup_page(
-                request, status=status, form="provider", errors=errors, provider_values=pv.safe_to_show(values)
+                request,
+                status=status,
+                form="provider",
+                errors=self._labelled(errors),
+                provider_values=pv.safe_to_show(values),
             )
 
         if locked == "confirm":
             return page([CONFIRM_PROVIDERS], status=403)
         if apply:
             return page([], status=200)
-        if errors:
-            return page(errors)
         # called on the event loop like the Settings save: no await between its hash check and its write
-        errors, changed, keys = self._write_providers(sha, values, key_form, "text")
+        errors, changed, keys = self._write_providers(sha, values, key_form, "text", errors)
         if errors:
             return page(errors)
         note = "provider" if changed or keys else "provider-same"
@@ -1187,7 +1204,7 @@ class App:
         values["text.models"] = "\n".join([model, *(m for m in others if not ids or m in ids)])
         errors, changed, _ = self._write_providers(sha, values, {}, "text")  # on the event loop, like the Settings save
         if errors:
-            return self._setup_page(request, status=400, form="model", errors=errors)
+            return self._setup_page(request, status=400, form="model", errors=self._labelled(errors))
         return RedirectResponse(f"/setup?saved={'model' if changed else 'model-same'}#model-h", status_code=303)
 
     # --- source finder (spec section 10)

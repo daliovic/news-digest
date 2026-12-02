@@ -338,6 +338,69 @@ def test_new_task_override_and_prices_table(site, config_path):
     assert cfg.text.models == ("google/gemini-3-flash", "google/gemini-3-pro", "other/model")
 
 
+def test_every_error_shows_in_one_round_next_to_its_field(site, config_path):
+    # F26: a number that does not parse and a load rule error of another field come back together, by label,
+    # each next to its field (aria-invalid, aria-describedby) and in the list at the top with a link to it.
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, text__timeout_s="ten", text__max_output_tokens="0", text__structured="telepathy")
+    assert r.status_code == 400 and config_path.read_bytes() == before
+    html = unescape(r.text)
+    top = html.split("data-provider-errors>")[1].split("</div>")[0]
+    for name, text in [
+        ("text.timeout_s", "Timeout: enter a whole number of seconds, like 600"),
+        ("text.max_output_tokens", "Most output tokens per call: enter a number from 1 to 1000000"),
+        ("text.structured", "Structured answers: must be one of"),
+    ]:
+        fid = "p-" + name.replace(".", "-")
+        assert f'<a href="#{fid}">Writing: {text}' in top
+        control = re.search(rf'<(?:input|select)[^>]* id="{fid}"[^>]*>', html)[0]
+        assert f'aria-invalid="true" aria-describedby="{fid}-error"' in control
+        assert re.search(rf'<span class="field-error" id="{fid}-error"[^>]*>.*?{re.escape(text)}', html)
+    assert html.count('aria-invalid="true"') == 3
+    # the folded Advanced part with a wrong field starts open
+    assert '<details class="disclosure advanced" data-advanced="text" open>' in html
+
+
+def test_a_card_check_and_a_load_rule_error_show_together(site, config_path):
+    # the form's own check (no model for the new provider) does not hide the load rules of the other fields
+    client, _ = site
+    r = choose(client, "text", "anthropic", text__model="", text__timeout_s="ten")
+    assert r.status_code == 400
+    html = unescape(r.text)
+    assert "Writing: Model: choose a model of Anthropic API" in html
+    assert "Writing: Timeout: enter a whole number of seconds, like 600" in html
+    assert 'id="p-text-model-error"' in html and 'id="p-text-timeout_s-error"' in html
+
+
+def test_a_bad_typed_key_and_a_load_rule_error_show_together(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, text__timeout_s="0", **{"secret.text": "two words"})
+    assert r.status_code == 400 and config_path.read_bytes() == before
+    html = unescape(r.text)
+    top = html.split("data-provider-errors>")[1].split("</div>")[0]
+    assert '<a href="#p-text-api_key_name">Writing: API key: ' in top
+    assert '<a href="#p-text-timeout_s">Writing: Timeout: enter a number from 1 to 86400 (seconds)' in top
+    key = re.search(r'<input [^>]*id="p-text-api_key_name"[^>]*>', html)[0]
+    assert 'aria-invalid="true" aria-describedby="p-text-api_key_name-error"' in key
+    assert "two words" not in html
+
+
+def test_a_step_server_url_error_opens_its_folds(site, config_path):
+    client, _ = site
+    r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
+    assert r.status_code == 400
+    html = unescape(r.text)
+    assert '<a href="#p-text-tasks-digest-base_url">' in html
+    control = re.search(r'<input [^>]*id="p-text-tasks-digest-base_url"[^>]*>', html)[0]
+    assert 'aria-invalid="true" aria-describedby="p-text-tasks-digest-base_url-error"' in control
+    assert '<details class="disclosure advanced" data-step-providers open>' in html
+    step = html.split('<details class="disclosure step-provider"')[1:]
+    opened = [part.split(">", 1)[0] for part in step if "[text.tasks.digest]" in part.split("</summary>")[0]]
+    assert opened == [" open"]
+
+
 def test_unchanged_form_writes_nothing(site, config_path):
     client, _ = site
     before = config_path.stat().st_mtime_ns
@@ -349,14 +412,14 @@ def test_unchanged_form_writes_nothing(site, config_path):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"text__timeout_s": "ten"}, "text.timeout_s: must be a whole number"),
-        ({"text__timeout_s": "0"}, "text.timeout_s: must be between 1 and"),
-        ({"tts__min_interval_s": "nan"}, "tts.min_interval_s: must be a number"),
-        ({"tts__prices__checked": "yesterday"}, "tts.prices.checked: must be a date as YYYY-MM-DD"),
-        ({"tts__prices__input": ""}, "tts.prices.input: is required"),
-        ({"text__structured": "telepathy"}, "text.structured: must be one of"),
-        ({"text__api_key_env": "lower_case"}, "text.api_key_env: must be an environment variable name"),
-        ({"tts__quota_reset": "Mars/Base"}, "tts.quota_reset: must be an IANA time zone name"),
+        ({"text__timeout_s": "ten"}, "Writing: Timeout: enter a whole number of seconds, like 600"),
+        ({"text__timeout_s": "0"}, "Writing: Timeout: enter a number from 1 to 86400 (seconds)"),
+        ({"tts__min_interval_s": "nan"}, "Voice: Wait between sections: enter a number of seconds, like 30"),
+        ({"tts__prices__checked": "yesterday"}, "Checked on: enter a date as YYYY-MM-DD, like 2026-12-01"),
+        ({"tts__prices__input": ""}, "Input (USD per 1M tokens): fill this in"),
+        ({"text__structured": "telepathy"}, "Writing: Structured answers: must be one of"),
+        ({"text__api_key_env": "lower_case"}, "Writing: Key variable: must be an environment variable name"),
+        ({"tts__quota_reset": "Mars/Base"}, "Voice: Day resets at midnight in: must be an IANA time zone name"),
     ],
 )
 def test_validation_error_writes_nothing(site, config_path, changes, message):
@@ -380,7 +443,8 @@ def test_a_key_value_is_refused_and_never_shown(site, config_path, field, caplog
     before = config_path.read_bytes()
     r = save(client, **{field.replace(".", "__"): LEAK})
     assert r.status_code == 400
-    assert f"{field}: key values are not allowed in config" in r.text
+    label = pv.FIELDS_BY_NAME[field][1].label.partition(", ")[0]
+    assert f"{label}: key values are not allowed in config" in r.text
     assert LEAK not in r.text and LEAK not in caplog.text
     assert config_path.read_bytes() == before
 
@@ -711,7 +775,7 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
         ({"service__tts__fallback": "gemini"}, "Backup voice: Model: choose a model of Google Gemini (free tier)"),
         (
             {"service__tts__fallback": "gemini", "tts__fallback__model": "gemini-3.8-flash-tts"},
-            "tts.fallback.model: must differ from [tts]",
+            "Backup voice: Model: must differ from [tts]",
         ),
         (
             {"service__tts__fallback": "openai_compat", "tts__fallback__model": "m"},
@@ -982,6 +1046,27 @@ def test_apply_off_then_on_without_js_keeps_the_saved_key(site, config_path):
     assert 'api_key_name = "tts.fallback"' in config_path.read_text() and keystore.list_keys(store) == saved
 
 
+def test_a_refused_backup_off_shows_a_wrong_backup_field(site, config_path):
+    # Without JS: the backup fields stay hidden while the switch shows off, unless one of them has an error.
+    client, _ = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    data["tts.fallback.daily_request_cap"] = "ten"
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "it has a saved key" in r.text
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert "<div data-backup-fields>" in r.text  # not hidden
+    assert 'href="#p-tts-fallback-daily_request_cap"' in r.text
+    assert 'id="p-tts-fallback-daily_request_cap-error"' in r.text
+    assert '<details class="disclosure advanced" data-advanced="tts.fallback" open>' in r.text
+    # no wrong backup field: the fields stay hidden
+    del data["tts.fallback.daily_request_cap"]
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "<div data-backup-fields hidden>" in r.text
+
+
 def test_apply_without_js_shows_the_backup_voice_fields(site, config_path):
     client, _ = site
     data = {**page_form(client, "tts"), "backup_on": "on", "action": "apply"}
@@ -1029,7 +1114,8 @@ def test_a_provider_change_refuses_a_step_model_of_the_old_provider(site, config
     assert save(client, text__tasks__radio_script__model="google/gemini-3-pro").status_code == 303
     r = choose(client, "text", "anthropic", text__model="claude-sonnet-5.5")
     assert r.status_code == 400
-    assert "Write the radio script uses the model google/gemini-3-pro of the old provider" in unescape(r.text)
+    text = "Write the radio script (one step): Model: google/gemini-3-pro is a model of the old provider"
+    assert text in unescape(r.text) and 'id="p-text-tasks-radio_script-model-error"' in r.text
     r = choose(client, "text", "anthropic", text__model="claude-sonnet-5.5", text__tasks__radio_script__model="")
     assert r.status_code == 303
 
@@ -1085,11 +1171,15 @@ def test_a_text_provider_change_refuses_overrides_that_mix_servers():
     # (A) own key, server from [text]: its key would go to the new 9router server
     a = pv.apply_provider({**old, "text.tasks.digest.api_key_file": "~/.config/other/key", "text.model": "x"},
                           "text", "9router", old)  # fmt: skip
-    assert len(a.errors) == 1 and "Write the digest has its own key source" in a.errors[0]
+    assert a.errors == [a.errors[0]] and a.errors[0].startswith(
+        "text.tasks.digest.base_url: this step has its own key source"
+    )
     # (B) own server, key from [text]: the new 9router key would go to that server
     b = pv.apply_provider({**old, "text.tasks.radio_script.base_url": "https://other.example.test/v1",
                            "text.model": "x"}, "text", "9router", old)  # fmt: skip
-    assert len(b.errors) == 1 and "Write the radio script has its own server URL" in b.errors[0]
+    assert b.errors == [b.errors[0]] and b.errors[0].startswith(
+        "text.tasks.radio_script.base_url: this step has its own server URL"
+    )
     # both halves set, or neither: the override is independent, or follows [text] fully
     own = {"text.tasks.digest.base_url": "https://o.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"}
     ok = pv.apply_provider({**old, **own, "text.model": "x"}, "text", "9router", old)
@@ -1104,7 +1194,8 @@ def test_mixed_override_refusal_through_the_page(site, config_path):
     client, _ = site
     before = config_path.read_bytes()
     r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
-    assert r.status_code == 400 and "Write the digest has its own key source" in unescape(r.text)
+    text = "Write the digest (one step): Server URL: this step has its own key source"
+    assert r.status_code == 400 and text in unescape(r.text)
     assert config_path.read_bytes() == before
 
 

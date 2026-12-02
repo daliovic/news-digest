@@ -152,7 +152,8 @@ def provider_values(
     server drops the key source, and the model of another provider is emptied, to be picked in step 3). Then the
     typed API key wins; else a key file or key variable (a saved key of `[text]` is removed, since a table uses
     one of the two); else the key source must already be there, unless the provider needs no key (Claude Code, a
-    local server). `check` False (the Apply button): only the values, no errors."""
+    local server). Every check runs, so all errors show in one round (F26). `check` False (the Apply button): only
+    the values, no errors."""
     chosen = (form.get(pv.SERVICE_PREFIX + "text") or [""])[0].strip()
     if pv.find_provider("text", chosen) is None:
         return dict(file_values), {}, (["Choose a provider"] if check else [])
@@ -163,8 +164,7 @@ def provider_values(
             values[f"text.{key}"] = sent[f"text.{key}"]
     result = pv.apply_provider(values, "text", chosen, file_values, check=check, require_model=False)
     values = result.values
-    if result.errors:
-        return values, {}, result.errors
+    errors = list(result.errors)
     key_form: dict[str, list[str]] = {}
     key = (form.get(KEY_FIELD) or [""])[0]
     provider = pv.find_provider("text", chosen)
@@ -177,8 +177,10 @@ def provider_values(
         if values.get("text.api_key_name", "").strip():
             key_form[pv.REMOVE_PREFIX + "text"] = ["on"]
     elif check and provider is not None and provider.key == "yes" and not _has_key_source(values):
-        return values, {}, [f"Paste the API key of {provider.label}, or give a key file or key variable (Advanced)"]
-    return values, key_form, []
+        errors.append(
+            f"text.api_key_name: paste the API key of {provider.label}, or give a key file or key variable (Advanced)"
+        )
+    return values, key_form, errors
 
 
 def _has_key_source(values: Mapping[str, str]) -> bool:

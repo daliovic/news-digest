@@ -4,6 +4,7 @@ provider's list, the profile, and the same write rules as Settings > AI provider
 import json
 import logging
 import re
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -176,7 +177,7 @@ def test_provider_with_a_typed_key_is_saved_encrypted_and_never_shown(tmp_path, 
     path = example_config(tmp_path)
     client, handlers = site(path, monkeypatch=monkeypatch)
     r = provider(client)
-    assert r.status_code == 400 and "Paste the API key of OpenRouter" in r.text
+    assert r.status_code == 400 and "Writing: API key: paste the API key of OpenRouter" in unescape(r.text)
     r = provider(client, key=KEY)
     assert r.status_code == 303 and r.headers["location"] == "/setup?saved=provider#model-h"
     text = path.read_text()
@@ -231,6 +232,32 @@ def test_a_failed_list_allows_a_typed_model(tmp_path, monkeypatch):
     data = {"token": "tok", "config_sha": sha_of(r.text), "model": "my/model"}
     assert client.post("/setup/model", data=data, headers=FORM, follow_redirects=False).status_code == 303
     assert 'model = "my/model"' in path.read_text()
+
+
+def test_a_refused_model_on_step_3_is_labelled(tmp_path, monkeypatch):
+    # F26: the model step names the field label, not the config key
+    path = example_config(tmp_path)
+    client, handlers = site(path, monkeypatch=monkeypatch)
+    provider(client, key=KEY)
+    handlers.model_lists = ml.ModelLists(FakeTransport([recorded(LIST_FIXTURES, "openrouter_error_401.json")] * 2), {})
+    r = client.post("/setup/check", data={"token": "tok"}, headers=FORM)
+    data = {"token": "tok", "config_sha": sha_of(r.text), "model": KEY}
+    r = client.post("/setup/model", data=data, headers=FORM)
+    assert r.status_code == 400 and KEY not in r.text
+    assert "Writing: Model: key values are not allowed in config" in unescape(r.text)
+    assert "text.model:" not in r.text
+
+
+def test_the_provider_step_shows_every_error_in_one_round(tmp_path, monkeypatch):
+    # a bad server URL does not hide the check of the typed key
+    path = example_config(tmp_path)
+    client, _ = site(path, monkeypatch=monkeypatch)
+    before = path.read_bytes()
+    r = provider(client, "openai_compat", key="two words", text__base_url="ftp://x.example.test")
+    assert r.status_code == 400 and path.read_bytes() == before
+    html = unescape(r.text)
+    assert "Writing: Server URL: must be an http(s) URL" in html and "Writing: API key: " in html
+    assert "two words" not in html
 
 
 def test_key_file_path_is_the_advanced_path_and_replaces_a_saved_key(tmp_path, monkeypatch):

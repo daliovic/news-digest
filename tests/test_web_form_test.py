@@ -106,7 +106,7 @@ def test_the_test_refuses_what_a_save_would_refuse(site, config_path):  # noqa: 
     assert r.json()["ok"] is False and "Not tested. Fix these first" in r.json()["message"]
     assert "Server URL: must be an http(s) URL" in r.json()["message"]
     r = form_test(client, "text", **{"text.timeout_s": "ten"})
-    assert "text.timeout_s: must be a whole number" in r.json()["message"]
+    assert "Writing: Timeout: enter a whole number of seconds, like 600" in r.json()["message"]
     r = form_test(client, "text", **{"secret.text": "two words"})
     assert "printable ASCII" in r.json()["message"]
     assert transport.sent == []  # nothing invalid is called
