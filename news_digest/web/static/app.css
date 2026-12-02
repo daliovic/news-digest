@@ -1,5 +1,5 @@
 /*
-  News Digest stylesheet. Based on the approved design mockup (docs/mockups/mockup.css, Daly, 2026-11-28):
+  News Digest stylesheet. Based on the approved design mockup (docs/mockups/mockup.css, the owner, 2026-11-28):
   same tokens, layout and component classes.
   Plain CSS, no build step. Colors, spacing and radii are tokens (custom properties).
   Logical properties (inline/block) are used so RTL pages (Arabic radio text) work.

@@ -55,7 +55,7 @@ class Track:
         return {"file": self.file, **{k: data[k] for k in ("title", "author", "source_url", "license")}}
 
 
-# Titles, authors and pages as on Pixabay (Daly, 2026-11-29). Keep them the same as MUSIC.md.
+# Titles, authors and pages as on Pixabay (owner decision, 2026-11-29). Keep them the same as MUSIC.md.
 BUNDLED = (
     Track(
         "music/nastelbom-breaking-news-news-629327.mp3",

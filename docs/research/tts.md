@@ -6,7 +6,7 @@ OpenRouter model list (`GET /api/v1/audio/speech/models`) were read.
 
 ## Summary
 
-- **Gemini stays the main provider.** `gemini-3.8-flash-tts` is the model Daly approved. It is stable (not preview),
+- **Gemini stays the main provider.** `gemini-3.8-flash-tts` is the model the owner approved. It is stable (not preview),
   supports Standard Arabic, and costs about **$0.09 per 6:39 episode** on the paid tier today. The price
   **doubles on 1 January 2027** (about $0.18 per episode).
 - **OpenAI's own `/v1/audio/speech` is ending.** `tts-1`, `tts-1-hd` and all `gpt-4o-mini-tts` versions shut down on
@@ -38,7 +38,7 @@ OpenRouter model list (`GET /api/v1/audio/speech/models`) were read.
 - **Limits** (model page): input 8,192 tokens, output 16,384 tokens per request. Audio is 25 tokens per second, so one
   request gives at most about **10 min 55 s** of audio. The approved episode used 4,112 input and 9,970 output tokens
   (6:39, 38 s to generate). A digest about 60% longer than today's would not fit in one request.
-- **Free tier**: 10 requests per day for this model on Daly's project (prototype README; Google's rate-limit page
+- **Free tier**: 10 requests per day for this model on the owner's project (prototype README; Google's rate-limit page
   points to AI Studio for per-model numbers). Failed requests count. Daily quotas reset at **midnight Pacific time**
   and apply **per project**, not per key.
 - **Paid pricing, Flash TTS, standard tier**: input $0.50 per 1M text tokens, output $9.00 per 1M audio tokens
@@ -51,10 +51,10 @@ OpenRouter model list (`GET /api/v1/audio/speech/models`) were read.
 - **Style control**: the text is read **verbatim**. Sustained delivery goes in `speech_metadata.style`
   (camelCase `speechMetadata.style` in `generateContent`). Point events go inline with angle brackets:
   `<short pause>`, `<long pause>`, `<breath>`. `systemInstruction` is rejected for this model (prototype README).
-- **Multi-speaker**: up to 2 speakers with prebuilt voices in one request. Daly preferred one voice, so the MVP can
+- **Multi-speaker**: up to 2 speakers with prebuilt voices in one request. The owner preferred one voice, so the MVP can
   ignore multi-speaker, but the interface should not block it.
 - **Arabic**: "Standard Arabic (Arab script)" and "Egyptian Arabic" are listed for both 3.8 models. The approved
-  episode is Arabic with full diacritics, so quality is proven for Daly's main use.
+  episode is Arabic with full diacritics, so quality is proven for the owner's main use.
 - **Response format**: unary requests return a complete WAV (RIFF header, 24 kHz, mono, 16-bit). Streaming returns
   raw `audio/l16`. The format can be forced (`AUDIO_L16` in `generateContent`, `response_format.mime_type` in
   Interactions). The adapter should accept both (check for `RIFF`), as the prototype already does.
@@ -102,7 +102,7 @@ OpenRouter model list (`GET /api/v1/audio/speech/models`) were read.
   - OpenRouter shows `context_length` 32,768, but Google's own limit is 8,192 input tokens. Use Google's numbers.
   - `GET /api/v1/audio/speech/models` (no key) lists voices and formats per model. The app can use it to fill the
     voice dropdown and validate settings.
-- **Local servers** (brief): Kokoro-FastAPI and Speaches expose `/v1/audio/speech`. Daly already rejected Kokoro,
+- **Local servers** (brief): Kokoro-FastAPI and Speaches expose `/v1/audio/speech`. The owner already rejected Kokoro,
   Piper and similar local voices for quality, so they are "works if a friend wants it", not a target.
 
 ### 3. One TTS interface
@@ -162,7 +162,7 @@ Notes:
   in the middle of a section. This is a guess until it is tested.
 - B is one code path for every provider. With A or C, the app still needs a split path for long digests and for
   OpenAI-compatible providers with short limits, so it ends up with two paths.
-- **This is a decision for Daly** (see below). It needs one live test that uses quota.
+- **This is a decision for the owner** (see below). It needs one live test that uses quota.
 
 ### 5. Cost and quota control
 
@@ -184,7 +184,7 @@ Notes:
 
 ### 6. The music mix
 
-- **ffmpeg plus the prototype's approach is the right base.** Daly approved the sound ("it sounds amazing"). The
+- **ffmpeg plus the prototype's approach is the right base.** The owner approved the sound ("it sounds amazing"). The
   ducking curve (look-ahead, -20 / -11 / -4 dB levels, attack and release, loop crossfade, -16 LUFS) is specific and
   hard to reproduce with ffmpeg's `sidechaincompress` filter, which ducks like a compressor and would sound different.
   An ffmpeg-only mix is possible but would need new listening tests. Keep the numpy version.
@@ -222,7 +222,7 @@ Notes:
 4. Build cost and quota control into the TTS layer, not the UI: estimate, local daily counter, no auto retry, cache.
 5. Keep `mix_radio.py` almost as is (drop `soundfile`), behind an optional `radio` extra that needs ffmpeg and numpy.
 
-## Open decisions for Daly
+## Open decisions for the owner
 
 1. **Section breaks: one request or one per section?**
    Options: A (keep one request + whisper), B (one request per section), C (one request + pause tags, untested).
@@ -254,4 +254,4 @@ Notes:
 - https://openrouter.ai/api/v1/audio/speech/models : public list of speech models, voices and formats.
 - https://openrouter.ai/api/v1/models?output_modalities=speech : OpenRouter prices for Gemini TTS models.
 - https://github.com/remsky/Kokoro-FastAPI and https://github.com/speaches-ai/speaches : local OpenAI-compatible TTS servers.
-- ~/workspaces/misc/news-digest-radio-prototype/README.md and src/ : approved recipe, countTokens notes, mix.
+- The radio prototype (`news-digest-radio-prototype`, not published): README.md and src/ : approved recipe, countTokens notes, mix.

@@ -156,11 +156,11 @@ Security notes for the redesign:
   token, the Origin check and `X-Frame-Options`. Never bind `0.0.0.0`. Never use Tailscale Funnel (public,
   no identity headers).
 - Today a request with **no** `Tailscale-User-Login` header is allowed (treated as local). That is only safe
-  while every remote path adds the header. A **TCP** forward (`tailscale serve --tcp`, which Daly uses for
+  while every remote path adds the header. A **TCP** forward (`tailscale serve --tcp`, which the owner uses for
   other projects and on the Windows side) adds no headers, so every tailnet device, including shared-in
   users, would pass. Clean fix: a setting `remote_access = "tailscale"` that makes the app require an allowed
   login on every request except from a separate localhost-only port, or that refuses to start when it detects
-  a TCP forward. Checked today: Daly's app is served as an HTTP proxy (`https://my-machine.example-tailnet.ts.net:10000` to
+  a TCP forward. Checked today: the owner's app is served as an HTTP proxy (`https://my-machine.example-tailnet.ts.net:10000` to
   `127.0.0.1:8765`), so it is safe now.
 - Identity headers are empty for tagged devices. If a friend tags their phone, it will be refused. Document it.
 
@@ -170,7 +170,7 @@ Security notes for the redesign:
   with `Restart=on-failure`, plus `loginctl enable-linger $USER` so it runs without a login session. Set
   `Environment=PATH=...` to include `~/.local/bin` so `claude`, `codex` and `uv` tools are found (today's unit
   already does this). `news-digest install-service` can write the unit file.
-- WSL (Daly): `/etc/wsl.conf` already has `[boot] systemd=true`, and the user service runs today. WSL can stop
+- WSL (the owner's machine): `/etc/wsl.conf` already has `[boot] systemd=true`, and the user service runs today. WSL can stop
   the distro when Windows sleeps or after an idle time with no open terminal, so a missed daily run is
   likely. The scheduler catch-up rule (question 4) covers it.
 - Tailscale on WSL: `tailscale serve` inside WSL works for HTTP (as today). Running it on the Windows side
@@ -201,7 +201,7 @@ Security notes for the redesign:
 - **Auth: one install per friend, localhost by default, Tailscale HTTP serve with a login allowlist for the
   phone.** No passwords to leak, and Tailscale already does the hard part (device and user identity).
 
-## Open decisions for Daly
+## Open decisions for the owner
 
 1. **Web layer.** (a) Starlette, (b) FastAPI, (c) stay on the standard library.
    Recommended: (a). FastAPI is fine too if you prefer the more known name; it adds pydantic.

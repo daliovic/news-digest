@@ -147,7 +147,7 @@ Rules for all methods:
 ## Recommendation
 
 - Interface: `generate(task, inputs, config, on_event, cancel) -> Result`, with the errors listed above. Three tasks (`shortlist`, `digest`, `radio_script`), each a prompt file, a schema and a validator. Option A for every method.
-- MVP methods: `claude_cli` (Daly uses it), `openai_compat` with Chat Completions (covers OpenAI, OpenRouter, Ollama, LM Studio), `anthropic_compat`. Then `codex_cli` when a tester is available. Responses API later, if ever.
+- MVP methods: `claude_cli` (the owner uses it), `openai_compat` with Chat Completions (covers OpenAI, OpenRouter, Ollama, LM Studio), `anthropic_compat`. Then `codex_cli` when a tester is available. Responses API later, if ever.
 - Friend configuration: a "Text generation" section in Settings, saved in the app config (not in the run folder):
 
 ```toml
@@ -166,7 +166,7 @@ model = "anthropic/claude-sonnet-5.5"   # optional per-task override
 
 - A free "Test" button: `claude auth status`, `codex login status`, or `GET {base}/models` for APIs. No model call, no quota used.
 
-## Open decisions for Daly
+## Open decisions for the owner
 
 1. Who does the work? (a) Option A, the app does fetch and reading, the model only judges and writes. (b) Option B, agents keep the tool loop. Recommended: (a).
 2. Google News links: (a) the app tries to resolve the redirect and falls back to the Google News link, (b) drop Google News feeds where a direct RSS exists, (c) allow one limited agent step for URL lookup. Recommended: (a), plus (b) where a direct feed exists.

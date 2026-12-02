@@ -3,7 +3,7 @@
 Section plan (`build_plan`), in this order:
 - `intro`: greeting, date and overview (the digest overview);
 - one section per configured area with content (its "For you" stories, then its section items), in the order of
-  the areas in config. A story with status `act` stays in its area with the other stories (Daly, 2026-12-01):
+  the areas in config. A story with status `act` stays in its area with the other stories (owner decision, 2026-12-01):
   there is no separate act section;
 - `world`: the "Also happening" headlines, if any;
 - `outro`.

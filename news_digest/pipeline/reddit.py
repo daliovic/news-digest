@@ -1,4 +1,4 @@
-"""Reddit through its official OAuth API, app-only (task T1.1, Daly 2026-11-28).
+"""Reddit through its official OAuth API, app-only (task T1.1, the owner 2026-11-28).
 
 Each user registers their own Reddit app (docs/reddit-setup.md). The app gets a token with the client
 credentials grant, then reads `/r/<sub>/top?t=day` from oauth.reddit.com with a User-Agent in the form Reddit
@@ -17,7 +17,7 @@ Rules:
   are kept, the other subreddits are not asked, and one warning is recorded.
 - A cancel stops Reddit between requests the same way (the waits end at once with `sleep=cancel.wait`).
 - No [reddit] table: reddit sources are skipped quietly (no warning in the digest). Reddit is simply not set
-  up, and Settings and `news-digest doctor` say so once, with a link to SETUP_URL (W2, Daly 2026-11-30).
+  up, and Settings and `news-digest doctor` say so once, with a link to SETUP_URL (W2, the owner 2026-11-30).
 - A [reddit] table without a secret: reddit sources are skipped with one warning, since Reddit is set up but
   cannot be used.
 """
