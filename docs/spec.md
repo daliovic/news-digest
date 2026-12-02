@@ -1133,7 +1133,8 @@ call fails after it was billed (a reasoning model that used all `max_tokens` bef
 OpenAI-compatible adapter keeps the usage of that answer on the error), the job logs a `spent` event before it
 ends: tokens, web searches and cost ("Spent before the job ended: ..."). Find sources logs it too when the job
 fails or is cancelled after the model call (while checking or saving). Digest jobs (the run's usage so far) and
-radio jobs (the `radio_script` call, also when a later step such as TTS or the mix fails) log the same event.
+radio jobs (the `radio_script` call, also when a later step such as TTS or the mix fails, or the job is
+cancelled after the script) log the same event.
 
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
 `sources.json`, after the last source of its section (at the end when the section has none), so a file grouped

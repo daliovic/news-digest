@@ -676,6 +676,8 @@ def test_openrouter_calls_stop_once_the_counted_searches_reach_the_cap(data_dir,
     assert f"made {cap} web searches, the cap of the job is {cap}" in str(error)
     spent = next(e for e in events if e["type"] == "spent")  # every call counted once, as reported
     assert spent["web_searches"] == 5 * (calls_to_cap - 1) + 3
+    assert spent["searches_counted"] == cap  # each call counts at most max_uses (3)
+    assert f"{spent['web_searches']} web searches reported ({cap} run)" in event_text(spent)
 
 
 def test_a_cancel_while_checking_the_feeds_still_logs_the_model_cost(data_dir, server):
@@ -697,6 +699,7 @@ def test_a_cancel_while_checking_the_feeds_still_logs_the_model_cost(data_dir, s
         conn.close()
     spent = next(e for e in events if e["type"] == "spent")
     assert (spent["input_tokens"], spent["web_searches"], spent["cost_usd"]) == (34_115, 3, 0.0556)
+    assert "searches_counted" not in spent  # the same as the reported count
     assert not any(e["type"] == "done" for e in events)
 
 

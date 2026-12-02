@@ -396,7 +396,10 @@ def _spent_parts(event: dict) -> list[str]:
     """Tokens, web searches and cost of a `spent` event (a job that failed or was cancelled after model calls)."""
     parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
     if event.get("web_searches"):
-        parts.append(f"{event['web_searches']} web searches")
+        searches = f"{event['web_searches']} web searches"
+        if isinstance(event.get("searches_counted"), int):
+            searches += f" reported ({event['searches_counted']} run)"
+        parts.append(searches)
     if isinstance(event.get("cost_usd"), int | float):
         parts.append(f"${event['cost_usd']:.2f}")
     elif event.get("cost_note"):

@@ -185,7 +185,7 @@ def run_finder(
             web_search=WebSearch(finder.search_max_uses, finder.search_max_results),
         )
     except TextGenError as e:
-        _spent(on_event, finder, e.usage)
+        _spent(on_event, finder, e.usage, budget.billed)
         raise
     try:
         counts = _check_and_save(
@@ -193,7 +193,7 @@ def run_finder(
         )
     except BaseException:
         # The model call was billed: a cancel or an error while checking or saving must not hide its cost.
-        _spent(on_event, finder, result.usage)
+        _spent(on_event, finder, result.usage, budget.billed)
         raise
     _done(on_event, finder, result.usage, counts, budget.billed)
 
@@ -319,11 +319,14 @@ def _usage_fields(finder, usage: Usage) -> dict[str, Any]:
     return fields
 
 
-def _spent(on_event: OnEvent, finder, usage: Usage) -> None:
+def _spent(on_event: OnEvent, finder, usage: Usage, billed: int) -> None:
     """A `spent` event for a job that fails after model calls: what they used and cost (nothing when no call
-    used anything)."""
+    used anything). `billed` as in the `done` event: `searches_counted` when it differs from the reported count."""
     if usage.input_tokens or usage.output_tokens or usage.web_searches or usage.cost_usd:
-        on_event({"type": "spent", "job": "source_finder", **_usage_fields(finder, usage)})
+        event = {"type": "spent", "job": "source_finder", **_usage_fields(finder, usage)}
+        if billed != usage.web_searches:
+            event["searches_counted"] = billed
+        on_event(event)
 
 
 def _done(on_event: OnEvent, finder, usage: Usage, counts: dict[str, int], billed: int | None = None) -> None:

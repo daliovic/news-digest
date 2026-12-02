@@ -51,6 +51,7 @@ from news_digest.radio.script import (
 )
 from news_digest.store import runs
 from news_digest.textgen.base import (
+    ZERO_USAGE,
     Adapter,
     Cancelled,
     OnEvent,
@@ -335,17 +336,16 @@ def run_radio(
 
 
 def _log_spent(cfg: Config, run_id: str, on_event: OnEvent, error: BaseException, script_usage: dict) -> None:
-    """A `spent` event for a radio job that fails after its radio_script call used tokens: the usage on the error
-    when that call failed, else the usage of the script this job wrote (a later step failed: TTS, quota, mix).
-    TTS requests are counted in tts_usage, not here."""
+    """A `spent` event for a radio job that fails or is cancelled after its radio_script call used tokens: the
+    usage on the error when that call failed, plus the usage of the script this job wrote when a later step failed
+    (TTS, quota, mix, a cancel). TTS requests are counted in tts_usage, not here."""
+    spent = ZERO_USAGE
     if isinstance(error, TextGenError):
-        spent = error.usage
-    elif script_usage:
-        spent = Usage(
+        spent = spent + error.usage  # zero for a cancel (textgen Cancelled) after the script was written
+    if script_usage:
+        spent = spent + Usage(
             script_usage.get("input_tokens") or 0, script_usage.get("output_tokens") or 0, script_usage.get("cost_usd")
         )
-    else:
-        return
     if not (spent.input_tokens or spent.output_tokens or spent.cost_usd):
         return
     event = {"type": "spent", "job": "radio", "run_id": run_id, **spent.as_dict()}
