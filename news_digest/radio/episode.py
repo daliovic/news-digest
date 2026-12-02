@@ -50,7 +50,7 @@ from news_digest.radio.script import (
     section_text,
 )
 from news_digest.store import runs
-from news_digest.textgen.base import Adapter, Cancelled, OnEvent, generate
+from news_digest.textgen.base import Adapter, Cancelled, OnEvent, TextGenError, generate, unknown_cost_note
 from news_digest.tts.base import QuotaExceeded, TtsRequest
 from news_digest.tts.engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, INPUT_TOKENS_PER_CHAR, SectionTts
 
@@ -321,6 +321,14 @@ def run_radio(
             rewrite_script, section, music or cfg.radio.music
         )
     except BaseException as e:
+        spent = e.usage if isinstance(e, TextGenError) else None
+        if spent is not None and (spent.input_tokens or spent.output_tokens or spent.cost_usd):
+            # The radio_script call failed after the model used tokens (TTS requests are counted in tts_usage).
+            event = {"type": "spent", "job": "radio", "run_id": run_id, **spent.as_dict()}
+            note = unknown_cost_note([cfg.text_for("radio_script")]) if spent.cost_usd is None else None
+            if note:
+                event["cost_note"] = note
+            on_event(event)
         on_event({"type": "error", "run_id": run_id, "message": str(e) or type(e).__name__})
         raise
 

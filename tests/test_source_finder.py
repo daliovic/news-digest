@@ -12,11 +12,12 @@ from news_digest.finder import proposals
 from news_digest.finder.candidates import check_candidates, url_key
 from news_digest.finder.check import FeedChecker, is_paywall_only
 from news_digest.finder.estimate import estimate, overruns, search_price_of
-from news_digest.finder.job import FinderError, _done, job_dir, run_finder
+from news_digest.finder.job import NO_SEARCH_WARNING, FinderError, SearchCapReached, _done, job_dir, run_finder
 from news_digest.finder.sources_edit import AcceptError, add_feed, dump_sources, unique_name
+from news_digest.jobs import event_text
 from news_digest.pipeline.fetch import parse_sources
 from news_digest.store import db
-from news_digest.textgen.base import Usage, WebSearch, generate, get_task
+from news_digest.textgen.base import ProviderError, TextGenError, Usage, WebSearch, generate, get_task
 from news_digest.textgen.fake import FakeText
 from tests.finder_helpers import (
     NOW,
@@ -594,3 +595,107 @@ def test_migration_keeps_jobs_and_allows_the_new_kind(tmp_path):
         assert {"jobs_status", "jobs_trigger_started", "source_proposals_status"} <= indexes
     finally:
         conn.close()
+
+
+# --- web search cap, cost of a failed job, runs with no search ---------------------------------------------------
+
+
+OPENROUTER_FINDER = {"method": "openai_compat", "base_url": "https://openrouter.ai/api/v1", "model": "a/b",
+                     "search_max_uses": 3}  # fmt: skip
+
+
+def run_failing_job(cfg, server, fake):
+    events: list[dict] = []
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    try:
+        with pytest.raises(TextGenError) as info:
+            run_finder(cfg, conn, events.append, threading.Event(), job_id=1, adapter=fake,
+                       guard=guard_for(server), now=lambda: NOW)  # fmt: skip
+    finally:
+        conn.close()
+    return events, info.value
+
+
+def test_no_further_call_once_the_reported_searches_reach_the_cap(data_dir, server):
+    """Job 15 (2026-12-02): OpenRouter reported 13 searches in one call with max_uses 3. The answer of such a call
+    is used, but the job makes no retry after it: the job stops with what the call spent in the log."""
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    cap = estimate(cfg.source_finder).searches
+    fake = FakeText({"source_finder": ["not json", {"candidates": []}]}, usage=Usage(42_221, 1_833, 0.021, cap + 7))
+    events, error = run_failing_job(cfg, server, fake)
+    assert isinstance(error, SearchCapReached) and len(fake.requests) == 1
+    assert f"reported {cap + 7} web searches, the cap of the job is {cap}" in str(error)
+    warnings = [e["message"] for e in events if e["type"] == "warning"]
+    assert any(f"model call 1: the provider reports {cap + 7} web searches, more than search_max_uses (3)" in w
+               and "OpenRouter runs at most 3 per call" in w for w in warnings)  # fmt: skip
+    spent = next(e for e in events if e["type"] == "spent")
+    assert (spent["input_tokens"], spent["web_searches"], spent["cost_usd"]) == (42_221, cap + 7, 0.021)
+
+
+def test_a_retry_runs_while_the_searches_stay_under_the_cap(data_dir, server):
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    fake = FakeText({"source_finder": ["not json", {"candidates": []}]}, usage=Usage(100, 10, 0.001, 3))
+    events, _, fake = run_job_with(cfg, server, fake)
+    assert len(fake.requests) == 2 and events[-1]["web_searches"] == 6
+    assert not any("more than search_max_uses" in e.get("message", "") for e in events)
+
+
+def run_job_with(cfg, server, fake):
+    events: list[dict] = []
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    try:
+        run_finder(cfg, conn, events.append, threading.Event(), job_id=1, adapter=fake,
+                   guard=guard_for(server), now=lambda: NOW)  # fmt: skip
+        rows = {r["url"]: dict(r) for r in conn.execute("SELECT * FROM source_proposals")}
+    finally:
+        conn.close()
+    return events, rows, fake
+
+
+def test_a_failed_call_that_was_billed_shows_its_cost(data_dir, server):
+    """Job 17 (2026-12-02): a reasoning model used all max_tokens, the job failed and showed no cost."""
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+
+    def no_room(request):
+        error = ProviderError("source_finder: openrouter.ai: the model used all max_tokens (4000)", retryable=False)
+        error.usage = Usage(30_000, 4_000, 0.024457, 2)
+        raise error
+
+    events, error = run_failing_job(cfg, server, FakeText({"source_finder": [no_room]}))
+    assert error.usage == Usage(30_000, 4_000, 0.024457, 2)
+    spent = next(e for e in events if e["type"] == "spent")
+    assert event_text(spent) == "Spent before the job ended: 30000 tokens in, 4000 out, 2 web searches, $0.02"
+    assert not any(e["type"] == "done" for e in events)
+
+
+def test_a_job_that_fails_before_any_call_logs_no_spending(data_dir, server):
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+
+    def down(request):
+        raise ProviderError("source_finder: openrouter.ai: HTTP 503", retryable=False)
+
+    events, _ = run_failing_job(cfg, server, FakeText({"source_finder": [down]}))
+    assert not any(e["type"] == "spent" for e in events)
+
+
+def test_no_web_search_gives_a_warning_and_the_count(data_dir, server):
+    """Jobs 14 and 16 (2026-12-02): the model never searched and the job ended OK without saying so."""
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    fake = FakeText({"source_finder": [{"candidates": []}]}, usage=Usage(3_076, 1_738, 0.0, 0))
+    events, _, _ = run_job_with(cfg, server, fake)
+    assert [e["message"] for e in events if e["type"] == "warning"] == [NO_SEARCH_WARNING]
+    assert event_text(events[-1]) == "Sources checked: 0 proposed, 0 refused by the check, 0 web searches, $0.00"
+
+
+def test_a_run_with_searches_has_no_search_warning(data_dir, server):
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    fake = FakeText({"source_finder": [{"candidates": []}]}, usage=Usage(34_115, 3_114, 0.0556, 3))
+    events, _, _ = run_job_with(cfg, server, fake)
+    assert not [e for e in events if e["type"] == "warning"]
+    assert "3 web searches, $0.06" in event_text(events[-1])
+
+
+def test_estimate_says_openrouter_counts_refused_searches(tmp_path):
+    est = estimate(finder_config(tmp_path, **OPENROUTER_FINDER).source_finder)
+    assert any("OpenRouter runs at most 3 searches per call" in n and f"reaches {est.searches}" in n
+               for n in est.notes)  # fmt: skip

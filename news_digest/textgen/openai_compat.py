@@ -147,8 +147,14 @@ class OpenAICompat:
         )
         raise_for_status(response, where, redact, HINT_400 if cfg.structured == "json_schema" else "")
         data = parse_json(response, where, redact)
-        text, finish = _answer_text(data, where, redact, cfg)
         usage = priced(_usage(data), cfg)
+        try:
+            text, finish = _answer_text(data, where, redact, cfg)
+        except ProviderError as e:
+            # The call was billed (a reasoning model can use all max_tokens before it writes the answer): the job
+            # log shows what it spent.
+            e.usage = usage
+            raise
         model = answered_model(data, redact)
         warning = stop_warning(request.task, finish, cfg.max_output_tokens, "length", ("stop", None), cfg.token_param)
         if warning:
@@ -187,8 +193,8 @@ def _answer_text(data: Any, where: str, redact: Redactor, cfg: TextConfig) -> tu
     raise ProviderError(f"{where}: the answer has no text (finish_reason {redact(str(finish))})", retryable=False)
 
 
-def _usage(data: dict) -> Usage:
-    usage = data.get("usage")
+def _usage(data: Any) -> Usage:
+    usage = data.get("usage") if isinstance(data, dict) else None
     if not isinstance(usage, dict):
         return Usage()
     cost = usage.get("cost")  # OpenRouter reports the cost in USD credits; it wins over [text.prices]

@@ -140,6 +140,13 @@ def run_digest(
             cost_usd=run.usage.cost_usd,
             error=message,
         )
+        spent = run.usage
+        if spent.input_tokens or spent.output_tokens or spent.cost_usd:
+            event = {"type": "spent", "job": "digest", "run_id": run_id, **spent.as_dict()}
+            note = unknown_cost_note([shortlist_cfg, digest_cfg]) if spent.cost_usd is None else None
+            if note:
+                event["cost_note"] = note
+            on_event(event)
         on_event({"type": "error", "run_id": run_id, "message": message})
         raise
     stats, usage = outcome.digest["stats"], outcome.usage

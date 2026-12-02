@@ -1113,6 +1113,23 @@ more output tokens than calls times turns times `max_output_tokens`, or a cost a
 line in a `warning` event (the job log) and in `warnings` of the `done` event. Such a line means a limit was not
 real, so the estimate must be fixed.
 
+**Search cap**: a provider reports the searches of a call only when the call ends, so the app cannot stop a call
+in the middle. OpenRouter enforces `max_uses` per call (its docs: further search calls "return an error result
+instead of executing"), but `web_search_requests` in its usage counts those refused requests too: on 2026-12-02 a
+free model reported 13 searches with `max_uses` 3 and was billed 0.021 USD, three Exa searches. The job wraps the
+text method in a search budget: a call that reports more than `search_max_uses` gives a `warning`, and before each
+further call (the retry of an invalid answer or of a provider error) the searches reported so far are added up;
+once they reach the estimate's search count, the job makes no more calls and fails ("stopped before model call
+N"). The confirm page says so in a note.
+
+**What a run says**: the `done` line always gives the number of web searches. With 0, the job adds a `warning`
+(the model may not support the web search tool; try another model), and the `end` event of any job carries the
+number of `warning` events, so an OK job with warnings ends with "Job finished with N warnings". When a model
+call fails after it was billed (a reasoning model that used all `max_tokens` before writing the answer: the
+OpenAI-compatible adapter keeps the usage of that answer on the error), the job logs a `spent` event before it
+ends: tokens, web searches and cost ("Spent before the job ended: ..."). Digest jobs (the run's usage so far) and
+radio jobs (the `radio_script` call) log the same event.
+
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
 `sources.json`, after the last source of its section (at the end when the section has none), so a file grouped
 by hand stays grouped. The section comes from the form (the model's suggestion is preselected; a section that no longer

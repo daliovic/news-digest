@@ -263,9 +263,12 @@ class EventLog:
         self.also = also
         self._pending: list[str] = []
         self._lock = threading.Lock()
+        self.warnings = 0  # warning events so far: the end event says how many
 
     def __call__(self, event: dict) -> None:
         event = {"ts": self.now(), **event}
+        if event.get("type") == "warning":
+            self.warnings += 1
         line = json.dumps(event, ensure_ascii=False, default=str) + "\n"
         with self._lock:
             self._pending.append(line)
@@ -342,7 +345,7 @@ def event_text(event: dict) -> str:
         parts = [f"{event.get('proposed') or 0} proposed", f"{event.get('refused') or 0} refused by the check"]
         if event.get("skipped"):
             parts.append(f"{event['skipped']} known already")
-        if event.get("web_searches"):
+        if isinstance(event.get("web_searches"), int):
             parts.append(f"{event['web_searches']} web searches")
         if isinstance(event.get("cost_usd"), int | float):
             parts.append(f"${event['cost_usd']:.2f}")
@@ -374,11 +377,28 @@ def event_text(event: dict) -> str:
         if models:
             parts.append(("answered by " if len(models) == 1 else "answered by models ") + ", ".join(models))
         return "Digest saved: " + ", ".join(parts)
+    if kind == "spent":
+        return "Spent before the job ended: " + ", ".join(_spent_parts(event))
     if kind == "end":
         status = event.get("status")
+        warnings = event.get("warnings")
+        if status == "ok" and isinstance(warnings, int) and warnings > 0:
+            return f"Job finished with {warnings} warning{'s' if warnings > 1 else ''}"
         text = {"ok": "Job finished", "failed": "Job failed", "cancelled": "Job cancelled"}.get(status, "Job ended")
         return f"{text}: {event['error']}" if event.get("error") and status != "ok" else text
     return str(event.get("message") or kind or "")
+
+
+def _spent_parts(event: dict) -> list[str]:
+    """Tokens, web searches and cost of a `spent` event (a job that failed or was cancelled after model calls)."""
+    parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
+    if event.get("web_searches"):
+        parts.append(f"{event['web_searches']} web searches")
+    if isinstance(event.get("cost_usd"), int | float):
+        parts.append(f"${event['cost_usd']:.2f}")
+    elif event.get("cost_note"):
+        parts.append(str(event["cost_note"]))
+    return parts
 
 
 def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, str, str]]:
@@ -660,7 +680,7 @@ class JobRunner:
                 log.exception("job %d failed", job.id)
         finally:
             try:
-                active.emit({"type": "end", "status": status, "error": error})
+                active.emit({"type": "end", "status": status, "error": error, "warnings": active.emit.warnings})
                 self._finish(job.id, status, error)
             finally:
                 with self._mutex:
