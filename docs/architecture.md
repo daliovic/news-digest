@@ -344,9 +344,10 @@ the CLI aliases, and the `detail` event of each call's `init` event carries `req
 keeps each list 10 minutes per provider target; doctor fetches each distinct target once.
 
 The API adapters (`textgen/openai_compat.py`, `textgen/anthropic_compat.py`, shared code in `textgen/http_api.py`)
-use the standard library (`http.client`), no HTTP package. A request runs in a helper thread, so cancel and the
-total `timeout_s` stop the wait at once (the socket is then shut down). The helper connects first and sends the
-request only if the caller is still waiting, so a cancel during connect spends no quota. The body has only
+use the standard library (`http.client`), no HTTP package. A request runs in a helper thread
+(`http_bounded.py`, shared with the TTS client), so cancel and the total `timeout_s` stop the wait at once (the
+socket is then shut down), and the answer is read up to 16 MB. The helper connects first and sends the request
+only if the caller is still waiting, so a cancel during connect spends no quota. The body has only
 `model`, the messages, the output token limit (the task's `max_output_tokens`) and the structured setting. The
 limit goes under `[text] token_param` for `openai_compat`: `max_tokens` (default) or `max_completion_tokens`
 (OpenAI reasoning models refuse `max_tokens`); `anthropic_compat` always sends `max_tokens`. The structured setting is `response_format` for `openai_compat`,
@@ -454,7 +455,11 @@ countTokens or generateContent, and it never writes to `tts_usage` or touches th
 other servers `GET {base_url}/models` ("key not checked"). The key is removed from every message, and a network
 error is not chained into the raised error. A TTS key must be printable ASCII without spaces (else a `ConfigError` names the file
 or variable, never the value), and a header or URL that `http.client` refuses becomes a `TransportError` without
-the value.
+the value. The TTS HTTP client (`tts/http.py`) sends with the same `http_bounded.py` as the text client: the
+timeout of a call (300 s for a section, 60 s for countTokens, 30 s for a check) is a total deadline, not a
+per-read timeout, so a server that sends a byte now and then cannot hold a run. It reads at most 64 MB, error
+bodies too (Gemini's longest answer, about 11 minutes of base64 PCM, is about 42 MB). Over the deadline or the
+cap is a `TransportError`. Like the text client it does not use an HTTP proxy from the environment.
 
 Rules in the TTS layer, not the UI: a local daily counter per provider and model (so the main provider and the
 fallback each have their own) that counts every attempt (failures too;

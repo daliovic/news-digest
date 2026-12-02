@@ -18,7 +18,7 @@ from typing import Any
 from . import audio
 from .base import ConfigError, ProviderError, QuotaExceeded, RequestRejected, TooLong, TtsRequest
 from .engine import SectionTts, Sent
-from .http import HttpClient, HttpResponse, TransportError, UrllibClient
+from .http import BoundedClient, HttpClient, HttpResponse, TransportError
 
 MAX_INPUT_CHARS = 4096  # the OpenAI limit for `input` and `instructions`; Gemini sections are far shorter
 RESPONSE_FORMAT = "wav"
@@ -39,7 +39,7 @@ class OpenAICompatTts(SectionTts):
         super().__init__(**kwargs)
         self._api_key = api_key
         self.base_url = base_url.rstrip("/")
-        self.http = http or UrllibClient()
+        self.http = http or BoundedClient()
 
     def _prepare(self, index: int, text: str, req: TtsRequest, model: str) -> SpeechBody:
         body: dict[str, Any] = {"model": model, "input": text, "voice": req.voice}

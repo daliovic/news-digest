@@ -11,21 +11,16 @@
 Keys go only in request headers. They never go in URLs, events, exceptions or log lines.
 """
 
-import contextlib
-import http.client
 import json
 import os
-import socket
-import ssl
 import threading
-import time
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from news_digest import __version__
+from news_digest import __version__, http_bounded
 from news_digest.config import TextConfig
 from news_digest.textgen.base import AuthError, Cancelled, ConfigError, ProviderError, Timeout
 
@@ -34,7 +29,6 @@ MAX_RESPONSE_BYTES = 16 * 1024 * 1024
 MAX_MESSAGE_CHARS = 500  # provider error text kept in a message
 SAMPLE_BYTES = 64 * 1024  # body bytes redacted before a message is cut to MAX_MESSAGE_CHARS
 CHECK_TIMEOUT_S = 30  # the "Test" checks never wait longer than this
-POLL_S = 0.2  # how often a waiting request looks at the cancel flag
 RETRYABLE_4XX = {408, 409, 425, 429}  # every status from 500 up is retryable too (529: Anthropic "overloaded")
 
 
@@ -62,8 +56,8 @@ class Transport(Protocol):
 
 
 class HttpTransport:
-    """The real transport. The request runs in a helper thread, so the caller can stop waiting at once on cancel
-    or at the total timeout; the socket is then shut down, which ends the helper thread too."""
+    """The real transport (`http_bounded.send`): a total timeout, a cancel flag that stops the wait at once, and
+    at most `MAX_RESPONSE_BYTES` of answer."""
 
     def request(
         self,
@@ -75,78 +69,27 @@ class HttpTransport:
         cancel: threading.Event,
         redact: "Redactor",
     ) -> HttpResponse:
-        parts = urllib.parse.urlsplit(url)
-        host = parts.hostname or ""
-        if parts.scheme == "https":
-            conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-                host, parts.port, timeout=timeout_s, context=ssl.create_default_context()
-            )
-        elif parts.scheme == "http":
-            conn = http.client.HTTPConnection(host, parts.port, timeout=timeout_s)
-        else:
-            raise ConfigError(f"unsupported URL scheme: {parts.scheme!r}")
-        target = parts.path or "/"
-        if parts.query:
-            target += "?" + parts.query
-        outcome: dict[str, Any] = {}
-        done = threading.Event()
-        stopped = threading.Event()  # set by the caller on cancel or timeout
-
-        def run() -> None:
-            try:
-                # Connect first: a cancel or timeout during DNS, TCP or TLS cannot shut a socket that does not
-                # exist yet, so the request is only sent when the caller is still waiting.
-                conn.connect()
-                if stopped.is_set():
-                    conn.close()
-                    return
-                conn.request(method, target, body=body, headers=dict(headers))
-                resp = conn.getresponse()
-                data = resp.read(MAX_RESPONSE_BYTES + 1)
-                outcome["response"] = HttpResponse(resp.status, data, {k.lower(): v for k, v in resp.getheaders()})
-            except BaseException as e:  # passed to the caller below
-                outcome["error"] = e
-            finally:
-                done.set()
-
-        if cancel.is_set():
-            raise Cancelled(f"{host}: cancelled")
-        worker = threading.Thread(target=run, name="textgen-http", daemon=True)
-        deadline = time.monotonic() + timeout_s
-        worker.start()
+        host = urllib.parse.urlsplit(url).hostname or ""
         try:
-            while not done.wait(POLL_S):
-                if cancel.is_set():
-                    raise Cancelled(f"{host}: cancelled")
-                if time.monotonic() >= deadline:
-                    raise Timeout(f"{host}: no answer after {timeout_s:g} s")
-        finally:
-            if not done.is_set():
-                stopped.set()
-                _abort(conn)
-            else:
-                conn.close()
-        error = outcome.get("error")
-        if error is not None:
-            if isinstance(error, TimeoutError):
-                raise Timeout(f"{host}: no answer after {timeout_s:g} s") from None
+            r = http_bounded.send(
+                method, url, headers, body, timeout_s=timeout_s, max_bytes=MAX_RESPONSE_BYTES, cancel=cancel
+            )
+        except http_bounded.UnsupportedScheme as e:
+            raise ConfigError(str(e)) from None
+        except http_bounded.Stopped:
+            raise Cancelled(f"{host}: cancelled") from None
+        except http_bounded.DeadlineExceeded:
+            raise Timeout(f"{host}: no answer after {timeout_s:g} s") from None
+        except http_bounded.TooLarge:
+            raise ProviderError(
+                f"{host}: the answer is larger than {MAX_RESPONSE_BYTES} bytes", retryable=False
+            ) from None
+        except Exception as error:
             text = redact(f"{type(error).__name__}: {error}")
             if isinstance(error, ValueError):  # http.client refused the request (bad header or URL)
                 raise ProviderError(f"{host}: the request is not valid ({text})", retryable=False) from None
             raise ProviderError(f"{host}: network error ({text})", retryable=True) from None
-        response: HttpResponse = outcome["response"]
-        if len(response.body) > MAX_RESPONSE_BYTES:
-            raise ProviderError(f"{host}: the answer is larger than {MAX_RESPONSE_BYTES} bytes", retryable=False)
-        return response
-
-
-def _abort(conn: http.client.HTTPConnection) -> None:
-    """Wake the helper thread: a blocked recv() returns once the socket is shut down."""
-    sock = conn.sock
-    if sock is not None:
-        with contextlib.suppress(OSError):
-            sock.shutdown(socket.SHUT_RDWR)
-    conn.close()
+        return HttpResponse(r.status, r.body, r.headers)
 
 
 def load_key(cfg: TextConfig, environ: Mapping[str, str] | None = None) -> str | None:
