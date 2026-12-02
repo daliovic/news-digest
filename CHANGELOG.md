@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-02
+
 ### Fixed
 
 - Radio: the estimate before the script exists guessed the length from `target_minutes` and was about 2 times too
@@ -198,5 +200,6 @@ server.
 - CI: ruff, pytest, a gitleaks scan of the history and the tree, and a Docker build with a smoke test on every pull
   request. A version tag pushes the image to GHCR (`:latest` for a final release only).
 
-[Unreleased]: https://github.com/daliovic/news-digest/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/daliovic/news-digest/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/daliovic/news-digest/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/daliovic/news-digest/releases/tag/v0.1.0
