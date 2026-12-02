@@ -205,12 +205,101 @@ secure_cookies = true
 
 Traefik reaches the container over a Docker network, so do not publish the port at all: remove the `ports:` lines.
 
-**Coolify.** Create a resource from this repo (Docker Compose build pack, or the Dockerfile), and in the UI set the
-domain of the `app` service with the container port, for example `https://news.example.com:8765`. Coolify writes
-the Traefik labels. Add the `/data` and `/keys` volumes and the `/run/secrets` mount (a "File Mount" or a directory on the
-server) in the UI, and the `TZ` variable.
+### Coolify
 
-**Traefik with labels** (without Coolify), on a network Traefik is attached to:
+This runs the published image, so the server needs no checkout of this repo and builds nothing.
+
+1. Make the host folders before the first deploy. They belong to the container's user (uid 10001), mode 700, and
+   each key file is mode 600. Keep `data` and `keys` in separate folders (see "Master key"):
+
+   ```sh
+   sudo mkdir -p /srv/news-digest/data /srv/news-digest/keys /srv/news-digest/secrets
+   sudo chmod 700 /srv/news-digest/data /srv/news-digest/keys /srv/news-digest/secrets
+   sudo install -m 600 -o 10001 -g 10001 ~/openrouter-api-key /srv/news-digest/secrets/openrouter-api-key
+   sudo chown 10001:10001 /srv/news-digest/data /srv/news-digest/keys /srv/news-digest/secrets
+   ```
+
+2. Point the DNS A record of the domain (for example `news.example.com`) to the server.
+3. In Coolify, create a "Docker Compose Empty" resource (Coolify calls it a service) with this compose file. It has
+   no `ports:` and no `build:`, and Coolify keeps absolute host paths as they are:
+
+   ```yaml
+   services:
+     app:
+       image: ghcr.io/daliovic/news-digest:0.1.0   # pin a version
+       restart: unless-stopped
+       init: true
+       environment:
+         - SERVICE_FQDN_APP_8765                     # Coolify: the domain of "app", container port 8765
+         - TZ=UTC                                    # your time zone, written into the first config
+       volumes:
+         - /srv/news-digest/data:/data
+         - /srv/news-digest/keys:/keys
+         - /srv/news-digest/secrets:/run/secrets:ro
+   ```
+
+4. `SERVICE_FQDN_APP_8765` gives the `app` service a domain field. Set it to `https://news.example.com:8765`: the
+   `:8765` tells Coolify the container port (Coolify then shows the domain without it). Coolify writes the Traefik
+   labels and gets a Let's Encrypt certificate. Deploy.
+
+**trusted_proxies with Coolify.** Coolify puts each compose resource on its own network, named after the resource
+uuid, and attaches its proxy container (`coolify-proxy`) to it. Requests reach the app from the proxy's address on
+that network, not on the `coolify` network. So `trusted_proxies` is the subnet of the resource network. The uuid
+is in the container name, `app-<uuid>` (see `docker ps`):
+
+```sh
+docker network inspect <uuid> --format '{{range .IPAM.Config}}{{.Subnet}}{{end}}'
+```
+
+```toml
+[server]
+remote_access = "login"
+bind = "0.0.0.0"
+hosts = ["news.example.com"]
+trusted_proxies = ["10.0.5.0/24"]    # the subnet of the resource network (an example: use your own)
+secure_cookies = true
+```
+
+The subnet stays the same when Coolify restarts the resource.
+
+**Commands with Coolify.** There is no compose project folder of yours, so `docker compose exec app ...` in this
+page does not work. Use `docker exec` with the container name `app-<uuid>`, or the Terminal tab of the resource in
+Coolify:
+
+- `docker compose exec app ...` becomes `docker exec app-<uuid> ...`.
+- Add a user with `docker exec -it app-<uuid> news-digest user add --email you@example.com --admin`: the password
+  is asked with no echo, so it needs `-it`.
+- Edit the config:
+
+  ```sh
+  docker exec app-<uuid> cat /data/config.toml > config.toml
+  # edit config.toml
+  docker exec -i app-<uuid> sh -c 'cat > /data/config.toml' < config.toml
+  ```
+
+- Then restart: Restart in Coolify, or `docker restart app-<uuid>`.
+
+A Restart in Coolify makes a new container. The data, the accounts, the config and `/keys/master.key` stay, since
+they are in the host folders.
+
+Backup: stop the resource in Coolify (or `docker stop app-<uuid>`), since `/data` holds SQLite files. Copy the
+`data` folder and, apart, the `keys` folder, then start the resource again:
+
+```sh
+sudo tar -C /srv/news-digest/data -cf news-digest-data.tar .
+sudo tar -C /srv/news-digest/keys -cf news-digest-keys.tar .   # keep this copy apart from the data backups
+```
+
+**Check.** `docker exec app-<uuid> news-digest doctor` shows `server.trusted_proxies` and `server.hosts` as ok. It
+also warns that port 8765 is in use on `127.0.0.1`: that is expected while the app runs. Then check that the login
+limit sees the real client addresses: 5 wrong logins from one machine give 429 on the 6th try, while a try from
+another address still gets 401. If every address gets 429 together, `trusted_proxies` is wrong (the app sees only
+the proxy). The access log shows the proxy's address on each line (`10.0.5.3:47900 - "GET /login HTTP/1.1"`): that
+is normal, the login limit reads `X-Forwarded-For`.
+
+### Traefik with labels
+
+Without Coolify, on a network Traefik is attached to:
 
 ```yaml
 services:
@@ -230,8 +319,8 @@ networks:
 ```
 
 Traefik keeps the `Host` header and adds `X-Forwarded-For`. `trusted_proxies` is Traefik's address on that network,
-or the network's subnet. Find it with `docker network inspect proxy` (with Coolify the network is usually
-`coolify`):
+or the network's subnet. Find it with `docker network inspect proxy` (with Coolify, use the resource network
+instead, see above):
 
 ```toml
 [server]
