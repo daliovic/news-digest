@@ -242,9 +242,6 @@ This runs the published image, so the server needs no checkout of this repo and 
    `:8765` tells Coolify the container port (Coolify then shows the domain without it). Coolify writes the Traefik
    labels and gets a Let's Encrypt certificate. Deploy.
 
-You can also create the resource from this repo (Docker Compose build pack, or the Dockerfile). The server then
-builds the image itself.
-
 **trusted_proxies with Coolify.** Coolify puts each compose resource on its own network, named after the resource
 uuid, and attaches its proxy container (`coolify-proxy`) to it. Requests reach the app from the proxy's address on
 that network, not on the `coolify` network. So `trusted_proxies` is the subnet of the resource network. The uuid
@@ -283,8 +280,15 @@ Coolify:
 - Then restart: Restart in Coolify, or `docker restart app-<uuid>`.
 
 A Restart in Coolify makes a new container. The data, the accounts, the config and `/keys/master.key` stay, since
-they are in the host folders. For a backup, copy those folders (and keep the `keys` copy apart from the `data`
-copy).
+they are in the host folders.
+
+Backup: stop the resource in Coolify (or `docker stop app-<uuid>`), since `/data` holds SQLite files. Copy the
+`data` folder and, apart, the `keys` folder, then start the resource again:
+
+```sh
+sudo tar -C /srv/news-digest/data -cf news-digest-data.tar .
+sudo tar -C /srv/news-digest/keys -cf news-digest-keys.tar .   # keep this copy apart from the data backups
+```
 
 **Check.** `docker exec app-<uuid> news-digest doctor` shows `server.trusted_proxies` and `server.hosts` as ok. It
 also warns that port 8765 is in use on `127.0.0.1`: that is expected while the app runs. Then check that the login
