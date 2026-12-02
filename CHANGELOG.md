@@ -36,6 +36,18 @@ All notable changes to this project are listed here. The format follows
   whose continuation fails) is now counted in the task's usage instead of lost.
 - Login mode sends `Strict-Transport-Security: max-age=31536000` on requests that came over HTTPS (directly, or
   `X-Forwarded-Proto: https` from a proxy in `trusted_proxies`). Plain HTTP never gets it.
+- Find sources: the app makes no further model call (no retry) once the searches of the calls so far reach the
+  "Up to N web searches" of the confirm page; one call can still go past it, since a call is never stopped. With
+  OpenRouter, each call counts at most `search_max_uses` searches (the most its docs say it runs): one job
+  reported 13 searches with a cap of 3 and was billed for 3. Such a call gives a warning, and the overrun check
+  uses the same count. The confirm page says this in a note.
+- A job that fails after a billed model call now logs what it spent ("Spent before the job ended: tokens, web
+  searches, cost"), for Find sources (also when it fails or is cancelled while checking the feeds), digest and radio
+  jobs (also when TTS or the mix fails after the script was written). The OpenAI-compatible adapter keeps the usage
+  of an answer that used all `max_tokens` before it wrote anything (a reasoning model).
+- Find sources: the job log always gives the number of web searches, and a run where the model made none ends
+  with a warning (the model may not support the web search tool) instead of a plain OK. Any job that logged
+  warnings now ends with "Job finished with N warnings".
 
 ## [0.1.0] - 2026-12-02
 

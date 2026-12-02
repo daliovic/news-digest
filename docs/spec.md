@@ -1113,6 +1113,29 @@ more output tokens than calls times turns times `max_output_tokens`, or a cost a
 line in a `warning` event (the job log) and in `warnings` of the `done` event. Such a line means a limit was not
 real, so the estimate must be fixed.
 
+**Search cap**: a provider reports the searches of a call only when the call ends, so the app cannot stop a call
+in the middle. OpenRouter's docs say `max_uses` is the most searches per request: "Once reached, further search
+calls return an error result instead of executing." Its reported `web_search_requests` can still be higher: on
+2026-12-02 job 15 (a free model, so tokens cost nothing) reported 13 searches with `max_uses` 3 and was billed
+0.021 USD, three Exa searches. So with `openai_compat` the job counts at most `search_max_uses` searches per call
+(the searches run, per the docs), and a call that reports more gives a `warning`; with the other methods every
+reported search counts. The job wraps the text method in a search budget: before each further call (the retry of
+an invalid answer or of a provider error) it adds up the searches counted so far, and once they reach the
+estimate's search count, the job makes no more calls and fails ("stopped before model call N"). One call can still
+go past that count, since a call is never stopped. The overrun check uses the same count, and the `done` event
+carries it as `searches_counted` when it differs from the reported one. The confirm page says so in a note
+(`openai_compat`).
+
+**What a run says**: the `done` line always gives the number of web searches. With 0, the job adds a `warning`
+(the model may not support the web search tool; try another model), and the `end` event of any job carries the
+number of `warning` events, so an OK job with warnings ends with "Job finished with N warnings". When a model
+call fails after it was billed (a reasoning model that used all `max_tokens` before writing the answer: the
+OpenAI-compatible adapter keeps the usage of that answer on the error), the job logs a `spent` event before it
+ends: tokens, web searches and cost ("Spent before the job ended: ..."). Find sources logs it too when the job
+fails or is cancelled after the model call (while checking or saving). Digest jobs (the run's usage so far) and
+radio jobs (the `radio_script` call, also when a later step such as TTS or the mix fails, or the job is
+cancelled after the script) log the same event.
+
 **Accept and reject**: Accept adds `{"section", "name", "type": "rss", "limit": 10, "url": <feed URL>}` to
 `sources.json`, after the last source of its section (at the end when the section has none), so a file grouped
 by hand stays grouped. The section comes from the form (the model's suggestion is preselected; a section that no longer

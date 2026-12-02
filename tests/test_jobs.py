@@ -17,6 +17,7 @@ from news_digest import cli, jobs, scheduler
 from news_digest.jobs import (
     LOCK_NAME,
     RESTARTED,
+    EventLog,
     EventReader,
     JobError,
     JobLock,
@@ -157,6 +158,18 @@ def test_a_job_that_fails_before_its_run_folder_exists_still_ends(cfg, clock):
     clock.advance(minutes=1)
     runner.digest_job = FakeDigest()
     assert finish(runner, runner.start("digest", "manual")).status == "ok"  # the lock was released
+
+
+def test_the_end_event_counts_the_warnings_of_an_ok_job(cfg, clock):
+    def warns(cfg, run_id, conn, on_event, cancel, **kwargs):
+        (cfg.data_dir / "runs" / run_id).mkdir(parents=True)
+        on_event({"type": "warning", "message": "the model made no web search"})
+
+    runner = runner_for(cfg, clock, digest_job=warns)
+    done = finish(runner, runner.start("digest", "manual"))
+    end = read_events(cfg.data_dir, done)[-1][1]
+    assert done.status == "ok" and end["warnings"] == 1
+    assert event_text(end) == "Job finished with 1 warning"
 
 
 def test_one_run_per_minute(cfg, clock):
@@ -364,6 +377,31 @@ def test_event_text():
     ) == ("Digest saved: 10 tokens in, 2 out, $0.50, answered by m-1")
     assert event_text({"type": "end", "status": "failed", "error": "boom"}) == "Job failed: boom"
     assert event_text({"type": "end", "status": "ok", "error": None}) == "Job finished"
+    assert event_text({"type": "end", "status": "ok", "error": None, "warnings": 0}) == "Job finished"
+    assert event_text({"type": "end", "status": "ok", "warnings": 1}) == "Job finished with 1 warning"
+    assert event_text({"type": "end", "status": "ok", "warnings": 2}) == "Job finished with 2 warnings"
+    assert event_text({"type": "end", "status": "failed", "error": "boom", "warnings": 2}) == "Job failed: boom"
+    assert event_text({"type": "spent", "input_tokens": 10, "output_tokens": 2, "cost_usd": 0.024}) == (
+        "Spent before the job ended: 10 tokens in, 2 out, $0.02"
+    )
+    assert event_text({"type": "spent", "input_tokens": 10, "output_tokens": 2, "cost_usd": None,
+                       "cost_note": "cost unknown (no [text.prices])"}) == (
+        "Spent before the job ended: 10 tokens in, 2 out, cost unknown (no [text.prices])"
+    )  # fmt: skip
+    finder_done = {"type": "done", "job": "source_finder", "proposed": 0, "refused": 0, "web_searches": 0}
+    assert event_text(finder_done) == "Sources checked: 0 proposed, 0 refused by the check, 0 web searches"
+    inflated = {**finder_done, "web_searches": 13, "searches_counted": 3}
+    assert (
+        event_text(inflated) == "Sources checked: 0 proposed, 0 refused by the check, 13 web searches reported (3 run)"
+    )
+
+
+def test_event_log_counts_warnings(tmp_path):
+    emit = EventLog(None, lambda: "2026-12-02T12:00:00+01:00")
+    emit({"type": "detail", "detail": "x"})
+    emit({"type": "warning", "message": "a"})
+    emit({"type": "warning", "message": "b"})
+    assert emit.warnings == 2
 
 
 def test_stage_states():

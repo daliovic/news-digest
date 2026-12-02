@@ -89,6 +89,11 @@ def estimate(finder: SourceFinderConfig) -> FinderEstimate:
             "reads the whole context again and may write up to max_output_tokens, reasoning tokens included"
         )
         notes.append("the job log shows the cost OpenRouter reports")
+        notes.append(
+            f"OpenRouter runs at most {finder.search_max_uses} searches per call (a model can ask for more, and the "
+            "count OpenRouter reports may include them); the app makes no further call once the searches reach "
+            f"{searches}, but it cannot stop a call that has started"
+        )
     if t.method == "anthropic_compat":
         notes.append(
             "a paused search is continued (at most 3 times) and each continuation sends the whole context again, "

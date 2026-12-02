@@ -18,6 +18,7 @@ from news_digest.radio import RadioError, mix, retention
 from news_digest.radio.episode import estimate, load_digest, run_radio, section_title
 from news_digest.radio.script import build_plan, expected_script_chars, section_text
 from news_digest.store import db
+from news_digest.textgen.base import Cancelled, Usage
 from news_digest.textgen.fake import FakeText
 from news_digest.tts import audio
 from news_digest.tts.base import ProviderError, QuotaExceeded, RequestRejected
@@ -245,6 +246,57 @@ def test_a_per_minute_429_leaves_the_count(cfg):
     conn = connect(cfg)
     assert TtsFactory()(cfg, conn).quota_status().used == 1
     conn.close()
+
+
+def test_a_failed_script_call_logs_what_it_spent(cfg):
+    fake = FakeText({"radio_script": ["not json", "still not json"]}, usage=Usage(500, 100, 0.01))
+    job = Job(fake)
+    factory = TtsFactory()
+    result = run_job(runner_for(cfg, job, factory))
+    assert result.status == "failed" and "invalid model output" in result.error and factory.sent == []
+    spent = next(e for e in job.events if e["type"] == "spent")
+    assert (spent["job"], spent["input_tokens"], spent["output_tokens"]) == ("radio", 1000, 200)
+    assert event_text(spent) == "Spent before the job ended: 1000 tokens in, 200 out, $0.02"
+
+
+def test_a_tts_failure_after_the_script_logs_what_the_script_spent(cfg):
+    fake = FakeText({"radio_script": [script_answer(cfg)]}, usage=Usage(5_168, 2_346, 0.01))
+    job = Job(fake)
+    result = run_job(runner_for(cfg, job, TtsFactory(fail={1: ProviderError("server error 500")})))
+    assert result.status == "failed" and "server error 500" in result.error
+    spent = next(e for e in job.events if e["type"] == "spent")
+    assert (spent["job"], spent["input_tokens"], spent["output_tokens"], spent["cost_usd"]) == (
+        "radio",
+        5_168,
+        2_346,
+        0.01,
+    )
+    # a retry reuses the saved script: no model call, so nothing is logged as spent
+    retry = Job(FakeText({}))
+    assert run_job(runner_for(cfg, retry, TtsFactory(fail={1: ProviderError("HTTP 503")}))).status == "failed"
+    assert not any(e["type"] == "spent" for e in retry.events)
+
+
+def test_a_cancel_after_the_script_logs_what_the_script_spent(cfg):
+    cancel = threading.Event()
+
+    def answer(request):
+        cancel.set()  # the user cancels while the model writes the script: the job stops after it
+        return script_answer(cfg)
+
+    conn = connect(cfg)
+    conn.execute("INSERT INTO runs (id, created_at, status) VALUES (?, '2026-11-28T08:03:00+01:00', 'ok')", (RUN,))
+    factory = TtsFactory()
+    events: list[dict] = []
+    fake = FakeText({"radio_script": [answer]}, usage=Usage(5_168, 2_346, 0.01))
+    try:
+        with pytest.raises(Cancelled):
+            run_radio(cfg, RUN, conn, events.append, cancel, provider=factory(cfg, conn), adapter=fake)
+    finally:
+        conn.close()
+    assert factory.sent == []
+    spent = next(e for e in events if e["type"] == "spent")
+    assert (spent["input_tokens"], spent["output_tokens"], spent["cost_usd"]) == (5_168, 2_346, 0.01)
 
 
 def test_not_enough_quota_stops_before_the_script_is_written(cfg):

@@ -209,6 +209,19 @@ def test_invalid_digest_twice_fails_the_run_and_keeps_the_raw_output(cfg, db):
     assert events[-1]["type"] == "error" and "digest: invalid model output" in events[-1]["message"]
 
 
+def test_a_failed_run_logs_what_its_model_calls_spent(cfg, db):
+    bad = model_digest()
+    bad["sections"][0]["id"] = "sports"
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [bad, bad]}, usage=Usage(7, 3, 0.01))
+    events = []
+    with pytest.raises(InvalidOutput):
+        do_run(cfg, db, fake, events=events)
+    spent = next(e for e in events if e["type"] == "spent")
+    assert (spent["job"], spent["input_tokens"], spent["output_tokens"]) == ("digest", 21, 9)
+    assert spent["cost_usd"] == pytest.approx(0.03)
+    assert events[-1]["type"] == "error"
+
+
 def test_invalid_shortlist_twice_fails_before_reading(cfg, db):
     calls = []
     fake = FakeText({"shortlist": [{"for_you": [{"ref": "99", "reason": "x"}]}] * 2})

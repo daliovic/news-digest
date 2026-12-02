@@ -50,7 +50,16 @@ from news_digest.radio.script import (
     section_text,
 )
 from news_digest.store import runs
-from news_digest.textgen.base import Adapter, Cancelled, OnEvent, generate
+from news_digest.textgen.base import (
+    ZERO_USAGE,
+    Adapter,
+    Cancelled,
+    OnEvent,
+    TextGenError,
+    Usage,
+    generate,
+    unknown_cost_note,
+)
 from news_digest.tts.base import QuotaExceeded, TtsRequest
 from news_digest.tts.engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, INPUT_TOKENS_PER_CHAR, SectionTts
 
@@ -316,13 +325,34 @@ def run_radio(
 ) -> dict:
     """Make the episode of `run_id`. Returns episode.json's content. `adapter` replaces the text method (tests)."""
     clock = now or (lambda: dt.datetime.now(dt.UTC))
+    radio: _Radio | None = None
     try:
-        return _Radio(cfg, run_id, conn, on_event, cancel, provider, job_id, adapter, clock).run(
-            rewrite_script, section, music or cfg.radio.music
-        )
+        radio = _Radio(cfg, run_id, conn, on_event, cancel, provider, job_id, adapter, clock)
+        return radio.run(rewrite_script, section, music or cfg.radio.music)
     except BaseException as e:
+        _log_spent(cfg, run_id, on_event, e, radio.usage if radio is not None else {})
         on_event({"type": "error", "run_id": run_id, "message": str(e) or type(e).__name__})
         raise
+
+
+def _log_spent(cfg: Config, run_id: str, on_event: OnEvent, error: BaseException, script_usage: dict) -> None:
+    """A `spent` event for a radio job that fails or is cancelled after its radio_script call used tokens: the
+    usage on the error when that call failed, plus the usage of the script this job wrote when a later step failed
+    (TTS, quota, mix, a cancel). TTS requests are counted in tts_usage, not here."""
+    spent = ZERO_USAGE
+    if isinstance(error, TextGenError):
+        spent = spent + error.usage  # zero for a cancel (textgen Cancelled) after the script was written
+    if script_usage:
+        spent = spent + Usage(
+            script_usage.get("input_tokens") or 0, script_usage.get("output_tokens") or 0, script_usage.get("cost_usd")
+        )
+    if not (spent.input_tokens or spent.output_tokens or spent.cost_usd):
+        return
+    event = {"type": "spent", "job": "radio", "run_id": run_id, **spent.as_dict()}
+    note = unknown_cost_note([cfg.text_for("radio_script")]) if spent.cost_usd is None else None
+    if note:
+        event["cost_note"] = note
+    on_event(event)
 
 
 class _Radio:

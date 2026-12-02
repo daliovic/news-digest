@@ -109,6 +109,7 @@ def test_empty_answer_at_the_limit_says_to_raise_max_output_tokens():
         "raise max_output_tokens"
     )
     assert info.value.retryable is False
+    assert info.value.usage == Usage(1200, 8000)  # the call was billed: the job log shows what it spent
 
 
 def test_length_warning_names_the_configured_field():
