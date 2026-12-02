@@ -437,7 +437,7 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
   the voice and the backup voice prices). Its summary says the newest "Checked on" ("Prices checked 28 Nov 2026")
   or "No prices: costs show as unknown". With JS, typing a price fills an empty "Checked on" with today.
 - **Worst case of a run** (card header and the Writing prices fold, F21): in money when the model of each text step
-  has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens)";
+  has prices (prices belong to the model of the table that sets them): "about $0.59 (8 calls, 864,000 tokens)";
   else tokens and "(set prices to see the cost)". The form has prices for the Writing model only: when a step
   with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
   file to see the cost)".
@@ -1094,12 +1094,13 @@ never starts it, and `news-digest run` does not either.
 
 **Estimate and confirm**: "Find sources" opens `/settings/sources/find`, which shows the worst case of one job and
 a start button (a form with the token). `POST /api/jobs` refuses a source finder job without `confirm: true`.
-Worst case: 2 calls (one retry). `claude_cli`: 2 times `max_budget_usd`, a real cap. API methods: 2 times
+Worst case: 4 calls (one retry for invalid output and two retries of a provider error, see section 3.5 of the
+architecture). `claude_cli`: 4 times `max_budget_usd`, a real cap. API methods: 4 times
 (`max_input_tokens` + `max_output_tokens`) tokens, priced with `[source_finder.prices]` when they are for its
-model, plus 2 times `search_max_uses` times the search price; else "cost unknown". The search price is
+model, plus 4 times `search_max_uses` times the search price; else "cost unknown". The search price is
 `search_price_usd` when set; for `openai_compat` without it, Exa's price: 0.007 USD plus 0.001 USD per
 `search_max_results` above 10 (the engine is fixed, so the app knows it). For `openai_compat`
-the token limits count once per model turn: 2 times (`search_max_uses` + 1) times (`max_input_tokens` +
+the token limits count once per model turn: 4 times (`search_max_uses` + 1) times (`max_input_tokens` +
 `max_output_tokens`), because each turn of OpenRouter's tool loop reads the whole context again and may write up
 to `max_tokens`. Reasoning tokens are output tokens: OpenRouter counts them in `completion_tokens`, prices them as
 output, and says `max_tokens` covers reasoning and visible text together on most providers. Search results

@@ -26,7 +26,7 @@ from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
 from news_digest.store.source_failures import Failing
-from news_digest.textgen.base import MAX_ATTEMPTS
+from news_digest.textgen.base import MAX_CALLS
 
 MAX_PROFILE_CHARS = 100_000
 MAX_SOURCES_CHARS = 1_000_000
@@ -383,9 +383,11 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
-    task's `max_input_tokens` plus `max_output_tokens`. With prices for the model of each task (prices belong to
-    the model of the table that sets them) the line is money; without, tokens and a hint to set prices. The form
+    A run has two text tasks (shortlist and digest); each makes at most MAX_CALLS calls (one retry for invalid
+    output plus the retries of a provider error such as HTTP 429), so at most 8 calls, each up to the task's
+    `max_input_tokens` plus `max_output_tokens`. A failed call may still be billed, so every call counts. With
+    prices for the model of each task (prices belong to the model of the table that sets them) the line is money;
+    without, tokens and a hint to set prices. The form
     has prices for the Writing model only: a step with its own model gets its prices in the config file
     (`[text.tasks.<task>.prices]`), and the hint names that table.
     """
@@ -394,7 +396,7 @@ def worst_case(cfg: Config) -> str | None:
     tokens, cost, hints = 0, 0.0, []
     for task in ("shortlist", "digest"):
         t = cfg.text_for(task)
-        tokens_in, tokens_out = MAX_ATTEMPTS * t.max_input_tokens, MAX_ATTEMPTS * t.max_output_tokens
+        tokens_in, tokens_out = MAX_CALLS * t.max_input_tokens, MAX_CALLS * t.max_output_tokens
         tokens += tokens_in + tokens_out
         if t.prices is not None and t.prices.model == t.model:
             cost += (tokens_in * t.prices.input + tokens_out * t.prices.output) / 1_000_000
@@ -402,7 +404,7 @@ def worst_case(cfg: Config) -> str | None:
             hints.append("set prices")
         else:
             hints.append(f"set [text.tasks.{task}.prices] in the config file")
-    calls = 2 * MAX_ATTEMPTS
+    calls = 2 * MAX_CALLS
     if not hints:
         return f"about ${cost:.2f} ({calls} calls, {tokens:,} tokens)"
     return f"{calls} calls, {tokens:,} tokens ({' and '.join(dict.fromkeys(hints))} to see the cost)"

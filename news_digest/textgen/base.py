@@ -1,8 +1,10 @@
 """The text generation interface: generate(), TextResult and errors (architecture 3.5).
 
 `generate()` is shared by every text method. It builds the prompt of a task, calls the adapter, parses and
-validates the JSON answer, and retries once with the list of errors. An adapter only turns (system prompt,
-user input, JSON schema) into text plus usage.
+validates the JSON answer, and retries once with the list of errors. A retryable provider error (HTTP 429, 5xx, a
+network error) is retried too, at most PROVIDER_RETRIES times per task, after a wait (the Retry-After of the
+answer when given, capped at RETRY_WAIT_MAX_S). An adapter only turns (system prompt, user input, JSON schema)
+into text plus usage.
 
 Files written in the run folder (spec 4.1), when `run_dir` is given:
 - `inputs/<task>.json`: the exact system prompt and the user input of every attempt (no secrets).
@@ -25,6 +27,11 @@ import jsonschema
 from news_digest.config import API_TEXT_METHODS, PRICES_MAX_AGE_DAYS, TextConfig, no_model_message
 
 MAX_ATTEMPTS = 2  # the first try and one retry with the error list
+PROVIDER_RETRIES = 2  # extra calls after a retryable provider error, for the whole task
+MAX_CALLS = MAX_ATTEMPTS + PROVIDER_RETRIES  # the most calls one task makes (worst case estimates count these)
+RETRY_WAIT_S = (5.0, 15.0)  # wait before provider retry 1 and 2 when the answer gives no Retry-After
+RETRY_WAIT_MAX_S = 60.0  # a longer Retry-After is cut to this
+FREE_MODEL_HINT = "free models are rate limited upstream; try again later or pick a paid model"
 MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
 # The whole answer is one Markdown code block (```json ... ```). Models wrap JSON like this when nothing holds
 # them to a schema (structured = "none", for example behind 9router), even when the prompt says "JSON only".
@@ -112,11 +119,16 @@ class AuthError(TextGenError):
 
 
 class ProviderError(TextGenError):
-    """The provider failed (429, 5xx, overloaded). `retryable` tells the caller if a later try may work."""
+    """The provider failed (429, 5xx, overloaded). `retryable` tells the caller if a later try may work.
 
-    def __init__(self, message: str, *, retryable: bool):
+    `status`: the HTTP status when the error is an HTTP answer. `retry_after_s`: the Retry-After of that answer in
+    seconds, when it gave one."""
+
+    def __init__(self, message: str, *, retryable: bool, status: int | None = None, retry_after_s: float | None = None):
         super().__init__(message)
         self.retryable = retryable
+        self.status = status
+        self.retry_after_s = retry_after_s
 
 
 class Timeout(TextGenError):
@@ -218,9 +230,12 @@ def generate(
 ) -> TextResult:
     """Run one task: prompt, call, parse, validate, and one retry with the error list.
 
+    A retryable ProviderError is retried with the same input, at most PROVIDER_RETRIES times for the task, after
+    a wait (see retry_wait_s) that `cancel` stops at once. Each retry is a `warning` event in the job log.
     `web_search` gives the model its provider's web search tool; only a task marked `web_search=True` may get it
     (a ValueError otherwise). Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes
-    adapter errors (ConfigError, AuthError, ProviderError, Timeout, Cancelled) on without a retry. A config with no
+    the other adapter errors (ConfigError, AuthError, a ProviderError that is not retryable or has no retry left,
+    Timeout, Cancelled) on. A config with no
     model (an API method without a `model` line) is a ConfigError before any call.
     """
     spec = task if isinstance(task, Task) else get_task(task)
@@ -237,6 +252,7 @@ def generate(
     usage = ZERO_USAGE
     errors: list[str] = []
     answered: list[str] = []
+    retries = 0
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
             if cancel.is_set():
@@ -247,7 +263,26 @@ def generate(
                 _write_inputs(run_dir, spec.name, cfg, system, users)
             on_event({"type": "detail", "task": spec.name, "detail": f"calling the model (attempt {attempt})"})
             request = AdapterRequest(spec.name, system, user, spec.schema, cfg, attempt, web_search)
-            response = adapter.complete(request, on_event, cancel)
+            while True:
+                try:
+                    response = adapter.complete(request, on_event, cancel)
+                    break
+                except ProviderError as e:
+                    if not e.retryable or retries >= PROVIDER_RETRIES:
+                        raise _with_hint(e, cfg) from None
+                    usage = usage + e.usage
+                    e.usage = ZERO_USAGE  # counted now, so the except below does not count it again
+                    retries += 1
+                    wait = retry_wait_s(e, retries)
+                    on_event(
+                        {
+                            "type": "warning",
+                            "task": spec.name,
+                            "message": f"{e}; retrying in {wait:g} s (retry {retries} of {PROVIDER_RETRIES})",
+                        }
+                    )
+                    if _wait_before_retry(cancel, wait):
+                        raise Cancelled(f"{spec.name}: cancelled") from None
             usage = usage + response.usage
             if response.model and response.model not in answered:
                 answered.append(response.model)
@@ -275,6 +310,33 @@ def generate(
             # Keep what the earlier attempts spent, plus any usage the adapter put on its error.
             e.usage = usage + e.usage
         raise
+
+
+def retry_wait_s(error: ProviderError, retry: int) -> float:
+    """Seconds to wait before provider retry number `retry` (1-based): the Retry-After of the error when given,
+    else RETRY_WAIT_S, never more than RETRY_WAIT_MAX_S."""
+    default = RETRY_WAIT_S[min(retry, len(RETRY_WAIT_S)) - 1]
+    wait = error.retry_after_s if error.retry_after_s is not None else default
+    return max(0.0, min(wait, RETRY_WAIT_MAX_S))
+
+
+def _wait_before_retry(cancel: threading.Event, seconds: float) -> bool:
+    """Wait `seconds`; True when the job was cancelled during the wait (tests replace this function)."""
+    return cancel.wait(seconds)
+
+
+def _with_hint(error: ProviderError, cfg: TextConfig) -> ProviderError:
+    """The final error, with a hint added for a rate limit (HTTP 429) on a free model (an id ending in ":free")."""
+    if error.status != 429 or not (cfg.model or "").endswith(":free"):
+        return error
+    hinted = ProviderError(
+        f"{error} ({FREE_MODEL_HINT})",
+        retryable=error.retryable,
+        status=error.status,
+        retry_after_s=error.retry_after_s,
+    )
+    hinted.usage = error.usage
+    return hinted
 
 
 def parse_and_check(spec: Task, text: str, inputs: dict) -> tuple[Any, list[str]]:
@@ -384,6 +446,8 @@ def adapter_for(cfg: TextConfig) -> Adapter:
 
 __all__ = [
     "MAX_ATTEMPTS",
+    "MAX_CALLS",
+    "PROVIDER_RETRIES",
     "Adapter",
     "AdapterRequest",
     "AdapterResponse",

@@ -59,8 +59,9 @@ and point News Digest at it. Read [9router.md](9router.md) first: it must have a
 `structured = "none"`.
 
 Model ids change often, so do not guess them. In Settings > AI providers, **Refresh list** (next to each model field)
-asks the provider for its list of models (free: no model call) and offers the ids as choices, with an **Other
-model id** field for an id that is not in the list. A saved model that
+asks the provider for its list of models (free: no model call) and puts the ids in the model's list, with an
+**Other model id** field for an id that is not in the list. The Writing list also fills the "Different model per
+step" lists of the steps that use the Writing provider. A saved model that
 the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For
 `claude_cli` the choices are the Claude Code aliases (`fable`, `opus`, `sonnet`, `haiku`), which the CLI resolves
 itself; after a run, the button also shows which full model id an alias meant.

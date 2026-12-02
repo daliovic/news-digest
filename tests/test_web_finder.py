@@ -160,7 +160,7 @@ def test_every_new_post_needs_origin_and_token(data_dir, path, data):
 def test_find_page_shows_the_estimate_and_the_start_form(data_dir):
     client, _, _ = site_for(finder_config(data_dir, max_budget_usd=0.5, max_candidates=7))
     html = client.get("/settings/sources/find").text
-    assert "At most $1.00" in html and "At most 7 feeds" in html and "no other tool" in html
+    assert "At most $2.00" in html and "At most 7 feeds" in html and "no other tool" in html
     assert 'name="kind" value="source_finder"' in html and 'name="confirm" value="1"' in html
     assert "data-finder-blocked" not in html
 
@@ -176,9 +176,9 @@ def test_estimate_api(data_dir):
     cfg = finder_config(data_dir, method="openai_compat", base_url="https://openrouter.ai/api/v1", model="a/b")
     client, _, _ = site_for(cfg)
     data = client.get("/api/sources/estimate").json()
-    assert data["method"] == "openai_compat" and data["calls"] == 2 and data["cost_usd"] is None
+    assert data["method"] == "openai_compat" and data["calls"] == 4 and data["cost_usd"] is None
     assert data["turns_per_call"] == 6  # the default search_max_uses (5) plus the answer
-    assert data["tokens"] == 2 * 6 * (100_000 + 8000)
+    assert data["tokens"] == 4 * 6 * (100_000 + 8000)
 
 
 def test_find_page_shows_the_model_turns_of_openrouter(data_dir):

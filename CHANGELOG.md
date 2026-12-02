@@ -21,6 +21,17 @@ All notable changes to this project are listed here. The format follows
   A manifest holds one color, while the app follows the system theme (light by default). So this is a trade-off:
   in dark mode the installed app no longer shows a white splash screen before the dark page, but in light mode it
   now shows a dark splash screen before the white page.
+- Settings > AI providers: the model field is always a list (the saved model, then the provider's models), with
+  **Other model id** next to it. Before, after 10 minutes or a restart it was a text box, and **Refresh list**
+  filled a hidden suggestion list that showed nothing while the box held the saved model. **Refresh list** of
+  Writing now also fills the "Different model per step" lists of the steps that use the Writing provider.
+- A retryable provider error (HTTP 429, 5xx, a network error) is retried up to 2 times per task, after the
+  `Retry-After` of the answer (at most 60 s) or 5 s then 15 s. Each retry is a line in the job log, and Cancel
+  stops the wait. Before, one 429 ended Find sources, a digest or a radio script at once. A 429 on a `:free` model
+  that is still refused after the retries says that free models are rate limited upstream. The worst case of a
+  run and of Find sources now counts these extra calls (4 per task instead of 2).
+- Login mode sends `Strict-Transport-Security: max-age=31536000` on requests that came over HTTPS (directly, or
+  `X-Forwarded-Proto: https` from a proxy in `trusted_proxies`). Plain HTTP never gets it.
 
 ## [0.1.0] - 2026-12-02
 

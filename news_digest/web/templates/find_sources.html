@@ -30,7 +30,7 @@
       <section class="card card-pad" aria-labelledby="cost-h">
         <div class="card-head"><span class="icon-tile">{{ icon("triangle-alert") }}</span><h2 id="cost-h">Worst case</h2></div>
         <ul class="estimate" data-finder-estimate>
-          <li><strong>{{ estimate.calls }}</strong> model calls (one retry if the answer is not valid){% if estimate.turns_per_call > 1 %}, each with up to {{ estimate.turns_per_call }} model turns{% endif %}</li>
+          <li><strong>{{ estimate.calls }}</strong> model calls (one retry if the answer is not valid, two if the provider is busy or rate limited){% if estimate.turns_per_call > 1 %}, each with up to {{ estimate.turns_per_call }} model turns{% endif %}</li>
           {% if estimate.tokens is not none %}<li>At most {{ "{:,}".format(estimate.tokens) }} tokens</li>{% endif %}
           <li>Up to {{ estimate.searches }} web searches</li>
           <li>{% if estimate.cost_usd is not none %}At most ${{ "%.2f"|format(estimate.cost_usd) }}{% else %}Cost not known{% endif %}</li>

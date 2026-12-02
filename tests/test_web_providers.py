@@ -1353,7 +1353,10 @@ def test_different_model_per_step_rows(site, config_path):
     assert "Different model per step" in html and "Every step uses the model above" in html
     for name in pv.STEP_NAMES.values():
         assert f">{name}</label>" in html
-    assert 'placeholder="Same as above"' in html  # no list yet: a text field
+    # no list yet: still a select, with "Same as above" and an "Other model id" field
+    row = html[html.index('data-step="text.tasks.radio_script"') :][:1500]
+    assert '<select class="select" id="p-text-tasks-radio_script-model"' in row and "<datalist" not in html
+    assert '<option value="">Same as above</option>' in row and 'name="model_other.text.tasks.radio_script"' in row
     # with the Writing list: a select with "Same as above" first and the list
     target = ml.section_target(handlers.cfg, "text")[0]
     handlers.model_lists._lists[target] = (handlers.model_lists.clock(), ml.ModelList(("a/one", "b/two"), "x", True))
@@ -1394,27 +1397,27 @@ def test_the_worst_case_is_money_with_prices(site, config_path):
     r = save(client, text__prices__checked="2026-12-01", text__prices__input="0.5", text__prices__output="3")
     assert r.status_code == 303
     html = client.get("/settings/providers").text
-    # 2 tasks x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.296
-    assert "Worst case per run <b>about $0.30 (4 calls, 432,000 tokens)</b>" in html
-    assert "Worst case per run: about $0.30 (4 calls, 432,000 tokens)." in html
+    # 2 tasks x 4 calls x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.592
+    assert "Worst case per run <b>about $0.59 (8 calls, 864,000 tokens)</b>" in html
+    assert "Worst case per run: about $0.59 (8 calls, 864,000 tokens)." in html
 
 
 def test_worst_case_prices_belong_to_their_model(config_path):
     from news_digest.web.settings import worst_case
 
     cfg = load_config_file(config_path)
-    assert worst_case(cfg) == "4 calls, 432,000 tokens (set prices to see the cost)"
+    assert worst_case(cfg) == "8 calls, 864,000 tokens (set prices to see the cost)"
     from dataclasses import replace
 
     from news_digest.config import TextPrices
 
     prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
     priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
-    assert worst_case(priced) == "about $0.43 (4 calls, 432,000 tokens)"
+    assert worst_case(priced) == "about $0.86 (8 calls, 864,000 tokens)"
     other = replace(priced, text=replace(priced.text, prices=replace(prices, model="another/model")))
     assert worst_case(other).endswith("(set prices to see the cost)")  # prices of another model count as none
     # a step with its own model: the form has no prices for it, the hint names its table in the config file
     own = replace(priced, text_tasks={"digest": replace(priced.text, model="own/model")})
     assert worst_case(own) == (
-        "4 calls, 432,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost)"
+        "8 calls, 864,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost)"
     )

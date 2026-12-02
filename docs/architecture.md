@@ -365,8 +365,15 @@ that cost is approximate: cache writes cost more and cache reads less than input
 [text.prices])". `claude_cli` keeps the cost it reports. Prices checked over 60 days ago give a run warning. The
 "Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
 
-API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 calls plus 1 retry each, times
-`max_input_tokens` and `max_output_tokens`; the settings page shows that number.
+A retryable provider error (HTTP 429, 5xx, a network error, a `claude` exit with no result) is retried with the
+same input, at most 2 times per task, after a wait: the `Retry-After` of the answer when given, else 5 s then
+15 s, never more than 60 s. The wait stops at once when the job is cancelled, and each retry is a warning line in
+the job log. When the retries run out on an HTTP 429 from a model id ending in `:free`, the error adds a hint:
+free models are rate limited upstream, so try again later or pick a paid model.
+
+API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 tasks of at most 4 calls each
+(1 retry for invalid output and 2 provider retries), times `max_input_tokens` and `max_output_tokens`; the
+settings page shows that number.
 
 ### 3.6 Radio pipeline
 
@@ -702,6 +709,9 @@ data model ready for many users (Option B).
   must be present on every write and equal to the request's `Host`, which is itself in the allowlist (today a
   missing Origin passes); `X-Frame-Options: DENY`, a strict Content-Security-Policy (no
   inline scripts; `default-src 'none'`, so the web app manifest needs `manifest-src 'self'`), and `Referrer-Policy: same-origin` (kept from today).
+  In login mode a request that came over HTTPS (the request scheme is https, or the peer is in `trusted_proxies`
+  and sent `X-Forwarded-Proto: https`) also gets `Strict-Transport-Security: max-age=31536000`. Plain HTTP (local
+  tests, the "off" and "tailscale" modes) never gets it.
   In login mode the token is per session: it is derived from the session token (HMAC), shown in the pages of that
   session, and only its SHA-256 is stored with the session. The per-start token and another session's token are
   refused. `POST /login` has no session yet, so it needs only the Host and Origin checks.

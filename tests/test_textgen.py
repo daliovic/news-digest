@@ -148,7 +148,7 @@ def test_cancel_before_the_retry(cfg):
 
 
 @pytest.mark.parametrize(
-    "error", [AuthError("logged out"), ProviderError("overloaded", retryable=True), base.Timeout("slow")]
+    "error", [AuthError("logged out"), ProviderError("bad request", retryable=False), base.Timeout("slow")]
 )
 def test_adapter_errors_are_not_retried(cfg, error):
     class Failing:
@@ -184,6 +184,119 @@ def test_error_before_any_call_has_zero_usage(cfg):
     with pytest.raises(Cancelled) as info:
         run(FakeText({}), cfg, cancel=cancel)
     assert info.value.usage == Usage(0, 0, 0.0)
+
+
+class Scripted:
+    """An adapter that raises or answers from a list, one item per call."""
+
+    def __init__(self, *steps):
+        self.steps = list(steps)
+        self.calls = 0
+
+    def complete(self, request, on_event, cancel):
+        self.calls += 1
+        step = self.steps.pop(0)
+        if callable(step):
+            step = step()
+        if isinstance(step, Exception):
+            raise step
+        return base.AdapterResponse(json.dumps(step), Usage(10, 2, 0.5))
+
+
+@pytest.fixture
+def waits(monkeypatch):
+    """The waits before provider retries, recorded instead of waited."""
+    seen = []
+
+    def fake_wait(cancel, seconds):
+        seen.append(seconds)
+        return cancel.is_set()
+
+    monkeypatch.setattr(base, "_wait_before_retry", fake_wait)
+    return seen
+
+
+def rate_limited(retry_after=None, status=429):
+    return ProviderError(f"HTTP {status}: Provider returned error", retryable=True, status=status,
+                         retry_after_s=retry_after)  # fmt: skip
+
+
+def test_retryable_provider_error_is_retried_then_succeeds(cfg, waits):
+    adapter = Scripted(rate_limited(), ProviderError("network error", retryable=True), {"n": 2})
+    events = []
+    result = run(adapter, cfg, events=events)
+    assert result.data == {"n": 2} and adapter.calls == 3
+    assert result.attempts == 1  # provider retries are not invalid output attempts
+    assert waits == list(base.RETRY_WAIT_S)
+    retries = [e["message"] for e in events if e["type"] == "warning"]
+    assert retries == [
+        "HTTP 429: Provider returned error; retrying in 5 s (retry 1 of 2)",
+        "network error; retrying in 15 s (retry 2 of 2)",
+    ]
+
+
+def test_provider_retries_are_exhausted(cfg, waits):
+    adapter = Scripted(rate_limited(), rate_limited(), rate_limited(), {"n": 2})
+    with pytest.raises(ProviderError) as info:
+        run(adapter, cfg)
+    assert adapter.calls == 1 + base.PROVIDER_RETRIES and len(waits) == base.PROVIDER_RETRIES
+    assert "free models" not in str(info.value)  # not a ":free" model
+
+
+def test_provider_retries_are_shared_by_the_whole_task(cfg, waits):
+    """Invalid output then two 429s: the task makes at most MAX_CALLS calls."""
+    adapter = Scripted({"n": 0}, rate_limited(), rate_limited(), rate_limited())
+    with pytest.raises(ProviderError):
+        run(adapter, cfg)
+    assert adapter.calls == base.MAX_CALLS == 4
+
+
+def test_retry_after_is_honored_and_capped(cfg, waits):
+    adapter = Scripted(rate_limited(retry_after=7), rate_limited(retry_after=600), {"n": 1})
+    run(adapter, cfg)
+    assert waits == [7, base.RETRY_WAIT_MAX_S]
+
+
+def test_non_retryable_provider_error_is_not_retried(cfg, waits):
+    adapter = Scripted(ProviderError("HTTP 400: bad", retryable=False, status=400), {"n": 1})
+    with pytest.raises(ProviderError, match="HTTP 400"):
+        run(adapter, cfg)
+    assert adapter.calls == 1 and waits == []
+
+
+def test_cancel_during_the_wait_stops_the_task(cfg):
+    """The real wait: cancel is set while the call fails, so the wait ends at once with Cancelled."""
+    cancel = threading.Event()
+
+    def fail_and_cancel():
+        cancel.set()
+        return rate_limited(retry_after=30)
+
+    adapter = Scripted(fail_and_cancel, {"n": 1})
+    with pytest.raises(Cancelled):
+        run(adapter, cfg, cancel=cancel)
+    assert adapter.calls == 1
+
+
+def test_rate_limit_on_a_free_model_gives_a_hint(cfg, waits):
+    free = dataclasses.replace(cfg, model="google/gemma-4-31b-it:free")
+    adapter = Scripted(rate_limited(), rate_limited(), rate_limited())
+    with pytest.raises(ProviderError) as info:
+        run(adapter, free)
+    assert str(info.value).endswith(f"({base.FREE_MODEL_HINT})")
+    assert info.value.status == 429
+    # a 5xx on a free model gets no hint
+    adapter = Scripted(*(rate_limited(status=503) for _ in range(3)))
+    with pytest.raises(ProviderError) as info:
+        run(adapter, free)
+    assert "free models" not in str(info.value)
+
+
+def test_provider_retry_keeps_usage_on_the_error(cfg, waits):
+    error = rate_limited()
+    error.usage = Usage(3, 0, 0.1)
+    adapter = Scripted(error, {"n": 1})
+    assert run(adapter, cfg).usage == Usage(13, 2, 0.6)
 
 
 def test_provider_error_keeps_retryable():

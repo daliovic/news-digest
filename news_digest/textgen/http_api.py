@@ -195,13 +195,14 @@ def raise_for_status(response: HttpResponse, where: str, redact: Redactor, hint_
     if status in (401, 403):
         raise AuthError(message + " (check the API key)")
     if status >= 500 or status in RETRYABLE_4XX:
-        retry_after = response.headers.get("retry-after")
-        if retry_after and retry_after.strip().isdigit():
-            message += f" (retry after {retry_after.strip()} s)"
-        raise ProviderError(message, retryable=True)
+        retry_after = (response.headers.get("retry-after") or "").strip()
+        seconds = float(retry_after) if retry_after.isdigit() else None
+        if seconds is not None:
+            message += f" (retry after {retry_after} s)"
+        raise ProviderError(message, retryable=True, status=status, retry_after_s=seconds)
     if status == 400 and hint_400:
         message += f" ({hint_400})"
-    raise ProviderError(message, retryable=False)
+    raise ProviderError(message, retryable=False, status=status)
 
 
 def base_headers(extra: Mapping[str, str]) -> dict[str, str]:

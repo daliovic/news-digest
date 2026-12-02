@@ -224,15 +224,48 @@ def site(tmp_path):
     return TestClient(app, base_url=BASE), handlers, transport, runner
 
 
-def test_page_has_a_fetch_button_and_datalist_per_model_field(site):
+def test_page_has_a_fetch_button_and_a_select_per_model_field(site):
     client, _, transport, _ = site
     html = client.get("/settings/providers").text
     for section in ml.SECTIONS:
         # a step that follows the Writing provider uses the Writing list (its own button only with its own provider)
         assert f'data-fetch-models="{section}"' in html or section.startswith("text.tasks.")
-        sid = section.replace(".", "-")
-        assert f'list="models-{sid}"' in html or f'data-model-select="{section}"' in html  # Claude Code: aliases
+        assert f'data-model-select="{section}"' in html
+    assert "<datalist" not in html and "data-model-input" not in html
     assert transport.sent == []  # a page view never fetches
+
+
+def test_without_a_fetched_list_the_model_is_a_select_with_the_saved_value(site):
+    """E2E bug of 2026-12-02: after the 10 minute cache the field was a text box with an empty datalist, and
+    "Refresh list" could not turn it into a list. Now it is always a select that the refresh fills."""
+    from tests.test_web_providers import save
+
+    client, handlers, transport, _ = site
+    saved = handlers.cfg.text.model
+    html = client.get("/settings/providers").text
+    field = html[html.index('<select class="select" id="p-text-model" name="text.model"') :][:600]
+    assert 'data-model-list="text"' in field
+    assert '<option value="">Choose a model</option>' in field
+    assert f'<option value="{saved}" selected>{saved}</option>' in field and "data-listed" not in field
+    assert 'name="model_other.text"' in html
+    # the steps without their own provider are filled by the Writing list, the others by their own
+    for step in ("shortlist", "digest", "radio_script"):
+        row = html[html.index(f'data-step="text.tasks.{step}"') :].split("</select>")[0]
+        own = f"text.tasks.{step}" if f'data-fetch-models="text.tasks.{step}"' in html else "text"
+        assert f'data-model-list="{own}"' in row
+    # without JS the form sends the saved model as it is
+    assert save(client).status_code == 303
+    assert handlers.cfg.text.model == saved and transport.sent == []
+
+
+def test_a_step_with_its_own_provider_is_filled_by_its_own_list(site):
+    from tests.test_web_providers import save
+
+    client, _, _, _ = site
+    assert save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__model="opus").status_code == 303
+    html = client.get("/settings/providers").text
+    row = html[html.index('data-step="text.tasks.digest"') :][:1500]
+    assert 'data-model-list="text.tasks.digest"' in row and 'data-fetch-models="text.tasks.digest"' in row
 
 
 def test_fetch_models_answers_the_list_and_warns_on_the_page(site):
