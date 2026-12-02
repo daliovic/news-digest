@@ -6,7 +6,9 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
-The first public release, to become 0.1.0: the personal news digest as an app you install on your own machine or
+## [0.1.0] - 2026-12-02
+
+The first public release: the personal news digest as an app you install on your own machine or
 server.
 
 ### Install and first run
@@ -152,3 +154,6 @@ server.
   and issue templates for bug reports and feature requests.
 - CI: ruff, pytest, a gitleaks scan of the history and the tree, and a Docker build with a smoke test on every pull
   request. A version tag pushes the image to GHCR (`:latest` for a final release only).
+
+[Unreleased]: https://github.com/daliovic/news-digest/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/daliovic/news-digest/releases/tag/v0.1.0

@@ -11,6 +11,7 @@ import threading
 import pytest
 from starlette.testclient import TestClient
 
+from news_digest import __version__
 from news_digest.jobs import LOCK_NAME, JobLock, JobRunner
 from news_digest.store import db
 from news_digest.web import app as web_app
@@ -269,7 +270,7 @@ def test_run_link_and_run_now_are_enabled(data_dir, clock):
 
 def test_run_page_has_no_inline_script(data_dir, clock):
     html = Site(data_dir, clock).client.get("/run").text
-    assert re.findall(r"<script[^>]*>", html) == ['<script src="/static/app.js?v=0.1.0.dev0">']
+    assert re.findall(r"<script[^>]*>", html) == [f'<script src="/static/app.js?v={__version__}">']
     assert " on" + "click=" not in html and "style=" not in html
 
 
