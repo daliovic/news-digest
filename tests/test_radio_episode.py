@@ -400,6 +400,14 @@ def test_the_done_line_says_why_with_prices_but_no_token_counts(cfg):
     assert done["tts_cost_note"] == "cost unknown (fake sends no token counts)"
 
 
+def test_the_done_line_names_the_fallback_prices_when_a_fallback_section_has_none(cfg):
+    cfg = with_fallback(cfg)  # [tts.prices] set, [tts.fallback.prices] not
+    assert cfg.tts.prices is not None and cfg.tts.fallback.prices is None
+    done = done_event(cfg, TtsFactory(fail={2: QuotaExceeded("Daily quota used up", scope="day")}))
+    assert done["tts_cost_usd"] is None
+    assert done["tts_cost_note"] == "cost unknown (no [tts.fallback.prices])"
+
+
 # --- estimate --------------------------------------------------------------------------------------------
 
 

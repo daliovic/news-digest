@@ -820,8 +820,10 @@ JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages w
 
 **Add to home screen** (W10): every page links a web app manifest (`/manifest.webmanifest`, served by its own
 route as `application/manifest+json`): name "News Digest", short name "Digest", `start_url` and `scope` "/",
-`display` "standalone", theme and background color `#0e0e0f` (the dark `--bg`, from `app.css`), so the splash
-screen is not a white flash before a dark page (E2E finding, 2026-12-02). The layout also has two
+`display` "standalone", theme and background color `#0e0e0f` (the dark `--bg`, from `app.css`). A manifest holds
+one color while the app follows the system theme, so this is a trade-off (owner decision, 2026-12-02, after the
+E2E finding): dark-mode users no longer get a white splash screen before the dark page, and light-mode users now
+get a dark splash screen before the white page. The layout also has two
 `theme-color` meta tags with media queries (white in light mode, `#0e0e0f`, the dark `--bg`, in dark mode), an
 SVG favicon with a 32 px PNG fallback, and a 180 px `apple-touch-icon` for iOS. A manual light or dark choice
 (Settings or the moon button) wins over the system, so `app.js` then sets both `theme-color` tags to the chosen

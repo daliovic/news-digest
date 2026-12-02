@@ -17,8 +17,10 @@ All notable changes to this project are listed here. The format follows
 - Account page: session times are in the app time zone and the short date format ("Wed 2 Dec, 11:38"), and each
   session has a short device name ("Chrome on Android") with the full user agent as its tooltip. Brave sends the
   same user agent as Chrome, so it shows as Chrome.
-- The web app manifest `theme_color` and `background_color` are the dark background (`#0e0e0f`) instead of white,
-  so the installed app no longer shows a white splash screen before a dark page.
+- The web app manifest `theme_color` and `background_color` are the dark background (`#0e0e0f`) instead of white.
+  A manifest holds one color, while the app follows the system theme (light by default). So this is a trade-off:
+  in dark mode the installed app no longer shows a white splash screen before the dark page, but in light mode it
+  now shows a dark splash screen before the white page.
 
 ## [0.1.0] - 2026-12-02
 
