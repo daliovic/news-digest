@@ -426,7 +426,9 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
   or "No prices: costs show as unknown". With JS, typing a price fills an empty "Checked on" with today.
 - **Worst case of a run** (card header and the Writing prices fold, F21): in money when the model of each text step
   has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens)";
-  else tokens and "(set prices to see the cost)".
+  else tokens and "(set prices to see the cost)". The form has prices for the Writing model only: when a step
+  with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
+  file to see the cost)".
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
