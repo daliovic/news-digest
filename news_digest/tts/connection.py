@@ -19,7 +19,7 @@ from typing import Any
 from ..config import TtsConfig
 from .base import ConfigError, ProviderError, QuotaExceeded, read_api_key
 from .gemini import DEFAULT_BASE_URL, _key_invalid
-from .http import HttpClient, HttpResponse, TransportError, UrllibClient
+from .http import BoundedClient, HttpClient, HttpResponse, TransportError
 
 CHECK_TIMEOUT_S = 30
 MESSAGE_LIMIT = 300
@@ -40,7 +40,7 @@ def check_connection(
     """Check one TTS provider (`[tts]`, or `[tts.fallback]` with `table="tts.fallback"`) without using quota.
     Raises TtsError subclasses on failure."""
     key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ, table, cfg.api_key_saved, cfg.api_key_typed)
-    client = http or UrllibClient()
+    client = http or BoundedClient()
     hint = key_hint(cfg, table, environ)
     if cfg.provider == "gemini":
         return _gemini(cfg, key, client, table, hint)

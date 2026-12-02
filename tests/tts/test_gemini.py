@@ -215,13 +215,6 @@ def test_generate_body_bytes_are_the_checked_bytes(common, tmp_path):
     assert json.dumps(inner, ensure_ascii=False).encode() == gen.body
 
 
-def test_real_client_does_not_follow_redirects():
-    """A redirect could carry the key header to another host, so the real client refuses to follow it."""
-    from news_digest.tts.http import _NoRedirect
-
-    assert _NoRedirect().redirect_request(None, None, 302, "Found", {}, "https://elsewhere.example/") is None
-
-
 def test_wrong_key_says_check_the_key(common, tmp_path):
     tts, _ = make(common, [rec.key_invalid()])
     with pytest.raises(ConfigError, match="check the key"):

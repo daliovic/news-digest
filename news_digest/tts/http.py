@@ -1,15 +1,23 @@
 """A small HTTP client for the TTS adapters, so tests can replace it with recorded responses.
 
-The real client uses urllib from the standard library. It never follows redirects (a redirect could send the key
-header to another host) and it returns every HTTP status as a response: the adapters map statuses to errors.
-Only a network failure or a timeout raises (TransportError).
+The real client (`BoundedClient`) sends one request with `http_bounded.send`, like the text client: a total
+deadline (the `timeout` of a call is for the whole answer, not per socket read) and at most `MAX_RESPONSE_BYTES`
+of body, error bodies too. It never follows redirects (a redirect could send the key header to another host) and
+it returns every HTTP status as a response: the adapters map statuses to errors. Only a network failure, the
+deadline or a body over the cap raises (TransportError).
 """
 
-import urllib.error
-import urllib.request
+import http.client
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Protocol
+
+from news_digest import http_bounded
+
+# The largest answer: Gemini sends a section as base64 PCM in JSON (24 kHz, 16 bit, mono: 48 KB per second, 64 KB
+# once in base64). Its output limit is about 11 minutes of audio, about 42 MB in base64. /audio/speech takes at
+# most 4096 characters, about 5 minutes (a WAV of about 15 MB, less as MP3). 64 MiB leaves room for both.
+MAX_RESPONSE_BYTES = 64 * 1024 * 1024
 
 
 @dataclass(frozen=True)
@@ -20,7 +28,8 @@ class HttpResponse:
 
 
 class TransportError(Exception):
-    """No HTTP response: the connection failed or timed out. The request may still have reached the server."""
+    """No usable HTTP response: the connection failed, the deadline passed or the answer was too large. The request
+    may still have reached the server."""
 
     def __init__(self, message: str, *, timeout: bool = False):
         super().__init__(message)
@@ -33,46 +42,32 @@ class HttpClient(Protocol):
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> HttpResponse: ...  # the "Test" checks
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None  # urllib then raises HTTPError with the 3xx status, which _open() returns as a response
-
-
-class UrllibClient:
+class BoundedClient:
     """The real client. Error text never includes request headers (the key is in a header)."""
 
-    def __init__(self) -> None:
-        self._opener = urllib.request.build_opener(_NoRedirect)
-
     def post(self, url: str, headers: Mapping[str, str], body: bytes, timeout: float) -> HttpResponse:
-        return self._open(urllib.request.Request(url, data=body, headers=dict(headers), method="POST"), timeout)
+        return self._send("POST", url, headers, body, timeout)
 
     def get(self, url: str, headers: Mapping[str, str], timeout: float) -> HttpResponse:
         """A GET without a body, for the "Test" checks (they never call a model)."""
-        return self._open(urllib.request.Request(url, headers=dict(headers), method="GET"), timeout)
+        return self._send("GET", url, headers, None, timeout)
 
-    def _open(self, req: urllib.request.Request, timeout: float) -> HttpResponse:
+    def _send(
+        self, method: str, url: str, headers: Mapping[str, str], body: bytes | None, timeout: float
+    ) -> HttpResponse:
         try:
-            with self._opener.open(req, timeout=timeout) as r:
-                return HttpResponse(r.status, r.read(), _lower(r.headers.items()))
-        except urllib.error.HTTPError as e:
-            try:
-                data = e.read()
-            except OSError:
-                data = b""
-            return HttpResponse(e.code, data, _lower(e.headers.items() if e.headers else []))
-        except TimeoutError as e:
-            raise TransportError(f"request timed out after {timeout:g} s", timeout=True) from e
-        except urllib.error.URLError as e:
-            is_timeout = isinstance(e.reason, TimeoutError)
-            raise TransportError(f"connection failed ({e.reason})", timeout=is_timeout) from e
-        except OSError as e:
-            raise TransportError(f"connection failed ({e.__class__.__name__})") from e
+            r = http_bounded.send(method, url, headers, body, timeout_s=timeout, max_bytes=MAX_RESPONSE_BYTES)
+        except http_bounded.DeadlineExceeded:
+            raise TransportError(f"no full answer after {timeout:g} s", timeout=True) from None
+        except http_bounded.TooLarge:
+            raise TransportError(f"the answer is larger than {MAX_RESPONSE_BYTES} bytes") from None
         except ValueError:
-            # http.client refuses a header or URL with a newline or control character before it connects. Its
-            # message quotes the bad value (it may be the key), so it is dropped and not chained.
+            # An unsupported scheme, or http.client refuses a header or URL with a newline or control character
+            # before it connects. Its message may quote the bad value (it may be the key), so it is dropped.
             raise TransportError("request refused (bad header or URL)") from None
-
-
-def _lower(items) -> dict[str, str]:
-    return {k.lower(): v for k, v in items}
+        except OSError as e:
+            raise TransportError(f"connection failed ({e.strerror or e.__class__.__name__})") from None
+        # a broken answer: a body cut before its Content-Length (`http_bounded.send` checks it) or a bad status line
+        except http.client.HTTPException as e:
+            raise TransportError(f"bad answer ({e.__class__.__name__})") from None
+        return HttpResponse(r.status, r.body, r.headers)

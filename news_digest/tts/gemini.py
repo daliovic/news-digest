@@ -22,7 +22,7 @@ from typing import Any
 from . import audio
 from .base import BadAudio, ConfigError, ProviderError, QuotaExceeded, RequestRejected, TooLong, TtsRequest
 from .engine import AUDIO_S_PER_CHAR, AUDIO_TOKENS_PER_S, SectionTts, Sent
-from .http import HttpClient, HttpResponse, TransportError, UrllibClient
+from .http import BoundedClient, HttpClient, HttpResponse, TransportError
 
 DEFAULT_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 DEFAULT_MODEL = "gemini-3.8-flash-tts"
@@ -56,7 +56,7 @@ class GeminiTts(SectionTts):
         super().__init__(model=model, **kwargs)
         self._api_key = api_key
         self.base_url = (base_url or DEFAULT_BASE_URL).rstrip("/")
-        self.http = http or UrllibClient()
+        self.http = http or BoundedClient()
 
     def _prepare(self, index: int, text: str, req: TtsRequest, model: str) -> GeminiBody:
         part: dict[str, Any] = {"text": text}
