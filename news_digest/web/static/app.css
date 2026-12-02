@@ -660,6 +660,9 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
   background: var(--act-bg); color: var(--act-fg); font-size: 14px; }
 .form-errors p { display: flex; align-items: center; gap: 6px; font-weight: 500; }
 .form-errors ul { margin: var(--space-2) 0 0; padding-inline-start: var(--space-5); overflow-wrap: anywhere; }
+.form-errors a { color: inherit; text-decoration: underline; }
+.field-error { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; color: var(--act-fg); }
+[aria-invalid="true"] { border-color: var(--act-dot); }
 .textarea-sm { min-height: 96px; }
 .progress > span.p-0 { width: 0; }
 .progress > span.p-10 { width: 10%; }

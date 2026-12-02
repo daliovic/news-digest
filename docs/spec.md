@@ -299,7 +299,18 @@ Save rules:
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
-  check). On any error the page shows the errors and nothing is written. Errors name the key, never the value.
+  check). On any error the page shows the errors and nothing is written. Errors never show the value.
+- **Errors in one round, next to fields** (F26). Every check runs before the page comes back: the form's own checks
+  (Provider choice, model, server URL, saved key), the key checks, a value that does not parse (a number, a date)
+  and the config load rules on the rest of the file (a field that does not parse keeps its old line for that
+  check). So every error shows at once, one per field (the first check that fails). An error names the field
+  label and the fix, like "Timeout: enter a whole number of seconds, like 600" (the example is the field's
+  default). It shows next to the field, which gets `aria-invalid="true"` and `aria-describedby` pointing to the
+  error text, and in a short list at the top of the card ("Not saved. Fix these first:") where each item names
+  the block ("Writing: Timeout: ...") and links to its field. A folded part with a wrong field (Advanced, a step,
+  the prices) starts open. An error about no single field (a file changed on disk, the backup key confirm) shows
+  in the list only. All of it is server side, so it works without JS. The setup page and "Test these settings"
+  use the same labelled texts.
 - The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
 - **Saved keys** (Daly, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
   `[tts.fallback]`, `[source_finder]`) has a write-only "API key" field. A typed key (one line of printable ASCII
@@ -363,9 +374,9 @@ OpenRouter, Anthropic API and another Anthropic-compatible server.
 - **A provider change** (another provider than in the file): the model and the Run page choices that the form did
   not change are emptied, the save is refused until a model is chosen ("Writing: Model: choose a model of
   Anthropic API"), and so is a step (task override) that keeps its own model but follows the Writing provider
-  ("Write the radio script uses the model opus of the old provider ...; choose another model for that step, or Same
-  as above"). The recommended `structured` and
-  `token_param` of the table above replace the file's values that the form did not change.
+  ("Write the radio script (one step): Model: opus is a model of the old provider ...: choose another model for
+  this step, or Same as above"). The recommended `structured` and `token_param` of the table above replace the
+  file's values that the form did not change.
 - **The key source** (`api_key_name`, `api_key_file`, `api_key_env`) stays when the method and the server (scheme,
   host and effective port) stay the same. On another server it is emptied unless the form changed it (a saved
   key is then deleted, see "Saved keys"), so a key never goes to another server unseen: `https://h` to `http://h`
@@ -376,8 +387,8 @@ OpenRouter, Anthropic API and another Anthropic-compatible server.
   fixed one and counts as empty.
 - **Task overrides** that set only one half of their server and key are refused when the Writing server changes:
   their own key source without a `base_url` (their key would go to the new server), or their own `base_url`
-  without a key source (the new Writing key would go to their server). The error names the step; the user sets or
-  empties the other half. A warning was not chosen, because a save after it would still send the key.
+  without a key source (the new Writing key would go to their server). The error names the step and sits next
+  to its Server URL; the user sets or empties the other half. A warning was not chosen, because a save after it would still send the key.
 - **Without JS**, an "Apply" button next to the Provider select posts the card (`action=apply`): the card comes
   back with the fields of the chosen provider and **nothing written**. With JS (`static/app.js`) the fields switch
   at once and Apply is hidden. Both use the same save rules, which the server applies at Save in any case.

@@ -15,6 +15,7 @@ Safety rules (architecture sections 5 and 7):
 
 import datetime as dt
 import math
+import re
 import stat
 import tomllib
 import urllib.parse
@@ -711,7 +712,7 @@ def apply_provider(
         url = server_url(typed) if typed else (provider.values["base_url"] or None)
         if url is None and check:
             what = "type the address of your server, like https://host/v1" if not typed else "must be an http(s) URL"
-            errors.append(f"{sec.title}: Server URL: {what}")
+            errors.append(f"{section}.base_url: {what}")
         out[f"{section}.base_url"] = url or typed
     for f in sec.fields:
         if f.widget != "hidden" and f.key != "base_url" and not f.shows_for(provider.id):
@@ -741,9 +742,9 @@ def apply_provider(
         errors += _old_task_models(out, old, provider)
     if check and require_model and not out.get(f"{section}.model", "").strip():
         if changed:
-            errors.append(f"{sec.title}: Model: choose a model of {provider.label}")
+            errors.append(f"{section}.model: choose a model of {provider.label}")
         elif section == "text" and provider.id not in CLI:
-            errors.append(f"{sec.title}: Model: choose a model")
+            errors.append(f"{section}.model: choose a model")
     if section == "text":
         model = out.get("text.model", "").strip()
         models = [m.strip() for m in out.get("text.models", "").splitlines() if m.strip()]
@@ -762,8 +763,8 @@ def _old_task_models(values: Mapping[str, str], old: Mapping[str, str], provider
         own = values.get(prefix + "method", "").strip() or values.get(prefix + "base_url", "").strip()
         if model and not own and model == old.get(prefix + "model", "").strip():
             errors.append(
-                f"{STEP_NAMES[task]} uses the model {model} of the old provider, which {provider.label} may not have: "
-                "choose another model for that step, or Same as above (Different model per step)"
+                f"{prefix}model: {model} is a model of the old provider, which {provider.label} may not have: choose "
+                "another model for this step, or Same as above"
             )
     return errors
 
@@ -791,16 +792,15 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
         prefix = f"text.tasks.{task}."
         has_url = bool(values.get(prefix + "base_url", "").strip())
         has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_name", "api_key_file", "api_key_env"))
-        step = STEP_NAMES[task]
         if has_key and not has_url:
             errors.append(
-                f"{step} has its own key source but takes the server URL from Writing: with the new Writing server "
-                "its key would go there. Set its server URL, or empty its key fields"
+                f"{prefix}base_url: this step has its own key source but takes the server URL from Writing: with the "
+                "new Writing server its key would go there. Set its server URL, or empty its key fields"
             )
         elif has_url and not has_key:
             errors.append(
-                f"{step} has its own server URL but takes the key source from Writing: the new Writing key would "
-                "go to its server. Set its key file or key variable, or empty its server URL"
+                f"{prefix}base_url: this step has its own server URL but takes the key source from Writing: the new "
+                "Writing key would go to its server. Set its key file or key variable, or empty its server URL"
             )
     return errors
 
@@ -936,7 +936,7 @@ def plan_keys(
             try:
                 keystore.check_value(value)
             except keystore.KeyStoreError as e:
-                plan.errors.append(f"{s.id}: {e}")
+                plan.errors.append(f"{name_field}: {e}")
                 continue
             plan.save.append((s.id, new_server, value.strip()))
             values[name_field] = s.id
@@ -1095,30 +1095,101 @@ def build(doc: Any, values: Mapping[str, str], config_path: Path) -> SaveResult:
                 ce.remove_value(doc, key)
             else:
                 ce.set_value(doc, key, ce.toml_value(_read(f, text, name)))
-        except _FieldError as e:
-            result.errors.append(str(e))
-            continue
-        except ce.EditError as e:
-            result.errors.append(str(e))
+        except (_FieldError, ce.EditError) as e:
+            result.errors.append(str(e))  # the line stays as written, and the load rules still check the rest
             continue
         result.changed.append(name)
-    if result.errors:
-        return result
     new_text = ce.dumps(doc)
     try:
         parse_config(tomllib.loads(new_text), config_path)
     except ConfigError as e:
-        result.errors = [short_error(m, config_path) for m in e.errors]
-        return result
+        result.errors += [short_error(m, config_path) for m in e.errors]
     except tomllib.TOMLDecodeError as e:  # tomlkit wrote something tomllib cannot read: never write it
-        result.errors = [f"the new file would not be valid TOML ({e}); edit it by hand"]
-        return result
-    result.text = new_text
+        result.errors.append(f"the new file would not be valid TOML ({e}); edit it by hand")
+    if not result.errors:
+        result.text = new_text
     return result
 
 
 class _FieldError(ValueError):
     pass
+
+
+# --- errors of a refused form (F26) ----------------------------------------------------------------------------
+#
+# Every check says "<form field name>: <message>", like the config load rules ("text.timeout_s: must be an
+# integer"), or a message without a field. `label_errors` turns them into the label of the field and the fix.
+
+
+@dataclass(frozen=True)
+class FormError:
+    """One error of a refused form. `field`: the form field it is shown next to (None: only in the list at the
+    top of the form, for a message about no field or a field that is not shown). `short`: the text next to the
+    field ("Timeout: enter a whole number of seconds, like 600"); `text`: the text of the list, with its block
+    ("Writing: Timeout: ...")."""
+
+    text: str
+    field: str | None = None
+    short: str = ""
+
+    @property
+    def field_id(self) -> str:
+        """The id of the field's control in the page (`provider_field` in _settings_macros.html)."""
+        return "p-" + (self.field or "").replace(".", "-")
+
+
+FIELDS_BY_NAME = {s.name(f): (s, f) for s, f in all_fields()}
+_INDEX = re.compile(r"\[\d+\]$")  # "text.models[2]": an entry of a list field
+_BETWEEN = re.compile(r"must be between (\S+) and (\S+)")
+
+
+def label_errors(messages: list[str], examples: Mapping[str, str]) -> list[FormError]:
+    """The errors of a refused form by field label, with the fix, in order, one per field (the first check that
+    fails says it: a later one about the same field mostly repeats it). `examples`: the default of each field
+    (`placeholders`), said as "like 600" in a number error."""
+    out: list[FormError] = []
+    seen: set[str] = set()
+    for message in messages:
+        name, _, rest = message.partition(": ")
+        found = FIELDS_BY_NAME.get(_INDEX.sub("", name)) if rest else None
+        if found is None:
+            if message not in (e.text for e in out):
+                out.append(FormError(message))
+            continue
+        name = _INDEX.sub("", name)
+        if name in seen:
+            continue
+        seen.add(name)
+        sec, f = found
+        label, _, unit = f.label.partition(", ")
+        short = f"{label}: {_fix(rest, f, unit, examples.get(name, ''))}"
+        out.append(FormError(f"{sec.title}: {short}", None if f.widget == "hidden" else name, short))
+    return out
+
+
+def _fix(message: str, f: Field, unit: str, example: str) -> str:
+    """A check's message as what to do: "must be an integer" is "enter a whole number of seconds, like 600"."""
+    of = f" of {unit}" if unit else ""
+    like = f", like {example.removesuffix('.0')}" if _is_number(example) else ""
+    between = _BETWEEN.fullmatch(message)
+    if between:
+        return f"enter a number from {between[1]} to {between[2]}{of and ' (' + unit + ')'}"
+    if message in ("must be an integer", "must be a whole number"):
+        return f"enter a whole number{of}{like}"
+    if message == "must be a number":
+        return f"enter a number{of}{like}"
+    if message.startswith("must be a date as YYYY-MM-DD"):
+        return "enter a date as YYYY-MM-DD, like 2026-12-01"
+    if message == "is required":
+        return "fill this in" if f.kind != "date" else "enter the date you checked the prices"
+    return message
+
+
+def _is_number(text: str) -> bool:
+    try:
+        return math.isfinite(float(text))
+    except ValueError:
+        return False
 
 
 def _normal(text: str, f: Field) -> str:

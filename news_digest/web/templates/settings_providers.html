@@ -1,6 +1,6 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, card_blocks with context %}
+{% from "_settings_macros.html" import provider_errors, card_blocks with context %}
 {#- One card per AI job (Writing, Voice, Finding sources; `providers.JOBS`). Each card has a header in plain words
     with the saved settings, a Test button, and its own form and Save button (POST /settings/providers/<job>) that
     changes only that job's tables. When the page may not save providers, the cards show the header only and a
@@ -24,7 +24,7 @@
     <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
     {#- Enter in a field submits with the first submit button: keep it this card's Save, not a block's "Apply". -#}
     <button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save {{ job.title }}</button>
-    {% if form == "providers" and errors and providers.job == job.id %}<div class="card-pad">{{ form_errors("providers") }}
+    {% if form == "providers" and errors and providers.job == job.id %}<div class="card-pad">{{ provider_errors() }}
       {% if providers.edit_job == job.id %}<p class="confirm-again"><a class="btn btn-primary btn-sm" href="/account/confirm?next=/settings/providers" target="_blank" rel="noopener">Confirm password</a>
         <span class="help">It opens in a new tab. Then come back here and press Save again: what you typed stays.</span></p>{% endif %}
     </div>{% endif %}
@@ -71,7 +71,7 @@
         {% endif %}
         {% if providers.master_note %}<p class="notice warn" data-master-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.master_note }}</p>{% endif %}
         {% if providers.error %}<p class="notice warn">{{ icon("circle-alert", "icon-sm") }}{{ providers.error }}. The provider form needs this file.</p>{% endif %}
-        {% if form == "providers" and errors and not providers.job %}<div class="card card-pad">{{ form_errors("providers") }}</div>{% endif %}
+        {% if form == "providers" and errors and not providers.job %}<div class="card card-pad">{{ provider_errors() }}</div>{% endif %}
 
         {% set t = cfg.text %}
         <article class="card ai-job" id="job-text" data-provider-block="text">
