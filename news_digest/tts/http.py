@@ -67,6 +67,7 @@ class BoundedClient:
             raise TransportError("request refused (bad header or URL)") from None
         except OSError as e:
             raise TransportError(f"connection failed ({e.strerror or e.__class__.__name__})") from None
-        except http.client.HTTPException as e:  # a broken answer, like a cut body or a bad status line
+        # a broken answer: a body cut before its Content-Length (`http_bounded.send` checks it) or a bad status line
+        except http.client.HTTPException as e:
             raise TransportError(f"bad answer ({e.__class__.__name__})") from None
         return HttpResponse(r.status, r.body, r.headers)

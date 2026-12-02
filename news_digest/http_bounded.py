@@ -11,7 +11,8 @@ Errors are neutral here; each client maps them to its own (textgen errors, TTS `
 - `TooLarge`: the body is larger than `max_bytes`.
 - `UnsupportedScheme`: not an http or https URL.
 - any other exception of the request (OSError for a network error, ValueError when `http.client` refuses a header
-  or URL) is raised as is. Its text may quote a header (the key): the clients redact it or drop it.
+  or URL, `http.client.HTTPException` for a broken answer such as a body cut before its Content-Length) is raised
+  as is. Its text may quote a header (the key): the clients redact it or drop it.
 """
 
 import contextlib
@@ -72,6 +73,9 @@ def send(
         conn = http.client.HTTPConnection(host, parts.port, timeout=timeout_s)
     else:
         raise UnsupportedScheme(f"unsupported URL scheme: {parts.scheme!r}")
+    # Never open a new socket by itself: after the deadline or a cancel `_abort` drops the socket, and a request
+    # sent after that must fail (NotConnected), not reconnect and send the key on a socket nothing can stop.
+    conn.auto_open = 0
     target = parts.path or "/"
     if parts.query:
         target += "?" + parts.query
@@ -90,6 +94,10 @@ def send(
             conn.request(method, target, body=body, headers=dict(headers))
             resp = conn.getresponse()
             data = resp.read(max_bytes + 1)
+            if len(data) <= max_bytes and resp.length:
+                # read(amt) returns a short body when the server closes before its Content-Length: a cut answer
+                # (a cut audio section would pass as a good one), so it is an error like any broken answer
+                raise http.client.IncompleteRead(data, resp.length)
             outcome["response"] = Response(resp.status, data, {k.lower(): v for k, v in resp.getheaders()})
         except BaseException as e:  # passed to the caller below
             outcome["error"] = e

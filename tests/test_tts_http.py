@@ -45,6 +45,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError:
                 pass
             return
+        if self.path == "/cut":  # audio that stops after 10 of the 1000 bytes it announced
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/pcm")
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"x" * 10)
+            self.close_connection = True
+            return
         status = 500 if self.path.startswith("/error") else 200
         size = 2000 if self.path.endswith("/big") else 100
         body = b"e" * size if status == 500 else b"a" * size
@@ -120,3 +128,10 @@ def test_a_slow_drip_ends_at_the_total_deadline(server):
         BoundedClient().post(f"{server}/drip", {}, b"{}", 0.6)
     assert caught.value.timeout and "no full answer after 0.6 s" in str(caught.value)
     assert time.monotonic() - start < 3
+
+
+def test_a_body_cut_before_its_length_is_a_transport_error(server):
+    # a cut section must never pass as good audio
+    with pytest.raises(TransportError, match="IncompleteRead") as caught:
+        BoundedClient().post(f"{server}/cut", {}, b"{}", 5)
+    assert not caught.value.timeout

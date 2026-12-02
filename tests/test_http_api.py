@@ -200,6 +200,13 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/slow":
             _Handler.release.wait(10)
             return
+        if self.path == "/cut":  # closes after 10 of the 1000 bytes it announced
+            self.send_response(200)
+            self.send_header("Content-Length", "1000")
+            self.end_headers()
+            self.wfile.write(b"x" * 10)
+            self.close_connection = True
+            return
         data = json.dumps({"ok": True}).encode()
         self.send_response(201)
         self.send_header("Content-Type", "application/json")
@@ -364,6 +371,42 @@ def test_cancel_during_connect_sends_nothing(server, monkeypatch):
         HttpTransport().request("POST", f"{server}/ok", {}, b"{}", 30, cancel, Redactor(None))
     release.set()
     time.sleep(0.5)  # the helper thread connects now; it must not send the request
+    assert _Handler.seen == []
+
+
+def test_a_body_cut_before_its_length_is_a_retryable_network_error(server):
+    with pytest.raises(ProviderError, match="IncompleteRead") as caught:
+        HttpTransport().request("GET", f"{server}/cut", {}, None, 5, threading.Event(), Redactor(None))
+    assert caught.value.retryable
+
+
+def test_a_request_after_a_cancel_never_reconnects(server, monkeypatch):
+    # The window between "still waiting?" and sending: the socket is gone, and the request must not open a new one
+    sending, release, finished = threading.Event(), threading.Event(), threading.Event()
+    raised: list[BaseException] = []
+    original = http.client.HTTPConnection.request
+
+    def late_request(self, *args, **kwargs):
+        sending.set()
+        release.wait(5)
+        try:
+            return original(self, *args, **kwargs)
+        except BaseException as e:
+            raised.append(e)
+            raise
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(http.client.HTTPConnection, "request", late_request)
+    cancel = threading.Event()
+    threading.Thread(target=lambda: sending.wait(5) and cancel.set(), daemon=True).start()
+    with pytest.raises(Cancelled):
+        HttpTransport().request(
+            "POST", f"{server}/ok", {"Authorization": "Bearer k"}, b"{}", 30, cancel, Redactor(None)
+        )
+    release.set()
+    assert finished.wait(5)
+    assert len(raised) == 1 and isinstance(raised[0], http.client.NotConnected)
     assert _Handler.seen == []
 
 
