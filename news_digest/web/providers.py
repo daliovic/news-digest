@@ -438,16 +438,22 @@ def card_values(
             out[f"{sec.id}.model"] = other
         chosen = (form.get(SERVICE_PREFIX + sec.id) or [""])[0].strip() or provider_of(sec.id, current)
         if sec.id == "tts.fallback" and "backup_switch" in form:  # the switch of the Voice card wins
-            if (form.get("backup_on") or [""])[0] != "on":
+            key = current.get("tts.fallback.api_key_name", "").strip()
+            if (form.get("backup_on") or [""])[0] == "on":
+                if chosen == NO_BACKUP:
+                    chosen = TTS_PROVIDER_LIST[0].id
+            elif check and key and (form.get("backup_remove_key") or [""])[0] != "on":
+                result.errors.append(
+                    'Backup voice: it has a saved key. To turn it off, also tick "Turning it off also removes '
+                    'its saved key"'
+                )
+                # The refused page keeps the submitted backup provider and fields (with the key name) behind a
+                # switch shown off, so turning it back on and saving cannot remove the key without the confirm.
+                result.backup_off = True
+                if chosen == NO_BACKUP:
+                    chosen = provider_of(sec.id, current)
+            else:
                 chosen = NO_BACKUP
-                key = current.get("tts.fallback.api_key_name", "").strip()
-                if check and key and (form.get("backup_remove_key") or [""])[0] != "on":
-                    result.errors.append(
-                        'Backup voice: it has a saved key. To turn it off, also tick "Turning it off also removes '
-                        'its saved key"'
-                    )
-            elif chosen == NO_BACKUP:
-                chosen = TTS_PROVIDER_LIST[0].id
         step = apply_provider(out, sec.id, chosen, current, check=check, require_model=require_model)
         out = step.values
         result.errors += step.errors
@@ -630,6 +636,7 @@ class ProviderResult:
     errors: list[str] = field(default_factory=list)
     changed: bool = False  # another provider than in the file
     note: str = ""
+    backup_off: bool = False  # a refused "backup off": `values` keep the backup fields, the switch shows off
 
 
 def server_url(typed: str) -> str | None:

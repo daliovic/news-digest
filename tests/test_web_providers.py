@@ -929,6 +929,31 @@ def test_turning_off_a_backup_voice_with_a_saved_key_asks_to_confirm(site, confi
     assert keystore.list_keys(keystore.store_path(handlers.cfg.data_dir)) == []
 
 
+def test_a_refused_backup_off_keeps_the_saved_key(site, config_path):
+    # Refused "off" (no confirm), then switched back on and saved: the key and its name stay.
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    store = keystore.store_path(handlers.cfg.data_dir)
+    saved = keystore.list_keys(store)
+    assert saved
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "it has a saved key" in r.text
+    # the page shows the switch off, asks for the confirm, and keeps the submitted backup fields
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert '<label class="switch" data-backup-key-confirm>' in r.text
+    assert '<option value="openrouter" selected>OpenRouter</option>' in r.text.split('name="service.tts.fallback"')[1]
+    again = form_of(r.text, "tts")
+    assert again["tts.fallback.api_key_name"] == "tts.fallback" and again["tts.fallback.model"] == "m-tts"
+    again["backup_on"] = "on"
+    r = client.post("/settings/providers/tts", data=again, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    assert 'api_key_name = "tts.fallback"' in config_path.read_text()
+    assert handlers.cfg.tts.fallback is not None and keystore.list_keys(store) == saved
+
+
 def test_apply_without_js_shows_the_backup_voice_fields(site, config_path):
     client, _ = site
     data = {**page_form(client, "tts"), "backup_on": "on", "action": "apply"}
@@ -1269,3 +1294,8 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     assert worst_case(priced) == "about $0.43 (4 calls, 432,000 tokens)"
     other = replace(priced, text=replace(priced.text, prices=replace(prices, model="another/model")))
     assert worst_case(other).endswith("(set prices to see the cost)")  # prices of another model count as none
+    # a step with its own model: the form has no prices for it, the hint names its table in the config file
+    own = replace(priced, text_tasks={"digest": replace(priced.text, model="own/model")})
+    assert worst_case(own) == (
+        "4 calls, 432,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost)"
+    )

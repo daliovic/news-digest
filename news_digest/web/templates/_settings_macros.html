@@ -179,7 +179,7 @@
     [tts.fallback]; when it has a saved key, the save asks to confirm that the key goes too. Without JS the fields
     show after "Apply". -#}
 {% macro backup_voice(section) -%}
-{% set on = providers.provider_ids.get(section.id) != "none" %}
+{% set on = providers.provider_ids.get(section.id) != "none" and not providers.backup_off %}
 <div class="card-pad provider-fields backup" data-backup>
   <input type="hidden" name="backup_switch" value="1">
   <div class="inline">

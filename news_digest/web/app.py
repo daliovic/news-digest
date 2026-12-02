@@ -417,11 +417,13 @@ class App:
         provider_note: str = "",
         provider_job: str | None = None,
         edit_job: str | None = None,
+        backup_off: bool = False,
     ) -> Response:
         """A settings tab (`tab`, or the tab of `form`). After a refused form, `form` names it and its fields keep
         the submitted values. `provider_job`: the AI providers card the errors or the Apply note belong to (its
         form starts open). `edit_job`: a card whose form is shown even though the page is read only (a save
-        refused because the password must be confirmed again keeps what was typed)."""
+        refused because the password must be confirmed again keeps what was typed). `backup_off`: the backup voice
+        switch shows off although `provider_values` keep its fields (a refused "backup off", `pv.card_values`)."""
         tab = tab or FORM_TABS.get(form or "", "general")
         profile_file = _read_text(self.cfg.data_dir / "profile.md")
         sources_file = _read_text(self.cfg.data_dir / "sources.json")
@@ -484,6 +486,7 @@ class App:
                 job=provider_job,
                 edit_job=edit_job,
                 admin=self._is_admin(request),
+                backup_off=backup_off,
             ),
             provider_jobs=pv.JOBS,
             edit_until=self._edit_until(request),
@@ -531,13 +534,14 @@ class App:
         job: str | None = None,
         edit_job: str | None = None,
         admin: bool = True,
+        backup_off: bool = False,
     ) -> dict:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
         shown, even one written by hand in a file that fails the checks. `read_only`: why this request may not
         save providers (see `_providers_locked`), or None. `note`: said above the card (the Apply button).
         `admin`: False for a login-mode user who is not an admin, who never gets a server path (key files, config
-        file, master key), the same rule as the Server tab."""
+        file, master key), the same rule as the Server tab. `backup_off`: see `_settings_page`."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -565,6 +569,7 @@ class App:
             "claude_aliases": ml.CLAUDE_ALIASES,
             "test_urls": {s: f"/settings/providers/{pv.job_of(s)}/test" for s in pv.PROVIDER_SECTIONS},
             "provider_note": note,
+            "backup_off": backup_off,
             "saved_keys": {},
             "master_note": None,
         }
@@ -926,6 +931,7 @@ class App:
                 provider_job=job,
                 edit_job=edit_job,
                 provider_note=note,
+                backup_off=result.backup_off,
             )
 
         if locked == "confirm":  # the form comes back with what was typed (never a key) and the confirm button
