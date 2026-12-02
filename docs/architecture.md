@@ -716,6 +716,15 @@ data model ready for many users (Option B).
   mode 600, and keep the last 5 backups (mode 600). Key file paths can point anywhere the user can read, as in a
   hand-edited file: the app sends a key only to the provider's `base_url` in a header, and never shows, logs or
   returns key file contents.
+- **Test before save** (`POST /settings/providers/<job>/test`, spec section 3): the same request rules as a save
+  (Host, Origin, token; local listener, or a login-mode admin inside the password window), and the form values go
+  through the same steps as a save (`card_values`, `plan_keys`, `build` and `parse_config`) before anything is
+  called, so it can only call what a save would then call. A typed key lives only in the in-memory config of that
+  one check (`api_key_typed`: no repr, not part of equality, never parsed from or written to a file) and goes only
+  in the request header to the form's server; answers are redacted as for the saved Test. A saved key is read
+  only for the server it was saved for (keystore.py). Provider calls, saved or tested, have no address guard
+  (local servers such as 9router or Ollama are normal); a guard for public addresses only is planned for the
+  hosted mode.
 - **Path parameters** (`run_id`, `slug`, job id) are checked against strict patterns before any file access (as
   today), so `/media/{run_id}` cannot read outside the data folder.
 - **Untrusted content**: no model has tools, with one exception: the source finder gets its provider's web

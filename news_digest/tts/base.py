@@ -236,13 +236,18 @@ def read_api_key(
     environ: Mapping[str, str] | None = None,
     table: str = "tts",
     saved: "KeyRef | None" = None,
+    typed: str | None = None,
 ) -> str:
     """The key from the environment variable named in `api_key_env`, else the saved key `saved` (`api_key_name`,
     keystore.py), else `api_key_file`. `table` is the config table the keys come from ("tts" or "tts.fallback"),
     for the messages.
 
+    `typed`: a key typed in Settings for one "Test" of the form values (config.TtsConfig.api_key_typed); it wins.
+
     The key is never logged or put in a message. Errors name only the file or the variable.
     """
+    if typed:
+        return _checked_key(typed.strip(), "the API key typed in the form")
     env = os.environ if environ is None else environ
     if key_env and env.get(key_env, "").strip():
         return _checked_key(env[key_env].strip(), f"the environment variable {key_env} ({table}.api_key_env)")

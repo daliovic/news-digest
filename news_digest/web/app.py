@@ -563,6 +563,7 @@ class App:
             "file_providers": {},  # ... and the one of the file, to tell a change that is not saved yet
             "choice_labels": pv.CHOICE_LABELS,
             "claude_aliases": ml.CLAUDE_ALIASES,
+            "test_urls": {s: f"/settings/providers/{pv.job_of(s)}/test" for s in pv.PROVIDER_SECTIONS},
             "provider_note": note,
             "saved_keys": {},
             "master_note": None,
@@ -935,6 +936,44 @@ class App:
             return RedirectResponse("/settings/providers?saved=providers-same", status_code=303)
         note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
         return RedirectResponse(f"/settings/providers?saved={note}", status_code=303)
+
+    async def test_provider_form(self, request: Request) -> Response:
+        """The "Test" button inside a card's form (`POST /settings/providers/<job>/test`, spec section 3, "Test
+        before save"): the free check of one block (`section`) with the values in the form, not the file. The same
+        rules as a save: who may save may test (403 otherwise, also for an admin whose password window ended), the
+        page token and Origin, and the values pass `card_values`, `plan_keys` and the config load rules before
+        anything is called. A typed key is used once, in memory (`api_key_typed`), and never written, logged or
+        sent back; a saved key is used only for the server it was saved for (keystore.py). Nothing is written."""
+        job = self._provider_job(request)
+        locked = self._provider_edit_lock(request)
+        form = await _form(request)
+        if locked == "confirm":
+            return JSONResponse({"ok": False, "message": CONFIRM_PROVIDERS}, status_code=403)
+        section = (form.get("section") or [""])[0]
+        if section not in pv.TEST_KINDS or pv.job_of(section) != job:
+            raise HTTPException(400, "section must be a block of this card with a Provider choice")
+
+        def answer(ok: bool, message: str) -> Response:
+            return JSONResponse({"ok": ok, "message": message, "checked_at": st.checked_at(self.tz)})
+
+        try:
+            _, doc = ce.read_document(self.cfg.path)
+        except ce.EditError as e:
+            return answer(False, str(e))
+        current = pv.file_values(doc)
+        values = pv.card_values(form, job, current, require_model=False, keep_missing=True)
+        if pv.provider_of(section, values.values) == pv.NO_BACKUP:
+            return answer(False, "No backup voice is chosen")
+        keys = pv.plan_keys(form, values.values, current, pv.JOB_IDS[job].sections)
+        errors = values.errors + keys.errors
+        if not errors:
+            cfg, errors = pv.test_config(doc, keys.values, self.cfg.path)
+        if errors:
+            return answer(False, "Not tested. Fix these first: " + "; ".join(errors))
+        typed = next((value for name, _, value in keys.save if name == section), None)
+        checks = self.checks.with_config(pv.with_typed_key(cfg, section, typed))
+        result = await run_in_threadpool(checks.run, pv.TEST_KINDS[section])
+        return answer(result.ok, result.message)
 
     def _provider_job(self, request: Request) -> str:
         job = request.path_params["job"]
@@ -1774,6 +1813,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings/sources/mute", handlers.mute_source, methods=["POST"]),
         Route("/settings/sources/unmute", handlers.unmute_source, methods=["POST"]),
         Route("/settings/providers/{job}", handlers.save_providers, methods=["POST"]),
+        Route("/settings/providers/{job}/test", handlers.test_provider_form, methods=["POST"]),
         Route("/settings/sources/find", handlers.find_sources),
         Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),
         Route("/settings/sources/proposals/{proposal_id}/reject", handlers.reject_proposal, methods=["POST"]),

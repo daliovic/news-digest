@@ -387,6 +387,26 @@ OpenRouter, Anthropic API and another Anthropic-compatible server.
   model list with `owned_by: "combo"` entries) uses another value.
 - Like a save, Apply answers 403 on the Tailscale listener and in login mode without an admin's recent password.
 
+**Test before save** (Settings redesign PR 6, finding F13). Each block with a Provider choice has a "Test these
+settings" button inside its form (JS) that runs the block's free check (section 5: no model call, no quota) on the
+values **in the form**, not on the file; the "Test" button of the card header still checks the saved config. It
+posts the card's form to `POST /settings/providers/<job>/test` with `section` (the block) and answers
+`{ok, message, checked_at}`. Nothing is written. The rules are the save rules (Daly, 2026-12-02):
+
+- Who may save may test: the local listener only (403 through Tailscale), in login mode an admin inside the
+  10-minute password window (403 "Confirm your password" after it, 403 for a user). The page token and Origin are
+  checked like every write.
+- The form values go through the same steps as a save first (the Provider choice, the Server URL rules, the key
+  fields and the config load rules); what a save would refuse is reported ("Not tested. Fix these first: ...")
+  and nothing is called. A model is not needed (the check calls no model). Fields missing from the form keep the
+  file's value (the setup page's form has only some fields).
+- A key typed in the API key field is used once, in memory, for that one check: it is sent only in the request
+  header to the form's server, never written, logged, put in an event or sent back (the answer is redacted as for
+  the saved Test). A saved key is used only when the form's server is the one it was saved for; on another server
+  the block has no key unless one is typed.
+- Like the saved Test and a run, the request goes to the form's `base_url` with no address guard: local servers
+  (9router, Ollama) are normal setups. A public-address guard for provider calls is planned for the hosted mode.
+
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
 list" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
@@ -605,6 +625,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
 | `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources`, `POST /settings/sources/mute`, `POST /settings/sources/unmute` | the settings forms (mute and unmute: field `source`, section 6, Sources); a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers/{job}` | the form of one AI providers card, `job` = `text`, `tts` or `source_finder` (section 3, "Edited in Settings"): saves only that job's tables; a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) and in login mode without an admin's recent password; 404 for another `job`. The old single-form `POST /settings/providers` is removed (405). |
+| `POST /settings/providers/{job}/test` | "Test these settings" of a block (`section`, JS): the free check of the values in the form (section 3, "Test before save"); `{ok, message, checked_at}`, nothing written; the save rules (403 when the request may not save) |
 | `POST /settings/providers/{job}` with `action=apply` | the "Apply" button next to a Provider select (no JS, section 3, "Providers"): the card comes back with the fields of the chosen provider, nothing written. The old `POST /settings/providers/preset` is removed. |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |

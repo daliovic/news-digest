@@ -19,7 +19,7 @@ import stat
 import tomllib
 import urllib.parse
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -391,14 +391,19 @@ def job_of(section_id: str) -> str:
     return next(j.id for j in JOBS if any(s.id == section_id for s in j.sections))
 
 
-def job_values(form: Mapping[str, list[str]], job: str, current: Mapping[str, str]) -> dict[str, str]:
+def job_values(
+    form: Mapping[str, list[str]], job: str, current: Mapping[str, str], *, keep_missing: bool = False
+) -> dict[str, str]:
     """The values a save of one card applies: the card's fields as submitted (see `submitted`) over `current` (the
-    file as written) for every other field, so a card never changes another card's tables."""
+    file as written) for every other field, so a card never changes another card's tables. A card field missing
+    from the form is empty, unless `keep_missing` (a Test of the setup page's form, which has only some fields)."""
     out = dict(current)
     sent = submitted(form)
     for s in JOB_IDS[job].sections:
         for f in s.fields:
-            out[s.name(f)] = sent[s.name(f)]
+            name = s.name(f)
+            if not (keep_missing and name not in form):
+                out[name] = sent[name]
     return out
 
 
@@ -406,12 +411,19 @@ PROVIDER_SECTIONS = ("text", "tts", "tts.fallback", "source_finder")  # the bloc
 
 
 def card_values(
-    form: Mapping[str, list[str]], job: str, current: Mapping[str, str], *, check: bool = True
+    form: Mapping[str, list[str]],
+    job: str,
+    current: Mapping[str, str],
+    *,
+    check: bool = True,
+    require_model: bool = True,
+    keep_missing: bool = False,
 ) -> "ProviderResult":
     """The values a save (or, with `check` False, the Apply button) of one card makes: `job_values`, then for each
     block of the card with a Provider choice, a typed "Other model id" and `apply_provider` with the chosen
-    provider (none sent: the provider of the file)."""
-    out = job_values(form, job, current)
+    provider (none sent: the provider of the file). A Test of the form passes `require_model` False (it calls no
+    model) and `keep_missing` (see `job_values`)."""
+    out = job_values(form, job, current, keep_missing=keep_missing)
     result = ProviderResult(out)
     notes = []
     for sec in JOB_IDS[job].sections:
@@ -421,7 +433,7 @@ def card_values(
         if other:
             out[f"{sec.id}.model"] = other
         chosen = (form.get(SERVICE_PREFIX + sec.id) or [""])[0].strip() or provider_of(sec.id, current)
-        step = apply_provider(out, sec.id, chosen, current, check=check)
+        step = apply_provider(out, sec.id, chosen, current, check=check, require_model=require_model)
         out = step.values
         result.errors += step.errors
         result.changed = result.changed or step.changed
@@ -767,6 +779,40 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
                 "go to its server. Set its key file or key variable, or empty its server URL"
             )
     return errors
+
+
+# --- Test before save (spec section 3, "Test before save") ---------------------------------------------------
+#
+# The "Test" button inside a card's form tests the values in the form, not the file. The values go through the
+# same steps as a save (`card_values`, `plan_keys`, `build` and the config load rules), so nothing a save would
+# refuse is ever called; then the block's free check runs on that config, in memory. A typed key is put only in
+# the block's `api_key_typed` for that one check: it is never written, logged or sent back.
+TEST_KINDS = {"text": "text", "tts": "tts", "tts.fallback": "tts_fallback", "source_finder": "source_finder"}
+
+
+def test_config(doc: Any, values: Mapping[str, str], config_path: Path) -> tuple[Config | None, list[str]]:
+    """The config the form would save (`doc` is the file as read; it is changed), or the errors of a save."""
+    result = build(doc, values, config_path)
+    if result.errors or result.text is None:
+        return None, result.errors
+    return parse_config(tomllib.loads(result.text), config_path), []
+
+
+def with_typed_key(cfg: Config, section: str, key: str | None) -> Config:
+    """`cfg` with `key` in memory as the key of one block (`api_key_typed`), or unchanged without a key."""
+    if not key:
+        return cfg
+    if section == "text":
+        return replace(cfg, text=replace(cfg.text, api_key_typed=key))
+    if section == "source_finder":
+        finder = cfg.source_finder
+        return replace(cfg, source_finder=replace(finder, text=replace(finder.text, api_key_typed=key)))
+    if section == "tts":
+        return replace(cfg, tts=replace(cfg.tts, api_key_typed=key))
+    fallback = cfg.tts.fallback
+    if fallback is None:
+        return cfg
+    return replace(cfg, tts=replace(cfg.tts, fallback=replace(fallback, api_key_typed=key)))
 
 
 # --- saved keys (keystore.py) -----------------------------------------------------------------------------
