@@ -16,7 +16,8 @@ Every request goes through `SecurityMiddleware`, one instance per listener:
   and "tailscale" modes, the session's own token in login mode. `POST /login` has no session yet, so it needs
   only the Origin.
 - Every response gets the security headers (CSP without inline scripts or styles, no framing, same-origin
-  referrer, no MIME sniffing).
+  referrer, no MIME sniffing). In login mode a request that came over HTTPS (the request scheme, or
+  `X-Forwarded-Proto` from a trusted proxy) also gets `Strict-Transport-Security`; plain HTTP never does.
 - Path parameters are checked against strict patterns (`check_run_id`, `check_slug`, `check_job_id`,
   `check_feedback_id`) before any file or database access.
 """
@@ -40,6 +41,7 @@ from news_digest.web.auth import (
     CSRF_SCOPE_KEY,
     SESSION_SCOPE_KEY,
     Gate,
+    is_https,
     is_public,
     login_redirect,
 )
@@ -67,6 +69,7 @@ SECURITY_HEADERS = (
     ("x-content-type-options", "nosniff"),
     ("cross-origin-opener-policy", "same-origin"),
 )
+HSTS = ("strict-transport-security", "max-age=31536000")  # login mode over HTTPS only (one year)
 
 
 class StartupError(Exception):
@@ -278,9 +281,10 @@ class SecurityMiddleware:
         scope[LISTENER_SCOPE_KEY] = self.listener
         headers = _headers(scope)
         path = scope.get("path", "")
+        hsts = self.gate is not None and is_https(scope, headers, self.gate.trusted_proxies)
         problem = self._check_request(scope, headers)
         if problem:
-            await _refuse(send, path, *problem)
+            await _refuse(send, path, *problem, hsts=hsts)
             return
         token_ok: Callable[[str | None], bool] = lambda given: _token_ok(given, self.token)  # noqa: E731
         cookie: str | None = None
@@ -294,7 +298,7 @@ class SecurityMiddleware:
                 if found[1]:  # the session end moved forward: send the cookie again (rolling 30 days)
                     cookie = self.gate.set_cookie(found[2])
             if session is None and not is_public(path):
-                await _unauthenticated(send, scope, path)
+                await _unauthenticated(send, scope, path, hsts)
                 return
             token_ok = session.csrf_ok if session is not None else (lambda given: False)
             if path == "/login":  # no session yet: the Origin check is the guard
@@ -302,10 +306,10 @@ class SecurityMiddleware:
         if scope["method"] not in SAFE_METHODS:
             result = await self._check_write(scope, headers, receive, token_ok)
             if isinstance(result, tuple):
-                await _refuse(send, path, *result)
+                await _refuse(send, path, *result, hsts=hsts)
                 return
             receive = result
-        await self.app(scope, receive, _with_headers(send, path, cookie))
+        await self.app(scope, receive, _with_headers(send, path, cookie, hsts))
 
     def _check_request(self, scope: dict, headers: dict[str, str]) -> tuple[int, str] | None:
         host = headers.get("host", "").lower()
@@ -388,20 +392,23 @@ def _replay(body: bytes) -> Callable:
     return receive
 
 
-def _extra_headers(path: str) -> list[tuple[bytes, bytes]]:
+def _extra_headers(path: str, hsts: bool = False) -> list[tuple[bytes, bytes]]:
     pairs = list(SECURITY_HEADERS)
+    if hsts:
+        pairs.append(HSTS)
     if not path.startswith("/static/"):
         pairs.append(("cache-control", "no-store"))
     return [(k.encode(), v.encode()) for k, v in pairs]
 
 
-def _with_headers(send: Callable, path: str, cookie: str | None = None) -> Callable:
-    """Adds the security headers, and `cookie` (a refreshed session cookie) when the response sets none."""
+def _with_headers(send: Callable, path: str, cookie: str | None = None, hsts: bool = False) -> Callable:
+    """Adds the security headers (with HSTS when `hsts`), and `cookie` (a refreshed session cookie) when the
+    response sets none."""
 
     async def wrapped(message: dict) -> None:
         if message["type"] == "http.response.start":
             present = {k.lower() for k, _ in message.get("headers", [])}
-            extra = [(k, v) for k, v in _extra_headers(path) if k not in present]
+            extra = [(k, v) for k, v in _extra_headers(path, hsts) if k not in present]
             if cookie is not None and b"set-cookie" not in present:
                 extra.append((b"set-cookie", cookie.encode("latin-1")))
             message = {**message, "headers": [*message.get("headers", []), *extra]}
@@ -410,23 +417,23 @@ def _with_headers(send: Callable, path: str, cookie: str | None = None) -> Calla
     return wrapped
 
 
-async def _unauthenticated(send: Callable, scope: dict, path: str) -> None:
+async def _unauthenticated(send: Callable, scope: dict, path: str, hsts: bool = False) -> None:
     """No valid session: a page (GET or HEAD outside /api/) goes to /login, anything else gets 401."""
     if scope["method"] in SAFE_METHODS and not path.startswith("/api/"):
         query = scope.get("query_string", b"").decode("latin-1")
         location = login_redirect(path, query)
-        headers = [(b"location", location.encode("latin-1")), (b"content-length", b"0"), *_extra_headers(path)]
+        headers = [(b"location", location.encode("latin-1")), (b"content-length", b"0"), *_extra_headers(path, hsts)]
         await send({"type": "http.response.start", "status": 303, "headers": headers})
         await send({"type": "http.response.body", "body": b""})
         return
-    await _refuse(send, path, 401, "Log in first")
+    await _refuse(send, path, 401, "Log in first", hsts=hsts)
 
 
-async def _refuse(send: Callable, path: str, status: int, message: str) -> None:
+async def _refuse(send: Callable, path: str, status: int, message: str, *, hsts: bool = False) -> None:
     if path.startswith("/api/"):
         body, ctype = json.dumps({"error": message}).encode(), b"application/json"
     else:
         body, ctype = (message + "\n").encode(), b"text/plain; charset=utf-8"
-    headers = [(b"content-type", ctype), (b"content-length", str(len(body)).encode()), *_extra_headers(path)]
+    headers = [(b"content-type", ctype), (b"content-length", str(len(body)).encode()), *_extra_headers(path, hsts)]
     await send({"type": "http.response.start", "status": status, "headers": headers})
     await send({"type": "http.response.body", "body": body})

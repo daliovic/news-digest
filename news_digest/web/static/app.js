@@ -243,14 +243,13 @@
     }).then(function () { busy(button, false); });
   }
 
-  // "Refresh list": the free model list of a provider block's saved settings fills the model select (or the
-  // datalist of the model field when the block has no list yet). Ids come from the server and are set as text and
-  // attribute values only. "Other model id" stays allowed. A provider that is not saved yet has no list here.
+  // "Refresh list": the free model list of a provider block's saved settings fills every model select that uses
+  // that list (`data-model-list`): the block's own select and, for Writing, the steps without their own provider.
+  // Ids come from the server and are set as text and attribute values only. "Other model id" stays allowed. A
+  // provider that is not saved yet has no list here.
   function fetchModels(button) {
     var section = button.getAttribute("data-fetch-models");
     var result = document.querySelector('[data-models-result="' + section + '"]');
-    var list = document.querySelector('[data-model-choices="' + section + '"]');
-    var select = document.querySelector('[data-model-select="' + section + '"]');
     var block = document.querySelector('[data-provider-block-fields="' + section + '"]');
     var chooser = document.querySelector('[data-provider-select="' + section + '"]');
     if (block && chooser && chooser.value !== block.getAttribute("data-file-provider")) {
@@ -265,26 +264,9 @@
     post("/api/providers/models", { section: section }).then(function (data) {
       if (!result) return;
       if (!data.ok) { result.className = "warn"; result.textContent = data.message; return; }
-      if (select) {
-        var current = select.value;
-        Array.prototype.slice.call(select.querySelectorAll("option[data-listed]")).forEach(function (o) { o.remove(); });
-        data.models.forEach(function (id) {
-          if (id === current && select.querySelector('option[value="' + CSS.escape(id) + '"]')) return;
-          var option = document.createElement("option");
-          option.value = id;
-          option.textContent = id;
-          option.setAttribute("data-listed", "");
-          if (id === current) option.selected = true;
-          select.appendChild(option);
-        });
-      } else if (list) {
-        while (list.firstChild) list.removeChild(list.firstChild);
-        data.models.forEach(function (id) {
-          var option = document.createElement("option");
-          option.value = id;
-          list.appendChild(option);
-        });
-      }
+      document.querySelectorAll('[data-model-list="' + section + '"]').forEach(function (select) {
+        fillModels(select, data.models);
+      });
       var text = data.listed
         ? data.models.length + " models from " + data.source + " (" + data.fetched_at + "), offered as choices."
         : data.source + " offered as choices: " + data.models.join(", ") + ". The CLI resolves them itself.";
@@ -300,6 +282,24 @@
     }).catch(function (err) {
       if (result) { result.className = "warn"; result.textContent = err.message; }
     }).then(function () { busy(button, false); });
+  }
+
+  // Puts the listed ids in a model select, after its first option and the saved model. The chosen value stays,
+  // also when the new list does not name it.
+  function fillModels(select, ids) {
+    var current = select.value;
+    var chosen = select.options[select.selectedIndex];
+    if (current && chosen && ids.indexOf(current) < 0) chosen.removeAttribute("data-listed");
+    select.querySelectorAll("option[data-listed]").forEach(function (o) { o.remove(); });
+    ids.forEach(function (id) {
+      if (id === current && select.querySelector('option[value="' + CSS.escape(id) + '"]')) return;
+      var option = document.createElement("option");
+      option.value = id;
+      option.textContent = id;
+      option.setAttribute("data-listed", "");
+      if (id === current) option.selected = true;
+      select.appendChild(option);
+    });
   }
 
   // Provider select of a settings card (spec section 3, "Providers"): show the fields of the chosen provider at
@@ -339,20 +339,10 @@
       if (other) model.value = "";
       else model.querySelectorAll("option").forEach(function (o) { o.selected = o.defaultSelected; });
     }
-    var input = block.querySelector("[data-model-input]");
-    if (input) input.value = other ? "" : input.defaultValue;
     // Models known without a call (the Claude Code aliases) are offered at once.
     var option = select.options[select.selectedIndex];
     var known = option && option.getAttribute("data-models");
-    var list = block.querySelector("[data-model-choices]");
-    if (known && input && list) {
-      while (list.firstChild) list.removeChild(list.firstChild);
-      known.split(" ").forEach(function (id) {
-        var o = document.createElement("option");
-        o.value = id;
-        list.appendChild(o);
-      });
-    } else if (known && model) {
+    if (known && model) {
       model.querySelectorAll("option[data-known]").forEach(function (o) { o.remove(); });
       known.split(" ").forEach(function (id) {
         var o = document.createElement("option");

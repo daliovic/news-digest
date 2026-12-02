@@ -452,6 +452,7 @@ def test_decide_only_pending(tmp_path):
 def test_estimate_claude_cli_is_the_budget_cap(tmp_path):
     est = estimate(finder_config(tmp_path, max_budget_usd=0.5).source_finder)
     assert (est.calls, est.tokens, est.cost_usd) == (2, None, 1.0)
+    assert (est.retry_calls, est.retry_tokens, est.retry_cost_usd) == (4, None, 2.0)
 
 
 def test_estimate_api_with_prices_and_searches(tmp_path):
@@ -469,6 +470,9 @@ def test_estimate_api_with_prices_and_searches(tmp_path):
     est = estimate(cfg.source_finder)
     assert est.tokens == 24_000 and est.searches == 10
     assert est.cost_usd == pytest.approx((20_000 * 3 + 4_000 * 15) / 1e6 + 0.1)
+    # with the provider retries: 4 calls, every number doubles
+    assert (est.retry_calls, est.retry_tokens, est.retry_searches) == (4, 48_000, 20)
+    assert est.retry_cost_usd == pytest.approx(2 * est.cost_usd)
 
 
 def test_estimate_openrouter_counts_every_turn_of_the_tool_loop(tmp_path):
@@ -536,11 +540,15 @@ def test_usage_beyond_the_worst_case_gives_a_warning(tmp_path):
     _done(events.append, finder, Usage(2722, 6115, 0.54297275, 37), {"proposed": 6, "refused": 2, "skipped": 0})
     warning, done = events
     assert warning["type"] == "warning" and "past the worst case" in warning["message"]
-    assert "37 web searches, more than the cap of 6" in warning["message"]
-    assert done["type"] == "done" and len(done["warnings"]) == 2  # 6115 output tokens are under 2 x 4 x 4000
-    assert any("cost 0.5430 USD" in w for w in done["warnings"])
-    over = overruns(estimate(finder), Usage(10, 40_000, None, 0), None, finder.text.max_output_tokens)
-    assert over == ["40000 output tokens, more than the limit of 32000"]
+    # the overrun check uses the bound with the provider retries (4 calls): 12 searches, 0.744 USD
+    assert "37 web searches, more than the cap of 12" in warning["message"]
+    # 6115 output tokens are under 4 x 4 x 4000, and 0.543 USD under the bound of 0.744 USD
+    assert done["type"] == "done" and len(done["warnings"]) == 1
+    over = overruns(estimate(finder), Usage(10, 70_000, 0.9, 0), 0.9, finder.text.max_output_tokens)
+    assert over == [
+        "70000 output tokens, more than the limit of 64000",
+        "cost 0.9000 USD, more than the worst case of 0.7440 USD",
+    ]
 
 
 def test_usage_within_the_worst_case_gives_no_warning(tmp_path):

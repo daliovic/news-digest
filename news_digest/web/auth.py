@@ -174,6 +174,17 @@ def client_ip(scope: dict, headers: dict[str, str], trusted: tuple[Network, ...]
     return peer
 
 
+def is_https(scope: dict, headers: dict[str, str], trusted: tuple[Network, ...]) -> bool:
+    """Did the browser use HTTPS? The request scheme is https, or the socket peer is a trusted proxy that sent
+    `X-Forwarded-Proto: https` (its first value when a chain of proxies sent several)."""
+    if scope.get("scheme") == "https":
+        return True
+    client = scope.get("client")
+    if not trusted or not client or not _in(str(client[0]), trusted):
+        return False
+    return headers.get("x-forwarded-proto", "").split(",", 1)[0].strip().lower() == "https"
+
+
 # --- gate --------------------------------------------------------------------------------------------------
 
 

@@ -391,3 +391,10 @@ def test_serve_tailscale_mode_starts_main_and_local_listeners_on_loopback(tmp_pa
     main, local = (c["app"].listener for c in configs)
     assert main.require_login and MAGIC in main.hosts
     assert not local.require_login and local.hosts == {"127.0.0.1:8791", "localhost:8791"}
+
+
+def test_tailscale_mode_never_sends_hsts():
+    main, local = tailscale_listeners(serve_hosts=(MAGIC,))
+    r = echo_client(main, f"https://{MAGIC}").get("/api/echo", headers={"Tailscale-User-Login": "me@example.com"})
+    assert r.status_code == 200 and "strict-transport-security" not in r.headers
+    assert "strict-transport-security" not in echo_client(local).get("/api/echo").headers

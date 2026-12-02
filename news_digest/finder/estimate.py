@@ -1,18 +1,21 @@
 """The worst case of one source finder job, shown before it starts (spec section 10). Local: no network call.
 
-A job makes at most MAX_ATTEMPTS calls (the first try and one retry). `claude_cli` stops each call at
-`max_budget_usd`, a real cap. The API methods have no spend cap: their worst case is the configured token limits
-(search results come back as input tokens, which the provider does not cap at `max_input_tokens`), priced with
-`[source_finder.prices]` when they belong to its model, plus `search_max_uses` searches per call at
-`search_price_usd` when it is set (`openai_compat` without it: Exa's price, 0.007 USD plus 0.001 USD per result
-above 10). `openai_compat` (OpenRouter) runs a tool loop inside one call: up to
+A job usually makes at most MAX_ATTEMPTS calls (the first try and one retry for invalid output). The retries of a
+provider error (HTTP 429, 5xx) raise that to MAX_CALLS: the `retry_*` fields. Those failed calls are usually not
+billed, but one may be (a `claude` run that fails after its turns, a paused search whose continuation fails, a
+connection reset while reading the answer), so the retry bound counts them in full and the overrun check uses it.
+`claude_cli` stops each call at `max_budget_usd`, a real cap. The API methods have no spend cap: their worst case
+is the configured token limits (search results come back as input tokens, which the provider does not cap at
+`max_input_tokens`), priced with `[source_finder.prices]` when they belong to its model, plus `search_max_uses`
+searches per call at `search_price_usd` when it is set (`openai_compat` without it: Exa's price, 0.007 USD plus
+0.001 USD per result above 10). `openai_compat` (OpenRouter) runs a tool loop inside one call: up to
 `search_max_uses` + 1 model turns, each with its own input and output, so its token limits count once per turn.
 """
 
 from dataclasses import dataclass
 
 from news_digest.config import SourceFinderConfig
-from news_digest.textgen.base import MAX_ATTEMPTS, Usage
+from news_digest.textgen.base import MAX_ATTEMPTS, MAX_CALLS, Usage
 from news_digest.textgen.openai_compat import exa_search_price, model_turns
 
 
@@ -27,6 +30,23 @@ class FinderEstimate:
     cost_usd: float | None  # None when it cannot be computed
     notes: tuple[str, ...] = ()
 
+    # The same with the retries of a provider error: every number scales with the calls.
+    @property
+    def retry_calls(self) -> int:
+        return MAX_CALLS
+
+    @property
+    def retry_tokens(self) -> int | None:
+        return None if self.tokens is None else self.tokens * MAX_CALLS // self.calls
+
+    @property
+    def retry_searches(self) -> int:
+        return self.searches * MAX_CALLS // self.calls
+
+    @property
+    def retry_cost_usd(self) -> float | None:
+        return None if self.cost_usd is None else self.cost_usd * MAX_CALLS / self.calls
+
     def as_dict(self) -> dict:
         return {
             "method": self.method,
@@ -36,6 +56,10 @@ class FinderEstimate:
             "tokens": self.tokens,
             "searches": self.searches,
             "cost_usd": self.cost_usd,
+            "retry_calls": self.retry_calls,
+            "retry_tokens": self.retry_tokens,
+            "retry_searches": self.retry_searches,
+            "retry_cost_usd": self.retry_cost_usd,
             "notes": list(self.notes),
         }
 
@@ -95,15 +119,17 @@ def search_price_of(finder: SourceFinderConfig) -> float | None:
 
 
 def overruns(est: FinderEstimate, usage: Usage, cost_usd: float | None, max_output_tokens: int) -> list[str]:
-    """What the job really used beyond the worst case it showed: one line per overrun (empty when none). The
-    provider should make these impossible; a line here means the worst case was not a real limit."""
+    """What the job really used beyond the worst case it showed, with the provider retries (the `retry_*` bound):
+    one line per overrun (empty when none). The provider should make these impossible; a line here means the worst
+    case was not a real limit."""
     lines = []
-    if usage.web_searches > est.searches:
-        lines.append(f"{usage.web_searches} web searches, more than the cap of {est.searches}")
+    if usage.web_searches > est.retry_searches:
+        lines.append(f"{usage.web_searches} web searches, more than the cap of {est.retry_searches}")
     if est.tokens is not None:
-        out_cap = est.calls * est.turns_per_call * max_output_tokens
+        out_cap = est.retry_calls * est.turns_per_call * max_output_tokens
         if usage.output_tokens > out_cap:
             lines.append(f"{usage.output_tokens} output tokens, more than the limit of {out_cap}")
-    if cost_usd is not None and est.cost_usd is not None and cost_usd > est.cost_usd:
-        lines.append(f"cost {cost_usd:.4f} USD, more than the worst case of {est.cost_usd:.4f} USD")
+    worst = est.retry_cost_usd
+    if cost_usd is not None and worst is not None and cost_usd > worst:
+        lines.append(f"cost {cost_usd:.4f} USD, more than the worst case of {worst:.4f} USD")
     return lines

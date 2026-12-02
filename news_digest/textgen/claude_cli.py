@@ -337,15 +337,20 @@ class _Call:
         if result.get("is_error") or subtype.startswith("error"):
             if _has_hint(message, AUTH_HINTS):
                 raise AuthError(f"{task}: Claude Code is not logged in (run `claude auth login`)")
+            # The run may have spent turns before it failed: the error carries their usage (and cost).
             if subtype == "error_max_budget_usd":
-                raise ProviderError(
+                error = ProviderError(
                     f"{task}: the call reached the budget cap of {self.request.cfg.max_budget_usd:g} USD",
                     retryable=False,
                 )
+                error.usage = usage
+                raise error
             if subtype != "error_max_turns":
                 limited = _has_hint(message, LIMIT_HINTS)
                 shown = _short(message or self._stderr_tail() or subtype or "unknown error")
-                raise ProviderError(f"{task}: claude failed: {shown}", retryable=not limited)
+                error = ProviderError(f"{task}: claude failed: {shown}", retryable=not limited)
+                error.usage = usage
+                raise error
         output = result.get("structured_output")
         if output is None:
             # No structured answer (the model wrote text, or ran out of turns). Hand the text to generate(),

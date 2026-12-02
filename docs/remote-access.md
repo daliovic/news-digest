@@ -67,6 +67,9 @@ Point the reverse proxy at `127.0.0.1:8765` with HTTPS, and keep the `Host` head
 page then needs a login, except `/login`, `/healthz` (answers `ok`, for a health check), the web app manifest
 (`/manifest.webmanifest`) and the static files.
 
+- Over HTTPS the app sends `Strict-Transport-Security: max-age=31536000`, so browsers use HTTPS only for a year.
+  Behind a proxy it knows the request was HTTPS from `X-Forwarded-Proto`, read only from a proxy in
+  `trusted_proxies`. Plain HTTP never gets it.
 - Sessions last 30 days and are extended while you use them. The Account page changes the password and signs out
   the other sessions.
 - After 5 failed logins in 15 minutes from one address or for one email, the login waits for a while (up to 15

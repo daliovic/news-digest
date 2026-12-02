@@ -62,38 +62,29 @@
   {% elif f.widget == "textarea" %}
   <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
   {% else %}
-  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if f.key == "model" %} list="models-{{ section.id|replace('.', '-') }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
+  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}" {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
   {% endif %}
   {{ field_error(name, fid) }}
   {% if f.help %}<span class="help">{{ f.help }}</span>{% endif %}
   {% if ph and f.widget not in ("select", "saved", "model") and f.kind != "lines" %}<span class="help" data-default>{{ section.empty_label }}: {{ ph }}</span>{% endif %}
-  {% if f.key == "model" and f.widget != "model" %}
-  <datalist id="models-{{ section.id|replace('.', '-') }}" data-model-choices="{{ section.id }}">{% for m in providers.model_choices.get(section.id, ()) %}<option value="{{ m }}">{% endfor %}</datalist>
-  <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
-  <span class="help" data-models-result="{{ section.id }}" role="status">{% if providers.model_choices.get(section.id) %}{{ providers.model_choices[section.id]|length }} models offered as choices.{% else %}Lists the models of the saved settings. Free: no model call.{% endif %}</span></span>
-  {% endif %}
   {% if providers.model_notes.get(name) %}<span class="warn" data-model-note="{{ name }}">{{ icon("circle-alert", "icon-sm") }}{{ providers.model_notes[name] }}</span>{% endif %}
   {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
 </div>
 {%- endmacro %}
-{#- The model of a block (F12): a select filled from the provider's list (Claude Code: its aliases), with "Choose a
-    model" first and an "Other model id" field that wins when filled; without a list, the text field alone.
-    "Refresh list" asks the provider for its free list (JS). A provider that is not saved yet has no list: its
-    model is typed (or picked after a save). -#}
+{#- The model of a block (F12): always a select, with "Choose a model" first, the saved model selected, then the
+    provider's list when it was fetched in the last minutes (Claude Code: its aliases), and an "Other model id"
+    field that wins when filled. Without JS the saved model is sent as it is. "Refresh list" asks the provider for
+    its free list (JS) and fills the select; the Writing list also fills the steps that use the Writing provider.
+    A provider that is not saved yet has no list: its model goes in "Other model id" (or is picked after a save). -#}
 {% macro model_field(section, f, name, fid, value) -%}
-{% set choices = providers.model_choices.get(section.id, ()) %}{% set sid = section.id|replace(".", "-") %}
-{% if choices %}
-<select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ section.id }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
+{% set choices = providers.model_choices.get(section.id, ()) %}
+<select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ section.id }}" data-model-list="{{ section.id }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
   <option value="">Choose a model</option>
   {% if value and value not in choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
   {% for m in choices %}<option value="{{ m }}" data-listed{% if m == value %} selected{% endif %}>{{ m }}</option>{% endfor %}
 </select>
 <label class="help" for="{{ fid }}-other">Other model id</label>
 <input class="input mono" id="{{ fid }}-other" name="model_other.{{ section.id }}" type="text" value="" spellcheck="false" autocomplete="off" placeholder="An id that is not in the list"{% if providers.read_only %} disabled{% endif %}>
-{% else %}
-<input class="input mono" id="{{ fid }}" name="{{ name }}" value="{{ value }}" type="text" spellcheck="false" autocomplete="off" placeholder="Choose or type a model id" list="models-{{ sid }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %} data-model-input="{{ section.id }}">
-<datalist id="models-{{ sid }}" data-model-choices="{{ section.id }}"></datalist>
-{% endif %}
 <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
 {%- set other_text = "Type the model id from the provider's page, or save and then refresh the list." %}
 {%- set known_text = "The Claude Code aliases. The CLI picks the newest model of each." %}
@@ -155,8 +146,8 @@
 {{ prices_fold(job, ns.prices) }}
 {%- endmacro %}
 {#- Different model per step (F14), Writing only: one row per step with "Same as above" or a model of the same
-    list (the field is the step's `model`). Another provider or server for one step stays possible, folded below
-    with the other fields of the step's table. -#}
+    list (the field is the step's `model`), always a select like the Writing model. Another provider or server for
+    one step stays possible, folded below with the other fields of the step's table. -#}
 {% macro step_models(tasks) -%}
 {% set ns = namespace(set=[]) %}{% for t in tasks %}{% if providers["values"].get(t.id ~ ".model", "").strip() %}{% set ns.set = ns.set + [providers.step_names[t.id]] %}{% endif %}{% endfor %}
 <details class="card-pad disclosure provider-fields" data-steps{% if ns.set or providers.open|select("in", tasks|map(attribute="id")|list)|list %} open{% endif %}>
@@ -165,17 +156,12 @@
   {% for t in tasks %}{% set name = t.id ~ ".model" %}{% set fid = "p-" ~ name|replace(".", "-") %}{% set value = providers["values"].get(name, "") %}{% set choices = providers.step_choices.get(t.id, ()) %}
     <div class="field step" data-step="{{ t.id }}">
       <label for="{{ fid }}">{{ providers.step_names[t.id] }}</label>
-      {% if choices %}
-      <select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ t.id }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
+      <select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ t.id }}" data-model-list="{{ t.id if t.id in providers.own_provider_steps else 'text' }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
         <option value="">Same as above</option>
         {% if value and value not in choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
         {% for m in choices %}<option value="{{ m }}" data-listed{% if m == value %} selected{% endif %}>{{ m }}</option>{% endfor %}
       </select>
       <input class="input mono" id="{{ fid }}-other" name="model_other.{{ t.id }}" type="text" value="" spellcheck="false" autocomplete="off" placeholder="Other model id" aria-label="Other model id for {{ providers.step_names[t.id] }}"{% if providers.read_only %} disabled{% endif %}>
-      {% else %}
-      <input class="input mono" id="{{ fid }}" name="{{ name }}" value="{{ value }}" type="text" spellcheck="false" autocomplete="off" placeholder="Same as above" list="models-{{ t.id|replace('.', '-') }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
-      <datalist id="models-{{ t.id|replace('.', '-') }}" data-model-choices="{{ t.id }}"></datalist>
-      {% endif %}
       {{ field_error(name, fid) }}
       {% if t.id in providers.own_provider_steps %}<span class="help" data-own-provider>Uses its own provider or server (below).</span>
       <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ t.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>

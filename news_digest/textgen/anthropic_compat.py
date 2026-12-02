@@ -28,6 +28,7 @@ from news_digest.textgen.base import (
     ConfigError,
     OnEvent,
     ProviderError,
+    TextGenError,
     Usage,
     priced,
 )
@@ -118,35 +119,40 @@ class AnthropicCompat:
         raise_for_status(response, where, redact, hint)
         data = parse_json(response, where, redact)
         raw_usage = _usage(data)
-        continues = 0
-        while request.web_search is not None and isinstance(data, dict) and data.get("stop_reason") == "pause_turn":
-            # A long search turn was paused: send the assistant content back as is to let it go on.
-            if continues >= MAX_CONTINUES:
-                raise ProviderError(f"{where}: the search was still paused after {MAX_CONTINUES} continuations",
-                                    retryable=False)  # fmt: skip
-            left = request.web_search.max_uses - raw_usage.web_searches
-            if left <= 0:
-                raise ProviderError(f"{where}: the search was paused after using all {request.web_search.max_uses} "
-                                    "searches (search_max_uses)", retryable=False)  # fmt: skip
-            continues += 1
-            on_event({"type": "detail", "task": request.task, "detail": f"search paused, continuing ({continues})"})
-            # The continuation may use only the searches left of this call's budget.
-            tools = [{**body["tools"][0], "max_uses": left}]
-            messages = [*body["messages"], {"role": "assistant", "content": data.get("content")}]
-            body = {**body, "tools": tools, "messages": messages}
-            response = self.transport.request(
-                "POST",
-                f"{base}/v1/messages",
-                _headers(key, with_body=True),
-                json_body(body),
-                cfg.timeout_s,
-                cancel,
-                redact,
-            )
-            raise_for_status(response, where, redact, hint)
-            data = parse_json(response, where, redact)
-            raw_usage = raw_usage + _usage(data)
-        text, stop = _answer_text(data, where, cfg.max_output_tokens)
+        try:  # every request below was billed: a later error still carries what they used
+            continues = 0
+            while request.web_search is not None and isinstance(data, dict) and data.get("stop_reason") == "pause_turn":
+                # A long search turn was paused: send the assistant content back as is to let it go on.
+                if continues >= MAX_CONTINUES:
+                    message = f"{where}: the search was still paused after {MAX_CONTINUES} continuations"
+                    raise ProviderError(message, retryable=False)
+                left = request.web_search.max_uses - raw_usage.web_searches
+                if left <= 0:
+                    uses = request.web_search.max_uses
+                    message = f"{where}: the search was paused after using all {uses} searches (search_max_uses)"
+                    raise ProviderError(message, retryable=False)
+                continues += 1
+                on_event({"type": "detail", "task": request.task, "detail": f"search paused, continuing ({continues})"})
+                # The continuation may use only the searches left of this call's budget.
+                tools = [{**body["tools"][0], "max_uses": left}]
+                messages = [*body["messages"], {"role": "assistant", "content": data.get("content")}]
+                body = {**body, "tools": tools, "messages": messages}
+                response = self.transport.request(
+                    "POST",
+                    f"{base}/v1/messages",
+                    _headers(key, with_body=True),
+                    json_body(body),
+                    cfg.timeout_s,
+                    cancel,
+                    redact,
+                )
+                raise_for_status(response, where, redact, hint)
+                data = parse_json(response, where, redact)
+                raw_usage = raw_usage + _usage(data)
+            text, stop = _answer_text(data, where, cfg.max_output_tokens)
+        except TextGenError as e:
+            e.usage = priced(raw_usage, cfg) + e.usage
+            raise
         usage = priced(raw_usage, cfg)
         model = answered_model(data, redact)
         warning = stop_warning(request.task, stop, cfg.max_output_tokens, "max_tokens", ("end_turn", None))

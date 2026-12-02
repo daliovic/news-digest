@@ -585,3 +585,47 @@ def test_parallel_bad_confirms_are_limited_after_five(logged_in):
     assert statuses.count(400) == 5 and statuses.count(429) == 25, statuses
     body = f"token={token}&current=wrong+password%21&new=a+new+password+1&again=a+new+password+1"
     assert set(_parallel(client.app, "/account/password", body, cookie, count=3)) == {429}
+
+
+# --- Strict-Transport-Security --------------------------------------------------------------------------------
+
+
+def test_hsts_only_in_login_mode_over_https(tmp_path):
+    https, _, _ = login_site(tmp_path)
+    for path in ("/login", "/healthz", "/"):  # public, health and a redirect to /login
+        r = https.get(path, follow_redirects=False)
+        assert r.headers["strict-transport-security"] == "max-age=31536000"
+    assert https.get("/", headers={"Host": "evil.example"}).headers["strict-transport-security"]  # a refusal too
+    plain = TestClient(https.app, base_url="http://news.example.com")
+    assert "strict-transport-security" not in plain.get("/login").headers
+
+
+def test_hsts_from_a_trusted_proxy_with_x_forwarded_proto(tmp_path):
+    """Behind a proxy the app sees plain HTTP: only a trusted proxy's X-Forwarded-Proto says the browser used
+    HTTPS. The test client's peer is "testclient", so a peer address is set by a small wrapper."""
+    app = login_site(tmp_path, trusted_proxies=["10.0.0.0/8"])[0].app
+
+    def from_peer(peer):
+        async def wrapped(scope, receive, send):
+            if scope["type"] == "http":
+                scope = {**scope, "client": (peer, 1234)}
+            await app(scope, receive, send)
+
+        return TestClient(wrapped, base_url="http://news.example.com")
+
+    https = {"X-Forwarded-Proto": "https"}
+    assert from_peer("10.0.0.5").get("/login", headers=https).headers["strict-transport-security"]
+    assert "strict-transport-security" not in from_peer("10.0.0.5").get("/login").headers
+    assert "strict-transport-security" not in from_peer("203.0.113.9").get("/login", headers=https).headers
+    assert (
+        "strict-transport-security"
+        not in from_peer("10.0.0.5").get("/login", headers={"X-Forwarded-Proto": "http"}).headers
+    )
+
+
+def test_no_hsts_outside_login_mode(tmp_path):
+    from tests.web_data import make_config, make_data_dir
+
+    [(_, app)] = web_app.listener_apps(make_config(make_data_dir(tmp_path)), TOKEN)
+    r = TestClient(app, base_url="https://127.0.0.1:8790").get("/healthz")
+    assert r.status_code == 200 and "strict-transport-security" not in r.headers

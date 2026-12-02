@@ -431,6 +431,18 @@ def test_status_mapping(status, error, retryable):
         assert info.value.retryable is retryable
 
 
+def test_429_carries_its_status_and_retry_after():
+    response = HttpResponse(429, b'{"error": {"message": "slow down"}}', {"retry-after": " 12 "})
+    with pytest.raises(ProviderError) as info:
+        raise_for_status(response, "t", Redactor(None))
+    assert (info.value.retryable, info.value.status, info.value.retry_after_s) == (True, 429, 12.0)
+    assert str(info.value).endswith("(retry after 12 s)")
+    dated = HttpResponse(429, b"{}", {"retry-after": "Wed, 02 Dec 2026 10:00:00 GMT"})
+    with pytest.raises(ProviderError) as info:  # an HTTP date is not read
+        raise_for_status(dated, "t", Redactor(None))
+    assert info.value.retry_after_s is None
+
+
 @pytest.mark.parametrize("status", [200, 401, 502])
 def test_key_across_the_old_cut_is_redacted(status):
     # The key starts at byte 290, so a cut at 200 or 300 bytes before redaction would keep its first part.

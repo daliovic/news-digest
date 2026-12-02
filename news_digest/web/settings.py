@@ -26,7 +26,7 @@ from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
 from news_digest.store.source_failures import Failing
-from news_digest.textgen.base import MAX_ATTEMPTS
+from news_digest.textgen.base import MAX_ATTEMPTS, MAX_CALLS
 
 MAX_PROFILE_CHARS = 100_000
 MAX_SOURCES_CHARS = 1_000_000
@@ -383,29 +383,36 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
-    task's `max_input_tokens` plus `max_output_tokens`. With prices for the model of each task (prices belong to
-    the model of the table that sets them) the line is money; without, tokens and a hint to set prices. The form
-    has prices for the Writing model only: a step with its own model gets its prices in the config file
-    (`[text.tasks.<task>.prices]`), and the hint names that table.
+    A run has two text tasks (shortlist and digest). The usual worst case is MAX_ATTEMPTS calls per task (one retry
+    for invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds
+    the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed,
+    but one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
+    bound counts them in full. With prices for the model of each task (prices belong to the model of the table that
+    sets them) the line is money; without, tokens and a hint to set prices. The form has prices for the Writing model
+    only: a step with its own model gets its prices in the config file (`[text.tasks.<task>.prices]`), and the hint
+    names that table.
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
     tokens, cost, hints = 0, 0.0, []
     for task in ("shortlist", "digest"):
         t = cfg.text_for(task)
-        tokens_in, tokens_out = MAX_ATTEMPTS * t.max_input_tokens, MAX_ATTEMPTS * t.max_output_tokens
-        tokens += tokens_in + tokens_out
+        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
         if t.prices is not None and t.prices.model == t.model:
-            cost += (tokens_in * t.prices.input + tokens_out * t.prices.output) / 1_000_000
+            cost += MAX_ATTEMPTS * (t.max_input_tokens * t.prices.input + t.max_output_tokens * t.prices.output) / 1e6
         elif t.model == cfg.text.model:
             hints.append("set prices")
         else:
             hints.append(f"set [text.tasks.{task}.prices] in the config file")
-    calls = 2 * MAX_ATTEMPTS
+    calls, bound_calls = 2 * MAX_ATTEMPTS, 2 * MAX_CALLS
+    retries = "if the provider fails and the retries run"
     if not hints:
-        return f"about ${cost:.2f} ({calls} calls, {tokens:,} tokens)"
-    return f"{calls} calls, {tokens:,} tokens ({' and '.join(dict.fromkeys(hints))} to see the cost)"
+        bound = cost * MAX_CALLS / MAX_ATTEMPTS
+        return (
+            f"about ${cost:.2f} ({calls} calls, {tokens:,} tokens); up to ${bound:.2f} ({bound_calls} calls) {retries}"
+        )
+    hint = " and ".join(dict.fromkeys(hints))
+    return f"{calls} calls, {tokens:,} tokens ({hint} to see the cost); up to {bound_calls} calls {retries}"
 
 
 def checked_at(tz: Any) -> str:
