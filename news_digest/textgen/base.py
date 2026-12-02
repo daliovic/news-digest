@@ -1,10 +1,11 @@
 """The text generation interface: generate(), TextResult and errors (architecture 3.5).
 
 `generate()` is shared by every text method. It builds the prompt of a task, calls the adapter, parses and
-validates the JSON answer, and retries once with the list of errors. A retryable provider error (HTTP 429, 5xx, a
-network error) is retried too, at most PROVIDER_RETRIES times per task, after a wait (the Retry-After of the
-answer when given, capped at RETRY_WAIT_MAX_S). An adapter only turns (system prompt, user input, JSON schema)
-into text plus usage.
+validates the JSON answer, and retries once with the list of errors. A retryable provider error (a rate limit (HTTP
+429), a busy or failing server (408, 409, 425, 5xx), a network error, or a failed `claude` run) is retried too, at
+most PROVIDER_RETRIES times per task, after a wait (the Retry-After of the answer when given, capped at
+RETRY_WAIT_MAX_S). An error carries the usage of a failed call the provider may have billed; generate() adds it
+to the task's usage. An adapter only turns (system prompt, user input, JSON schema) into text plus usage.
 
 Files written in the run folder (spec 4.1), when `run_dir` is given:
 - `inputs/<task>.json`: the exact system prompt and the user input of every attempt (no secrets).

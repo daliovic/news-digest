@@ -365,15 +365,19 @@ that cost is approximate: cache writes cost more and cache reads less than input
 [text.prices])". `claude_cli` keeps the cost it reports. Prices checked over 60 days ago give a run warning. The
 "Test" checks are `check_connection(cfg)` in each module: they never call a model and wait at most 30 seconds.
 
-A retryable provider error (HTTP 429, 5xx, a network error, a `claude` exit with no result) is retried with the
-same input, at most 2 times per task, after a wait: the `Retry-After` of the answer when given, else 5 s then
+A retryable provider error (a rate limit (HTTP 429), a busy or failing server (408, 409, 425, 5xx), a network
+error, or a failed `claude` run) is retried with the same input, at most 2 times per task, after a wait: the `Retry-After` of the answer when given, else 5 s then
 15 s, never more than 60 s. The wait stops at once when the job is cancelled, and each retry is a warning line in
 the job log. When the retries run out on an HTTP 429 from a model id ending in `:free`, the error adds a hint:
 free models are rate limited upstream, so try again later or pick a paid model.
 
-API methods have no spend cap like `--max-budget-usd`. The worst case per run is 2 tasks of at most 4 calls each
-(1 retry for invalid output and 2 provider retries), times `max_input_tokens` and `max_output_tokens`; the
-settings page shows that number.
+A failed call can still have been billed (a `claude` run that fails after its turns, a paused search whose
+continuation fails): the adapter puts that usage on the error, and `generate()` adds it to the task's usage.
+
+API methods have no spend cap like `--max-budget-usd`. The usual worst case per run is 2 tasks of at most 2 calls
+each (1 retry for invalid output), times `max_input_tokens` and `max_output_tokens`. The provider retries raise
+the bound to 4 calls per task; those failed calls are usually not billed but may be, so the settings page shows
+both: "about $0.30 (4 calls, 432,000 tokens); up to $0.59 (8 calls) if the provider fails and the retries run".
 
 ### 3.6 Radio pipeline
 

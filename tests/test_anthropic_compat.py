@@ -223,6 +223,25 @@ def test_pause_turn_stops_after_the_limit():
     assert len(transport.sent) == 4
 
 
+def test_a_failed_continuation_keeps_the_usage_of_the_billed_requests():
+    """The first request was billed; the continuation then fails with a 503. The error carries the first usage,
+    priced with [text.prices] when they belong to the model."""
+    failed = HttpResponse(503, b'{"error": {"message": "overloaded"}}', {})
+    transport = FakeTransport([answer(SEARCH_BLOCKS, stop="pause_turn"), failed])
+    request = search_request(text_cfg("anthropic_compat", prices=prices_for("test-model", 1.0, 5.0)))
+    with pytest.raises(ProviderError, match="HTTP 503") as info:
+        AnthropicCompat(transport, ENV).complete(request, lambda e: None, threading.Event())
+    assert info.value.retryable is True
+    assert info.value.usage == Usage(500, 50, pytest.approx((500 * 1.0 + 50 * 5.0) / 1e6), 1)
+
+
+def test_pause_limit_error_keeps_the_usage():
+    transport = FakeTransport([answer(SEARCH_BLOCKS, stop="pause_turn") for _ in range(4)])
+    with pytest.raises(ProviderError, match="still paused") as info:
+        AnthropicCompat(transport, ENV).complete(search_request(), lambda e: None, threading.Event())
+    assert (info.value.usage.input_tokens, info.value.usage.output_tokens) == (2000, 200)
+
+
 def test_without_web_search_pause_turn_is_not_continued():
     transport = FakeTransport([answer([{"type": "text", "text": ANSWER}], stop="pause_turn")])
     AnthropicCompat(transport, ENV).complete(adapter_request(text_cfg("anthropic_compat")), lambda e: None,

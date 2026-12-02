@@ -451,7 +451,8 @@ def test_decide_only_pending(tmp_path):
 
 def test_estimate_claude_cli_is_the_budget_cap(tmp_path):
     est = estimate(finder_config(tmp_path, max_budget_usd=0.5).source_finder)
-    assert (est.calls, est.tokens, est.cost_usd) == (4, None, 2.0)
+    assert (est.calls, est.tokens, est.cost_usd) == (2, None, 1.0)
+    assert (est.retry_calls, est.retry_tokens, est.retry_cost_usd) == (4, None, 2.0)
 
 
 def test_estimate_api_with_prices_and_searches(tmp_path):
@@ -467,8 +468,11 @@ def test_estimate_api_with_prices_and_searches(tmp_path):
         prices={"checked": "2026-11-30", "input": 3.0, "output": 15.0},
     )
     est = estimate(cfg.source_finder)
-    assert est.tokens == 48_000 and est.searches == 20
-    assert est.cost_usd == pytest.approx((40_000 * 3 + 8_000 * 15) / 1e6 + 0.2)
+    assert est.tokens == 24_000 and est.searches == 10
+    assert est.cost_usd == pytest.approx((20_000 * 3 + 4_000 * 15) / 1e6 + 0.1)
+    # with the provider retries: 4 calls, every number doubles
+    assert (est.retry_calls, est.retry_tokens, est.retry_searches) == (4, 48_000, 20)
+    assert est.retry_cost_usd == pytest.approx(2 * est.cost_usd)
 
 
 def test_estimate_openrouter_counts_every_turn_of_the_tool_loop(tmp_path):
@@ -487,9 +491,9 @@ def test_estimate_openrouter_counts_every_turn_of_the_tool_loop(tmp_path):
         prices={"checked": "2026-11-30", "input": 0.825, "output": 4.125},
     )
     est = estimate(cfg.source_finder)
-    assert (est.calls, est.turns_per_call, est.searches) == (4, 4, 12)
-    assert est.tokens == 4 * 4 * (30_000 + 4_000)
-    assert est.cost_usd == pytest.approx((480_000 * 0.825 + 64_000 * 4.125) / 1e6 + 12 * 0.007)
+    assert (est.calls, est.turns_per_call, est.searches) == (2, 4, 6)
+    assert est.tokens == 2 * 4 * (30_000 + 4_000)
+    assert est.cost_usd == pytest.approx((240_000 * 0.825 + 32_000 * 4.125) / 1e6 + 6 * 0.007)
     assert any("4 model turns" in n and "reasoning" in n for n in est.notes)
     assert est.as_dict()["turns_per_call"] == 4
 
@@ -519,7 +523,7 @@ def test_openrouter_search_price_is_exa_when_not_set(tmp_path, results, price):
     finder = job3_config(tmp_path, search_max_results=results)
     assert search_price_of(finder) == pytest.approx(price)
     est = estimate(finder)
-    assert est.cost_usd == pytest.approx((480_000 * 0.825 + 64_000 * 4.125) / 1e6 + 12 * price)
+    assert est.cost_usd == pytest.approx((240_000 * 0.825 + 32_000 * 4.125) / 1e6 + 6 * price)
     assert not any("search_price_usd" in n for n in est.notes)
 
 
@@ -536,8 +540,9 @@ def test_usage_beyond_the_worst_case_gives_a_warning(tmp_path):
     _done(events.append, finder, Usage(2722, 6115, 0.54297275, 37), {"proposed": 6, "refused": 2, "skipped": 0})
     warning, done = events
     assert warning["type"] == "warning" and "past the worst case" in warning["message"]
+    # the overrun check uses the bound with the provider retries (4 calls): 12 searches, 0.744 USD
     assert "37 web searches, more than the cap of 12" in warning["message"]
-    # 6115 output tokens are under 4 x 4 x 4000, and 0.543 USD under the worst case of 0.744 USD
+    # 6115 output tokens are under 4 x 4 x 4000, and 0.543 USD under the bound of 0.744 USD
     assert done["type"] == "done" and len(done["warnings"]) == 1
     over = overruns(estimate(finder), Usage(10, 70_000, 0.9, 0), 0.9, finder.text.max_output_tokens)
     assert over == [

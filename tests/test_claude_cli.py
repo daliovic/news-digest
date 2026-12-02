@@ -234,6 +234,7 @@ def test_budget_cap_is_not_retryable(cfg, log, monkeypatch):
     with pytest.raises(ProviderError, match=r"budget cap of 0\.25 USD") as info:
         complete(cfg)
     assert info.value.retryable is False
+    assert info.value.usage == Usage(125, 40, 0.0123)  # the turns before the cap were billed
 
 
 def test_api_error_is_retryable(cfg, log, monkeypatch):
@@ -241,6 +242,18 @@ def test_api_error_is_retryable(cfg, log, monkeypatch):
     with pytest.raises(ProviderError, match="529 Overloaded") as info:
         complete(cfg)
     assert info.value.retryable is True
+    assert info.value.usage == Usage(125, 40, 0.0123)
+
+
+def test_retried_failed_runs_count_their_usage(cfg, log, monkeypatch):
+    """Each failed run was billed: the task's usage holds all 3 (the first try and 2 provider retries)."""
+    from news_digest.textgen import base
+
+    mode(monkeypatch, "api_error")
+    monkeypatch.setattr(base, "_wait_before_retry", lambda cancel, seconds: False)
+    with pytest.raises(ProviderError) as info:
+        generate(TOY, {}, cfg, lambda e: None, threading.Event(), adapter=ClaudeCli())
+    assert info.value.usage == Usage(375, 120, pytest.approx(0.0369))
 
 
 def test_usage_limit_is_not_retryable(cfg, log, monkeypatch):
