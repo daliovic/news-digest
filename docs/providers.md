@@ -47,6 +47,8 @@ OpenAI- or Anthropic-compatible server. It sets the method and the server URL (a
 servers, structured answers off), and shows only the fields that provider needs. The rest (Run page choices,
 timeout, token limits, structured answers, key file and key variable) is under **Advanced**. Without JavaScript,
 press **Apply** next to the choice to see the fields of the new provider; nothing is saved until **Save**.
+**Test these settings** (inside the form) checks what is in the form before you save, with a key you just pasted:
+the key is used once and not saved. It is free: no model call.
 
 Changing the provider clears the model, because model ids differ between providers: the save asks for a model
 of the new provider. Type its id (from the provider's page), save, then use **Refresh list** to pick from the

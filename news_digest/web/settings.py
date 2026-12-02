@@ -319,6 +319,12 @@ class ProviderChecks:
         self.tts_http = tts_http
         self.environ = environ
 
+    def with_config(self, cfg: Config) -> "ProviderChecks":
+        """The same checks (and test fakes) on another config: the values of a form, for "Test before save"."""
+        return ProviderChecks(
+            cfg, claude=self.claude, text_transport=self.text_transport, tts_http=self.tts_http, environ=self.environ
+        )
+
     def run(self, kind: str) -> ProviderResult:
         """`kind`: text, tts, tts_fallback or source_finder (the free text check, on `[source_finder]`)."""
         checks: dict[str, Callable[[], ProviderResult]] = {

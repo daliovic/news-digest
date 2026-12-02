@@ -87,7 +87,9 @@ server.
   for a step that kept a model of the old one); the old key source is dropped on another server. The model is a
   select from the provider's free list ("Refresh list", Claude Code aliases without a call) with an "Other model
   id" field, and it is always one of the Run page choices. Without JavaScript, "Apply" shows the fields of the
-  chosen provider. A save is checked with
+  chosen provider. "Test these settings" inside each form checks the values in the form before Save (free, no
+  model call), with the same rules as a save: a typed key is used once in memory and never saved, logged or
+  sent back, and a saved key goes only to its own server. A save is checked with
   the config rules, keeps the comments of `config.toml` and the last 5 backups, and takes effect without a
   restart.
 - Saved keys: a write-only API key field on each provider block and on `/setup`. A typed key is saved encrypted

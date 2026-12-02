@@ -320,7 +320,14 @@
       el.hidden = el.getAttribute("data-hide-for").split(" ").indexOf(chosen) >= 0;
     });
     block.querySelectorAll("[data-apply], [data-apply-help]").forEach(function (el) { el.hidden = true; });
+    // The help under the model: the server's line for a provider that is not saved yet, the saved one's otherwise.
+    var help = block.querySelector("[data-models-result]");
+    if (help && !help.hasAttribute("data-file-text")) help.setAttribute("data-file-text", help.textContent);
     if (first) return;
+    if (help) {
+      help.className = "help";
+      help.textContent = help.getAttribute(other ? "data-other-text" : "data-file-text");
+    }
     var note = block.querySelector("[data-key-change-note]");
     if (note) note.hidden = !(other && block.hasAttribute("data-file-key"));
     var model = block.querySelector("[data-model-select]");
@@ -354,6 +361,42 @@
     }
     if (model && !known) model.querySelectorAll("option[data-known]").forEach(function (o) { o.remove(); });
   }
+
+  // "Test these settings" in a card's form (spec section 3, "Test before save"): the free check of one block with
+  // the values in the form, posted like the form (page token included). A typed key goes in that request only;
+  // the answer never holds it. The message is set as text only.
+  function testForm(button) {
+    var section = button.getAttribute("data-form-test");
+    var result = document.querySelector('[data-form-test-result="' + section + '"]');
+    var form = button.closest("form");
+    if (!form) return;
+    var body = new URLSearchParams(new FormData(form));
+    body.set("section", section);
+    busy(button, true);
+    if (result) { result.className = "help"; result.textContent = "Testing..."; }
+    fetch(button.getAttribute("data-test-url"), {
+      method: "POST",
+      body: body,
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    }).then(function (response) {
+      return response.json().catch(function () {
+        var why = response.status === 403 ? "Not allowed here: see the note at the top of the page" : "The server answered " + response.status;
+        return { ok: false, message: why };
+      });
+    }).then(function (data) {
+      if (!result) return;
+      result.className = data.ok ? "valid" : "warn";
+      result.textContent = data.message + (data.checked_at ? ". Checked " + data.checked_at + ", no quota used." : "");
+    }).catch(function (err) {
+      if (result) { result.className = "warn"; result.textContent = err.message; }
+    }).then(function () { busy(button, false); });
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-form-test]");
+    if (button && !button.disabled) testForm(button);
+  });
 
   document.addEventListener("change", function (event) {
     var select = event.target.closest("[data-provider-select]");

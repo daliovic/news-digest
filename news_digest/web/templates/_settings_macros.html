@@ -76,7 +76,8 @@
 <datalist id="models-{{ sid }}" data-model-choices="{{ section.id }}"></datalist>
 {% endif %}
 <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
-<span class="help" data-models-result="{{ section.id }}" role="status">{% if choices and providers.provider_ids.get(section.id) == "claude_cli" %}The Claude Code aliases. The CLI picks the newest model of each.{% elif choices %}{{ choices|length }} models from the provider's list. Free: no model call.{% elif providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %}Type the model id from the provider's page, or save and then refresh the list.{% else %}Lists the models of the saved provider. Free: no model call.{% endif %}</span></span>
+{%- set other_text = "Type the model id from the provider's page, or save and then refresh the list." %}
+<span class="help" data-models-result="{{ section.id }}" data-other-text="{{ other_text }}"{% if providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %} data-file-text="Lists the models of the saved provider. Free: no model call."{% endif %} role="status">{% if choices and providers.provider_ids.get(section.id) == "claude_cli" %}The Claude Code aliases. The CLI picks the newest model of each.{% elif choices %}{{ choices|length }} models from the provider's list. Free: no model call.{% elif providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %}{{ other_text }}{% else %}Lists the models of the saved provider. Free: no model call.{% endif %}</span></span>
 {%- endmacro %}
 {#- The block of a card with a Provider choice (`providers.PROVIDER_SECTIONS`): Provider (with Apply for a browser
     without JS), the fields of that provider, and the rest folded under "Advanced". `only`: the field keys to show
@@ -104,6 +105,11 @@
     {% set moving = chosen != in_file and section.id in providers.file_keys %}
     <p class="warn" data-key-change-note{% if not moving %} hidden{% endif %}>{{ icon("circle-alert", "icon-sm") }}The saved key belongs to the provider in config.toml. It is removed when you save another provider: paste the key of the new one.</p>
     <div class="form-grid">{% for f in main %}{{ provider_field(section, f, chosen, hint=false) }}{% endfor %}</div>
+    {% if not providers.read_only %}
+    {#- Test before save (JS): the free check of this block with the values in the form, a typed key included. -#}
+    <div class="model-fetch form-test"><button class="btn btn-secondary btn-sm" type="button" data-form-test="{{ section.id }}" data-test-url="{{ providers.test_urls[section.id] }}">Test these settings</button>
+      <span class="help" data-form-test-result="{{ section.id }}" role="status">Tests what is in this form, before Save. A typed key is used once and not saved. Free: no model call.</span></div>
+    {% endif %}
     {% if advanced %}
     {% set ns = namespace(n=0) %}{% for f in advanced %}{% if f.shows_for(chosen) and providers["values"].get(section.name(f), "").strip() %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}
     <details class="disclosure advanced" data-advanced="{{ section.id }}"{% if section.id in providers.open_advanced %} open{% endif %}>

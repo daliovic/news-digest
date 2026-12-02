@@ -144,6 +144,9 @@ class TextConfig:
     prices: TextPrices | None = None  # API methods only; claude_cli reports its own cost
     api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
     api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
+    # A key typed in Settings for one "Test" of the form values (spec section 3, "Test before save"): set only in
+    # memory for that check, never read from or written to a file, and never in a repr. It wins over the others.
+    api_key_typed: str | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -183,6 +186,9 @@ class TtsConfig:
     prices: TtsPrices | None = None
     api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
     api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
+    # A key typed in Settings for one "Test" of the form values (spec section 3, "Test before save"): set only in
+    # memory for that check, never read from or written to a file, and never in a repr. It wins over the others.
+    api_key_typed: str | None = field(default=None, repr=False, compare=False)
     # [tts.fallback]: a second provider, used only when this one fails a section (spec section 7, step 5). Always
     # None on the fallback itself.
     fallback: "TtsConfig | None" = None

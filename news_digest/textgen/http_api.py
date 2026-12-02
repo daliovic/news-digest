@@ -156,6 +156,8 @@ def load_key(cfg: TextConfig, environ: Mapping[str, str] | None = None) -> str |
     key (`api_key_name`), else from `api_key_file`. Errors name the variable, the entry or the file, never the
     value.
     """
+    if cfg.api_key_typed:  # the Settings "Test" of the form values: in memory only (config.TextConfig)
+        return _checked_key(cfg.api_key_typed.strip(), "the API key typed in the form")
     env = os.environ if environ is None else environ
     if cfg.api_key_env:
         value = env.get(cfg.api_key_env, "").strip()
