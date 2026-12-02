@@ -17,7 +17,7 @@
             {% if s.remote_access == "tailscale" %}<dt>Allowed logins</dt><dd>{{ s.allowed_logins|join(", ") if s.allowed_logins else "the tailnet owner" }}</dd>{% endif %}
             {% if s.remote_access == "login" %}<dt>Users</dt><dd>Add and manage accounts with <span class="mono">news-digest user</span> (add, list, passwd, disable). Your own account: <a href="/account">Account</a>.</dd>{% endif %}
             {% if s.hosts %}<dt>Extra hosts</dt><dd class="mono">{{ s.hosts|join(", ") }}</dd>{% endif %}
-            {#- File paths are for admins only in login mode (Daly, 2026-12-01): other users see where to ask. -#}
+            {#- File paths are for admins only in login mode (owner decision, 2026-12-01): other users see where to ask. -#}
             {% if is_admin %}
             <dt>Data folder</dt><dd class="mono">{{ cfg.data_dir }}</dd>
             <dt>Config file</dt><dd class="mono">{{ providers.path }}</dd>

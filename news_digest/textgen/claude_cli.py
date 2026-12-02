@@ -14,8 +14,8 @@ One call runs `claude -p` once, with the argv of `build_argv()`:
 - The working folder is a new, empty temp folder, so no project `.claude/`, `.mcp.json` or CLAUDE.md is found.
 - The user input goes on stdin. `--no-session-persistence` keeps the call out of the session history.
 - `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from the environment, so the
-  call always uses the Claude subscription login (Daly, 2026-11-28). The init event's `apiKeySource` goes into the
-  first `detail` event, and a value other than "none" also gives a warning.
+  call always uses the Claude subscription login (owner decision, 2026-11-28). The init event's `apiKeySource` goes
+  into the first `detail` event, and a value other than "none" also gives a warning.
 - Spend and length caps: `--max-budget-usd`, `--max-turns` and our own wall-clock timeout (`timeout_s`).
 - Web search (the source finder only, spec section 10): `--tools WebSearch --allowedTools WebSearch` instead of
   `--tools ""`, and `search_max_uses` more turns. The init event may then list `WebSearch` too, and nothing else.
@@ -69,7 +69,7 @@ AUTH_STATUS_TIMEOUT_S = 15.0
 STDERR_TAIL = 2000  # characters of stderr kept for error messages
 ALLOWED_TOOLS = frozenset({"StructuredOutput"})  # the only tool the init event may list
 WEB_SEARCH_TOOL = "WebSearch"  # Claude Code's web search tool: the source finder's one extra tool
-# Removed from the child environment (Daly, 2026-11-28): claude_cli always uses the Claude subscription login.
+# Removed from the child environment (owner decision, 2026-11-28): claude_cli always uses the Claude subscription login.
 # Billing through an Anthropic API key belongs to the anthropic_compat method.
 REMOVED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL")
 

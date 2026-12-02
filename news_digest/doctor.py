@@ -173,7 +173,7 @@ def _check_tools(p: Probes) -> list[Check]:
 
 def _check_radio_tools(cfg: Config, p: Probes) -> list[Check]:
     if not cfg.radio.enabled:
-        # Daly's decision of 2026-11-29: with radio off, ffmpeg, numpy, the TTS key and the TTS check are skipped,
+        # The owner's decision of 2026-11-29: with radio off, ffmpeg, numpy, the TTS key and the TTS check are skipped,
         # and this one line says so.
         return [Check(INFO, "radio", RADIO_OFF)]
     out = []

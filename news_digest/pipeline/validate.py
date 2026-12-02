@@ -33,7 +33,7 @@ STATUSES = ("act", "watch", "know")
 FORUMS = "forums"
 ALSO = "also"
 SLUG = re.compile(r"^[a-z0-9-]{1,80}$")
-# Web addresses in text (Daly, 2026-11-28: the stricter check). Text is NFKC-normalized first, so full-width
+# Web addresses in text (owner decision, 2026-11-28: the stricter check). Text is NFKC-normalized first, so full-width
 # letters, colons and slashes match too. HOST_WITH_PATH needs a dot, a last label that starts with a letter
 # and a "/" right after it, so "Node.js", "9.1", "9.1/10", "v4.2.1" and "TCP/IP" are not hit.
 URL_IN_TEXT = re.compile(r"(?i)https?:|://|www\.|mailto:")

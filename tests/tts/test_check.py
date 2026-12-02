@@ -1,6 +1,6 @@
 """Dropped text check, tuned on the real per-section numbers of the M0.5 test.
 
-Source: ~/workspaces/misc/news-digest-tts-test/analysis.json (REPORT.md has the same values). Speech span
+Source: analysis.json of the M0.5 test (not published; its REPORT.md has the same values). Speech span
 is the time from the first to the last speech frame; characters are len(text) of each section.
 """
 

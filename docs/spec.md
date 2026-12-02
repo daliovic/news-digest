@@ -1,42 +1,42 @@
 # News Digest: spec (redesign)
 
-Status: draft for Daly's review, 2026-11-28. Read with [architecture.md](architecture.md). Research:
+Status: draft for the owner's review, 2026-11-28. Read with [architecture.md](architecture.md). Research:
 [text generation](research/text-generation.md), [TTS](research/tts.md), [stack](research/stack.md),
 [open source](research/open-source.md), [model lists](research/model-lists.md).
 
 ## 1. Decisions
 
-Made by Daly (2026-11-28):
+Made by the owner (2026-11-28):
 
 | Topic | Decision |
 |---|---|
 | License | MIT for code and docs. Music is excluded and has its own notice. |
 | Music | Bundle both Pixabay tracks in `music/` with a `MUSIC.md` notice. Config can point to the user's own file. |
 | The author's profile and Tunisia feeds | Ship as named examples (`examples/profile.tunisia.md`, `examples/sources.tunisia.json`) next to generic ones. |
-| Git history | The new repo uses Daly's public name and email from its first commit and is published with its own history (Daly, after first choosing a squash). The old repo is never published. |
+| Git history | The new repo uses the owner's public name and email from its first commit and is published with its own history (the owner's choice, after first choosing a squash). The old repo is never published. |
 | Pipeline | Option A: the app fetches feeds, Reddit and articles in code. The model has no tools in every method. The one exception is the source finder (below): web search only. |
-| Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (Daly asked about MERN; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
+| Stack | Python, Starlette + Jinja2 + uvicorn, server-rendered HTML with small vanilla JS. No SPA, no build step. (MERN was asked about; it was compared and not chosen: MongoDB is a server each friend must run, and a Node backend means rewriting the Python pipeline and the approved numpy mix.) |
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
-| Output token limit field | `[text] token_param` (also per task): `max_tokens` (default) or `max_completion_tokens`, which OpenAI reasoning models need. Only `openai_compat` reads it; `anthropic_compat` always sends `max_tokens`. (Daly, 2026-11-28) |
-| Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (Daly listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
-| TTS default model | `gemini-3.8-flash-tts` stays the default (Daly, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
-| Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (Daly, 2026-11-28) |
-| Radio switch | `[radio] enabled` gates all radio (default `false`). When it is false, every radio job is refused (the API answers 400 "radio is off in config ([radio] enabled)", `news-digest radio` says the same and exits 1), the scheduler starts no radio job, and the pages show a short note instead of the Make radio, Try again, Rewrite script and Regenerate section forms. Episodes made before still play. (Daly, 2026-11-28) |
-| Radio in `init` and `doctor` | `news-digest init --examples generic` writes `[radio] enabled = false` (as in the example config); `--examples tunisia` turns it on, in Arabic with `msa-tunisia`. With radio off, `doctor` skips the radio checks (ffmpeg, numpy, the TTS key and the TTS check) and prints one info line, "radio is off ([radio] enabled)". The README says the radio is optional and needs `[radio] enabled = true` and a TTS key. (Daly, 2026-11-29) |
+| Output token limit field | `[text] token_param` (also per task): `max_tokens` (default) or `max_completion_tokens`, which OpenAI reasoning models need. Only `openai_compat` reads it; `anthropic_compat` always sends `max_tokens`. (owner decision, 2026-11-28) |
+| Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (the owner listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
+| TTS default model | `gemini-3.8-flash-tts` stays the default (owner decision, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
+| Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (owner decision, 2026-11-28) |
+| Radio switch | `[radio] enabled` gates all radio (default `false`). When it is false, every radio job is refused (the API answers 400 "radio is off in config ([radio] enabled)", `news-digest radio` says the same and exits 1), the scheduler starts no radio job, and the pages show a short note instead of the Make radio, Try again, Rewrite script and Regenerate section forms. Episodes made before still play. (owner decision, 2026-11-28) |
+| Radio in `init` and `doctor` | `news-digest init --examples generic` writes `[radio] enabled = false` (as in the example config); `--examples tunisia` turns it on, in Arabic with `msa-tunisia`. With radio off, `doctor` skips the radio checks (ffmpeg, numpy, the TTS key and the TTS check) and prints one info line, "radio is off ([radio] enabled)". The README says the radio is optional and needs `[radio] enabled = true` and a TTS key. (owner decision, 2026-11-29) |
 | Repo | A new, separate local repo for the new app. The old repo and its live checkout are not changed. |
 | Look | Similar to the ElevenLabs web app (style, not brand), light and dark mode following the system. |
-| UI mockup | Approved (Daly, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
-| Reddit not set up | Keep the subreddits in the example sources. Without a `[reddit]` table, the digest carries no Reddit warning: Settings (sources card) and `news-digest doctor` (an info line) show one quiet note that the subreddits are skipped, with a link to [reddit-setup.md](reddit-setup.md). A `[reddit]` table without a secret, and real Reddit errors (login failed, 403, 429), still give a warning. (Daly, 2026-11-30) |
+| UI mockup | Approved (owner decision, 2026-11-28): `docs/mockups/` is the design reference for T3.1. Home shows a compact "For you" list; feedback is a More / Less / Done pill group on "For you" cards and icon-only buttons on section items; the developing story timeline is collapsed by default. See section 6.1. |
+| Reddit not set up | Keep the subreddits in the example sources. Without a `[reddit]` table, the digest carries no Reddit warning: Settings (sources card) and `news-digest doctor` (an info line) show one quiet note that the subreddits are skipped, with a link to [reddit-setup.md](reddit-setup.md). A `[reddit]` table without a secret, and real Reddit errors (login failed, 403, 429), still give a warning. (owner decision, 2026-11-30) |
 | Google News | Not resolved. Examples use direct publisher feeds where they exist; other Google News stories are "feed text only". |
-| Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
-| TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
-| Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
-| Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Refresh list" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
-| Radio script and digest relevance | Radio (Daly, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (Daly: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", Daly, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (Daly, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (Daly, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
+| Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (owner decision, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
+| TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (for example OpenRouter) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (owner decision, 2026-11-30) |
+| Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (owner decision, 2026-11-30; section 10) |
+| Model lists (W13) | Model ids come from the provider's free model list, not from memory (the owner: "let's fetch the models for the providers instead of guessing"). Settings has a "Refresh list" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (owner decision, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
+| Radio script and digest relevance | Radio (owner decision, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (the owner: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", owner decision, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (owner decision, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (owner decision, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (owner decision, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (owner decision, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
 
-Taken by the coordinator from research recommendations (Daly can change them in review):
+Taken by the coordinator from research recommendations (the owner can change them in review):
 
 | Topic | Choice | Why |
 |---|---|---|
@@ -46,15 +46,15 @@ Taken by the coordinator from research recommendations (Daly can change them in 
 | Scheduler | Built-in daily scheduler with catch-up, plus `news-digest run` for cron or timers. | Same on Linux, macOS and WSL. |
 | Schema checks | `jsonschema` package. | The app has dependencies anyway. |
 | Claude subscription users | No `--bare` (it ignores subscription logins). Use `--setting-sources ""` (confirmed in T2.2) so CLAUDE.md, memory and hooks are not loaded, with `--safe-mode` as the fallback, in an empty temp folder with `--system-prompt-file` and no tools. | Works with Pro/Max logins. |
-| Claude login for `claude_cli` (Daly, 2026-11-28) | `claude_cli` always uses the Claude subscription login: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment. The `apiKeySource` of the init event is logged, with a warning when it is not "none". | Billing through an Anthropic API key belongs to the `anthropic_compat` method. |
+| Claude login for `claude_cli` (owner decision, 2026-11-28) | `claude_cli` always uses the Claude subscription login: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment. The `apiKeySource` of the init event is logged, with a warning when it is not "none". | Billing through an Anthropic API key belongs to the `anthropic_compat` method. |
 | TTS | Gemini via `generateContent` (countTokens dry run), default `gemini-3.8-flash-tts`, never auto-retry. OpenAI-compatible adapter targets OpenRouter. No OpenAI Realtime adapter. | Proven in the prototype; OpenAI `/v1/audio/speech` models end on 6 Jan 2027. |
 | Distribution | Git URL only, no PyPI at first. | Small audience. |
 
-Answered by Daly later on 2026-11-28: spec approved; new repo `~/workspaces/misc/news-digest-app`; author
-`Daly <30472228+daliovic@users.noreply.github.com>`; SECURITY.md uses GitHub private vulnerability reporting; the
+Answered by the owner later on 2026-11-28: spec approved; a new repo; the author is the public name with a GitHub
+`noreply` address; SECURITY.md uses GitHub private vulnerability reporting; the
 M0.5 TTS test runs today with `gemini-3.8-flash-lite-tts` (20 free requests left on that model).
 
-The two Pixabay attribution links: given by Daly on 2026-11-29 (MUSIC.md).
+The two Pixabay attribution links: given by the owner on 2026-11-29 (MUSIC.md).
 
 ## 2. Scope
 
@@ -70,7 +70,7 @@ The two Pixabay attribution links: given by Daly on 2026-11-29 (MUSIC.md).
 5. Radio: script, TTS per section (Gemini and OpenAI-compatible), join, mix with the bundled music, player page,
    quota counter, cost estimate, cache.
 6. Security as in [architecture.md, section 7](architecture.md#7-security).
-7. Import of Daly's `~/news-digests` (read only). It keeps what the data folder has, except a `profile.md` or
+7. Import of an old digest archive such as `~/news-digests` (read only). It keeps what the data folder has, except a `profile.md` or
    `sources.json` that is still an unchanged shipped example (as `init` copied it): that one is replaced. Edited
    files and links are kept.
 8. Open-source files: README, LICENSE (MIT), MUSIC.md, CONTRIBUTING.md, SECURITY.md, CHANGELOG.md, examples, CI.
@@ -283,7 +283,7 @@ Save rules:
   banner "AI providers can only be changed on this computer" with an "Open on this computer" link to the same tab
   on the local listener, and `POST /settings/providers/<job>` answers 403: with `base_url` and the key source
   changed together, the "Test" button would send the key to any server. "Test" stays: it checks the saved config.
-  (Coordinator for Daly, 2026-11-30, after the PR #3 review; banner: Settings redesign PR 4.)
+  (Coordinator for the owner, 2026-11-30, after the PR #3 review; banner: Settings redesign PR 4.)
 - In login mode (`remote_access = "login"`, no local listener) only an admin saves, and only after entering the
   password in the last 10 minutes in this session (the login counts; later, the "Confirm password" page at
   `/account/confirm`). Until then the cards are read only under a banner "Confirm your password to change AI
@@ -313,7 +313,7 @@ Save rules:
   (a refused "backup off"). All of it is server side, so it works without JS. The setup page (provider and model
   steps, also in one round) and "Test these settings" use the same labelled texts.
 - The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
-- **Saved keys** (Daly, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
+- **Saved keys** (owner decision, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
   `[tts.fallback]`, `[source_finder]`) has a write-only "API key" field. A typed key (one line of printable ASCII
   without spaces, at most 4096 characters) is saved encrypted as the entry named after the block, for the block's
   server, before the config is written; the block gets `api_key_name = "<block id>"` and its `api_key_file` is
@@ -403,7 +403,7 @@ OpenRouter, Anthropic API and another Anthropic-compatible server.
 settings" button inside its form (JS) that runs the block's free check (section 5: no model call, no quota) on the
 values **in the form**, not on the file; the "Test" button of the card header still checks the saved config. It
 posts the card's form to `POST /settings/providers/<job>/test` with `section` (the block) and answers
-`{ok, message, checked_at}`. Nothing is written. The rules are the save rules (Daly, 2026-12-02):
+`{ok, message, checked_at}`. Nothing is written. The rules are the save rules (owner decision, 2026-12-02):
 
 - Who may save may test: the local listener only (403 through Tailscale), in login mode an admin inside the
   10-minute password window (403 "Confirm your password" after it, 403 for a user). The page token and Origin are
@@ -541,7 +541,7 @@ Rules (checked by `validate.py`):
 - `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
   6 per forum source, 8 in `also`.
 - `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
-- No web addresses and no em dashes in text fields, which must not be empty. Web address patterns (Daly,
+- No web addresses and no em dashes in text fields, which must not be empty. Web address patterns (owner decision,
   2026-11-28, the stricter check), matched after NFKC normalization so full-width forms count: `http:`, `https:`,
   `://`, `www.`, `mailto:`, and a host with a path (`a.example/x`: a dot, a last label that starts with a letter,
   then `/`). Text like `Node.js`, `9.1`, `9.1/10`, `v4.2.1` or `TCP/IP` is allowed. Length caps
@@ -549,7 +549,7 @@ Rules (checked by `validate.py`):
   (shortlist reason 200).
 - `stats` (written by the app): `items` = items in `raw.json`; `feeds` = sources that are not Reddit (RSS/Atom,
   Hacker News, Lobste.rs) and `reddit` = subreddits that were read, both counted over the run's sources (`counts`
-  keys, with or without items) by their `source_types` (Daly, 2026-11-28, like the old digest); a subreddit in
+  keys, with or without items) by their `source_types` (owner decision, 2026-11-28, like the old digest); a subreddit in
   `not_read` is not counted, so a skipped Reddit gives 0 (a subreddit that gave a listing or its own error was
   read; M8 fix); a `raw.json` without
   `source_types` counts every source as a feed and `reddit` as 0; `feed_errors` = entries in `errors`;
@@ -605,7 +605,7 @@ Sources). Defaults come from config; a value in prefs wins over config.
 `schedule_enabled` and `schedule_time` have no config keys: their built-in defaults are off and `08:00`. The daily
 run time is checked only when the daily run is on; with it off, a missing or bad time keeps the saved one.
 
-There is no model preference (Daly, 2026-12-01, Settings redesign Q1): a run uses `[text] model`, edited with the
+There is no model preference (owner decision, 2026-12-01, Settings redesign Q1): a run uses `[text] model`, edited with the
 providers, unless the Run page picks another of `[text] models` for that run (the scheduler and `news-digest run`
 without `--model` use `[text] model`). Migration `0004_drop_model_pref.sql` removes a saved `model`; an older value
 left anywhere is ignored. Before, the saved model silently won over a new `[text] model`.
@@ -752,7 +752,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   (one card per AI job) and Server (read only).
   The saved notice shows under the tab bar of the tab that was saved. Old links to a section of the one-page
   settings (`/settings#providers-h`, `#profile-h`, `#sources-h`, `#proposals`, `#feedback-h`) are sent to their
-  tab by `app.js`. (Daly, 2026-12-01, Settings redesign PR 2.)
+  tab by `app.js`. (owner decision, 2026-12-01, Settings redesign PR 2.)
   - **General**: the preferences form in two groups. Digest: the window and the daily run (a switch and a time; with
     JS the time shows only while the switch is on, without JS it stays visible and is not required). Radio: make the
     episode after each digest and the music; when `[radio] enabled` is false the group is replaced by one line
@@ -785,7 +785,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     items, the model's reason, a section select and Accept and Reject buttons. Last, "Edit sources.json
     (advanced)": the JSON editor (`POST /settings/sources`, unchanged) folded in a `<details>`. It opens by itself
     when there is something to fix: no `sources.json`, a file that does not pass the checks, or a refused save.
-    A small "Add a feed" form is planned for later. (Daly, 2026-12-02, Settings redesign PR 9.)
+    A small "Add a feed" form is planned for later. (owner decision, 2026-12-02, Settings redesign PR 9.)
   - **Feedback**: the muted sources and topics form (`POST /settings/mutes`, one per line) and recent feedback
     with Undo per event.
   - **Server** (read only): where the app listens ("Listens on": `bind:port`, "all addresses" for `0.0.0.0`; in
@@ -793,7 +793,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     words (Tailscale with the local address that edits providers and the allowed logins; login mode with how to
     manage users, `news-digest user`, and a link to Account), extra hosts, data folder, config file, the master
     key source (in login mode these three paths are shown to admins only; other users see "Ask an admin for the
-    server details"; Daly, 2026-12-01), the restart notice when
+    server details"; owner decision, 2026-12-01), the restart notice when
     the file's `[server]`, `data_dir` or `timezone` differ from the running ones, and a pointer to
     `news-digest doctor`. These change only by hand, then a restart.
   - **AI providers**: one card per job, Writing (`[text]`, its task overrides and prices), Voice (`[tts]`, the
@@ -828,17 +828,17 @@ background, and puts back each tag's own color for "system". The manifest `backg
 512 px PNGs (purpose `any`) and a full-bleed 512 px PNG (purpose `maskable`). The icon is original (not from
 Lucide): a near-black tile with three "For you" rows, each a status dot (act, watch, know colors) and a white
 line. The SVG sources are in `static/icons/` and `scripts/make_icons.sh` makes the PNGs (ImageMagick); the PNGs
-are committed. No service worker and no offline cache (Daly, 2026-11-30). The manifest link has no
+are committed. No service worker and no offline cache (owner decision, 2026-11-30). The manifest link has no
 `crossorigin` attribute: the browser then fetches the manifest without credentials (no cookies), and that is
 fine because the app uses no cookies. The Tailscale login comes from the headers that `tailscale serve` adds
 for the device, so the manifest and icon requests pass the login check like every page.
 
 ### 6.1 Visual design
 
-Daly's direction (2026-11-28): the look should be similar to the ElevenLabs web app (a screenshot was shared). We
+The owner's direction (2026-11-28): the look should be similar to the ElevenLabs web app (a screenshot was shared). We
 copy the style, not the brand: our own name, icons and content, no ElevenLabs logo, wording or assets.
 
-**Approved design reference** (Daly, 2026-11-28): the static mockup in `docs/mockups/` (`index.html`,
+**Approved design reference** (owner decision, 2026-11-28): the static mockup in `docs/mockups/` (`index.html`,
 `digest.html`, `settings.html`, `mockup.css`, `mockup.js`) is the approved design. T3.1 follows it and reuses the
 `mockup.css` tokens (CSS custom properties for colors, spacing and radii, light and dark) and component classes in
 `static/app.css`. Where this section and the mockup differ, the mockup wins.
@@ -851,11 +851,11 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 - **Home**: a centered heading for the day (for example "Saturday, 28 November") with the overview under it, a row
   of round-cornered icon tiles for quick actions (Listen or Make radio, Run now, and on a phone Archive, Stories,
   Settings; section 6), the radio player
-  card, a compact "For you" list (one row per story, not full cards; Daly, 2026-11-28), and the recent runs.
-- **Feedback buttons** (Daly, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
+  card, a compact "For you" list (one row per story, not full cards; owner decision, 2026-11-28), and the recent runs.
+- **Feedback buttons** (owner decision, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
   Done; on area section items the same three as icon-only buttons (forum and "Also happening" items have none,
   as in the mockup). A pressed button is a filled pill (black in light mode); a story marked done fades. A separate icon button mutes the source.
-- **Developing stories** (Daly, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
+- **Developing stories** (owner decision, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
   "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS). The
   story page follows `previous`, so a story whose slug changed still lists all its runs.
 - **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
@@ -881,7 +881,7 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 1. **Section plan** (app): `intro` (greeting, date, overview), one section per area with content, `world` (also
    happening, if any), `outro`. Each entry has the digest text it may use. A "For you" story with status `act`
    stays in its area section with the other stories of that area (same order rules); there is no separate act
-   section, and the script says its action in one short sentence (Daly, 2026-12-01).
+   section, and the script says its action in one short sentence (owner decision, 2026-12-01).
    If there are more than `max_sections` (default 7), the app merges the smallest neighbouring content sections
    (areas and `world`) until the count fits. A merged section has the id `<id>+<id>`. Forum posts are not part of
    the radio. Scripts written before 2026-12-01 can still have an `act` section: "Try again" reuses them as they
@@ -890,7 +890,7 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (in `<reader_profile>`, so the script knows who the listener is) + rules. Rules for `msa-tunisia` (from the
    approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names (ماي، أفريل), numbers
    written as words, facts only from the digest, attribute claims to sources. `plain` rules: same without the
-   Arabic-specific parts. Both share the main prompt (Daly, 2026-12-01): a calm news broadcast style; a neutral
+   Arabic-specific parts. Both share the main prompt (owner decision, 2026-12-01): a calm news broadcast style; a neutral
    greeting (no morning or evening); an intro that previews the main stories without judging urgency (the only
    section that may use the other sections' lines); every story told completely (what happened, why it matters
    to the listener, the action in one sentence if any), with `target_minutes` as a guide, not a goal (longer when
@@ -959,7 +959,7 @@ tries the main key first, then the fallback key, and the section records the pro
 
 ## 8. Open-source readiness
 
-- The new repo is published with its own history; it uses the public author name and email Daly picks from its
+- The new repo is published with its own history; it uses the public author name and email the owner picks from its
   first commit. The old repo is never published.
 - Files: `README.md` (what it is, screenshot, quick start, providers, radio, credits, third-party content note),
   `LICENSE` (MIT), `THIRD_PARTY.md` (Lucide icons, ISC), `MUSIC.md` (both tracks: title, author, Pixabay link, Pixabay Content License, "not under MIT, do
@@ -1020,14 +1020,14 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   cases (SSRF address, no recent items, not a feed, duplicate, rejected before, paywall only); accept adds to
   `sources.json` and reject records it; a job needs the confirm; the estimate; Origin and token on every new
   POST; model text escaped on the page; the request bodies and argv carry the web search tool and no other.
-- **Manual checks before release** (Daly approves each one that uses quota): one real run per MVP text method;
+- **Manual checks before release** (the owner approves each one that uses quota): one real run per MVP text method;
   the TTS test (M0.5); listening check of a full episode; install on a clean machine or user with
   `uv tool install`; phone access over Tailscale.
 
 ## 10. Source finder (W11)
 
 "Find sources" asks a model with web search for news feeds that fit the reader, then the app checks every
-candidate before Daly sees it. Nothing is added to `sources.json` without an Accept.
+candidate before the user sees it. Nothing is added to `sources.json` without an Accept.
 
 **Provider** (`[source_finder]`, section 3). The same text methods as `[text]`, each with its provider's web
 search tool and nothing else:

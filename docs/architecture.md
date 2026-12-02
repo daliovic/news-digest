@@ -1,9 +1,9 @@
 # News Digest: architecture (redesign)
 
-Status: draft for Daly's review, 2026-11-28. Phase 1 (research and specs). Nothing here is implemented yet.
+Status: draft for the owner's review, 2026-11-28. Phase 1 (research and specs). Nothing here is implemented yet.
 
 Research behind this document: [text generation](research/text-generation.md), [TTS](research/tts.md),
-[stack](research/stack.md), [open source](research/open-source.md). The decisions Daly already made are listed in
+[stack](research/stack.md), [open source](research/open-source.md). The decisions already made are listed in
 [spec.md, section 1](spec.md#1-decisions).
 
 ## 1. Goals and non-goals
@@ -11,7 +11,7 @@ Research behind this document: [text generation](research/text-generation.md), [
 Goals:
 
 - A small, open-source app that builds a personal news digest every day and can read it as a radio bulletin.
-- Daly and a few friends. Each friend runs their own copy on their own machine, with their own agent or API keys.
+- The owner and a few friends. Each friend runs their own copy on their own machine, with their own agent or API keys.
 - Simple and boring: Python, server-rendered HTML, files plus SQLite, one install command.
 - The same pipeline for every text method: Claude Code, Codex, OpenAI-compatible APIs, Anthropic-compatible APIs.
 - Fetched content is untrusted. No model ever gets tools, except web search for the source finder (3.8).
@@ -20,7 +20,7 @@ Non-goals (for now):
 
 - No shared server with user accounts. No cloud hosting. No mobile app (the web pages work on a phone).
 - No SPA, no build step.
-- No local TTS voices (Daly rejected them for quality).
+- No local TTS voices (rejected for quality).
 
 ## 2. Big picture
 
@@ -200,8 +200,8 @@ tests/
 The app does all data work in code. The model only judges and writes JSON, with no tools, in every method.
 
 1. **Fetch** (`fetch.py`, ported from today, and `reddit.py`): RSS/Atom, Hacker News (Algolia), Lobste.rs, and
-   Reddit through its official OAuth API, app-only (no MCP; Daly, 2026-11-28, since the public JSON listing is
-   blocked on Daly's machine). Each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)); the
+   Reddit through its official OAuth API, app-only (no MCP; decided 2026-11-28, since the public JSON listing
+   was blocked on the owner's machine). Each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)); the
    app gets a token with the client credentials grant (kept in memory only, for its lifetime) and reads
    `oauth.reddit.com/r/<sub>/top?t=day` with a User-Agent in Reddit's form
    (`<platform>:news-digest:<version> (by /u/<user>)`). Requests are spaced (1 s) and follow the
@@ -213,7 +213,7 @@ The app does all data work in code. The model only judges and writes JSON, with 
    rate limit reset, a 5xx, a network error) stop Reddit: the posts already read are kept, the other subreddits are
    not asked, and one warning is recorded. A `[reddit]` table without a secret: reddit sources are skipped with
    one warning. No `[reddit]` table: reddit sources are skipped quietly (no digest warning); Settings and `doctor`
-   show one note with a link to the setup page instead (Daly, 2026-11-30). Feed requests (not Reddit) are paced per
+   show one note with a link to the setup page instead (owner decision, 2026-11-30). Feed requests (not Reddit) are paced per
    host by `[fetch]` (2.5 s between Google News requests by default, spec section 3): the sources of a paced host
    are fetched one after the other, other hosts in parallel, and a 429 (or a 503 with `Retry-After`) is retried
    once; a paced host that still asks to wait gets no more requests in that run. The waits use an injected
@@ -235,7 +235,7 @@ The app does all data work in code. The model only judges and writes JSON, with 
    `paywall` (HTTP 402, a page marked `isAccessibleForFree: false`, or a short page that asks to subscribe);
    `failed` (network or HTTP error, blocked by the guard, not HTML or plain text, too large, too slow, or under 80
    characters of text), with one warning each; `feed_only` for Google News items. Only `ok` articles keep text.
-   Google News links are opaque IDs that do not redirect to the publisher, so they are not resolved (Daly's
+   Google News links are opaque IDs that do not redirect to the publisher, so they are not resolved (owner
    decision): the examples use direct publisher feeds where they exist, and the remaining Google News stories are
    written from feed text and marked "feed text only". `stats.articles_read` and `stats.for_you_with_text` (the
    "For you" stories that link an `ok` article or the item it was read from; with the number of stories, the
@@ -309,7 +309,7 @@ user input, JSON schema) into text plus usage:
 
 | Adapter | How it calls the model | Isolation |
 |---|---|---|
-| `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt> --max-turns 3 --setting-sources ""`, input on stdin. `--setting-sources ""` keeps the user's CLAUDE.md, memory and hooks out while a subscription login still works; `--safe-mode` is the fallback (confirmed in the T2.2 pre-check with Claude Code 2.1.331). The answer is the `structured_output` field of the `result` event; when it is missing, the result text goes to `generate()`, which retries once and then raises `InvalidOutput`. The call stops (`ConfigError`) when the `init` event lists any tool except `StructuredOutput`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment, so it always uses the subscription login (Daly, 2026-11-28); an `apiKeySource` other than "none" in the `init` event gives a warning | empty temp folder as cwd (the system prompt file sits outside it), own process group, no tools, no MCP, no user settings |
+| `claude_cli` | `claude -p --output-format stream-json --verbose --json-schema ... --tools "" --strict-mcp-config --disallowedTools "mcp__*" --permission-mode dontAsk --no-session-persistence --max-budget-usd <cap> --model <m> --system-prompt-file <task prompt> --max-turns 3 --setting-sources ""`, input on stdin. `--setting-sources ""` keeps the user's CLAUDE.md, memory and hooks out while a subscription login still works; `--safe-mode` is the fallback (confirmed in the T2.2 pre-check with Claude Code 2.1.331). The answer is the `structured_output` field of the `result` event; when it is missing, the result text goes to `generate()`, which retries once and then raises `InvalidOutput`. The call stops (`ConfigError`) when the `init` event lists any tool except `StructuredOutput`. `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` are removed from its environment, so it always uses the subscription login (owner decision, 2026-11-28); an `apiKeySource` other than "none" in the `init` event gives a warning | empty temp folder as cwd (the system prompt file sits outside it), own process group, no tools, no MCP, no user settings |
 | `openai_compat` | `POST {base_url}/chat/completions` with `response_format` json_schema (or json_object, or none) | no `tools` field |
 | `anthropic_compat` | `POST {base_url}/v1/messages` with `output_config.format` when supported | no `tools` field |
 | `codex_cli` (after MVP, also for the source finder with M12) | `codex exec --sandbox read-only -a never --skip-git-repo-check --ephemeral --json --output-schema ... -C <temp>` with web search off | read-only sandbox, temp folder |
@@ -370,10 +370,10 @@ API methods have no spend cap like `--max-budget-usd`. The worst case per run is
 
 ### 3.6 Radio pipeline
 
-Target recipe (decided by Daly: one TTS request per section, confirmed by one live test first):
+Target recipe (decided by the owner: one TTS request per section, confirmed by one live test first):
 
 1. **Script** (task `radio_script`): input is the digest text (refs removed). Output: ordered sections, each with
-   lines of text (speaker field kept for later two-anchor use; MVP uses one voice). Language from config (Daly:
+   lines of text (speaker field kept for later two-anchor use; MVP uses one voice). Language from config (the owner's setup:
    Modern Standard Arabic with full diacritics, Tunisian month names, numbers as words).
 2. **Check**: expected sections in order, no digits (`0-9`, `٠-٩`), diacritics coverage over a threshold for Arabic,
    each section under the TTS input limit.
@@ -393,7 +393,7 @@ Target recipe (decided by Daly: one TTS request per section, confirmed by one li
 6. **Save**: `episode.mp3` with an ID3 comment that credits the music, and `episode.json` (sections with the
    provider and model of each, start times, provider and fallback, voice, cost, music credit).
 
-The M0.5 live test confirmed this recipe (Daly, 2026-11-28), so the whisper fallback is not built. The test also
+The M0.5 live test confirmed this recipe (owner decision, 2026-11-28), so the whisper fallback is not built. The test also
 showed that a TTS model can skip text and still report success, so step 3 includes the dropped text check of
 [spec.md section 7](spec.md#7-radio-pipeline-detail), step 5.
 
@@ -607,9 +607,9 @@ news-digest install-service                                # optional: systemd u
 
 - Needs on the host: Python 3.12+ (uv installs it), ffmpeg for radio, and either a logged-in `claude`/`codex` CLI or
   an API key file.
-- Phone access: `tailscale serve --bg 8765` (HTTP proxy, so Tailscale adds identity headers), plus
+- Phone access: `tailscale serve --bg <port>` (for example 8765) (HTTP proxy, so Tailscale adds identity headers), plus
   `[server] remote_access = "tailscale"` and `allowed_logins` in config.
-- macOS: `news-digest serve` in a terminal (launchd later). Windows: through WSL with systemd, like Daly.
+- macOS: `news-digest serve` in a terminal (launchd later). Windows: through WSL with systemd.
 - Upgrade: `uv tool upgrade news-digest`. Data and config are outside the install, so upgrades never touch them.
 
 ### 6.1 Docker (the server path)
@@ -735,7 +735,7 @@ data model ready for many users (Option B).
 - **Untrusted content**: no model has tools, with one exception: the source finder gets its provider's web
   search and nothing else (no file access, no fetch, no code execution; spec section 10). Web pages can try to
   steer it, so its output is only candidate URLs and short labels, which the app checks through the SSRF guard
-  before they are shown (as escaped text; the URL is not a link) and which change nothing until Daly accepts one.
+  before they are shown (as escaped text; the URL is not a link) and which change nothing until the user accepts one.
   Agent CLIs run in an empty temp folder with tools and MCP off. Data is
   sent inside `<untrusted_data>` as JSON lines, and the prompt says it is data, never instructions. Output can only
   link refs the app fetched. Templates escape all text. The model gets no file paths, settings or keys.
@@ -765,9 +765,9 @@ data model ready for many users (Option B).
 | Prototype `align.py`, `add_breaks.py` | not used (kept only as the fallback, if the live test fails) |
 | Hard-coded Tunis time, `~/news-digests`, Tunisia areas | config: `timezone`, `data_dir`, `areas` |
 
-Daly's current data in `~/news-digests` stays untouched. `news-digest import --archive ~/news-digests --profile
+An old digest archive (for example `~/news-digests`) stays untouched. `news-digest import --archive ~/news-digests --profile
 <old profile.md> --sources <old sources.json>` reads them (never writes) and copies runs, feedback, settings, the
-profile and the converted sources into the new data folder. The live service on port 8765 keeps running until Daly
+profile and the converted sources into the new data folder. An old service can keep running until the owner
 switches; the new app uses another port while it is tested.
 
 What `import` does (`importer.py`):
@@ -793,5 +793,5 @@ What `import` does (`importer.py`):
 - The one exception: a `profile.md` or `sources.json` that is byte for byte one of the shipped example files
   (`examples/profile.*.md`, `examples/sources.*.json`, as `init` copied them, never edited) is replaced, and the
   report says "replaced the unchanged example". So the documented order, `init` (the import needs its config)
-  and then `import`, gives the old profile and sources. Any edited file, and a link, is kept. Daly's decision of
+  and then `import`, gives the old profile and sources. Any edited file, and a link, is kept. Owner decision of
   2026-11-29, after the M10 switch over kept the example profile.

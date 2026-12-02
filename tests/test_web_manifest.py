@@ -1,5 +1,5 @@
 """Web app manifest and icons (add to home screen, spec section 6): route, content type, layout links, icons,
-security layer and CSP. There is no service worker and no offline cache (Daly's decision)."""
+security layer and CSP. There is no service worker and no offline cache (owner decision)."""
 
 import json
 import re

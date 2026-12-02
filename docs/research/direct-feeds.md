@@ -1,6 +1,6 @@
 # Research: direct feeds to replace Google News sources
 
-Checked on 2026-11-28, between about 20:00 and 20:30 UTC, from Daly's machine (WSL). Research
+Checked on 2026-11-28, between about 20:00 and 20:30 UTC, from the owner's machine (WSL). Research
 only, no app code.
 
 Spec section 1 says Google News links are not resolved. So the Tunisia example sources should use direct publisher
@@ -115,5 +115,5 @@ parser is strict `xml.etree.ElementTree` and has no lenient mode, so its raw `&`
 entries are in the new format (`"type": "reddit"`, `limit` 8 as in the old skill). Reuters, Anthropic and TAP stay
 as Google News sources, "feed text only".
 
-La Presse and TAP were not checked again in T1.2 (the task makes no live calls). Daly checks both before the
+La Presse and TAP were not checked again in T1.2 (the task makes no live calls). The owner checks both before the
 example is released.

@@ -1,6 +1,6 @@
 """Reference for the mix test: the gain curve of the approved prototype, copied without changes.
 
-Source: news-digest-radio-prototype/src/mix_radio.py (Daly's approved recipe, 2026-11-28), the lines from
+Source: news-digest-radio-prototype/src/mix_radio.py (the approved recipe, 2026-11-28), the lines from
 "voice activity per 10 ms frame" to the one-pole smoothing. Only the wrapping function is new: it takes the
 loaded voice instead of reading files, and returns the per-frame target and gain. Do not change the body: the
 test compares news_digest/radio/mix.py against it.

@@ -4,10 +4,10 @@ Checked on 2026-11-28. This is research for the redesign, not legal advice. Lice
 
 ## Summary
 
-- **License: MIT.** Short, well known, friends can do what they want. Apache-2.0 is the runner-up if Daly wants an explicit patent grant. AGPL-3.0 protects against closed hosted forks, but that risk is very small for a personal digest app and it adds friction.
+- **License: MIT.** Short, well known, friends can do what they want. Apache-2.0 is the runner-up if the owner wants an explicit patent grant. AGPL-3.0 protects against closed hosted forks, but that risk is very small for a personal digest app and it adds friction.
 - **The Pixabay tracks are not code and cannot be under MIT.** They stay under the Pixabay Content License and need their own notice file.
 - **Pixabay forbids "Standalone" distribution** of a file in "substantially the same form". Shipping the original MP3 in a public repo, where anyone can download the file alone, is a grey area. Pixabay's FAQ says incorporation into "a greater work (e.g. adding it to a book, app, game)" is fine, which supports bundling.
-- **Music recommendation: bundle the preferred track inside the app, with a MUSIC.md notice and a clear "not under MIT" line, and let users replace it with their own file.** Decision for Daly (see below), because the safest option (no bundled music) loses the out-of-the-box sound.
+- **Music recommendation: bundle the preferred track inside the app, with a MUSIC.md notice and a clear "not under MIT" line, and let users replace it with their own file.** Decision for the owner (see below), because the safest option (no bundled music) loses the out-of-the-box sound.
 - "Download on first run from Pixabay" is not a clean option: the Pixabay API covers images and videos only, not music, so it would mean scraping download links.
 - **Personal data:** profile.md, sources.json (Tunisia feeds and r/Tunisia), the Tunis UTC+1 offset in 3 files, `~/news-digests` and `~/.claude/skills/news-digest` paths, the Tailscale owner check, the SKILL.md description. All become example files or per-user config.
 - **Git history:** 2 commits, no secrets found. The only personal item is the author email in commit metadata. **Recommendation: start the public repo from a fresh, squashed history** after the redesign, with a public author email.
@@ -24,12 +24,12 @@ Checked on 2026-11-28. This is research for the redesign, not legal advice. Lice
 | Length / ease | Very short | Long | Long | Long |
 | Patent grant | No (implicit at best) | Yes, explicit | Yes | Yes |
 | Changes must be shared | No | No (must mark changed files) | Yes, when distributing binaries/code | Yes, also when users use it over a network |
-| Fit for "Daly and a few friends" | Good | Good | Over the top | Over the top |
+| Fit for "the owner and a few friends" | Good | Good | Over the top | Over the top |
 | Friction for contributors / reuse | None | Low (NOTICE file rules) | Medium | High (some companies ban AGPL) |
 
 - The app is a small self-hosted tool. Friends run their own copy. Nobody sells it as a service.
 - AGPL exists for the case "someone hosts a modified copy for others and keeps the changes closed". That case does not matter here.
-- MIT is used by most small Python and JS tools, so friends will recognise it. Copyright line: `Copyright (c) 2026 <name Daly wants public>`.
+- MIT is used by most small Python and JS tools, so friends will recognise it. Copyright line: `Copyright (c) 2026 <name the owner wants public>`.
 - Apache-2.0 adds a patent grant and a patent termination clause. Useful for bigger projects with company contributors. Not needed here.
 - The license covers code and docs only. Music is a separate license (section 2).
 
@@ -62,15 +62,15 @@ Options:
 | C. User brings their own music (setup tells them which Pixabay page to download) | No licensing question at all. User agrees to Pixabay terms themselves. | One manual step for each friend. Radio sounds different until they do it. |
 | A + C (recommended) | Default track works out of the box; any user file in config overrides it | Still the grey area of A |
 
-**Choice for Daly: A2 + C** (bundle the preferred track with MUSIC.md, config `radio.music_file` lets anyone use their own). If Daly wants zero risk, pick C only. Avoid B. Do not re-encode or trim the file to "make it non-standalone"; that is a workaround, and cropping counts as standalone anyway.
+**Choice for the owner: A2 + C** (bundle the preferred track with MUSIC.md, config `radio.music_file` lets anyone use their own). If the owner wants zero risk, pick C only. Avoid B. Do not re-encode or trim the file to "make it non-standalone"; that is a workaround, and cropping counts as standalone anyway.
 
-How to show attribution (Daly gives the links):
+How to show attribution (the owner gives the links):
 
 1. **MUSIC.md** at the repo root (or a `NOTICE` section), and a short `music/README.md` next to the file:
    ```
    music/nastelbom-breaking-news-news-629327.mp3
      "Breaking News - News" by NastelBom via Pixabay
-     Source: <Pixabay track URL from Daly>
+     Source: <Pixabay track URL from the owner>
      License: Pixabay Content License, https://pixabay.com/service/license-summary/
      Not covered by this repository's MIT license. Do not redistribute this
      file on its own; use it only as part of the app's radio episodes.
@@ -86,7 +86,7 @@ The bundled MP3 files today have no ID3 title, artist or comment tags (checked w
 
 | Item | Where | Proposal |
 |---|---|---|
-| Reader profile (Tunisia, Daly's tools and services) | `profile.md` | Ship `examples/profile.example.md` (generic, with TODO lines). Real profile lives in the user data dir, git ignored. Optionally keep Daly's as `examples/profile.tunisia.md` if Daly wants to share it. |
+| Reader profile (Tunisia, the owner's tools and services) | `profile.md` | Ship `examples/profile.example.md` (generic, with TODO lines). Real profile lives in the user data dir, git ignored. Optionally keep the owner's as `examples/profile.tunisia.md` if the owner wants to share it. |
 | Tunisia feeds, French/Arabic Google News queries, `r/Tunisia` | `sources.json` | Split: `examples/sources.example.json` (global tech, security, world feeds) plus optional region packs (`examples/sources.tunisia.json`). User copy in data dir. |
 | Section "tunisia" and area `life` = "Daily life in Tunisia" | `sources.json`, `render.py:23`, `SKILL.md`, `template.html:11` | Areas and their titles come from the profile/config (`areas: [{id, title}]`), not code. |
 | Tunis time zone (fixed UTC+1) | `fetch.py:178,224`, `render.py:21`, `app/server.py:38` | Config `timezone: "Africa/Tunis"` (IANA name) and `zoneinfo` in code. Default to the system time zone. Run folder names in local time of that zone. |
@@ -94,7 +94,7 @@ The bundled MP3 files today have no ID3 title, artist or comment tags (checked w
 | Skill path `~/.claude/skills/news-digest`, skill name and Tunisia description | `SKILL.md`, `app/server.py:96-102` | Skill becomes a generic provider adapter (see text generation research). Description without Tunisia. Paths computed from install dir, no hard-coded home path. |
 | Tailscale owner check (`tailscale status --json`, `Tailscale-User-Login`) | `app/server.py:82-90, 310-315` | Keep as an optional auth mode (`auth: tailscale`), with an allow list of logins in config instead of "owner only". Off by default, documented. |
 | Model list `haiku, sonnet, opus` | `app/server.py:36` | Comes from the provider config. |
-| Mentions of Daly's MCP tools (Reddit MCP Buddy, Exa) | `SKILL.md`, `app/server.py:99-100` | Optional tools in provider config. Not personal, but specific to Daly's setup. |
+| Mentions of the owner's MCP tools (Reddit MCP Buddy, Exa) | `SKILL.md`, `app/server.py:99-100` | Optional tools in provider config. Not personal, but specific to the owner's setup. |
 | Fetched data and digests | `~/news-digests/` (outside repo) | Never commit. Fixtures for tests must be synthetic. |
 | Radio prototype files (Arabic script of a real digest, the approved episode, preview page) | prototype folder (outside repo) | Do not copy into the repo. Use a short synthetic script for tests. |
 
@@ -102,8 +102,8 @@ Git history check (`git log -p --all`, 2 commits, 19a6c38 and b13f6bd):
 
 - No API keys, tokens or private keys (grep for key patterns, `sk-`, `AIza`, `ghp_`, `PRIVATE KEY`: nothing). Only the app's random per-start CSRF token code.
 - No deleted files with secrets (only one commit touches files after import).
-- Personal: author `Daly <personal Gmail address>` on both commits, plus the personal content above (profile, Tunisia feeds), which stays in history even after cleanup.
-- **Recommendation:** after the redesign, publish from a new repo with one squashed initial commit (or `git checkout --orphan`), authored with the email Daly wants public (for example a GitHub `noreply` address). The current history is small, so nothing of value is lost. Keep the private history locally.
+- Personal: author `<owner name> <personal Gmail address>` on both commits, plus the personal content above (profile, Tunisia feeds), which stays in history even after cleanup.
+- **Recommendation:** after the redesign, publish from a new repo with one squashed initial commit (or `git checkout --orphan`), authored with the email the owner wants public (for example a GitHub `noreply` address). The current history is small, so nothing of value is lost. Keep the private history locally.
 
 ### 4. Secrets
 
@@ -117,14 +117,14 @@ Rules for the app:
   base_url = "https://openrouter.ai/api/v1"
   api_key_file = "~/.config/openrouter/api-key"
   ```
-  An env var (e.g. `GEMINI_API_KEY`) may override, which helps Docker and CI. Files are the default because that is how Daly stores keys today and because env vars leak more easily (child processes, `ps e`, crash dumps).
+  An env var (e.g. `GEMINI_API_KEY`) may override, which helps Docker and CI. Files are the default because that is how the owner stores keys today and because env vars leak more easily (child processes, `ps e`, crash dumps).
 - The config file holds paths, never key values. If a key value is found in the config, refuse to start and say why.
 - On read: warn if the key file is readable by group or others (mode not 600). Strip whitespace. Read when needed, keep in memory only.
 - **Never log keys.** Send keys only in headers (`x-goog-api-key`, `Authorization`). Never put them in URLs (logs and errors print URLs). Redact headers in debug logs. Error messages from providers are logged without the request headers.
 - **Never send keys to the frontend.** The settings API returns `{"configured": true, "file": "~/.config/gemini/api-key"}`, never the value. The frontend never calls providers directly.
 - **Child agents (claude, codex):** they use their own login. Do not pass extra keys in their env unless that provider needs it.
 - **.gitignore:** `config.toml` (user copy), `data/`, `*.local.*`, `.env`, `*.key`, `api-key`, `__pycache__/`, `audio/` output, `node_modules/` if any. Only `*.example.*` config files are committed.
-- **Secret scan:** run `gitleaks git` on the full history and `gitleaks dir` on the tree before the first push (gitleaks is not installed on this machine yet). In CI, run the gitleaks GitHub Action on every push. An optional pre-commit hook for Daly. TruffleHog is an alternative that also verifies keys live; gitleaks is enough here.
+- **Secret scan:** run `gitleaks git` on the full history and `gitleaks dir` on the tree before the first push (gitleaks is not installed on this machine yet). In CI, run the gitleaks GitHub Action on every push. An optional pre-commit hook for the owner. TruffleHog is an alternative that also verifies keys live; gitleaks is enough here.
 
 ### 5. Repo basics
 
@@ -156,12 +156,12 @@ Keep it light:
 3. **Cleanup list:** profile.md and sources.json become examples; areas, time zone, data dir, models and allowed tools come from config; Tailscale check becomes an optional auth mode with an allow list; no real digests or prototype audio in the repo; publish from a fresh squashed history with a public email.
 4. **Secrets rule:** key file paths in config (env var override allowed), keys only in request headers, never in logs, URLs, run files or the frontend, warn on weak file mode, gitleaks before the first push and in CI.
 
-## Open decisions for Daly
+## Open decisions for the owner
 
 1. **License.** Options: MIT, Apache-2.0, AGPL-3.0. Recommended: **MIT**.
-2. **Music handling.** Options: (a) bundle the preferred track + user override, (b) bundle both tracks + user override, (c) no bundled music, each user downloads from Pixabay. Recommended: **(a)**. Pick (c) if Daly wants zero licensing doubt.
-3. **Attribution text and links.** Daly provides the two Pixabay track URLs and confirms the credit line format "Title by Contributor via Pixabay".
-4. **Daly's own profile and Tunisia sources.** Options: (a) ship them as a named example (`examples/*.tunisia.*`), (b) keep them private, ship only generic examples. Recommended: **(a)** if Daly is fine sharing them; they are a good real example and contain no secrets.
+2. **Music handling.** Options: (a) bundle the preferred track + user override, (b) bundle both tracks + user override, (c) no bundled music, each user downloads from Pixabay. Recommended: **(a)**. Pick (c) if the owner wants zero licensing doubt.
+3. **Attribution text and links.** The owner provides the two Pixabay track URLs and confirms the credit line format "Title by Contributor via Pixabay".
+4. **The owner's own profile and Tunisia sources.** Options: (a) ship them as a named example (`examples/*.tunisia.*`), (b) keep them private, ship only generic examples. Recommended: **(a)** if the owner is fine sharing them; they are a good real example and contain no secrets.
 5. **Git history.** Options: (a) fresh squashed history for the public repo, (b) publish current history after rewriting the author email. Recommended: **(a)**.
 6. **Public author identity.** Which name and email to use in LICENSE and commits (for example a GitHub noreply address).
 7. **Security contact.** GitHub private vulnerability reporting or an email in SECURITY.md. Recommended: GitHub private reporting.
