@@ -456,6 +456,17 @@ def test_sign_out_other_sessions(logged_in):
     assert client.get("/").status_code == 200
 
 
+def test_account_sessions_show_a_device_name_and_local_times(logged_in):
+    client, _, _ = logged_in
+    ua = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile"
+    other = TestClient(client.app, base_url=PUBLIC, headers={"User-Agent": ua})
+    log_in(other)
+    html = client.get("/account").text
+    assert f'<span title="{ua}">Chrome on Android</span>' in html
+    # The test clock is 2027-01-15 08:00 UTC; the app time zone is Africa/Tunis (UTC+1).
+    assert "Started Fri 15 Jan, 09:00" in html and "+00:00" not in html
+
+
 # --- provider saves need an admin and a fresh password -------------------------------------------------------------
 
 

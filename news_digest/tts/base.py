@@ -141,6 +141,7 @@ class SectionResult:
     input_tokens: int | None = None
     output_tokens: int | None = None
     cost_usd: float | None = None
+    answered_model: str | None = None  # the model the answer named, when the provider names one
 
     @property
     def speech_s_per_char(self) -> float:

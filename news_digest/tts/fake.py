@@ -7,6 +7,7 @@ with a little silence before and after.
 - `cut_short={index: share}` keeps only that share of a section's tone, like a model that skips text.
 - `fail={index: error}` raises that error when the section is sent (the attempt still counts).
 - `fail_check={index: error}` raises that error when the section is checked (nothing is sent).
+- `answered_model` is the model the answers name (None, the default, like an answer that names none).
 - `sent` lists the texts sent, in order.
 """
 
@@ -40,9 +41,11 @@ class FakeTTS(SectionTts):
         fail: Mapping[int, BaseException] | None = None,
         fail_check: Mapping[int, BaseException] | None = None,
         provider: str = "fake",
+        answered_model: str | None = None,
         **kwargs: Any,
     ):
         super().__init__(model=model, **kwargs)
+        self.answered_model = answered_model  # the model the answers name (None: they name none)
         self.provider = provider  # a fallback in tests needs another name (the counter is per provider and model)
         self.s_per_char = s_per_char
         self.cut_short = dict(cut_short or {})
@@ -71,4 +74,5 @@ class FakeTTS(SectionTts):
             request_id=f"fake-{len(self.sent)}",
             input_tokens=len(prepared.text),
             output_tokens=round(seconds * 25),
+            answered_model=self.answered_model,
         )

@@ -45,6 +45,7 @@ from news_digest.radio.script import (
     OUTRO,
     WORLD,
     build_plan,
+    expected_script_chars,
     provider_section_limit,
     section_text,
 )
@@ -230,10 +231,11 @@ def estimate(
         )
     if section:
         raise RadioError("this run has no radio script yet, so there is no section to regenerate")
-    # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache.
+    # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache. The
+    # length is a guess from the digest text of the plan; the job log gives the real one once the script exists.
     plan = build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
-    audio_s = cfg.radio.target_minutes * 60.0
-    chars = audio_s / AUDIO_S_PER_CHAR
+    chars = expected_script_chars(plan)
+    audio_s = chars * AUDIO_S_PER_CHAR
     cost = _plan_cost(provider.prices, chars, audio_s)
     if cost is None:
         warnings.append("no TTS prices in config ([tts.prices]), so the cost is not known")
@@ -478,6 +480,8 @@ class _Radio:
                 "cached": len(result.sections) - result.requests,
                 "dropped": len(dropped),
                 "tts_cost_usd": result.cost_usd,
+                "tts_cost_note": self._cost_note(result),
+                **_tts_models(result),
                 **self.usage,
             }
         )
@@ -535,6 +539,23 @@ class _Radio:
             return None
         return {"provider": fb.tts.provider, "model": fb.tts.model, "voice": fb.voice, "style": fb.style}
 
+    def _cost_note(self, result) -> str | None:
+        """Why this job's TTS cost is not known, for the job log ("cost unknown (no [tts.prices])"), else None."""
+        if result.cost_usd is not None:
+            return None
+        main, fb = self.provider, self.provider.fallback
+        for s in result.sections:
+            if s.cached or s.cost_usd is not None:
+                continue
+            if fb is not None and (s.provider, s.model) != (main.provider, main.model):
+                tts, table = fb.tts, "[tts.fallback.prices]"
+            else:
+                tts, table = main, "[tts.prices]"
+            if tts.prices is None:
+                return f"cost unknown (no {table})"
+            return f"cost unknown ({s.provider} sends no token counts)"
+        return None
+
     def _tts_totals(self, result) -> tuple[int, float | None]:
         """Requests (failed ones too) and cost of every radio job on this run, from `tts_usage`."""
         if self.job_id is None:
@@ -556,6 +577,22 @@ class _Radio:
     def _check_cancel(self) -> None:
         if self.cancel.is_set():
             raise Cancelled("radio: cancelled")
+
+
+def _tts_models(result) -> dict[str, list[str]]:
+    """The TTS models of the sections sent in this job, for the job log: the ones the answers named, and the ones
+    asked for when an answer named none (OpenAI-compatible /audio/speech names none). Never a guess."""
+    answered: list[str] = []
+    asked: list[str] = []
+    for s in result.sections:
+        if s.cached:
+            continue
+        if s.answered_model:
+            if s.answered_model not in answered:
+                answered.append(s.answered_model)
+        elif s.model not in asked:
+            asked.append(s.model)
+    return {"tts_answered_models": answered, "tts_asked_models": asked}
 
 
 def _run_date(run_id: str) -> dt.date:

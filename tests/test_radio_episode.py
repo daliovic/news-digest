@@ -15,12 +15,13 @@ import pytest
 
 from news_digest.jobs import JobError, JobRunner, event_text
 from news_digest.radio import RadioError, mix, retention
-from news_digest.radio.episode import estimate, run_radio, section_title
-from news_digest.radio.script import section_text
+from news_digest.radio.episode import estimate, load_digest, run_radio, section_title
+from news_digest.radio.script import build_plan, expected_script_chars, section_text
 from news_digest.store import db
 from news_digest.textgen.fake import FakeText
 from news_digest.tts import audio
 from news_digest.tts.base import ProviderError, QuotaExceeded, RequestRejected
+from news_digest.tts.engine import AUDIO_S_PER_CHAR
 from tests.radio_helpers import (
     RUN,
     TtsFactory,
@@ -358,6 +359,47 @@ def test_a_broken_script_json_asks_for_rewrite(cfg):
         run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=TtsFactory()(cfg, conn))
 
 
+def done_event(cfg, factory: TtsFactory) -> dict:
+    conn = connect(cfg)
+    events: list[dict] = []
+    run_radio(cfg, RUN, conn, events.append, threading.Event(), provider=factory(cfg, conn), adapter=fake_text(cfg))
+    return next(e for e in events if e["type"] == "done")
+
+
+def test_the_done_line_gives_the_cost_and_the_model_the_answers_name(cfg):
+    done = done_event(cfg, TtsFactory(answered_model="fake-tts-002"))
+    assert done["tts_cost_usd"] is not None and done["tts_cost_note"] is None
+    assert (done["tts_answered_models"], done["tts_asked_models"]) == (["fake-tts-002"], [])
+    text = event_text(done)
+    assert f"${done['tts_cost_usd']:.2f}" in text and text.endswith("answered by fake-tts-002")
+
+
+def test_the_done_line_says_the_cost_is_unknown_without_tts_prices(cfg):
+    cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, prices=None))
+    done = done_event(cfg, TtsFactory())
+    assert done["tts_cost_usd"] is None and done["tts_cost_note"] == "cost unknown (no [tts.prices])"
+    # The fake answers name no model, like OpenAI-compatible /audio/speech: the model asked for is given instead.
+    assert (done["tts_answered_models"], done["tts_asked_models"]) == ([], ["fake-tts"])
+    text = event_text(done)
+    assert "cost unknown (no [tts.prices])" in text
+    assert text.endswith("model asked for: fake-tts (the answer does not name the model)")
+
+
+def test_the_done_line_says_why_with_prices_but_no_token_counts(cfg):
+    class NoTokens(TtsFactory):
+        def __call__(self, cfg, conn):
+            provider = super().__call__(cfg, conn)
+            send = provider._send
+            provider._send = lambda prepared, model: dataclasses.replace(
+                send(prepared, model), input_tokens=None, output_tokens=None
+            )
+            provider._check = lambda prepared, model: None
+            return provider
+
+    done = done_event(cfg, NoTokens())
+    assert done["tts_cost_note"] == "cost unknown (fake sends no token counts)"
+
+
 # --- estimate --------------------------------------------------------------------------------------------
 
 
@@ -366,7 +408,9 @@ def test_estimate_before_and_after_an_episode(cfg):
     provider = TtsFactory()(cfg, conn)
     first = estimate(cfg, RUN, provider)
     assert (first.script, first.requests, first.sections, first.quota_left) == ("write", 6, 6, 10)
-    assert first.audio_s == cfg.radio.target_minutes * 60 and first.cost_usd is not None
+    plan = build_plan(load_digest(cfg, RUN), cfg.digest.areas, cfg.radio.max_sections)
+    assert first.audio_s == pytest.approx(expected_script_chars(plan) * AUDIO_S_PER_CHAR)
+    assert first.cost_usd is not None
     assert first.fits
     run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=provider, adapter=fake_text(cfg))
     reuse = estimate(cfg, RUN, provider)
@@ -377,6 +421,15 @@ def test_estimate_before_and_after_an_episode(cfg):
     assert any("all 6 sections are read again" in w for w in rewrite.warnings)
     with pytest.raises(RadioError):
         estimate(cfg, RUN, provider, section="nope")
+
+
+def test_estimate_before_the_script_follows_the_digest_not_the_target(cfg):
+    """E2E 2026-12-02: the estimate said 7.0 min (target_minutes) for an episode of 3 min 44 s."""
+    provider = TtsFactory()(cfg, connect(cfg))
+    first = estimate(cfg, RUN, provider)
+    longer_target = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, target_minutes=30))
+    assert estimate(longer_target, RUN, provider).audio_s == first.audio_s
+    assert first.audio_s < cfg.radio.target_minutes * 60
 
 
 # --- TTS fallback ----------------------------------------------------------------------------------------

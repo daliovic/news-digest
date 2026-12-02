@@ -33,6 +33,7 @@ GENERATE_TIMEOUT_S = 300
 MESSAGE_LIMIT = 300  # characters of a provider error message kept in our error (the quota names are kept whole)
 QUOTA_VIOLATIONS = 3  # QuotaFailure violations named in a 429 error
 QUOTA_FIELD_LIMIT = 100  # characters of one quotaId, metric or limit
+MODEL_NAME_LIMIT = 100  # characters of the answer's modelVersion kept for the job log
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class GeminiTts(SectionTts):
             request_id=data.get("responseId") if isinstance(data.get("responseId"), str) else None,
             input_tokens=_int(usage.get("promptTokenCount")),
             output_tokens=_int(usage.get("candidatesTokenCount")),
+            answered_model=_model_version(data),
         )
 
     def _post(self, model: str, method: str, body: bytes, timeout: float) -> HttpResponse:
@@ -141,6 +143,14 @@ def _json(r: HttpResponse, what: str) -> dict:
     if not isinstance(data, dict):
         raise ProviderError(f"Gemini {what}: the answer is not a JSON object")
     return data
+
+
+def _model_version(data: dict) -> str | None:
+    """The model that answered (`modelVersion`), for the job log. Cut, because it is text from the provider."""
+    value = data.get("modelVersion")
+    if not isinstance(value, str):
+        return None
+    return value.strip()[:MODEL_NAME_LIMIT] or None
 
 
 def _int(value: Any) -> int | None:

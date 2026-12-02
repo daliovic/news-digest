@@ -47,8 +47,8 @@
             {% for s in sessions %}
             <li>
               <div class="row-main">
-                <div class="row-title">{{ s.user_agent or "Unknown browser" }}{% if s.id == current_session %} (this session){% endif %}</div>
-                <div class="row-meta"><span>Started {{ s.created_at }}</span><span>Last used {{ s.last_seen }}</span><span>Ends {{ s.expires_at }}</span></div>
+                <div class="row-title"><span{% if s.user_agent %} title="{{ s.user_agent }}"{% endif %}>{{ s.device }}</span>{% if s.id == current_session %} (this session){% endif %}</div>
+                <div class="row-meta"><span>Started {{ s.started }}</span><span>Last used {{ s.last_used }}</span><span>Ends {{ s.ends }}</span></div>
               </div>
             </li>
             {% endfor %}

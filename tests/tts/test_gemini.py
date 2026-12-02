@@ -76,6 +76,7 @@ def test_count_tokens_precedes_every_generate_with_an_identical_body(common, tmp
         assert http.calls.index(count) < http.calls.index(gen)
     assert [g.json["contents"][0]["parts"][0]["text"] for g in gens] == SECTIONS
     assert result.request_ids == ["resp-0", "resp-1", "resp-2"]
+    assert [s.answered_model for s in result.sections] == ["gemini-3.8-flash-tts"] * 3  # modelVersion
 
 
 def test_validate_runs_count_tokens_only_and_spends_nothing(common, conn):

@@ -355,6 +355,14 @@ def event_text(event: dict) -> str:
         parts.append(f"{event.get('requests') or 0} TTS request(s), {event.get('cached') or 0} from the cache")
         if isinstance(event.get("tts_cost_usd"), int | float):
             parts.append(f"${event['tts_cost_usd']:.2f}")
+        elif event.get("tts_cost_note"):
+            parts.append(str(event["tts_cost_note"]))
+        answered = [str(m) for m in event.get("tts_answered_models") or () if m]
+        if answered:
+            parts.append(("answered by " if len(answered) == 1 else "answered by models ") + ", ".join(answered))
+        asked = [str(m) for m in event.get("tts_asked_models") or () if m]
+        if asked:
+            parts.append(f"model asked for: {', '.join(asked)} (the answer does not name the model)")
         return "Episode saved: " + ", ".join(parts)
     if kind == "done":
         parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]

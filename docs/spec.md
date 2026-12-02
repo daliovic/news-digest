@@ -820,11 +820,12 @@ JS (vanilla, one file): feedback toggles, SSE log, cancel, chapter seek. Pages w
 
 **Add to home screen** (W10): every page links a web app manifest (`/manifest.webmanifest`, served by its own
 route as `application/manifest+json`): name "News Digest", short name "Digest", `start_url` and `scope` "/",
-`display` "standalone", theme and background color white (the light `--bg`). The layout also has two
+`display` "standalone", theme and background color `#0e0e0f` (the dark `--bg`, from `app.css`), so the splash
+screen is not a white flash before a dark page (E2E finding, 2026-12-02). The layout also has two
 `theme-color` meta tags with media queries (white in light mode, `#0e0e0f`, the dark `--bg`, in dark mode), an
 SVG favicon with a 32 px PNG fallback, and a 180 px `apple-touch-icon` for iOS. A manual light or dark choice
 (Settings or the moon button) wins over the system, so `app.js` then sets both `theme-color` tags to the chosen
-background, and puts back each tag's own color for "system". The manifest `background_color` stays white. The manifest icons are 192 and
+background, and puts back each tag's own color for "system". The manifest colors are fixed (a manifest has no media query). The manifest icons are 192 and
 512 px PNGs (purpose `any`) and a full-bleed 512 px PNG (purpose `maskable`). The icon is original (not from
 Lucide): a near-black tile with three "For you" rows, each a status dot (act, watch, know colors) and a white
 line. The SVG sources are in `static/icons/` and `scripts/make_icons.sh` makes the PNGs (ImageMagick); the PNGs
@@ -908,6 +909,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (scheduled runs skip the confirm but still respect the cap). With `[tts.fallback]`, each provider has its own
    cap, so on automatic runs (no confirm) the fallback's `daily_request_cap` is the only limit on paid fallback
    requests: set it to the number of sections (about 7).
+   Minutes before the script exists: a guess from the digest text of the section plan (1.6 script characters per
+   plan character, plus the closing, measured on the Arabic episodes of 2026-11-30 to 2026-12-02), not
+   `target_minutes`, which the script often stays under. Once the script exists, the minutes come from its text.
+   The worst-case request count is still one per plan section.
    With `[tts.fallback]`: the estimate names the main provider and the fallback. The fallback line shows its quota
    left and its worst-case cost: the cost if every section that needs a request had to use it (its own
    `[tts.fallback.prices]`, or "cost not known"). The job fits when the requests fit in the two local counts
@@ -951,7 +956,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 6. **Join**: sections with `section_break_s` of silence; section start times recorded.
 7. **Mix**: as in [architecture.md, section 3.6](architecture.md#36-radio-pipeline). The music file is chosen in
    preferences (either bundled track or the user's file).
-8. **Save** episode files and set `runs.has_radio`.
+8. **Save** episode files and set `runs.has_radio`. The job log's last line ("Episode saved") gives the length,
+   the TTS requests, the TTS cost of the job or why it is not known ("cost unknown (no [tts.prices])", or the
+   provider sends no token counts), and the TTS model: the one the answers name (Gemini `modelVersion`), or, when
+   they name none (OpenAI-compatible `/audio/speech`, 9router included), the model asked for, said as such.
 
 Cache key: SHA-256 of provider, model, voice, style, language, section text, output format and a recipe version.
 A fallback section has its own key (its provider and model), so it is never served as a main section: a lookup
