@@ -346,7 +346,10 @@ def event_text(event: dict) -> str:
         if event.get("skipped"):
             parts.append(f"{event['skipped']} known already")
         if isinstance(event.get("web_searches"), int):
-            parts.append(f"{event['web_searches']} web searches")
+            searches = f"{event['web_searches']} web searches"
+            if isinstance(event.get("searches_counted"), int):
+                searches += f" reported ({event['searches_counted']} run)"
+            parts.append(searches)
         if isinstance(event.get("cost_usd"), int | float):
             parts.append(f"${event['cost_usd']:.2f}")
         elif event.get("cost_note"):

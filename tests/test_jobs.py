@@ -390,6 +390,10 @@ def test_event_text():
     )  # fmt: skip
     finder_done = {"type": "done", "job": "source_finder", "proposed": 0, "refused": 0, "web_searches": 0}
     assert event_text(finder_done) == "Sources checked: 0 proposed, 0 refused by the check, 0 web searches"
+    inflated = {**finder_done, "web_searches": 13, "searches_counted": 3}
+    assert (
+        event_text(inflated) == "Sources checked: 0 proposed, 0 refused by the check, 13 web searches reported (3 run)"
+    )
 
 
 def test_event_log_counts_warnings(tmp_path):

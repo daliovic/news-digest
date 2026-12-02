@@ -62,10 +62,14 @@ class SearchBudget:
 
     A provider reports the searches of a call only when the call ends, so the app cannot stop a call in the middle.
     Before each further call (the retry of an invalid answer, or of a provider error) this adapter adds up the
-    searches reported so far; once they reach the cap, it makes no more calls and the job fails with
-    SearchCapReached. A call that reports more than `search_max_uses` searches gives a warning in the job log:
-    OpenRouter runs at most `search_max_uses` searches per call and answers further search requests with an error,
-    but the count it reports includes those requests."""
+    searches of the calls so far; once they reach the cap, it makes no more calls and the job fails with
+    SearchCapReached.
+
+    `billed`: the searches counted for the cap and the overrun check. With openai_compat, each call counts at most
+    `search_max_uses`: OpenRouter's docs say that once `max_uses` is reached, further search calls return an error
+    result instead of executing. Its reported count can be higher (job 15 on 2026-12-02 reported 13 searches with
+    `max_uses` 3 and was billed for 3), so such a call only gives a warning in the job log. With the other methods
+    every reported search counts."""
 
     def __init__(self, inner: Adapter, finder, on_event: OnEvent):
         self.inner = inner
@@ -74,13 +78,13 @@ class SearchBudget:
         self.cap = estimate(finder).searches
         self.on_event = on_event
         self.calls = 0
-        self.searches = 0
+        self.billed = 0
 
     def complete(self, request: AdapterRequest, on_event: OnEvent, cancel: threading.Event) -> AdapterResponse:
-        if self.calls and self.searches >= self.cap:
+        if self.calls and self.billed >= self.cap:
             raise SearchCapReached(
-                f"source_finder: stopped before model call {self.calls + 1}: the provider reported "
-                f"{self.searches} web searches, the cap of the job is {self.cap}"
+                f"source_finder: stopped before model call {self.calls + 1}: the calls so far made "
+                f"{self.billed} web searches, the cap of the job is {self.cap}"
             )
         self.calls += 1
         try:
@@ -92,17 +96,18 @@ class SearchBudget:
         return response
 
     def _count(self, found: int) -> None:
-        self.searches += found
+        capped = self.method == "openai_compat" and found > self.max_uses
+        self.billed += min(found, self.max_uses) if capped else found
         if found <= self.max_uses:
             return
         message = (
             f"model call {self.calls}: the provider reports {found} web searches, more than search_max_uses "
             f"({self.max_uses})"
         )
-        if self.method == "openai_compat":
+        if capped:
             message += (
-                f"; OpenRouter runs at most {self.max_uses} per call and answers the others with an error, so the "
-                "count includes search requests it did not run (the cost is what OpenRouter billed)"
+                f"; OpenRouter runs at most {self.max_uses} per call (further search calls get an error), so the "
+                f"app counts {self.max_uses}; the cost is what OpenRouter billed"
             )
         self.on_event({"type": "warning", "task": "source_finder", "message": message})
 
@@ -182,7 +187,35 @@ def run_finder(
     except TextGenError as e:
         _spent(on_event, finder, e.usage)
         raise
-    found = candidates_of(result.data)
+    try:
+        counts = _check_and_save(
+            cfg, conn, on_event, cancel, result.data, source_keys, known, feeds, job_id, guard, clock, sleep
+        )
+    except BaseException:
+        # The model call was billed: a cancel or an error while checking or saving must not hide its cost.
+        _spent(on_event, finder, result.usage)
+        raise
+    _done(on_event, finder, result.usage, counts, budget.billed)
+
+
+def _check_and_save(
+    cfg: Config,
+    conn: sqlite3.Connection,
+    on_event: OnEvent,
+    cancel: threading.Event,
+    data: Any,
+    source_keys: set[str],
+    known: dict[str, str],
+    feeds: dict[str, str],
+    job_id: int,
+    guard: Guard,
+    clock: Callable[[], dt.datetime],
+    sleep: Callable[[float], Any] | None,
+) -> dict[str, int]:
+    """The "check" and "save" stages: check each candidate the model gave and store the results. Returns the
+    counts of proposed, refused and skipped candidates."""
+    finder = cfg.source_finder
+    found = candidates_of(data)
     on_event({"type": "detail", "detail": f"the model proposed {len(found)} feeds"})
 
     on_event({"type": "stage", "stage": "check"})
@@ -206,7 +239,7 @@ def run_finder(
             continue
         status = proposals.store(conn, item.result, job_id=job_id, now=stamp)
         counts["proposed" if status == "proposed" and item.result.check_ok else "refused"] += 1
-    _done(on_event, finder, result.usage, counts)
+    return counts
 
 
 def _check_one(
@@ -293,13 +326,20 @@ def _spent(on_event: OnEvent, finder, usage: Usage) -> None:
         on_event({"type": "spent", "job": "source_finder", **_usage_fields(finder, usage)})
 
 
-def _done(on_event: OnEvent, finder, usage: Usage, counts: dict[str, int]) -> None:
+def _done(on_event: OnEvent, finder, usage: Usage, counts: dict[str, int], billed: int | None = None) -> None:
+    """The `done` event. `billed`: the searches the job counts (SearchBudget.billed, default the reported count);
+    when it differs from the reported count, the event carries it as `searches_counted` and the overrun check uses
+    it."""
+    if billed is None:
+        billed = usage.web_searches
     fields = _usage_fields(finder, usage)
     cost = fields["cost_usd"]
     event = {"type": "done", "job": "source_finder", **counts, **fields}
+    if billed != usage.web_searches:
+        event["searches_counted"] = billed
     if usage.web_searches == 0:
         on_event({"type": "warning", "task": "source_finder", "message": NO_SEARCH_WARNING})
-    over = overruns(estimate(finder), usage, cost, finder.text.max_output_tokens)
+    over = overruns(estimate(finder), replace(usage, web_searches=billed), cost, finder.text.max_output_tokens)
     if over:
         message = "the job went past the worst case shown before it started: " + "; ".join(over)
         on_event({"type": "warning", "task": "source_finder", "message": message})

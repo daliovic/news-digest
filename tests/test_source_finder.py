@@ -17,7 +17,8 @@ from news_digest.finder.sources_edit import AcceptError, add_feed, dump_sources,
 from news_digest.jobs import event_text
 from news_digest.pipeline.fetch import parse_sources
 from news_digest.store import db
-from news_digest.textgen.base import ProviderError, TextGenError, Usage, WebSearch, generate, get_task
+from news_digest.textgen import base as textgen_base
+from news_digest.textgen.base import Cancelled, ProviderError, TextGenError, Usage, WebSearch, generate, get_task
 from news_digest.textgen.fake import FakeText
 from tests.finder_helpers import (
     NOW,
@@ -617,19 +618,86 @@ def run_failing_job(cfg, server, fake):
 
 
 def test_no_further_call_once_the_reported_searches_reach_the_cap(data_dir, server):
-    """Job 15 (2026-12-02): OpenRouter reported 13 searches in one call with max_uses 3. The answer of such a call
-    is used, but the job makes no retry after it: the job stops with what the call spent in the log."""
-    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    """claude_cli has no per call search cap the app knows of: every reported search counts. A call that reaches
+    the job's cap ends the job before the retry, with what the call spent in the log."""
+    cfg = finder_config(data_dir)
     cap = estimate(cfg.source_finder).searches
-    fake = FakeText({"source_finder": ["not json", {"candidates": []}]}, usage=Usage(42_221, 1_833, 0.021, cap + 7))
+    fake = FakeText({"source_finder": ["not json", {"candidates": []}]}, usage=Usage(42_221, 1_833, 0.021, cap + 1))
     events, error = run_failing_job(cfg, server, fake)
     assert isinstance(error, SearchCapReached) and len(fake.requests) == 1
-    assert f"reported {cap + 7} web searches, the cap of the job is {cap}" in str(error)
+    assert f"made {cap + 1} web searches, the cap of the job is {cap}" in str(error)
     warnings = [e["message"] for e in events if e["type"] == "warning"]
-    assert any(f"model call 1: the provider reports {cap + 7} web searches, more than search_max_uses (3)" in w
-               and "OpenRouter runs at most 3 per call" in w for w in warnings)  # fmt: skip
+    assert any("model call 1: the provider reports" in w and "OpenRouter" not in w for w in warnings)
     spent = next(e for e in events if e["type"] == "spent")
-    assert (spent["input_tokens"], spent["web_searches"], spent["cost_usd"]) == (42_221, cap + 7, 0.021)
+    assert (spent["input_tokens"], spent["web_searches"], spent["cost_usd"]) == (42_221, cap + 1, 0.021)
+
+
+def test_job_15_an_inflated_openrouter_count_gives_one_warning_and_no_overrun(data_dir, server):
+    """Job 15 (2026-12-02): OpenRouter reported 13 searches in one call with max_uses 3 and billed 3. The call
+    counts 3 searches: one per call warning, no overrun warning, and the done line gives both numbers."""
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    fake = FakeText({"source_finder": [{"candidates": []}]}, usage=Usage(42_221, 1_833, 0.021, 13))
+    events, _, _ = run_job_with(cfg, server, fake)
+    warnings = [e["message"] for e in events if e["type"] == "warning"]
+    assert len(warnings) == 1
+    assert "model call 1: the provider reports 13 web searches, more than search_max_uses (3)" in warnings[0]
+    assert "OpenRouter runs at most 3 per call" in warnings[0] and "app counts 3" in warnings[0]
+    done = events[-1]
+    assert (done["web_searches"], done["searches_counted"]) == (13, 3) and "warnings" not in done
+    assert "13 web searches reported (3 run)" in event_text(done)
+
+
+def test_job_15_an_inflated_openrouter_count_still_allows_the_retry(data_dir, server):
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    fake = FakeText({"source_finder": ["not json", {"candidates": []}]}, usage=Usage(42_221, 1_833, 0.021, 13))
+    events, _, fake = run_job_with(cfg, server, fake)
+    assert len(fake.requests) == 2
+    assert (events[-1]["web_searches"], events[-1]["searches_counted"]) == (26, 6)
+    assert not any("more than the cap" in e.get("message", "") for e in events)
+
+
+def test_openrouter_calls_stop_once_the_counted_searches_reach_the_cap(data_dir, server, monkeypatch):
+    """A provider retry and the invalid output retry: each call counts at most max_uses, and the call after the
+    cap is not made."""
+    monkeypatch.setattr(textgen_base, "_wait_before_retry", lambda cancel, seconds: False)
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    cap = estimate(cfg.source_finder).searches
+    calls_to_cap = cap // 3
+
+    def busy(request):
+        error = ProviderError("source_finder: openrouter.ai: HTTP 503", retryable=True, status=503)
+        error.usage = Usage(1_000, 10, 0.01, 5)
+        raise error
+
+    answers = [busy] * (calls_to_cap - 1) + ["not json", {"candidates": []}]
+    fake = FakeText({"source_finder": answers}, usage=Usage(1_000, 10, 0.01, 3))
+    events, error = run_failing_job(cfg, server, fake)
+    assert isinstance(error, SearchCapReached) and len(fake.requests) == calls_to_cap
+    assert f"made {cap} web searches, the cap of the job is {cap}" in str(error)
+    spent = next(e for e in events if e["type"] == "spent")  # every call counted once, as reported
+    assert spent["web_searches"] == 5 * (calls_to_cap - 1) + 3
+
+
+def test_a_cancel_while_checking_the_feeds_still_logs_the_model_cost(data_dir, server):
+    cfg = finder_config(data_dir, **OPENROUTER_FINDER)
+    cancel = threading.Event()
+
+    def answer(request):
+        cancel.set()  # the user cancels while the model answers: the job stops at the feed check
+        return {"candidates": [candidate(feed_url(server, "/good.xml"))]}
+
+    events: list[dict] = []
+    conn = db.connect(cfg.data_dir / db.DB_NAME)
+    fake = FakeText({"source_finder": [answer]}, usage=Usage(34_115, 3_114, 0.0556, 3))
+    try:
+        with pytest.raises(Cancelled):
+            run_finder(cfg, conn, events.append, cancel, job_id=1, adapter=fake, guard=guard_for(server),
+                       now=lambda: NOW)  # fmt: skip
+    finally:
+        conn.close()
+    spent = next(e for e in events if e["type"] == "spent")
+    assert (spent["input_tokens"], spent["web_searches"], spent["cost_usd"]) == (34_115, 3, 0.0556)
+    assert not any(e["type"] == "done" for e in events)
 
 
 def test_a_retry_runs_while_the_searches_stay_under_the_cap(data_dir, server):
@@ -697,5 +765,5 @@ def test_a_run_with_searches_has_no_search_warning(data_dir, server):
 
 def test_estimate_says_openrouter_counts_refused_searches(tmp_path):
     est = estimate(finder_config(tmp_path, **OPENROUTER_FINDER).source_finder)
-    assert any("OpenRouter runs at most 3 searches per call" in n and f"reaches {est.searches}" in n
+    assert any("OpenRouter runs at most 3 searches per call" in n and f"reach {est.searches}" in n
                for n in est.notes)  # fmt: skip

@@ -28,17 +28,19 @@ plus 0.001 USD per result above 10 (`search_max_results`). One call can then mak
 (more searches, output tokens or cost), the job log says so in a warning.
 
 The search count is not a hard cap the app can hold inside one call: the provider reports the searches only when
-the call ends. OpenRouter runs at most `search_max_uses` searches per call and answers further search requests
-with an error, but the count it reports includes those requests (a free model once reported 13 with a cap of 3,
-and was billed for 3). Such a call gives a warning in the job log. Before each further call (a retry), the app
-adds up the searches reported so far, and once they reach the "Up to N web searches" of the confirm page it makes
-no more calls: the job stops there.
+the call ends. OpenRouter's docs say it runs at most `search_max_uses` searches per call and answers further search
+requests with an error. The count it reports can be higher: on 2026-12-02 one job reported 13 searches with a cap of
+3 and was billed for 3. So with OpenRouter the app counts at most `search_max_uses` per call, and a call that
+reports more gives a warning in the job log. Before each further call (a retry), the app adds up the searches
+counted so far, and once they reach the "Up to N web searches" of the confirm page it makes no more calls: the job
+stops there. One call can still go past that number, since the app never stops a call.
 
 The job log always gives the number of web searches. When the model made none, the job ends with a warning ("Job
 finished with 1 warning"): the model may not support the web search tool, so its feeds come only from what it
 knew already. Try another model. A job that fails after a model call (for example a reasoning model that used all
 `max_output_tokens` before it wrote the answer) still logs what it spent: "Spent before the job ended: tokens,
-web searches, cost". Digest and radio jobs log the same line when a model call fails.
+web searches, cost". It does so too when the job fails or is cancelled after the model call, while it checks the
+feeds. Digest and radio jobs log the same line (radio also when TTS or the mix fails after the script was written).
 
 With `anthropic_compat`, leave `structured` unset (it means `none` there): web search adds citations, which the
 Anthropic API refuses together with `json_schema` output. The app checks the JSON answer either way.

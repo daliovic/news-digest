@@ -259,6 +259,24 @@ def test_a_failed_script_call_logs_what_it_spent(cfg):
     assert event_text(spent) == "Spent before the job ended: 1000 tokens in, 200 out, $0.02"
 
 
+def test_a_tts_failure_after_the_script_logs_what_the_script_spent(cfg):
+    fake = FakeText({"radio_script": [script_answer(cfg)]}, usage=Usage(5_168, 2_346, 0.01))
+    job = Job(fake)
+    result = run_job(runner_for(cfg, job, TtsFactory(fail={1: ProviderError("server error 500")})))
+    assert result.status == "failed" and "server error 500" in result.error
+    spent = next(e for e in job.events if e["type"] == "spent")
+    assert (spent["job"], spent["input_tokens"], spent["output_tokens"], spent["cost_usd"]) == (
+        "radio",
+        5_168,
+        2_346,
+        0.01,
+    )
+    # a retry reuses the saved script: no model call, so nothing is logged as spent
+    retry = Job(FakeText({}))
+    assert run_job(runner_for(cfg, retry, TtsFactory(fail={1: ProviderError("HTTP 503")}))).status == "failed"
+    assert not any(e["type"] == "spent" for e in retry.events)
+
+
 def test_not_enough_quota_stops_before_the_script_is_written(cfg):
     cfg = dataclasses.replace(cfg, tts=dataclasses.replace(cfg.tts, daily_request_cap=5))
     fake = fake_text(cfg)
