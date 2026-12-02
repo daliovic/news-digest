@@ -954,6 +954,34 @@ def test_a_refused_backup_off_keeps_the_saved_key(site, config_path):
     assert handlers.cfg.tts.fallback is not None and keystore.list_keys(store) == saved
 
 
+def test_apply_off_then_on_without_js_keeps_the_saved_key(site, config_path):
+    # Without JS: switch off and Apply, switch on and Apply, then Save: the provider, model and key stay.
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    store = keystore.store_path(handlers.cfg.data_dir)
+    saved = keystore.list_keys(store)
+    assert saved
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    r = client.post("/settings/providers/tts", data={**data, "action": "apply"}, headers=FORM)
+    assert r.status_code == 200
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert '<label class="switch" data-backup-key-confirm>' in r.text
+    data = {**form_of(r.text, "tts"), "backup_on": "on"}
+    assert data["tts.fallback.api_key_name"] == "tts.fallback" and data["tts.fallback.model"] == "m-tts"
+    r = client.post("/settings/providers/tts", data={**data, "action": "apply"}, headers=FORM)
+    assert r.status_code == 200
+    assert '<option value="openrouter" selected>OpenRouter</option>' in r.text.split('name="service.tts.fallback"')[1]
+    data = form_of(r.text, "tts")
+    assert data["backup_on"] == "on" and data["tts.fallback.api_key_name"] == "tts.fallback"
+    r = client.post("/settings/providers/tts", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    fb = handlers.cfg.tts.fallback
+    assert fb is not None and fb.base_url == "https://openrouter.ai/api/v1" and fb.model == "m-tts"
+    assert 'api_key_name = "tts.fallback"' in config_path.read_text() and keystore.list_keys(store) == saved
+
+
 def test_apply_without_js_shows_the_backup_voice_fields(site, config_path):
     client, _ = site
     data = {**page_form(client, "tts"), "backup_on": "on", "action": "apply"}

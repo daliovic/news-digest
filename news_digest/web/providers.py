@@ -442,13 +442,15 @@ def card_values(
             if (form.get("backup_on") or [""])[0] == "on":
                 if chosen == NO_BACKUP:
                     chosen = TTS_PROVIDER_LIST[0].id
-            elif check and key and (form.get("backup_remove_key") or [""])[0] != "on":
-                result.errors.append(
-                    'Backup voice: it has a saved key. To turn it off, also tick "Turning it off also removes '
-                    'its saved key"'
-                )
-                # The refused page keeps the submitted backup provider and fields (with the key name) behind a
-                # switch shown off, so turning it back on and saving cannot remove the key without the confirm.
+            elif key and (not check or (form.get("backup_remove_key") or [""])[0] != "on"):
+                if check:
+                    result.errors.append(
+                        'Backup voice: it has a saved key. To turn it off, also tick "Turning it off also removes '
+                        'its saved key"'
+                    )
+                # A refused save, or Apply (which saves nothing), keeps the submitted backup provider and fields
+                # (with the key name) behind a switch shown off, so turning it back on and saving cannot remove
+                # the key without the confirm.
                 result.backup_off = True
                 if chosen == NO_BACKUP:
                     chosen = provider_of(sec.id, current)
