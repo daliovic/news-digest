@@ -77,7 +77,8 @@
 {% endif %}
 <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
 {%- set other_text = "Type the model id from the provider's page, or save and then refresh the list." %}
-<span class="help" data-models-result="{{ section.id }}" data-other-text="{{ other_text }}"{% if providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %} data-file-text="Lists the models of the saved provider. Free: no model call."{% endif %} role="status">{% if choices and providers.provider_ids.get(section.id) == "claude_cli" %}The Claude Code aliases. The CLI picks the newest model of each.{% elif choices %}{{ choices|length }} models from the provider's list. Free: no model call.{% elif providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %}{{ other_text }}{% else %}Lists the models of the saved provider. Free: no model call.{% endif %}</span></span>
+{%- set known_text = "The Claude Code aliases. The CLI picks the newest model of each." %}
+<span class="help" data-models-result="{{ section.id }}" data-other-text="{{ other_text }}" data-known-text="{{ known_text }}"{% if providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %} data-file-text="Lists the models of the saved provider. Free: no model call."{% endif %} role="status">{% if choices and providers.provider_ids.get(section.id) == "claude_cli" %}{{ known_text }}{% elif choices %}{{ choices|length }} models from the provider's list. Free: no model call.{% elif providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %}{{ other_text }}{% else %}Lists the models of the saved provider. Free: no model call.{% endif %}</span></span>
 {%- endmacro %}
 {#- The block of a card with a Provider choice (`providers.PROVIDER_SECTIONS`): Provider (with Apply for a browser
     without JS), the fields of that provider, and the rest folded under "Advanced". `only`: the field keys to show
@@ -94,7 +95,7 @@
       <label for="svc-{{ sid }}">{{ "Backup voice" if section.id == "tts.fallback" else "Provider" }}</label>
       <div class="inline">
         <select class="select" id="svc-{{ sid }}" name="service.{{ section.id }}" data-provider-select="{{ section.id }}"{% if providers.read_only %} disabled{% endif %}>
-          {% for p in providers.providers[section.id] %}<option value="{{ p.id }}"{% if p.id == chosen %} selected{% endif %}{% if p.id == "claude_cli" %} data-models="{{ providers.claude_aliases|join(' ') }}"{% endif %}>{{ p.label }}</option>{% endfor %}
+          {% for p in providers.providers[section.id] if p.id != "none" %}<option value="{{ p.id }}"{% if p.id == chosen %} selected{% endif %}{% if p.id == "claude_cli" %} data-models="{{ providers.claude_aliases|join(' ') }}"{% endif %}>{{ p.label }}</option>{% endfor %}
         </select>
         {% if not providers.read_only %}<button class="btn btn-secondary btn-sm" type="submit" name="action" value="apply" data-apply>Apply</button>{% endif %}
       </div>
@@ -120,24 +121,89 @@
   </div>
 </div>
 {%- endmacro %}
-{#- The blocks of a card. The block with a Provider choice comes first; prices and task overrides fold, and open
-    by themselves when they hold a value. `fold_first` folds the first block too (the optional backup voice). -#}
-{% macro provider_sections(sections, fold_first=false) -%}
-{% for section in sections %}
-{% if section.id in providers.provider_ids %}
-{% if fold_first %}
-<details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
-  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }}</summary>
-  {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
-  {{ provider_block(section) }}
-</details>
-{% else %}{{ provider_block(section) }}{% endif %}
-{% else %}
-<details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
-  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }} <span class="key-hint mono">[{{ section.id }}]</span></summary>
-  {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
-  <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
-</details>
-{% endif %}
+{#- The blocks of one card, in order (spec section 3): the block with a Provider choice; Writing: "Different model
+    per step"; Voice: the backup voice switch; then one "Prices for cost estimates" fold. -#}
+{% macro card_blocks(job) -%}
+{% set ns = namespace(tasks=[], prices=[], backup=none) %}
+{% for s in job.sections %}
+{% if s.id.startswith("text.tasks.") %}{% set ns.tasks = ns.tasks + [s] %}
+{% elif s.id.endswith(".prices") %}{% set ns.prices = ns.prices + [s] %}
+{% elif s.id == "tts.fallback" %}{% set ns.backup = s %}{% endif %}
 {% endfor %}
+{{ provider_block(job.sections[0]) }}
+{% if ns.tasks %}{{ step_models(ns.tasks) }}{% endif %}
+{% if ns.backup %}{{ backup_voice(ns.backup) }}{% endif %}
+{{ prices_fold(job, ns.prices) }}
+{%- endmacro %}
+{#- Different model per step (F14), Writing only: one row per step with "Same as above" or a model of the same
+    list (the field is the step's `model`). Another provider or server for one step stays possible, folded below
+    with the other fields of the step's table. -#}
+{% macro step_models(tasks) -%}
+{% set ns = namespace(set=[]) %}{% for t in tasks %}{% if providers["values"].get(t.id ~ ".model", "").strip() %}{% set ns.set = ns.set + [providers.step_names[t.id]] %}{% endif %}{% endfor %}
+<details class="card-pad disclosure provider-fields" data-steps{% if ns.set or providers.open|select("in", tasks|map(attribute="id")|list)|list %} open{% endif %}>
+  <summary>{{ icon("chevron-right", "icon-sm") }}Different model per step <span class="help">{% if ns.set %}{{ ns.set|length }} set: {{ ns.set|join(", ") }}{% else %}Every step uses the model above{% endif %}</span></summary>
+  <div class="steps">
+  {% for t in tasks %}{% set name = t.id ~ ".model" %}{% set fid = "p-" ~ name|replace(".", "-") %}{% set value = providers["values"].get(name, "") %}{% set choices = providers.step_choices.get(t.id, ()) %}
+    <div class="field step" data-step="{{ t.id }}">
+      <label for="{{ fid }}">{{ providers.step_names[t.id] }}</label>
+      {% if choices %}
+      <select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ t.id }}"{% if providers.read_only %} disabled{% endif %}>
+        <option value="">Same as above</option>
+        {% if value and value not in choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+        {% for m in choices %}<option value="{{ m }}" data-listed{% if m == value %} selected{% endif %}>{{ m }}</option>{% endfor %}
+      </select>
+      <input class="input mono" id="{{ fid }}-other" name="model_other.{{ t.id }}" type="text" value="" spellcheck="false" autocomplete="off" placeholder="Other model id" aria-label="Other model id for {{ providers.step_names[t.id] }}"{% if providers.read_only %} disabled{% endif %}>
+      {% else %}
+      <input class="input mono" id="{{ fid }}" name="{{ name }}" value="{{ value }}" type="text" spellcheck="false" autocomplete="off" placeholder="Same as above" list="models-{{ t.id|replace('.', '-') }}"{% if providers.read_only %} disabled{% endif %}>
+      <datalist id="models-{{ t.id|replace('.', '-') }}" data-model-choices="{{ t.id }}"></datalist>
+      {% endif %}
+      {% if t.id in providers.own_provider_steps %}<span class="help" data-own-provider>Uses its own provider or server (below).</span>
+      <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ t.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
+      <span class="help" data-models-result="{{ t.id }}" role="status">Lists the models of the step's saved provider. Free: no model call.</span></span>{% endif %}
+      {% if providers.model_notes.get(name) %}<span class="warn" data-model-note="{{ name }}">{{ icon("circle-alert", "icon-sm") }}{{ providers.model_notes[name] }}</span>{% endif %}
+    </div>
+  {% endfor %}
+  </div>
+  <details class="disclosure advanced" data-step-providers{% if providers.own_provider_steps or providers.open|select("in", tasks|map(attribute="id")|list)|list %} open{% endif %}>
+    <summary>{{ icon("chevron-right", "icon-sm") }}Advanced: use another provider for a step <span class="help">For a step that needs another server or key. Empty fields use the Writing settings.</span></summary>
+    {% for t in tasks %}
+    <details class="disclosure step-provider"{% if t.id in providers.own_provider_steps %} open{% endif %}>
+      <summary>{{ icon("chevron-right", "icon-sm") }}{{ providers.step_names[t.id] }} <span class="key-hint mono">[{{ t.id }}]</span></summary>
+      <div class="form-grid">{% for f in t.fields if f.key != "model" %}{{ provider_field(t, f) }}{% endfor %}</div>
+    </details>
+    {% endfor %}
+  </details>
+</details>
+{%- endmacro %}
+{#- The backup voice (F16): a switch, then the same Provider block as the voice. Off and saved removes
+    [tts.fallback]; when it has a saved key, the save asks to confirm that the key goes too. Without JS the fields
+    show after "Apply". -#}
+{% macro backup_voice(section) -%}
+{% set on = providers.provider_ids.get(section.id) != "none" %}
+<div class="card-pad provider-fields backup" data-backup>
+  <input type="hidden" name="backup_switch" value="1">
+  <div class="inline">
+    <label class="switch"><input type="checkbox" name="backup_on" data-backup-switch{% if on %} checked{% endif %}{% if providers.read_only %} disabled{% endif %}> Use a backup voice when the main one fails (a rate limit or a server error)</label>
+    {% if not providers.read_only %}<button class="btn btn-secondary btn-sm" type="submit" name="action" value="apply" data-apply>Apply</button>{% endif %}
+  </div>
+  <p class="help">That section and the rest of the episode then use the backup voice. Its quota is counted on its own.</p>
+  {% if section.id in providers.file_keys %}
+  <label class="switch" data-backup-key-confirm{% if on %} hidden{% endif %}><input type="checkbox" name="backup_remove_key"> Turning it off also removes its saved key</label>
+  {% endif %}
+  <div data-backup-fields{% if not on %} hidden{% endif %}>{{ provider_block(section) }}</div>
+</div>
+{%- endmacro %}
+{#- One "Prices for cost estimates" fold per card (F15): the prices of each block of the card, with the newest
+    "Checked on" in the summary, and for Writing the worst case of a run in money when prices are set (F21). -#}
+{% macro prices_fold(job, sections) -%}
+{% set summary = providers.price_summaries.get(job.id) %}
+<details class="card-pad disclosure provider-fields" data-prices="{{ job.id }}"{% if providers.open|select("in", sections|map(attribute="id")|list)|list %} open{% endif %}>
+  <summary>{{ icon("chevron-right", "icon-sm") }}Prices for cost estimates <span class="help">{{ summary }}</span></summary>
+  {% for section in sections %}
+  {% if sections|length > 1 %}<p class="help price-group">{{ "Backup voice" if section.id.startswith("tts.fallback") else "Voice" }}</p>{% endif %}
+  {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
+  <div class="form-grid" data-price-block="{{ section.id }}">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
+  {% endfor %}
+  {% if job.id == "text" and worst_case %}<p class="help" data-worst-case>Worst case per run: {{ worst_case }}.</p>{% endif %}
+</details>
 {%- endmacro %}

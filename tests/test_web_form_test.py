@@ -199,3 +199,22 @@ def test_a_typed_key_is_never_in_a_repr_or_a_saved_config(site, config_path):  #
     assert cfg.text.api_key_typed == TYPED and TYPED not in repr(cfg)
     assert cfg.text == handlers.cfg.text  # not part of equality either
     assert load_config_file(config_path).text.api_key_typed is None  # parse_config never sets it
+
+
+def test_a_refused_voice_key_names_where_it_came_from(site, key_file, tmp_path):  # noqa: F811
+    client, handlers, _ = site
+
+    class Refused:
+        def get(self, url, headers, timeout):
+            from news_digest.tts.http import HttpResponse
+
+            return HttpResponse(401, json.dumps({"error": {"message": "bad key"}}).encode(), {})
+
+    handlers.checks = ProviderChecks(handlers.cfg, tts_http=Refused(), environ={})
+    r = form_test(client, "tts", **{"service.tts": "openrouter", "secret.tts": TYPED, "tts.model": "m"})
+    assert "check the key typed in the form" in r.json()["message"] and "api_key_file" not in r.json()["message"]
+    other = tmp_path / "keys" / "openrouter"  # a key file typed for the new server (the old one is dropped)
+    other.write_text(key_file.read_text())
+    other.chmod(0o600)
+    r = form_test(client, "tts", **{"service.tts": "openrouter", "tts.model": "m", "tts.api_key_file": str(other)})
+    assert "check the key in tts.api_key_file" in r.json()["message"]

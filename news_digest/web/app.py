@@ -575,6 +575,7 @@ class App:
         except ce.EditError as e:
             error = str(e) if admin else pv.short_error(str(e), self.cfg.path)
             out.update(error=error, values={}, notes={}, sha="", open=set(), open_advanced=set(), file_keys=set())
+            out.update(step_names={}, own_provider_steps=set(), step_choices={}, price_summaries={})
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
@@ -592,6 +593,13 @@ class App:
                 out["model_choices"].pop(section, None)
             if chosen == "claude_cli" and section not in out["model_choices"]:
                 out["model_choices"][section] = ml.CLAUDE_ALIASES  # known without a call
+        out["step_names"] = {f"text.tasks.{t}": name for t, name in pv.STEP_NAMES.items()}
+        out["own_provider_steps"] = pv.own_provider_steps(shown)
+        out["step_choices"] = {
+            step: out["model_choices"].get(step if step in out["own_provider_steps"] else "text", ())
+            for step in out["step_names"]
+        }
+        out["price_summaries"] = {job.id: pv.price_summary(job, shown) for job in pv.JOBS}
         if not admin:
             out.update(values=pv.without_paths(shown), notes={}, master_note=None)
         try:

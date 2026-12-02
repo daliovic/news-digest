@@ -381,18 +381,27 @@ class ProviderChecks:
 
 
 def worst_case(cfg: Config) -> str | None:
-    """API methods have no spend cap: the most tokens one run can use (architecture 3.5). None for CLI methods.
+    """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
     A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
-    task's `max_input_tokens` plus `max_output_tokens`.
+    task's `max_input_tokens` plus `max_output_tokens`. With prices for the model of each task (prices belong to
+    the model of the table that sets them) the line is money; without, tokens and a hint to set prices.
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tokens = 0
+    tokens, cost, priced = 0, 0.0, True
     for task in ("shortlist", "digest"):
         t = cfg.text_for(task)
-        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
-    return f"{2 * MAX_ATTEMPTS} calls, {tokens:,} tokens"
+        tokens_in, tokens_out = MAX_ATTEMPTS * t.max_input_tokens, MAX_ATTEMPTS * t.max_output_tokens
+        tokens += tokens_in + tokens_out
+        if t.prices is None or t.prices.model != t.model:
+            priced = False
+        else:
+            cost += (tokens_in * t.prices.input + tokens_out * t.prices.output) / 1_000_000
+    calls = 2 * MAX_ATTEMPTS
+    if priced:
+        return f"about ${cost:.2f} ({calls} calls, {tokens:,} tokens)"
+    return f"{calls} calls, {tokens:,} tokens (set prices to see the cost)"
 
 
 def checked_at(tz: Any) -> str:

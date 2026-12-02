@@ -1,6 +1,6 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, provider_sections with context %}
+{% from "_settings_macros.html" import form_errors, card_blocks with context %}
 {#- One card per AI job (Writing, Voice, Finding sources; `providers.JOBS`). Each card has a header in plain words
     with the saved settings, a Test button, and its own form and Save button (POST /settings/providers/<job>) that
     changes only that job's tables. When the page may not save providers, the cards show the header only and a
@@ -29,8 +29,7 @@
         <span class="help">It opens in a new tab. Then come back here and press Save again: what you typed stays.</span></p>{% endif %}
     </div>{% endif %}
     {% if providers.provider_note and not errors and providers.job == job.id %}<p class="card-pad notice" role="status" data-provider-note>{{ icon("circle-check", "icon-sm") }}{{ providers.provider_note }}</p>{% endif %}
-    {{ provider_sections(job.sections[:2]) if job.id == "tts" else provider_sections(job.sections) }}
-    {% if job.id == "tts" %}{{ provider_sections(job.sections[2:], fold_first=true) }}{% endif %}
+    {{ card_blocks(job) }}
     <div class="form-foot card-pad">
       <button class="btn btn-primary" type="submit">Save {{ job.title }}</button>
       <span class="help">Saves this card only. A key typed in an API key field is saved encrypted and never shown again; a block whose server changes loses its saved key. config.toml keeps its comments and gets a backup.</span>
@@ -86,7 +85,7 @@
                 <span>Model <b>{{ t.model or "not set" }}</b></span>
                 {% if t.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(t.max_budget_usd) }} per run</b></span>{% endif %}
                 {{ key_state(t) }}
-                {% if worst_case %}<span>Worst case <b>{{ worst_case }} per run</b></span>{% endif %}
+                {% if worst_case %}<span>Worst case per run <b>{{ worst_case }}</b></span>{% endif %}
               </div>
             </div>
             <button class="btn btn-secondary btn-sm" type="button" data-provider-test="text">Test</button>
