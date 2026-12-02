@@ -6,6 +6,22 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Radio: the estimate before the script exists guessed the length from `target_minutes` and was about 2 times too
+  long (7.0 min for an episode of 3 min 44 s). It now follows the digest text of the section plan (measured on
+  three real episodes). The worst-case request count is the same.
+- Radio: the "Episode saved" line of the job log gives "cost unknown (no [tts.prices])" (or why else the cost is
+  not known) when there is no TTS cost, and names the TTS model: the one the answer names (Gemini), else the
+  model asked for (OpenAI-compatible `/audio/speech` names none).
+- Account page: session times are in the app time zone and the short date format ("Wed 2 Dec, 11:38"), and each
+  session has a short device name ("Chrome on Android") with the full user agent as its tooltip. Brave sends the
+  same user agent as Chrome, so it shows as Chrome.
+- The web app manifest `theme_color` and `background_color` are the dark background (`#0e0e0f`) instead of white.
+  A manifest holds one color, while the app follows the system theme (light by default). So this is a trade-off:
+  in dark mode the installed app no longer shows a white splash screen before the dark page, but in light mode it
+  now shows a dark splash screen before the white page.
+
 ## [0.1.0] - 2026-12-02
 
 The first public release: the personal news digest as an app you install on your own machine or

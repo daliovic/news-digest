@@ -11,10 +11,13 @@ import pytest
 from news_digest.config import Area, RadioConfig, TextConfig
 from news_digest.radio import script
 from news_digest.radio.script import (
+    CLOSING_CHARS,
+    SCRIPT_CHARS_PER_PLAN_CHAR,
     PlanSection,
     build_plan,
     check_script,
     diacritics_ratio,
+    expected_script_chars,
     merge_to_fit,
     provider_section_limit,
     section_text,
@@ -487,3 +490,10 @@ def test_size_failure_is_retried_like_the_other_checks():
     result, fake = run([sample(), sample()], sample_plan(), section_limit=limit)
     assert result.attempts == 2
     assert "too long for the voice provider (a section has 9000 input tokens" in fake.calls("radio_script")[1].user
+
+
+def test_expected_script_chars_follows_the_plan_text():
+    small = [PlanSection("intro", "intro", ("introduction",), ({"type": "overview", "text": "x" * 100},))]
+    big = [PlanSection("intro", "intro", ("introduction",), ({"type": "overview", "text": "x" * 1000},))]
+    assert expected_script_chars(small) == 100 * SCRIPT_CHARS_PER_PLAN_CHAR + CLOSING_CHARS
+    assert expected_script_chars(big) - expected_script_chars(small) == 900 * SCRIPT_CHARS_PER_PLAN_CHAR

@@ -37,6 +37,7 @@ def test_body_headers_and_request_ids(common, tmp_path):
     assert KEY not in first.url
     assert result.request_ids == ["gen-a", "gen-b"]
     assert result.cost_usd is None  # the answer has no token counts
+    assert [s.answered_model for s in result.sections] == [None, None]  # nor a model name: none is made up
 
 
 def test_no_style_sends_no_instructions(common, tmp_path):

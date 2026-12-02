@@ -52,6 +52,13 @@ DIACRITIC = re.compile(r"[\u064b-\u065f\u0670]")
 # words in 6:39 of voice (gemini-3.8-flash-tts, Aoede). plain: a usual news reading pace in English.
 WORDS_PER_MINUTE = {"msa-tunisia": 110, "plain": 150}
 
+# The script length before it is written, for the estimate (no model call). The script retells the digest text
+# of the plan, so its length follows that text, not `target_minutes` (a guide the model often stays under).
+# Measured on the three Arabic episodes of 2026-11-30 to 2026-12-02 (gemini-text-free, msa-tunisia rules): the
+# script had 1.54 to 1.66 characters per character of plan text, and the closing about 115 characters.
+SCRIPT_CHARS_PER_PLAN_CHAR = 1.6
+CLOSING_CHARS = 120
+
 SectionLimit = Callable[[str], None]  # raises tts.base.TooLong when the section is over the provider limit
 
 
@@ -89,6 +96,11 @@ def build_plan(digest: Mapping[str, Any], areas: Sequence[Area], max_sections: i
         plan.append(PlanSection(WORLD, WORLD, ("also happening",), tuple(also)))
     plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
     return merge_to_fit(plan, max_sections)
+
+
+def expected_script_chars(plan: Sequence[PlanSection]) -> float:
+    """About how many characters the script of this plan will have (a guess for the estimate, see above)."""
+    return sum(p.size for p in plan) * SCRIPT_CHARS_PER_PLAN_CHAR + CLOSING_CHARS
 
 
 def merge_to_fit(plan: Sequence[PlanSection], max_sections: int) -> list[PlanSection]:

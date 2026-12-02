@@ -57,6 +57,13 @@ def test_manifest_route_and_content_type(site):
     assert re.fullmatch(r"#[0-9a-f]{6}", data["background_color"])
 
 
+def test_manifest_colors_are_the_dark_background_of_the_css(site):
+    css = site.get("/static/app.css").text
+    dark = re.search(r"prefers-color-scheme: dark\)\s*\{[^{]*\{[^}]*?--bg: (#[0-9a-f]{6});", css).group(1)
+    data = json.loads(site.get("/manifest.webmanifest").content)
+    assert data["theme_color"] == data["background_color"] == dark == "#0e0e0f"
+
+
 def test_manifest_icons_are_served_with_their_sizes(site):
     icons = json.loads(site.get("/manifest.webmanifest").content)["icons"]
     purposes = {}

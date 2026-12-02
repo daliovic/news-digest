@@ -83,6 +83,7 @@ class Sent:
     request_id: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
+    answered_model: str | None = None  # the model the answer names (Gemini modelVersion); None when it names none
 
 
 class SectionTts:
@@ -461,6 +462,7 @@ class _Job:
             input_tokens=tokens_in,
             output_tokens=sent.output_tokens,
             cost_usd=cost,
+            answered_model=sent.answered_model,
         )
         self.progress(f"{where}: done, {result.duration_s:.1f} s of audio")
         return result

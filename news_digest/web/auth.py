@@ -38,6 +38,7 @@ from news_digest.accounts import (
     Session,
     csrf_token,
 )
+from news_digest.web.sessions_view import device_label, short_time
 
 SECURE_COOKIE = "__Host-nd_session"
 PLAIN_COOKIE = "nd_session"
@@ -332,7 +333,18 @@ class AuthPages:
         session = request_session(request)
         if session is None:  # the middleware lets no request without a session reach this page
             raise HTTPException(401, "Log in first")
-        sessions = self.gate.accounts.sessions_for(session.user_id)
+        tz = self.pages.tz
+        sessions = [
+            {
+                "id": s.id,
+                "device": device_label(s.user_agent),
+                "user_agent": s.user_agent,
+                "started": short_time(s.created_at, tz),
+                "last_used": short_time(s.last_seen, tz),
+                "ends": short_time(s.expires_at, tz),
+            }
+            for s in self.gate.accounts.sessions_for(session.user_id)
+        ]
         return self.pages.render(
             request,
             "account.html",
