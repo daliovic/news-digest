@@ -244,7 +244,7 @@ TEXT_SECTIONS = (
     *(
         Section(
             f"text.tasks.{task}",
-            f"Another model or provider for one step: {STEP_NAMES[task]}",
+            f"{STEP_NAMES[task]} (one step)",
             _text_fields(top=False),
             defaults=lambda cfg: cfg.text,
             note="Empty fields use the Writing settings above.",
@@ -427,12 +427,35 @@ def card_values(
     result = ProviderResult(out)
     notes = []
     for sec in JOB_IDS[job].sections:
+        other = (form.get(MODEL_OTHER_PREFIX + sec.id) or [""])[0].strip()
+        if other and sec.id.startswith("text.tasks."):  # "Other model id" of a step row
+            out[f"{sec.id}.model"] = other
+    for sec in JOB_IDS[job].sections:
         if sec.id not in PROVIDER_SECTIONS:
             continue
         other = (form.get(MODEL_OTHER_PREFIX + sec.id) or [""])[0].strip()
         if other:
             out[f"{sec.id}.model"] = other
         chosen = (form.get(SERVICE_PREFIX + sec.id) or [""])[0].strip() or provider_of(sec.id, current)
+        if sec.id == "tts.fallback" and "backup_switch" in form:  # the switch of the Voice card wins
+            key = current.get("tts.fallback.api_key_name", "").strip()
+            if (form.get("backup_on") or [""])[0] == "on":
+                if chosen == NO_BACKUP:
+                    chosen = TTS_PROVIDER_LIST[0].id
+            elif key and (not check or (form.get("backup_remove_key") or [""])[0] != "on"):
+                if check:
+                    result.errors.append(
+                        'Backup voice: it has a saved key. To turn it off, also tick "Turning it off also removes '
+                        'its saved key"'
+                    )
+                # A refused save, or Apply (which saves nothing), keeps the submitted backup provider and fields
+                # (with the key name) behind a switch shown off, so turning it back on and saving cannot remove
+                # the key without the confirm.
+                result.backup_off = True
+                if chosen == NO_BACKUP:
+                    chosen = provider_of(sec.id, current)
+            else:
+                chosen = NO_BACKUP
         step = apply_provider(out, sec.id, chosen, current, check=check, require_model=require_model)
         out = step.values
         result.errors += step.errors
@@ -615,6 +638,7 @@ class ProviderResult:
     errors: list[str] = field(default_factory=list)
     changed: bool = False  # another provider than in the file
     note: str = ""
+    backup_off: bool = False  # a refused "backup off": `values` keep the backup fields, the switch shows off
 
 
 def server_url(typed: str) -> str | None:
@@ -739,7 +763,7 @@ def _old_task_models(values: Mapping[str, str], old: Mapping[str, str], provider
         if model and not own and model == old.get(prefix + "model", "").strip():
             errors.append(
                 f"{STEP_NAMES[task]} uses the model {model} of the old provider, which {provider.label} may not have: "
-                "choose another model for that step or empty it (Another model or provider for one step)"
+                "choose another model for that step, or Same as above (Different model per step)"
             )
     return errors
 
@@ -779,6 +803,31 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
                 "go to its server. Set its key file or key variable, or empty its server URL"
             )
     return errors
+
+
+def own_provider_steps(values: Mapping[str, str]) -> set[str]:
+    """The steps (task tables) with a provider or server of their own, not the Writing one."""
+    return {
+        f"text.tasks.{t}"
+        for t in TEXT_TASKS
+        if values.get(f"text.tasks.{t}.method", "").strip() or values.get(f"text.tasks.{t}.base_url", "").strip()
+    }
+
+
+def price_summary(job: "Job", values: Mapping[str, str]) -> str:
+    """The summary of a card's "Prices for cost estimates" fold: the newest "Checked on" of its prices, or that
+    costs show as unknown."""
+    dates = []
+    for s in job.sections:
+        if s.id.endswith(".prices"):
+            try:
+                dates.append(dt.date.fromisoformat(values.get(f"{s.id}.checked", "").strip()))
+            except ValueError:
+                continue
+    if not dates:
+        return "No prices: costs show as unknown"
+    newest = max(dates)
+    return f"Prices checked {newest.day} {newest:%b} {newest.year}"
 
 
 # --- Test before save (spec section 3, "Test before save") ---------------------------------------------------

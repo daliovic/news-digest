@@ -10,6 +10,7 @@ in a request header and is removed from every message.
 """
 
 import json
+import os
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -40,25 +41,39 @@ def check_connection(
     Raises TtsError subclasses on failure."""
     key = read_api_key(cfg.api_key_file, cfg.api_key_env, environ, table, cfg.api_key_saved, cfg.api_key_typed)
     client = http or UrllibClient()
+    hint = key_hint(cfg, table, environ)
     if cfg.provider == "gemini":
-        return _gemini(cfg, key, client, table)
+        return _gemini(cfg, key, client, table, hint)
     if cfg.provider == "openai_compat":
-        return _openai_compat(cfg, key, client, table)
+        return _openai_compat(cfg, key, client, table, hint)
     raise ConfigError(f"unknown TTS provider: {cfg.provider}")
 
 
-def _gemini(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> TtsCheck:
+def key_hint(cfg: TtsConfig, table: str, environ: Mapping[str, str] | None = None) -> str:
+    """Where the key that a refused test sent came from, for "check the key in ...": the same order as
+    `read_api_key` (a key typed in the Settings form, the variable, the saved key, the file)."""
+    env = os.environ if environ is None else environ
+    if cfg.api_key_typed:
+        return "the key typed in the form"
+    if cfg.api_key_env and env.get(cfg.api_key_env, "").strip():
+        return f"the key in {table}.api_key_env"
+    if cfg.api_key_saved is not None:
+        return f"the saved key of {table}"
+    return f"the key in {table}.api_key_file"
+
+
+def _gemini(cfg: TtsConfig, key: str, http: HttpClient, table: str, hint: str) -> TtsCheck:
     base = (cfg.base_url or DEFAULT_BASE_URL).rstrip("/")
     model = urllib.parse.quote(cfg.model, safe="-._")
     r = _get(http, f"{base}/models/{model}", {"x-goog-api-key": key}, "Gemini test", key)
     if r.status != 200:
-        raise _gemini_error(r, key, table)
+        raise _gemini_error(r, key, table, hint)
     name = _json(r, "Gemini test", key).get("name")
     shown = name.removeprefix("models/") if isinstance(name, str) and name else cfg.model
     return TtsCheck(f"Gemini accepted the key; model {_short(shown, key)} found", key_checked=True)
 
 
-def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> TtsCheck:
+def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient, table: str, hint: str) -> TtsCheck:
     if not cfg.base_url:
         raise ConfigError(f"{table}.base_url is required for openai_compat")
     base = cfg.base_url.rstrip("/")
@@ -67,7 +82,7 @@ def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> Tt
     if host == OPENROUTER_HOST:
         r = _get(http, f"{base}/key", headers, f"test: {host}", key)
         if r.status != 200:
-            raise _openai_error(r, host, key, table)
+            raise _openai_error(r, host, key, table, hint)
         info = _json(r, f"test: {host}", key).get("data")
         left = info.get("limit_remaining") if isinstance(info, dict) else None
         message = "OpenRouter accepted the key"
@@ -76,7 +91,7 @@ def _openai_compat(cfg: TtsConfig, key: str, http: HttpClient, table: str) -> Tt
         return TtsCheck(message, key_checked=True)
     r = _get(http, f"{base}/models", headers, f"test: {host}", key)
     if r.status != 200:
-        raise _openai_error(r, host, key, table)
+        raise _openai_error(r, host, key, table, hint)
     models = _json(r, f"test: {host}", key).get("data")
     count = f", {len(models)} models listed" if isinstance(models, list) else ""
     return TtsCheck(f"{host} answered GET /models{count} (key not checked)", key_checked=False)
@@ -107,13 +122,13 @@ def _error_body(r: HttpResponse) -> dict:
     return err if isinstance(err, dict) else {}
 
 
-def _gemini_error(r: HttpResponse, key: str, table: str) -> Exception:
+def _gemini_error(r: HttpResponse, key: str, table: str, hint: str) -> Exception:
     err = _error_body(r)
     status = str(err.get("status") or "")
     message = _short(str(err.get("message") or ""), key)
     text = f"Gemini test: HTTP {r.status}{' ' + status if status else ''}{': ' + message if message else ''}"
     if r.status in (401, 403) or (r.status == 400 and _key_invalid(err.get("details"))):
-        return ConfigError(f"{text} (check the key in {table}.api_key_file)")
+        return ConfigError(f"{text} (check {hint})")
     if r.status == 404:
         return ConfigError(f"{text} (check {table}.model)")
     if r.status == 429:
@@ -121,11 +136,11 @@ def _gemini_error(r: HttpResponse, key: str, table: str) -> Exception:
     return ProviderError(text)
 
 
-def _openai_error(r: HttpResponse, host: str, key: str, table: str) -> Exception:
+def _openai_error(r: HttpResponse, host: str, key: str, table: str, hint: str) -> Exception:
     message = _short(str(_error_body(r).get("message") or ""), key)
     text = f"test: {host}: HTTP {r.status}{': ' + message if message else ''}"
     if r.status in (401, 403):
-        return ConfigError(f"{text} (check the key in {table}.api_key_file)")
+        return ConfigError(f"{text} (check {hint})")
     if r.status == 404:
         return ConfigError(f"{text} (check {table}.base_url)")
     if r.status == 429:

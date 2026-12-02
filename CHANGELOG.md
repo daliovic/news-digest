@@ -81,7 +81,7 @@ server.
   In login mode only admins see key file paths, as on the Server tab.
   Each card starts with a **Provider** choice in plain words (Claude Code, Codex CLI, OpenRouter, Google Gemini,
   Anthropic API, 9router, another OpenAI- or Anthropic-compatible server; Gemini, OpenRouter or another server for
-  the voice; "No backup voice"). It sets the method and the server, and only the fields of that provider are
+  the voice). It sets the method and the server, and only the fields of that provider are
   shown; the rest is folded under "Advanced", with each config key as a small hint and "Default: ..." under an
   empty field. Changing the provider clears the model, and the save asks for a model of the new provider (also
   for a step that kept a model of the old one); the old key source is dropped on another server. The model is a
@@ -89,7 +89,12 @@ server.
   id" field, and it is always one of the Run page choices. Without JavaScript, "Apply" shows the fields of the
   chosen provider. "Test these settings" inside each form checks the values in the form before Save (free, no
   model call), with the same rules as a save: a typed key is used once in memory and never saved, logged or
-  sent back, and a saved key goes only to its own server. A save is checked with
+  sent back, and a saved key goes only to its own server. The Writing card has "Different model per step" (Pick the stories,
+  Write the digest, Write the radio script: "Same as above" or a model of the list; another provider for one step
+  under Advanced). The Voice card has a switch for the backup voice (turning it off with a saved key asks to
+  confirm). Each card has one "Prices for cost estimates" fold with the newest "Checked on" in its summary, and
+  the worst case of a run is shown in money when prices are set. A refused voice key in a Test says where the key
+  came from (a typed key: "check the key typed in the form"). A save is checked with
   the config rules, keeps the comments of `config.toml` and the last 5 backups, and takes effect without a
   restart.
 - Saved keys: a write-only API key field on each provider block and on `/setup`. A typed key is saved encrypted

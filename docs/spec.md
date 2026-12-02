@@ -322,7 +322,7 @@ Save rules:
   page says a restart is needed for them.
 - New provider tables are added to the form as one more table in its field list, with the same rules.
   The TTS fallback was added this way: a "Backup voice" block in the Voice card with its own "Test" button (the free
-  check of section 5, for the saved `[tts.fallback]`). The Provider choice "No backup voice" removes the table.
+  check of section 5, for the saved `[tts.fallback]`). The backup voice switch turned off removes the table.
   `[source_finder]` (W11) was added the same way, as the Finding sources card with its own "Test" button.
 
 **Providers** (Settings redesign PR 5, replacing the presets of S1). The first field of the Writing, Voice,
@@ -346,7 +346,6 @@ the block's `method` (TTS: `provider`) and `base_url`, and the page derives the 
 | Google Gemini (free tier) | `gemini` | removed |
 | OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` |
 | Other OpenAI-compatible server | `openai_compat` | the Server URL field (required) |
-| No backup voice (Backup voice only) | every `[tts.fallback]` and `[tts.fallback.prices]` key removed | |
 
 Finding sources offers only providers whose web search tool the finder knows (section 10): Claude Code,
 OpenRouter, Anthropic API and another Anthropic-compatible server.
@@ -360,11 +359,12 @@ OpenRouter, Anthropic API and another Anthropic-compatible server.
   structured answers, output limit field, key file and key variable; Voice: the free tier limits; Finding sources:
   the search limits). Its summary names what is inside and how many are set. Each Advanced field shows its config
   key as a small hint; main fields show none. An empty field says its default under it ("Default: 600"; in a step
-  override, "Same as Writing: ..."), instead of a grey placeholder.
+  table, "Same as Writing: ..."), instead of a grey placeholder.
 - **A provider change** (another provider than in the file): the model and the Run page choices that the form did
   not change are emptied, the save is refused until a model is chosen ("Writing: Model: choose a model of
   Anthropic API"), and so is a step (task override) that keeps its own model but follows the Writing provider
-  ("Write the radio script uses the model opus of the old provider ..."). The recommended `structured` and
+  ("Write the radio script uses the model opus of the old provider ...; choose another model for that step, or Same
+  as above"). The recommended `structured` and
   `token_param` of the table above replace the file's values that the form did not change.
 - **The key source** (`api_key_name`, `api_key_file`, `api_key_env`) stays when the method and the server (scheme,
   host and effective port) stay the same. On another server it is emptied unless the form changed it (a saved
@@ -407,13 +407,37 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
 - Like the saved Test and a run, the request goes to the form's `base_url` with no address guard: local servers
   (9router, Ollama) are normal setups. A public-address guard for provider calls is planned for the hosted mode.
 
+**Steps, backup voice and prices** (Settings redesign PR 7, findings F14 to F16 and F21).
+
+- **Different model per step** (Writing card): one row per step, "Pick the stories" (`shortlist`), "Write the
+  digest" (`digest`) and "Write the radio script" (`radio_script`). Each row is the step's `model`
+  (`[text.tasks.<task>] model`): "Same as above" (empty: the Writing model) or a model of the Writing list (with
+  an "Other model id" field), or a text field when no list is there. The fold's summary says how many steps have
+  their own model. Another provider or server for one step stays possible under "Advanced: use another provider
+  for a step" (the other keys of the step's table); a step with its own method or server says so in its row
+  ("Uses its own provider or server") and has its own "Refresh list".
+- **Backup voice switch** (Voice card): "Use a backup voice when the main one fails". On, the Provider block of the
+  backup voice shows (with JS at once; without JS after "Apply" next to the switch). Off and saved removes
+  `[tts.fallback]` and `[tts.fallback.prices]`. When the backup voice has a saved key, turning it off is refused
+  until "Turning it off also removes its saved key" is ticked; the saved key is then deleted. A form without the
+  switch (an old page) keeps the Provider choice of the form.
+- **Prices for cost estimates**: one fold per card with the prices of each block of the card (the Voice card holds
+  the voice and the backup voice prices). Its summary says the newest "Checked on" ("Prices checked 28 Nov 2026")
+  or "No prices: costs show as unknown". With JS, typing a price fills an empty "Checked on" with today.
+- **Worst case of a run** (card header and the Writing prices fold, F21): in money when the model of each text step
+  has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens)";
+  else tokens and "(set prices to see the cost)". The form has prices for the Writing model only: when a step
+  with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
+  file to see the cost)".
+
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
 list" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
 `base_url` and key source, as the "Test" button does; a task without its own table uses `[text]`). In the main
 block of a card the model is then a select ("Choose a model", the listed ids) with an "Other model id" field that
 wins when filled; Claude Code offers its aliases without a call. Without a list, and for a provider that is not
-saved yet, the model is a text field (a task override's model field always is, with the list as a `datalist`). A model list never calls a
+saved yet, the model is a text field. A step row uses the Writing list, or its own list when the step has its own
+provider. A model list never calls a
 model, never searches and uses no quota.
 
 | Method or provider | List call | Filter |
@@ -771,7 +795,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   - The other content: the profile editor, a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
   one line per provider when a fallback is set), and for API
-  text methods the worst case of one run. Key fields take a key (write only, saved encrypted), a file path or an
+  text methods the worst case of one run (in money with prices). Key fields take a key (write only, saved encrypted), a file path or an
   environment variable name; a key file that does not exist, or that group or others can read, shows a warning next to its field.
   The Writing card shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
   AI providers cards are read only too, and in login mode they need an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a

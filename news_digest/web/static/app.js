@@ -324,9 +324,12 @@
     var help = block.querySelector("[data-models-result]");
     if (help && !help.hasAttribute("data-file-text")) help.setAttribute("data-file-text", help.textContent);
     if (first) return;
+    var picked = select.options[select.selectedIndex];
     if (help) {
       help.className = "help";
-      help.textContent = help.getAttribute(other ? "data-other-text" : "data-file-text");
+      // a provider whose models are known without a call (Claude Code) says so, as the server does
+      var line = !other ? "data-file-text" : picked && picked.hasAttribute("data-models") ? "data-known-text" : "data-other-text";
+      help.textContent = help.getAttribute(line);
     }
     var note = block.querySelector("[data-key-change-note]");
     if (note) note.hidden = !(other && block.hasAttribute("data-file-key"));
@@ -396,6 +399,45 @@
   document.addEventListener("click", function (event) {
     var button = event.target.closest("[data-form-test]");
     if (button && !button.disabled) testForm(button);
+  });
+
+  // The backup voice switch of the Voice card: show its fields when on (without this script, "Apply" does it), and
+  // when off the line that asks to confirm that its saved key goes too.
+  function showBackup(box) {
+    var card = box.closest("[data-backup]");
+    if (!card) return;
+    var fields = card.querySelector("[data-backup-fields]");
+    if (fields) fields.hidden = !box.checked;
+    var confirm = card.querySelector("[data-backup-key-confirm]");
+    if (confirm) confirm.hidden = box.checked;
+    card.querySelectorAll("[data-apply]").forEach(function (el) { el.hidden = true; });
+    var select = card.querySelector("[data-provider-select]");
+    if (box.checked && select) showProvider(select, false);
+  }
+
+  // Prices: typing a price fills an empty "Checked on" with today (the day the user reads the provider's page).
+  function fillChecked(input) {
+    var block = input.closest("[data-price-block]");
+    if (!block || !input.value.trim()) return;
+    var checked = block.querySelector('input[type="date"]');
+    if (checked && !checked.value) {
+      var now = new Date();
+      var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+      checked.value = now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" + pad(now.getDate());
+    }
+  }
+
+  document.addEventListener("input", function (event) {
+    var input = event.target.closest('[data-price-block] input[inputmode="decimal"]');
+    if (input) fillChecked(input);
+  });
+
+  document.addEventListener("change", function (event) {
+    var box = event.target.closest("[data-backup-switch]");
+    if (box) showBackup(box);
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-backup] [data-apply]").forEach(function (el) { el.hidden = true; });
   });
 
   document.addEventListener("change", function (event) {

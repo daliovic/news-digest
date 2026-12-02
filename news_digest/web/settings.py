@@ -381,18 +381,31 @@ class ProviderChecks:
 
 
 def worst_case(cfg: Config) -> str | None:
-    """API methods have no spend cap: the most tokens one run can use (architecture 3.5). None for CLI methods.
+    """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
     A run has two text tasks (shortlist and digest); each may be retried once, so at most 4 calls, each up to the
-    task's `max_input_tokens` plus `max_output_tokens`.
+    task's `max_input_tokens` plus `max_output_tokens`. With prices for the model of each task (prices belong to
+    the model of the table that sets them) the line is money; without, tokens and a hint to set prices. The form
+    has prices for the Writing model only: a step with its own model gets its prices in the config file
+    (`[text.tasks.<task>.prices]`), and the hint names that table.
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tokens = 0
+    tokens, cost, hints = 0, 0.0, []
     for task in ("shortlist", "digest"):
         t = cfg.text_for(task)
-        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
-    return f"{2 * MAX_ATTEMPTS} calls, {tokens:,} tokens"
+        tokens_in, tokens_out = MAX_ATTEMPTS * t.max_input_tokens, MAX_ATTEMPTS * t.max_output_tokens
+        tokens += tokens_in + tokens_out
+        if t.prices is not None and t.prices.model == t.model:
+            cost += (tokens_in * t.prices.input + tokens_out * t.prices.output) / 1_000_000
+        elif t.model == cfg.text.model:
+            hints.append("set prices")
+        else:
+            hints.append(f"set [text.tasks.{task}.prices] in the config file")
+    calls = 2 * MAX_ATTEMPTS
+    if not hints:
+        return f"about ${cost:.2f} ({calls} calls, {tokens:,} tokens)"
+    return f"{calls} calls, {tokens:,} tokens ({' and '.join(dict.fromkeys(hints))} to see the cost)"
 
 
 def checked_at(tz: Any) -> str:

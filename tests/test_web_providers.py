@@ -118,6 +118,9 @@ def form_of(html: str, job: str = "text") -> dict[str, str]:
         out.setdefault(m[1], unescape(m[2]))
     for m in re.finditer(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', part):
         out[m[1]] = unescape(m[2])
+    for m in re.finditer(r'<input type="checkbox" name="([^"]+)"[^>]*>', part):
+        if re.search(r"\bchecked\b", m[0]):  # a browser sends a checked box only
+            out[m[1]] = "on"
     for m in re.finditer(r'<textarea [^>]*name="([^"]+)"[^>]*>(.*?)</textarea>', part, re.S):
         out[m[1]] = unescape(m[2])
     for m in re.finditer(r'<select [^>]*name="([^"]+)"[^>]*>(.*?)</select>', part, re.S):
@@ -139,7 +142,7 @@ def save(client, job: str | None = None, **changes):
     """Save one card with `changes` (`text__timeout_s` for `text.timeout_s`). The card is the one of the changed
     fields (they must all belong to one card), or `job`."""
     names = [key.replace("__", ".") for key in changes]
-    jobs = {job_of_field(n) for n in names}
+    jobs = {job_of_field(n) for n in names if "." in n}  # backup_on and other switches belong to their card
     job = job or (jobs.pop() if len(jobs) == 1 else "text")
     assert not jobs or jobs == {job}, f"fields of several cards: {names}"
     data = page_form(client, job)
@@ -660,19 +663,22 @@ def test_the_fallback_section_is_folded_and_empty_without_a_fallback(site):
     client, _ = site
     html = client.get("/settings/providers").text
     data = form_of(html, "tts")
-    assert data["service.tts.fallback"] == "none" and data["tts.fallback.model"] == ""
+    assert "backup_on" not in data and data["tts.fallback.model"] == ""  # the switch is off
     assert "Backup voice: not set" in html and 'data-provider-test="tts_fallback"' not in html
-    assert '<option value="none" selected>No backup voice</option>' in html
-    assert "[tts.fallback.prices]" in html
-    # the fields of a backup voice are hidden until one is chosen; an empty voice means the [tts] voice
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in html
+    assert 'value="none"' not in html.split('name="service.tts.fallback"')[1].split("</select>")[0]
+    assert "[tts.fallback.prices]" not in html  # prices are one fold per card, by block name
+    # the fields of a backup voice are hidden until the switch is on; an empty voice means the [tts] voice
+    assert "<div data-backup-fields hidden>" in html
     block = html[html.index('data-provider-block-fields="tts.fallback"') :]
-    assert '<div data-hide-for="none" hidden>' in block[:3000] and "Default: Aoede" in block
+    assert "Default: Aoede" in block
 
 
 def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_file):
     client, handlers = site
     r = save(
         client,
+        backup_on="on",
         service__tts__fallback="openrouter",
         tts__fallback__model="google/gemini-3.8-flash-tts",
         tts__fallback__api_key_file=str(key_file),
@@ -691,8 +697,11 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
     assert "0 of 10 requests (local count)" in html  # its own counter line
     assert FAKE_KEY not in html
 
-    # "No backup voice": both tables go away.
-    assert save(client, service__tts__fallback="none").status_code == 303
+    # the switch off: both tables go away
+    assert save(client, "tts").status_code == 303  # the page form has the switch on: keep
+    assert handlers.cfg.tts.fallback is not None
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    assert client.post("/settings/providers/tts", data=data, headers=FORM, follow_redirects=False).status_code == 303
     assert "[tts.fallback" not in config_path.read_text() and handlers.cfg.tts.fallback is None
 
 
@@ -713,14 +722,15 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
 def test_a_bad_fallback_writes_nothing(site, config_path, changes, message):
     client, _ = site
     before = config_path.read_bytes()
-    r = save(client, **changes)
+    r = save(client, backup_on="on", **changes)
     assert r.status_code == 400 and message in unescape(r.text)
     assert config_path.read_bytes() == before
 
 
 def test_a_key_value_in_a_fallback_field_is_refused_and_never_shown(site, config_path, caplog):
     client, _ = site
-    r = save(client, service__tts__fallback="gemini", tts__fallback__model="m", tts__fallback__api_key_env=LEAK)
+    r = save(client, "tts", backup_on="on", service__tts__fallback="gemini", tts__fallback__model="m",
+             tts__fallback__api_key_env=LEAK)  # fmt: skip
     assert r.status_code == 400 and "tts.fallback.api_key_env" in r.text
     assert LEAK not in r.text and LEAK not in caplog.text
 
@@ -786,7 +796,7 @@ def test_the_provider_select_works_without_js(site):
     ]  # fmt: skip
     assert options(html, "source_finder") == ["claude_cli", "openrouter", "anthropic", "anthropic_compat"]
     assert options(html, "tts") == ["gemini", "openrouter", "openai_compat"]
-    assert options(html, "tts.fallback") == ["none", "gemini", "openrouter", "openai_compat"]
+    assert options(html, "tts.fallback") == ["gemini", "openrouter", "openai_compat"]  # on or off: the switch
     assert '<option value="openrouter" selected>OpenRouter</option>' in html  # derived from method and server
     assert "<script>" not in html  # the strict CSP: no inline script
     # only the fields of OpenRouter are shown: no server URL (it is fixed), no Claude Code budget
@@ -881,9 +891,9 @@ def test_writing_with_an_api_provider_needs_a_model(site, config_path):
     assert save(client, text__model="", text__models="").status_code == 303
 
 
-def test_backup_voice_on_and_off_with_the_provider_select(site, config_path):
+def test_the_backup_voice_switch_turns_it_on_and_off(site, config_path):
     client, handlers = site
-    r = choose(client, "tts.fallback", "openrouter", tts__fallback__model="google/gemini-3.8-flash-tts")
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="google/gemini-3.8-flash-tts")
     assert r.status_code == 303, r.text
     fb = handlers.cfg.tts.fallback
     assert (fb.provider, fb.base_url, fb.model) == (
@@ -892,9 +902,92 @@ def test_backup_voice_on_and_off_with_the_provider_select(site, config_path):
         "google/gemini-3.8-flash-tts",
     )
     html = client.get("/settings/providers").text
+    assert '<input type="checkbox" name="backup_on" data-backup-switch checked>' in html
     assert '<option value="openrouter" selected>OpenRouter</option>' in html.split('name="service.tts.fallback"')[1]
-    assert choose(client, "tts.fallback", "none").status_code == 303
+    assert "<div data-backup-fields>" in html
+    # the switch on without a provider choice in the form: the first one
+    # off: the tables go
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    assert client.post("/settings/providers/tts", data=data, headers=FORM, follow_redirects=False).status_code == 303
     assert "[tts.fallback" not in config_path.read_text() and handlers.cfg.tts.fallback is None
+
+
+def test_turning_off_a_backup_voice_with_a_saved_key_asks_to_confirm(site, config_path):
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303 and 'api_key_name = "tts.fallback"' in config_path.read_text()
+    html = client.get("/settings/providers").text
+    assert '<label class="switch" data-backup-key-confirm hidden>' in html  # shown by JS when switched off
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    before = config_path.read_bytes()
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "it has a saved key" in r.text and config_path.read_bytes() == before
+    data["backup_remove_key"] = "on"
+    assert client.post("/settings/providers/tts", data=data, headers=FORM, follow_redirects=False).status_code == 303
+    assert handlers.cfg.tts.fallback is None
+    assert keystore.list_keys(keystore.store_path(handlers.cfg.data_dir)) == []
+
+
+def test_a_refused_backup_off_keeps_the_saved_key(site, config_path):
+    # Refused "off" (no confirm), then switched back on and saved: the key and its name stay.
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    store = keystore.store_path(handlers.cfg.data_dir)
+    saved = keystore.list_keys(store)
+    assert saved
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "it has a saved key" in r.text
+    # the page shows the switch off, asks for the confirm, and keeps the submitted backup fields
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert '<label class="switch" data-backup-key-confirm>' in r.text
+    assert '<option value="openrouter" selected>OpenRouter</option>' in r.text.split('name="service.tts.fallback"')[1]
+    again = form_of(r.text, "tts")
+    assert again["tts.fallback.api_key_name"] == "tts.fallback" and again["tts.fallback.model"] == "m-tts"
+    again["backup_on"] = "on"
+    r = client.post("/settings/providers/tts", data=again, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    assert 'api_key_name = "tts.fallback"' in config_path.read_text()
+    assert handlers.cfg.tts.fallback is not None and keystore.list_keys(store) == saved
+
+
+def test_apply_off_then_on_without_js_keeps_the_saved_key(site, config_path):
+    # Without JS: switch off and Apply, switch on and Apply, then Save: the provider, model and key stay.
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    store = keystore.store_path(handlers.cfg.data_dir)
+    saved = keystore.list_keys(store)
+    assert saved
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    r = client.post("/settings/providers/tts", data={**data, "action": "apply"}, headers=FORM)
+    assert r.status_code == 200
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert '<label class="switch" data-backup-key-confirm>' in r.text
+    data = {**form_of(r.text, "tts"), "backup_on": "on"}
+    assert data["tts.fallback.api_key_name"] == "tts.fallback" and data["tts.fallback.model"] == "m-tts"
+    r = client.post("/settings/providers/tts", data={**data, "action": "apply"}, headers=FORM)
+    assert r.status_code == 200
+    assert '<option value="openrouter" selected>OpenRouter</option>' in r.text.split('name="service.tts.fallback"')[1]
+    data = form_of(r.text, "tts")
+    assert data["backup_on"] == "on" and data["tts.fallback.api_key_name"] == "tts.fallback"
+    r = client.post("/settings/providers/tts", data=data, headers=FORM, follow_redirects=False)
+    assert r.status_code == 303, r.text
+    fb = handlers.cfg.tts.fallback
+    assert fb is not None and fb.base_url == "https://openrouter.ai/api/v1" and fb.model == "m-tts"
+    assert 'api_key_name = "tts.fallback"' in config_path.read_text() and keystore.list_keys(store) == saved
+
+
+def test_apply_without_js_shows_the_backup_voice_fields(site, config_path):
+    client, _ = site
+    data = {**page_form(client, "tts"), "backup_on": "on", "action": "apply"}
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 200 and "<div data-backup-fields>" in r.text
+    assert "[tts.fallback" not in config_path.read_text()
 
 
 def test_a_typed_server_url_gets_https_and_v1(site, config_path):
@@ -1156,3 +1249,81 @@ def test_the_server_tab_in_login_mode_links_the_account(tmp_path, key_file):
     assert str(path) in admin and "master.key" in admin and "Ask an admin" not in admin
     assert "Own login, behind a reverse proxy" in html and "news.example.com" in html
     assert '<a href="/account">Account</a>' in html and "news-digest user" in html
+
+
+# --- per-step models, prices fold, worst case (settings redesign PR 7) -------------------------------------------
+
+
+def test_different_model_per_step_rows(site, config_path):
+    client, handlers = site
+    from news_digest import model_lists as ml
+
+    html = client.get("/settings/providers").text
+    assert "Different model per step" in html and "Every step uses the model above" in html
+    for name in pv.STEP_NAMES.values():
+        assert f">{name}</label>" in html
+    assert 'placeholder="Same as above"' in html  # no list yet: a text field
+    # with the Writing list: a select with "Same as above" first and the list
+    target = ml.section_target(handlers.cfg, "text")[0]
+    handlers.model_lists._lists[target] = (handlers.model_lists.clock(), ml.ModelList(("a/one", "b/two"), "x", True))
+    html = client.get("/settings/providers").text
+    row = html[html.index('data-step="text.tasks.radio_script"') :][:1500]
+    assert '<option value="">Same as above</option>' in row and '<option value="b/two" data-listed>' in row
+    assert save(client, text__tasks__radio_script__model="b/two").status_code == 303
+    assert load_config_file(config_path).text_for("radio_script").model == "b/two"
+    html = client.get("/settings/providers").text
+    assert "1 set: Write the radio script" in html
+    # "Other model id" of a row wins over its select
+    assert save(client, model_other__text__tasks__digest="c/three").status_code == 303
+    assert load_config_file(config_path).text_for("digest").model == "c/three"
+
+
+def test_a_step_with_its_own_provider_says_so(site):
+    client, _ = site
+    assert save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__model="opus").status_code == 303
+    html = client.get("/settings/providers").text
+    row = html[html.index('data-step="text.tasks.digest"') :][:2500]
+    assert "Uses its own provider or server (below)." in row and 'data-fetch-models="text.tasks.digest"' in row
+    assert "Advanced: use another provider for a step" in html
+
+
+def test_one_prices_fold_per_card_with_its_summary(site, config_path):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    assert html.count("Prices for cost estimates") == 3  # Writing, Voice (voice and backup voice), Finding sources
+    voice = html[html.index('data-prices="tts"') :][:6000]
+    assert "Prices checked 28 Nov 2026" in voice  # [tts.prices] of the config
+    assert 'data-price-block="tts.prices"' in voice and 'data-price-block="tts.fallback.prices"' in voice
+    writing = html[html.index('data-prices="text"') :][:600]
+    assert "No prices: costs show as unknown" in writing
+
+
+def test_the_worst_case_is_money_with_prices(site, config_path):
+    client, _ = site
+    r = save(client, text__prices__checked="2026-12-01", text__prices__input="0.5", text__prices__output="3")
+    assert r.status_code == 303
+    html = client.get("/settings/providers").text
+    # 2 tasks x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.296
+    assert "Worst case per run <b>about $0.30 (4 calls, 432,000 tokens)</b>" in html
+    assert "Worst case per run: about $0.30 (4 calls, 432,000 tokens)." in html
+
+
+def test_worst_case_prices_belong_to_their_model(config_path):
+    from news_digest.web.settings import worst_case
+
+    cfg = load_config_file(config_path)
+    assert worst_case(cfg) == "4 calls, 432,000 tokens (set prices to see the cost)"
+    from dataclasses import replace
+
+    from news_digest.config import TextPrices
+
+    prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
+    priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
+    assert worst_case(priced) == "about $0.43 (4 calls, 432,000 tokens)"
+    other = replace(priced, text=replace(priced.text, prices=replace(prices, model="another/model")))
+    assert worst_case(other).endswith("(set prices to see the cost)")  # prices of another model count as none
+    # a step with its own model: the form has no prices for it, the hint names its table in the config file
+    own = replace(priced, text_tasks={"digest": replace(priced.text, model="own/model")})
+    assert worst_case(own) == (
+        "4 calls, 432,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost)"
+    )

@@ -524,6 +524,14 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 [data-key-change-note] { margin-top: var(--space-3); }
 .provider-fields > [data-hide-for] { margin-top: var(--space-4); }
 [data-setup-provider] .provider-fields { padding: 0; border-top: 0; margin-top: var(--space-4); }
+/* Writing: one row per step ("Different model per step"); Voice: the backup voice switch; one prices fold per card */
+.steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-4);
+  margin-top: var(--space-3); }
+.step-provider { margin-top: var(--space-3); }
+.backup .switch { font-weight: 500; }
+.backup > .help { margin-top: var(--space-2); }
+.backup [data-backup-fields] > .provider-fields { padding-inline: 0; border-top: 0; }
+.price-group { margin-top: var(--space-3); font-weight: 600; color: var(--text-2); }
 
 /* Settings tab bar: one link per sub-page. It wraps to a second line on a narrow screen, so every tab stays in
    view (a row that scrolls sideways hid the last tabs with no sign that it scrolls). */

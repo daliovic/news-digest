@@ -442,7 +442,7 @@ def test_settings_page_shows_key_paths_never_keys(data_dir, key_file):
     assert str(key_file) in html
     assert FAKE_KEY not in html
     # API methods have no spend cap, so the page shows the worst case: 2 tasks, 2 attempts each
-    assert "Worst case <b>4 calls, 432,000 tokens per run</b>" in html
+    assert "Worst case per run <b>4 calls, 432,000 tokens (set prices to see the cost)</b>" in html
 
 
 def test_provider_test_refuses_an_unknown_kind(site):
