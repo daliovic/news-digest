@@ -259,5 +259,8 @@ def test_provider_form_saves_the_finder_table(config_path):  # noqa: F811
     assert data["source_finder"] == {"model": "opus", "max_candidates": 6}
     assert handlers.cfg.source_finder.text.model == "opus" and handlers.cfg.source_finder.max_candidates == 6
     assert load_config_file(config_path).source_finder.max_candidates == 6
-    r = save(client, source_finder__method="openai_compat", source_finder__base_url="https://api.openai.com/v1")
-    assert r.status_code == 400 and "OpenRouter" in r.text
+    # the finder offers only providers with a web search tool it knows: no other OpenAI-compatible server
+    r = save(client, service__source_finder="openai_compat", source_finder__base_url="https://api.openai.com/v1")
+    assert r.status_code == 400 and "Finding sources: choose a provider" in r.text
+    r = save(client, service__source_finder="openrouter")
+    assert r.status_code == 400 and "Finding sources: Model: choose a model of OpenRouter" in r.text

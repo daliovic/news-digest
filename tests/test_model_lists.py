@@ -1,4 +1,4 @@
-"""Model lists (W13): each provider's free list, the cache, the Settings "Fetch models" button, the warning for a
+"""Model lists (W13): each provider's free list, the cache, the Settings "Refresh list" button, the warning for a
 model that is not listed, and the doctor lines. Recorded answers only (tests/fixtures/model_lists/), no network."""
 
 import json
@@ -229,7 +229,8 @@ def test_page_has_a_fetch_button_and_datalist_per_model_field(site):
     html = client.get("/settings/providers").text
     for section in ml.SECTIONS:
         assert f'data-fetch-models="{section}"' in html
-        assert f'list="models-{section.replace(".", "-")}"' in html
+        sid = section.replace(".", "-")
+        assert f'list="models-{sid}"' in html or f'data-model-select="{section}"' in html  # Claude Code: aliases
     assert transport.sent == []  # a page view never fetches
 
 
@@ -249,6 +250,20 @@ def test_fetch_models_answers_the_list_and_warns_on_the_page(site):
     # the second click uses the cache
     assert client.post("/api/providers/models", json={"section": "text"}, headers=WRITE).json()["ok"]
     assert len(transport.sent) == 1
+
+
+def test_a_fetched_list_makes_the_model_a_select_with_an_other_model_id(site):
+    from tests.test_web_providers import save
+
+    client, handlers, transport, _ = site
+    transport.responses.append(recorded("openrouter_text.json"))
+    client.post("/api/providers/models", json={"section": "text"}, headers=WRITE)
+    html = client.get("/settings/providers").text
+    assert '<select class="select" id="p-text-model" name="text.model" data-model-select="text"' in html
+    assert '<option value="google/gemini-3.8-flash" data-listed>google/gemini-3.8-flash</option>' in html
+    assert '<option value="">Choose a model</option>' in html and 'name="model_other.text"' in html
+    assert save(client, model_other__text="made/up-model").status_code == 303  # "Other model id" wins
+    assert handlers.cfg.text.model == "made/up-model" and handlers.cfg.text.models[0] == "made/up-model"
 
 
 def test_a_save_with_an_unlisted_model_goes_through_with_a_warning(site):

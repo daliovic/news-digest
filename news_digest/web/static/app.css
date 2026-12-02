@@ -479,7 +479,6 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .quota { display: flex; align-items: center; gap: var(--space-2); font-size: 13px; color: var(--text-2); }
 .quota .progress { width: 120px; margin: 0; }
 .provider-fields { border-top: 1px solid var(--border); }
-.preset-row { padding-bottom: var(--space-4); margin-bottom: var(--space-4); border-bottom: 1px dashed var(--border); }
 .provider-fields > .help { margin: 0 0 var(--space-3); }
 .provider-fields .field label .help { font-weight: 400; margin-inline-start: 4px; }
 .provider-fields summary .help { font-weight: 400; }
@@ -508,6 +507,23 @@ a.pill:hover { text-decoration: none; filter: brightness(0.97); }
 .job-edit > summary .btn { pointer-events: none; }
 .job-edit .form-foot { margin-top: 0; border-top: 1px solid var(--border); }
 .confirm-again { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+
+/* Provider block of a card (spec section 3, "Providers"): the Provider select with its Apply button (no JS), the
+   fields of that provider, and the rest under "Advanced" with each config key as a small hint. A field of another
+   provider is hidden (`hidden`, set on the server and by app.js), whatever its display. */
+[hidden] { display: none !important; }
+.inline { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.inline .select, .inline .input { flex: 1 1 220px; width: auto; }
+.key-hint { font-weight: 400; font-size: 12px; color: var(--text-3); margin-inline-start: 4px; }
+.provider-fields .disclosure.advanced { margin-top: var(--space-4); padding-top: var(--space-3);
+  border-top: 1px dashed var(--border); }
+.disclosure.advanced summary { flex-wrap: wrap; }
+.disclosure.advanced summary .help { font-weight: 400; flex-basis: 100%; padding-inline-start: 22px; }
+.disclosure[open] > summary .icon { transform: rotate(90deg); }
+.disclosure summary .icon { transition: transform 0.15s; }
+[data-key-change-note] { margin-top: var(--space-3); }
+.provider-fields > [data-hide-for] { margin-top: var(--space-4); }
+[data-setup-provider] .provider-fields { padding: 0; border-top: 0; margin-top: var(--space-4); }
 
 /* Settings tab bar: one link per sub-page. It wraps to a second line on a narrow screen, so every tab stays in
    view (a row that scrolls sideways hid the last tabs with no sign that it scrolls). */

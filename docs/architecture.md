@@ -55,7 +55,7 @@ news_digest/
   cli.py            # news-digest init | serve | run | radio | doctor | import | install-service
   config.py         # load and check config.toml, paths, secrets
   config_edit.py    # change keys of config.toml (tomlkit), atomic write with backups (Settings provider form)
-  model_lists.py    # the free model list of each provider (Settings "Fetch models", doctor), cached in memory
+  model_lists.py    # the free model list of each provider (Settings "Refresh list", doctor), cached in memory
   importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
   store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table),
                     # feedback.py (feedback events: toggle, undo, recent)
@@ -120,10 +120,19 @@ tests/
   `providers.job_values`) takes that job's fields from the form and every other field from the file as written,
   so a card never changes another card's tables. `providers.provider_label` names the provider of a block in the
   card header (a known server by host, else the kind of server and its host).
+  The block of a card with a Provider choice (`providers.PROVIDER_SECTIONS`) starts with that choice
+  (`service.<table>` in the form, `providers.PROVIDERS`), which is not a config key: `providers.provider_of`
+  derives it from `method` (TTS `provider`) and `base_url`, and `providers.apply_provider` (through
+  `providers.card_values`) sets those keys from it at save, empties the fields the provider does not use
+  (`Field.show`), and on a provider change empties the old model and key source and asks for a new model. One
+  Jinja macro (`provider_block` in `templates/_settings_macros.html`) renders the block for Settings and for the
+  setup page; the fields of other providers are in the page with `hidden`, and `static/app.js` shows them on a
+  change (without JS, the "Apply" button posts `action=apply` and the server renders them, writing nothing).
 - First-run setup (`/setup`, `web/setup.py`, A2): one page for a new install (uv or Docker) with five steps:
   copy an example set (`init.copy_examples`, the copy step of `news-digest init`: a file that exists is kept), the
-  `[text]` provider (a `[text]` preset of Settings and the write-only API key field, saved by the same
-  `App._write_providers` and `providers.plan_keys` as Settings; a key file or key variable is the advanced path),
+  `[text]` provider (the Provider block of Settings with only the provider, server and key fields,
+  `setup.provider_values` on top of `providers.apply_provider`, saved by the same `App._write_providers` and
+  `providers.plan_keys` as Settings; a key file or key variable is under Advanced),
   "Test and list models" (the free provider check and the free model list, as in Settings), the model (it must be
   in the fetched list; a typed id only when the list cannot be fetched), and the profile editor. Then a "Run now"
   link to the run page. The provider and model writes follow the provider rules of section 7 (local listener in
@@ -524,7 +533,7 @@ database. Backup is one copy of the two folders.
   `source_finder`, `text.tasks.<task>`). A table may set `api_key_name` or `api_key_file`, not both. A key is
   read only for the server it was saved for: a table whose `base_url` (for a task: its own, else the one of
   `[text]`; for gemini TTS: the Gemini URL) is another server gets an error, never the key. A save that changes a
-  block's server without a new key removes the block's saved key; a preset that changes the server empties it.
+  block's server without a new key removes the block's saved key; another provider or server empties it.
 - **Master key**: `NEWS_DIGEST_MASTER_KEY` (the key text), else the file named by `NEWS_DIGEST_MASTER_KEY_FILE`,
   else `master.key` in `NEWS_DIGEST_MASTER_KEY_DIR` (the image sets `/keys`, its own volume), else `master.key`
   next to config.toml. The first save creates it (a temp file of mode 600, then a hard link, so two processes cannot

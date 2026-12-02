@@ -35,6 +35,8 @@ from news_digest.config import (
     URL,
     Config,
     ConfigError,
+    SourceFinderConfig,
+    TextConfig,
     TtsConfig,
     parse_config,
 )
@@ -46,7 +48,12 @@ SHA_FIELD = "config_sha"
 class Field:
     """One config key in the form. `kind` sets how the text is read: str, int, float, lines (one per line, a list
     of strings) or date (YYYY-MM-DD). `widget` sets the HTML control: text, select, number, textarea, date, path
-    (a key file path) or env (a key environment variable name)."""
+    (a key file path), env (a key environment variable name), saved (the write-only API key) or hidden (set by the
+    Provider choice, never typed: `method` and the TTS `provider`).
+
+    In the block of a card (Writing, Voice, Backup voice, Finding sources) a field shows only for the providers in
+    `show` (None: every provider), and an `advanced` field sits in the folded "Advanced" part with its config key
+    as a small hint. Task overrides and prices show every field."""
 
     key: str
     label: str
@@ -54,13 +61,28 @@ class Field:
     widget: str = "text"
     choices: tuple[str, ...] = ()
     help: str = ""
+    show: frozenset[str] | None = None
+    advanced: bool = False
+
+    def shows_for(self, provider: str) -> bool:
+        return self.widget != "hidden" and (self.show is None or provider in self.show)
+
+
+# The choices of a select in plain words (the value stays the config value).
+CHOICE_LABELS = {
+    "json_schema": "JSON schema",
+    "json_object": "JSON object",
+    "none": "None (the app checks the text)",
+    "max_tokens": "max_tokens",
+    "max_completion_tokens": "max_completion_tokens (OpenAI reasoning models)",
+}
 
 
 @dataclass(frozen=True)
 class Section:
     """One config table. `id` is its dotted path ("text", "text.tasks.digest", "tts.prices"). `defaults` gives the
-    object whose attribute of the same name is shown as the placeholder of an empty field (what applies when the
-    key is not set). `test` is the kind of the provider "Test" button that belongs to it, if any."""
+    object whose attribute of the same name is the default of an empty field (shown as "Default: ..."). `test` is
+    the kind of the provider "Test" button that belongs to it, if any."""
 
     id: str
     title: str
@@ -68,7 +90,7 @@ class Section:
     defaults: Callable[[Config], Any] = field(default=lambda cfg: None)
     note: str = ""
     test: str | None = None
-    empty_label: str = "Default"  # the empty choice of a select ("Same as [text]" in a task override)
+    empty_label: str = "Default"  # the empty choice of a select ("Same as Writing" in a task override)
 
     @property
     def path(self) -> tuple[str, ...]:
@@ -79,43 +101,98 @@ class Section:
         return f"{self.id}.{f.key}"
 
 
-def _key_fields(env_example: str) -> tuple[Field, ...]:
+# Provider ids (see PROVIDERS below) that a field belongs to.
+CLI = frozenset({"claude_cli", "codex_cli"})
+OPENAI_SERVERS = frozenset({"openrouter", "gemini", "9router", "openai_compat"})
+TEXT_API = OPENAI_SERVERS | {"anthropic", "anthropic_compat"}
+TYPED_URL = frozenset({"9router", "openai_compat", "anthropic_compat"})
+
+
+def _key_fields(env_example: str, file_example: str, show: frozenset[str] | None) -> tuple[Field, ...]:
     return (
         Field(
             "api_key_name",
             "API key",
             widget="saved",
-            help="Write only: a saved key is never shown again. It is stored encrypted, for this server only.",
+            help="Write only: the key is saved encrypted, used only for this provider's server, and never shown again.",
+            show=show,
         ),
-        Field("api_key_file", "Key file", widget="path", help="Or: path to a file that holds the key (mode 600)."),
+        Field(
+            "api_key_file",
+            "Key file",
+            widget="path",
+            help=f"Instead of a saved key (for servers and Docker secrets): a file that holds only the key, mode 600, "
+            f"like {file_example}.",
+            show=show,
+            advanced=True,
+        ),
         Field(
             "api_key_env",
             "Key variable",
             widget="env",
-            help=f"Optional: an environment variable that holds the key, like {env_example}. It wins over the file.",
+            help=f"Or an environment variable of the app, like {env_example}. A variable wins over the saved key, a "
+            "saved key over the file.",
+            show=show,
+            advanced=True,
         ),
     )
 
 
 def _text_fields(*, top: bool) -> tuple[Field, ...]:
-    blank = "" if top else "Empty: same as [text]."
+    """The fields of `[text]` (`top`) or of a task override, whose empty fields mean "same as Writing"."""
+    blank = "" if top else "Empty: same as Writing."
     fields = [
-        Field("method", "Method", widget="select", choices=TEXT_METHODS, help=blank),
-        Field("model", "Model", help="Must be one of the models below." if top else blank),
+        Field("method", "Method", widget="hidden" if top else "select", choices=TEXT_METHODS, help=blank),
+        Field("model", "Model", widget="model" if top else "text", help=blank),
     ]
     if top:
         fields.append(
-            Field("models", "Models", kind="lines", widget="textarea", help="One per line. The run page offers these.")
+            Field(
+                "models",
+                "Run page choices",
+                kind="lines",
+                widget="textarea",
+                help="Models the Run page offers for one run, one per line. The model above is always included.",
+                advanced=True,
+            )
         )
     fields += [
-        Field("base_url", "Server URL", help="API methods only. OpenAI-compatible URLs end with /v1."),
-        Field("structured", "Structured output", widget="select", choices=STRUCTURED_MODES),
-        Field("token_param", "Output limit field", widget="select", choices=TOKEN_PARAMS, help="openai_compat only."),
-        Field("timeout_s", "Timeout (s)", kind="int", widget="number"),
-        Field("max_input_tokens", "Max input tokens", kind="int", widget="number"),
-        Field("max_output_tokens", "Max output tokens", kind="int", widget="number"),
-        Field("max_budget_usd", "Max budget (USD)", kind="float", widget="number", help="claude_cli only."),
-        *_key_fields("OPENROUTER_API_KEY"),
+        Field(
+            "base_url",
+            "Server URL",
+            help="The address of your server. OpenAI-compatible URLs end with /v1.",
+            show=TYPED_URL,
+        ),
+        Field(
+            "structured",
+            "Structured answers",
+            widget="select",
+            choices=STRUCTURED_MODES,
+            help="Leave the default unless the provider's docs say otherwise.",
+            show=TEXT_API,
+            advanced=True,
+        ),
+        Field(
+            "token_param",
+            "Name of the output limit field",
+            widget="select",
+            choices=TOKEN_PARAMS,
+            help="OpenAI-compatible servers only.",
+            show=OPENAI_SERVERS,
+            advanced=True,
+        ),
+        Field("timeout_s", "Timeout, seconds", kind="int", widget="number", advanced=True),
+        Field("max_input_tokens", "Most input tokens per call", kind="int", widget="number", advanced=True),
+        Field("max_output_tokens", "Most output tokens per call", kind="int", widget="number", advanced=True),
+        Field(
+            "max_budget_usd",
+            "Budget per run (USD)",
+            kind="float",
+            widget="number",
+            help="Claude Code stops a call that would cost more.",
+            show=frozenset({"claude_cli"}),
+        ),
+        *_key_fields("OPENROUTER_API_KEY", "~/.config/openrouter/api-key", TEXT_API),
     ]
     return tuple(fields)
 
@@ -129,47 +206,62 @@ PRICE_FIELDS = (
 )
 
 TTS_FIELDS = (
-    Field("provider", "Provider", widget="select", choices=TTS_PROVIDERS),
-    Field("model", "Model"),
+    Field("provider", "Provider", widget="hidden", choices=TTS_PROVIDERS),
+    Field("model", "Model", widget="model"),
     Field("voice", "Voice"),
-    Field("style", "Style"),
-    Field("base_url", "Server URL", help="openai_compat only (for example OpenRouter)."),
-    *_key_fields("GEMINI_API_KEY"),
-    Field("daily_request_cap", "Daily request cap", kind="int", widget="number", help="Counts failed requests too."),
-    Field("min_interval_s", "Wait between sections (s)", kind="float", widget="number"),
-    Field("quota_reset", "Quota resets in time zone", help="An IANA name, like America/Los_Angeles."),
+    Field("style", "Style", help="How the voice should read, like calm news."),
+    Field(
+        "base_url", "Server URL", help="The address of your server, ending with /v1.", show=frozenset({"openai_compat"})
+    ),
+    *_key_fields("GEMINI_API_KEY", "~/.config/gemini/api-key", None),
+    Field(
+        "daily_request_cap",
+        "Requests per day",
+        kind="int",
+        widget="number",
+        help="Free tier limit, counted on this machine. Counts failed requests too.",
+        advanced=True,
+    ),
+    Field("min_interval_s", "Wait between sections, seconds", kind="float", widget="number", advanced=True),
+    Field(
+        "quota_reset",
+        "Day resets at midnight in",
+        help="A time zone name, like America/Los_Angeles.",
+        advanced=True,
+    ),
 )
 
+STEP_NAMES = {"shortlist": "Pick the stories", "digest": "Write the digest", "radio_script": "Write the radio script"}
+
 TEXT_SECTIONS = (
-    Section("text", "Text", _text_fields(top=True), defaults=lambda cfg: cfg.text, test="text"),
+    Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
     Section(
         "text.prices",
-        "Text prices",
+        "Prices for cost estimates",
         PRICE_FIELDS,
-        note="API methods only. They belong to the [text] model. Leave all three empty to remove them.",
+        note="API providers only. They belong to the Writing model. Leave all three empty to remove them.",
     ),
     *(
         Section(
             f"text.tasks.{task}",
-            f"Task override: {task}",
+            f"Another model or provider for one step: {STEP_NAMES[task]}",
             _text_fields(top=False),
             defaults=lambda cfg: cfg.text,
-            note="Empty fields use the [text] value.",
-            empty_label="Same as [text]",
+            note="Empty fields use the Writing settings above.",
+            empty_label="Same as Writing",
         )
         for task in TEXT_TASKS
     ),
 )
 TTS_SECTIONS = (
-    Section("tts", "Speech", TTS_FIELDS, defaults=lambda cfg: cfg.tts, test="tts"),
-    Section("tts.prices", "Speech prices", PRICE_FIELDS, note="Leave all three empty to remove them."),
+    Section("tts", "Voice", TTS_FIELDS, defaults=lambda cfg: TtsConfig(), test="tts"),
+    Section("tts.prices", "Prices for cost estimates", PRICE_FIELDS, note="Leave all three empty to remove them."),
 )
 
 
 def _fallback_defaults(cfg: Config) -> TtsConfig:
-    """What an empty fallback field means: the saved [tts.fallback] values, or (none yet) the voice and style
-    of [tts] and the [tts] defaults."""
-    return cfg.tts.fallback or TtsConfig(voice=cfg.tts.voice, style=cfg.tts.style)
+    """What an empty backup voice field means: the voice and style of [tts], else the [tts] defaults."""
+    return TtsConfig(voice=cfg.tts.voice, style=cfg.tts.style)
 
 
 TTS_FALLBACK_SECTIONS = (
@@ -179,26 +271,25 @@ TTS_FALLBACK_SECTIONS = (
         TTS_FIELDS,
         defaults=_fallback_defaults,
         note=(
-            "Optional. Used only when the main provider fails a section (a 429 or a server error): that section "
-            "and the rest of the job use it. Provider and model are required. Empty every field to remove it."
+            "Optional. Used only when the main voice fails a section (a rate limit or a server error): that section "
+            "and the rest of the episode use it."
         ),
         test="tts_fallback",
-        empty_label="Not set",
     ),
     Section(
         "tts.fallback.prices",
-        "Speech fallback prices",
+        "Backup voice prices",
         PRICE_FIELDS,
-        note="Prices of the fallback model. Leave all three empty to remove them.",
+        note="Prices of the backup voice model. Leave all three empty to remove them.",
     ),
 )
 
 
 class _FinderDefaults:
-    """The placeholders of the [source_finder] block: its own keys, else the keys of its `text` part."""
+    """The defaults of the [source_finder] block: its own keys, else the keys of its `text` part."""
 
     def __init__(self, cfg: Config):
-        self._finder = cfg.source_finder
+        self._finder = SourceFinderConfig()
 
     def __getattr__(self, name: str) -> Any:
         if hasattr(self._finder, name):
@@ -207,32 +298,54 @@ class _FinderDefaults:
 
 
 FINDER_FIELDS = (
-    Field("method", "Method", widget="select", choices=FINDER_METHODS, help="Each with its web search tool only."),
-    Field("model", "Model"),
-    Field("base_url", "Server URL", help="openai_compat: OpenRouter only (https://openrouter.ai/api/v1)."),
-    *(f for f in _text_fields(top=False) if f.key not in ("method", "model", "base_url")),
-    Field("max_candidates", "Feeds asked for", kind="int", widget="number", help="1 to 20 per search."),
-    Field("min_recent_items", "Recent items needed", kind="int", widget="number", help="In the last 14 days."),
+    Field("method", "Method", widget="hidden", choices=FINDER_METHODS),
+    Field("model", "Model", widget="model"),
+    Field(
+        "base_url",
+        "Server URL",
+        help="The address of your Anthropic-compatible server.",
+        show=frozenset({"anthropic_compat"}),
+    ),
+    *(f for f in _text_fields(top=True) if f.key not in ("method", "model", "models", "base_url")),
+    Field("max_candidates", "Feeds asked for per search", kind="int", widget="number", help="1 to 20."),
+    Field(
+        "min_recent_items",
+        "Recent items a feed needs",
+        kind="int",
+        widget="number",
+        help="In the last 14 days.",
+        advanced=True,
+    ),
     Field(
         "search_max_uses",
         "Searches per call",
         kind="int",
         widget="number",
-        help="Every method (claude_cli: extra turns).",
+        help="Claude Code: extra turns.",
+        advanced=True,
     ),
-    Field("search_max_results", "Results per search", kind="int", widget="number", help="OpenRouter only."),
+    Field(
+        "search_max_results",
+        "Results per search",
+        kind="int",
+        widget="number",
+        show=frozenset({"openrouter"}),
+        advanced=True,
+    ),
     Field(
         "search_price_usd",
         "Price per search (USD)",
         kind="float",
         widget="number",
         help="For the estimate and the cost, for example 0.01 for Anthropic. Empty with OpenRouter: Exa's price.",
+        show=TEXT_API,
+        advanced=True,
     ),
 )
 FINDER_SECTIONS = (
     Section(
         "source_finder",
-        "Source finder",
+        "Finding sources",
         FINDER_FIELDS,
         defaults=_FinderDefaults,
         test="source_finder",
@@ -240,9 +353,9 @@ FINDER_SECTIONS = (
     ),
     Section(
         "source_finder.prices",
-        "Source finder prices",
+        "Prices for cost estimates",
         PRICE_FIELDS,
-        note="API methods only. They belong to the [source_finder] model. Leave all three empty to remove them.",
+        note="API providers only. They belong to the Finding sources model. Leave all three empty to remove them.",
     ),
 )
 SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTIONS
@@ -289,159 +402,212 @@ def job_values(form: Mapping[str, list[str]], job: str, current: Mapping[str, st
     return out
 
 
-KNOWN_SERVERS = (  # host (and port) of a base_url, to the name a card shows
-    ("openrouter.ai", "OpenRouter"),
-    ("generativelanguage.googleapis.com", "Google Gemini"),
-    ("api.anthropic.com", "Anthropic"),
-    ("localhost:20128", "9router"),  # NINEROUTER_PORT
-    ("127.0.0.1:20128", "9router"),
+PROVIDER_SECTIONS = ("text", "tts", "tts.fallback", "source_finder")  # the blocks with a Provider choice
+
+
+def card_values(
+    form: Mapping[str, list[str]], job: str, current: Mapping[str, str], *, check: bool = True
+) -> "ProviderResult":
+    """The values a save (or, with `check` False, the Apply button) of one card makes: `job_values`, then for each
+    block of the card with a Provider choice, a typed "Other model id" and `apply_provider` with the chosen
+    provider (none sent: the provider of the file)."""
+    out = job_values(form, job, current)
+    result = ProviderResult(out)
+    notes = []
+    for sec in JOB_IDS[job].sections:
+        if sec.id not in PROVIDER_SECTIONS:
+            continue
+        other = (form.get(MODEL_OTHER_PREFIX + sec.id) or [""])[0].strip()
+        if other:
+            out[f"{sec.id}.model"] = other
+        chosen = (form.get(SERVICE_PREFIX + sec.id) or [""])[0].strip() or provider_of(sec.id, current)
+        step = apply_provider(out, sec.id, chosen, current, check=check)
+        out = step.values
+        result.errors += step.errors
+        result.changed = result.changed or step.changed
+        if step.note:
+            notes.append(step.note)
+    result.values, result.note = out, " ".join(notes)
+    return result
+
+
+# --- providers (the "Provider" choice of a card) ---------------------------------------------------------------
+#
+# The first field of a card's block is "Provider", a select in plain words (spec section 3, "Providers"). It is not
+# a config key: the block's `method` (TTS: `provider`) and `base_url` are set from it, and the page derives the
+# shown provider from those keys (`provider_of`). Only the fields of the chosen provider are shown (`Field.show`).
+# Changing it clears the model, which the user then picks for the new provider (`apply_provider`).
+
+NINEROUTER_PORT = 20128  # 9router's default port (docs/9router.md)
+NINEROUTER_URL = f"http://localhost:{NINEROUTER_PORT}/v1"
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an empty [tts] base_url means
+SERVICE_PREFIX = "service."  # the form name of a block's Provider select: service.<table>
+MODEL_OTHER_PREFIX = "model_other."  # the "Other model id" field next to a model select: model_other.<table>
+NO_BACKUP = "none"  # the Backup voice choice that removes [tts.fallback]
+
+
+@dataclass(frozen=True)
+class Provider:
+    """One choice of the Provider select. `values` are the keys it sets in the block: `method` (TTS: `provider`)
+    and `base_url` always ("" removes it), and the recommended `structured` and `token_param`, which are set only
+    when the provider changes and the user did not change them in the form. `url`: "fixed" (the URL in `values`),
+    "typed" (the Server URL field, required) or "default" (the Server URL field, `values` when empty). `key`:
+    "yes", "optional" (a local server may need none) or "no" (a CLI with its own login)."""
+
+    id: str
+    label: str
+    values: Mapping[str, str]
+    url: str = "fixed"
+    key: str = "yes"
+    note: str = ""
+
+
+def _text_provider(id: str, label: str, method: str, base_url: str, **kw: Any) -> Provider:
+    structured = kw.pop("structured", "json_schema")
+    token_param = kw.pop("token_param", "max_tokens" if method == "openai_compat" else "")
+    values = {"method": method, "base_url": base_url, "structured": structured, "token_param": token_param}
+    return Provider(id, label, values, **kw)
+
+
+TEXT_PROVIDERS = (
+    Provider(
+        "claude_cli", "Claude Code (your Claude subscription)", {"method": "claude_cli", "base_url": ""}, key="no"
+    ),
+    Provider("codex_cli", "Codex CLI (your ChatGPT subscription)", {"method": "codex_cli", "base_url": ""}, key="no"),
+    _text_provider("openrouter", "OpenRouter", "openai_compat", "https://openrouter.ai/api/v1"),
+    _text_provider(
+        "gemini", "Google Gemini", "openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai"
+    ),
+    _text_provider("anthropic", "Anthropic API", "anthropic_compat", "https://api.anthropic.com"),
+    _text_provider(
+        "9router",
+        "9router",
+        "openai_compat",
+        NINEROUTER_URL,
+        structured="none",
+        url="default",
+        key="optional",
+        note="9router drops structured answers for some providers, so they are off (see docs/9router.md).",
+    ),
+    _text_provider(
+        "openai_compat",
+        "Other OpenAI-compatible server",
+        "openai_compat",
+        "",
+        structured="none",
+        url="typed",
+        key="optional",
+        note="Servers differ, so structured answers are off and the app checks every answer.",
+    ),
+    _text_provider("anthropic_compat", "Other Anthropic-compatible server", "anthropic_compat", "", url="typed"),
 )
-METHOD_LABELS = {
+# The source finder needs a provider web search tool: Claude Code, OpenRouter's, or Anthropic's (config section 10).
+FINDER_PROVIDER_IDS = ("claude_cli", "openrouter", "anthropic", "anthropic_compat")
+TTS_PROVIDER_LIST = (
+    Provider("gemini", "Google Gemini (free tier)", {"provider": "gemini", "base_url": ""}),
+    Provider("openrouter", "OpenRouter", {"provider": "openai_compat", "base_url": "https://openrouter.ai/api/v1"}),
+    Provider(
+        "openai_compat", "Other OpenAI-compatible server", {"provider": "openai_compat", "base_url": ""}, url="typed"
+    ),
+)
+PROVIDERS: dict[str, tuple[Provider, ...]] = {
+    "text": TEXT_PROVIDERS,
+    "source_finder": tuple(p for p in TEXT_PROVIDERS if p.id in FINDER_PROVIDER_IDS),
+    "tts": TTS_PROVIDER_LIST,
+    "tts.fallback": (Provider(NO_BACKUP, "No backup voice", {}, key="no"), *TTS_PROVIDER_LIST),
+}
+SHORT_LABELS = {  # the name a card header shows
     "claude_cli": "Claude Code",
     "codex_cli": "Codex CLI",
+    "gemini": "Google Gemini",
+    "anthropic": "Anthropic",
     "openai_compat": "OpenAI-compatible server",
     "anthropic_compat": "Anthropic-compatible server",
-    "gemini": "Google Gemini",
 }
 
 
-def provider_label(method: str, base_url: str | None) -> str:
-    """The provider of a block in plain words: a known server by name, else the kind of server and its host."""
-    if method == "gemini" or (method in ("claude_cli", "codex_cli")):
-        return METHOD_LABELS[method]
-    url = (base_url or "").strip()
+def find_provider(section: str, provider_id: str) -> Provider | None:
+    return next((p for p in PROVIDERS.get(section, ()) if p.id == provider_id), None)
+
+
+def _kind_key(section: str) -> str:
+    return "provider" if section.startswith("tts") else "method"
+
+
+def provider_of(section: str, values: Mapping[str, str]) -> str:
+    """The Provider choice that matches a block's keys: a known server by its scheme, host and port, else "Other
+    ... server". An empty method means the default (Claude Code; TTS: Gemini); a Backup voice with no field set is
+    "none"."""
+    if section == "tts.fallback" and not any(values.get(f"tts.fallback.{f.key}", "").strip() for f in TTS_FIELDS):
+        return NO_BACKUP
+    kind = values.get(f"{section}.{_kind_key(section)}", "").strip()
+    url = values.get(f"{section}.base_url", "").strip()
+    if section.startswith("tts"):
+        if kind in ("", "gemini"):
+            return "gemini"
+        return "openrouter" if url and _server(url, section) == _server(OPENROUTER_URL, section) else "openai_compat"
+    kind = kind or "claude_cli"
+    if kind in CLI:
+        return kind
+    if section == "source_finder" and kind == "openai_compat":
+        return "openrouter"  # the only openai_compat server of the finder (config check)
     try:
         parts = urllib.parse.urlsplit(url)
         host, port = (parts.hostname or "").lower(), parts.port
     except ValueError:
         host, port = "", None
-    where = f"{host}:{port}" if port else host
-    for known, name in KNOWN_SERVERS:
-        if where == known or (":" not in known and host == known):
-            return name
-    label = METHOD_LABELS.get(method, method)
-    return f"{label} ({where})" if where else label
+    if kind == "openai_compat" and host in ("localhost", "127.0.0.1") and port == NINEROUTER_PORT:
+        return "9router"
+    for p in TEXT_PROVIDERS:
+        known = p.values.get("base_url", "")
+        same = known and _server(url, section) == _server(known, section)
+        if p.url == "fixed" and same and p.values["method"] == kind:
+            return p.id
+    return kind  # openai_compat or anthropic_compat: "Other ... server"
 
 
-# --- presets ----------------------------------------------------------------------------------------------
-#
-# A preset fills the provider keys of one block (spec section 3, "Presets"): never the model, which the user picks
-# with "Fetch models" (model ids come from the provider's list, never from memory). It changes only the form: the
-# page comes back with the fields filled and nothing is written until "Save providers".
-
-NINEROUTER_PORT = 20128  # 9router's default port (docs/9router.md)
-
-
-@dataclass(frozen=True)
-class Preset:
-    """Values for one provider block. `values` holds the provider keys it sets (an empty value removes the key).
-    `key_file` is the suggested key file ("" for a server without a key). `url`: "fixed" uses the URL in
-    `values`; "typed" needs the URL the user types (a remote server); "optional" uses the typed URL, else the one
-    in `values`. `note` is said after the fields were filled."""
-
-    id: str
-    label: str
-    values: Mapping[str, str]
-    key_file: str = ""
-    url: str = "fixed"
-    note: str = ""
+def provider_label(section: str, values: Mapping[str, str]) -> str:
+    """The provider of a block in plain words, for its card header: a known provider by name, else the kind of
+    server and its host."""
+    pid = provider_of(section, values)
+    name = SHORT_LABELS.get(pid) or next((p.label for p in PROVIDERS.get(section, ()) if p.id == pid), pid)
+    if pid in ("openai_compat", "anthropic_compat"):
+        url = values.get(f"{section}.base_url", "").strip()
+        try:
+            parts = urllib.parse.urlsplit(url)
+            where = (parts.hostname or "") + (f":{parts.port}" if parts.port else "")
+        except ValueError:
+            where = ""
+        return f"{name} ({where})" if where else name
+    return name
 
 
-TEXT_PRESETS = (
-    Preset(
-        "openrouter",
-        "OpenRouter",
-        {
-            "method": "openai_compat",
-            "base_url": "https://openrouter.ai/api/v1",
-            "structured": "json_schema",
-            "token_param": "max_tokens",
-        },
-        key_file="~/.config/openrouter/api-key",
-    ),
-    Preset(
-        "gemini",
-        "Google Gemini (OpenAI-compatible endpoint)",
-        {
-            "method": "openai_compat",
-            "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "structured": "json_schema",
-            "token_param": "max_tokens",
-        },
-        key_file="~/.config/gemini/api-key",
-    ),
-    Preset(
-        "anthropic",
-        "Anthropic",
-        {
-            "method": "anthropic_compat",
-            "base_url": "https://api.anthropic.com",
-            "structured": "json_schema",
-            "token_param": "",
-        },
-        key_file="~/.config/anthropic/api-key",
-    ),
-    Preset(
-        "9router-local",
-        "9router (on this machine)",
-        {
-            "method": "openai_compat",
-            "base_url": f"http://localhost:{NINEROUTER_PORT}/v1",
-            "structured": "none",
-            "token_param": "max_tokens",
-        },
-        key_file="~/.config/9router/api-key",
-        note="9router drops structured output for some providers, so structured is none (see docs/9router.md).",
-    ),
-    Preset(
-        "9router-remote",
-        "9router (remote server)",
-        {"method": "openai_compat", "base_url": "", "structured": "none", "token_param": "max_tokens"},
-        key_file="~/.config/9router/api-key",
-        url="typed",
-        note="9router drops structured output for some providers, so structured is none (see docs/9router.md).",
-    ),
-    Preset(
-        "local",
-        "Local OpenAI-compatible server",
-        {
-            "method": "openai_compat",
-            "base_url": "http://localhost:8080/v1",
-            "structured": "none",
-            "token_param": "max_tokens",
-        },
-        url="optional",
-        note="Local servers differ: structured is none (the app checks every answer); try json_schema if yours "
-        "supports it.",
-    ),
-)
-TTS_PRESETS = (
-    Preset("gemini", "Google Gemini", {"provider": "gemini", "base_url": ""}, key_file="~/.config/gemini/api-key"),
-    Preset(
-        "openrouter",
-        "OpenRouter",
-        {"provider": "openai_compat", "base_url": "https://openrouter.ai/api/v1"},
-        key_file="~/.config/openrouter/api-key",
-    ),
-)
-PRESETS: dict[str, tuple[Preset, ...]] = {"text": TEXT_PRESETS, "tts": TTS_PRESETS, "tts.fallback": TTS_PRESETS}
-GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an empty [tts] base_url means
+def config_values(cfg: Config, section: str) -> dict[str, str]:
+    """The provider keys of a running block as form values (for `provider_of` and `provider_label`)."""
+    if section == "source_finder":
+        block: Any = cfg.source_finder.text
+    elif section == "tts.fallback":
+        block = cfg.tts.fallback
+        if block is None:
+            return {}
+    else:
+        block = cfg.text if section == "text" else cfg.tts
+    kind = _kind_key(section)
+    return {f"{section}.{kind}": getattr(block, kind) or "", f"{section}.base_url": block.base_url or ""}
 
 
 @dataclass
-class PresetResult:
+class ProviderResult:
     values: dict[str, str]
     errors: list[str] = field(default_factory=list)
+    changed: bool = False  # another provider than in the file
     note: str = ""
 
 
-def find_preset(section: str, preset_id: str) -> Preset | None:
-    return next((p for p in PRESETS.get(section, ()) if p.id == preset_id), None)
-
-
-def preset_url(typed: str) -> str | None:
-    """The typed server URL of a preset: `https://` is added when no scheme is given and `/v1` when there is no
-    path. None when it is not an http or https URL."""
+def server_url(typed: str) -> str | None:
+    """A typed server URL: `https://` is added when no scheme is given and `/v1` when there is no path. None when it
+    is not an http or https URL."""
     text = typed.strip().rstrip("/")
     if not text:
         return None
@@ -458,50 +624,112 @@ def preset_url(typed: str) -> str | None:
     return text
 
 
-def apply_preset(values: Mapping[str, str], section: str, preset_id: str, typed_url: str = "") -> PresetResult:
-    """The form values with one block filled from a preset. The model fields are left as they are. The key
-    source is kept only when the method and the server (scheme, host and port) stay the same, so a key never
-    goes to another server unseen; otherwise the key file becomes the preset's suggestion and the key variable is
-    emptied. A `[text]` preset that changes the server is refused while a task override sets only one of its
-    server and key source: that task would take the other half from `[text]` (see `_mixed_overrides`)."""
+def _section(section_id: str) -> "Section":
+    return next(s for s in SECTIONS if s.id == section_id)
+
+
+def apply_provider(
+    values: Mapping[str, str],
+    section: str,
+    provider_id: str,
+    old: Mapping[str, str],
+    *,
+    check: bool = True,
+    require_model: bool = True,
+) -> ProviderResult:
+    """The block's values for the chosen provider. `values` are the submitted values, `old` the file as written.
+
+    - `method` (TTS `provider`) and `base_url` come from the provider; a typed or default Server URL from the
+      field. Fields that do not belong to the provider are emptied (a Claude Code budget never stays on OpenRouter).
+    - Another provider than in the file (`changed`): the recommended `structured` and `token_param` replace the
+      file's values the user did not change; the model, the Run page choices and a key file or key variable the
+      user did not change are emptied (they belong to the old provider); on another server, so is the key source
+      (`plan_keys` then deletes the saved key).
+    - `check`: also report what the save needs (a Server URL; with `require_model`, a model for the new provider
+      and no step left with a model of the old one). The Apply button (no JS) passes False: it only shows the new
+      provider's fields. The setup page passes `require_model` False: it picks the model in its next step.
+    - Backup voice "No backup voice": every `[tts.fallback]` field and its prices are emptied (the tables go)."""
     out = dict(values)
-    preset = find_preset(section, preset_id)
-    if preset is None:
-        return PresetResult(out, [f"{section}: choose a preset first"])
-    filled = dict(preset.values)
-    if preset.url != "fixed":
-        url = preset_url(typed_url)
-        if url is None and (preset.url == "typed" or typed_url.strip()):
-            message = "type the server URL" if not typed_url.strip() else "the server URL must be an http(s) URL"
-            return PresetResult(out, [f"{section}: {message} for the preset {preset.label}"])
-        if url is not None:
-            filled["base_url"] = url
-    kind = "provider" if section.startswith("tts") else "method"
-    old = (values.get(f"{section}.{kind}", "").strip(), _server(values.get(f"{section}.base_url", ""), section))
-    new = (filled[kind], _server(filled["base_url"], section))
-    key_names = (f"{section}.api_key_name", f"{section}.api_key_file", f"{section}.api_key_env")
-    if section == "text" and old != new:
-        mixed = _mixed_overrides(values)
-        if mixed:
-            return PresetResult(out, mixed)
-    for key, value in filled.items():
-        out[f"{section}.{key}"] = value
-    kept = old == new and any(out.get(k, "").strip() for k in key_names)
-    if not kept:
-        out[f"{section}.api_key_name"] = ""  # a saved key belongs to its server (the save removes it)
-        out[f"{section}.api_key_file"] = preset.key_file
-        out[f"{section}.api_key_env"] = ""
-    parts = [f"Filled from the preset {preset.label}. Nothing is saved yet."]
-    if preset.note:
-        parts.append(preset.note)
-    if kept:
-        parts.append("The key stays as it was (same server).")
-    elif preset.key_file:
-        parts.append(f"Paste the key in the API key field, or put it in {preset.key_file} (mode 600).")
+    provider = find_provider(section, provider_id)
+    if provider is None:
+        return ProviderResult(out, [f"{_section(section).title}: choose a provider"])
+    sec = _section(section)
+    before = provider_of(section, old)
+    changed = before != provider.id
+    if provider.id == NO_BACKUP:
+        for name in [sec.name(f) for f in sec.fields] + [f"tts.fallback.prices.{f.key}" for f in PRICE_FIELDS]:
+            out[name] = ""
+        return ProviderResult(out, changed=changed)
+    errors: list[str] = []
+    kind = _kind_key(section)
+    # the same provider keeps its keys as written (an unset method stays unset; a URL with another path stays)
+    out[f"{section}.{kind}"] = old.get(f"{section}.{kind}", "") if not changed else provider.values[kind]
+    if provider.url == "fixed":
+        out[f"{section}.base_url"] = old.get(f"{section}.base_url", "") if not changed else provider.values["base_url"]
     else:
-        parts.append("No key is set; add a key file if your server needs one.")
-    parts.append("Save, then use Fetch models to pick a model from the server's list, and save again.")
-    return PresetResult(out, note=" ".join(parts))
+        typed = out.get(f"{section}.base_url", "").strip()
+        old_provider = find_provider(section, before)
+        hidden_before = changed and (old_provider is None or old_provider.url == "fixed")
+        if hidden_before and typed == old.get(f"{section}.base_url", "").strip():
+            typed = ""  # the old provider did not show the field: this is its fixed URL, not something typed
+        url = server_url(typed) if typed else (provider.values["base_url"] or None)
+        if url is None and check:
+            what = "type the address of your server, like https://host/v1" if not typed else "must be an http(s) URL"
+            errors.append(f"{sec.title}: Server URL: {what}")
+        out[f"{section}.base_url"] = url or typed
+    for f in sec.fields:
+        if f.widget != "hidden" and f.key != "base_url" and not f.shows_for(provider.id):
+            out[sec.name(f)] = ""
+    notes = []
+    new_server = (out[f"{section}.{kind}"].strip(), _server(out.get(f"{section}.base_url", ""), section))
+    old_server = (old.get(f"{section}.{kind}", "").strip(), _server(old.get(f"{section}.base_url", ""), section))
+    if changed:
+        for key in ("structured", "token_param"):
+            name = f"{section}.{key}"
+            if key in provider.values and out.get(name, "") == old.get(name, ""):
+                out[name] = provider.values[key]
+        for key in ("model", "models"):
+            name = f"{section}.{key}"
+            if name in out and out[name].strip() == old.get(name, "").strip():
+                out[name] = ""
+        if provider.note:
+            notes.append(provider.note)
+    if new_server != old_server:  # the key source belongs to the old server (`plan_keys` deletes a saved key)
+        for key in ("api_key_name", "api_key_file", "api_key_env"):
+            name = f"{section}.{key}"
+            if out.get(name, "").strip() == old.get(name, "").strip():
+                out[name] = ""
+    if section == "text" and new_server != old_server:
+        errors += _mixed_overrides(out)
+    if section == "text" and changed and check and require_model:
+        errors += _old_task_models(out, old, provider)
+    if check and require_model and not out.get(f"{section}.model", "").strip():
+        if changed:
+            errors.append(f"{sec.title}: Model: choose a model of {provider.label}")
+        elif section == "text" and provider.id not in CLI:
+            errors.append(f"{sec.title}: Model: choose a model")
+    if section == "text":
+        model = out.get("text.model", "").strip()
+        models = [m.strip() for m in out.get("text.models", "").splitlines() if m.strip()]
+        if model and models and model not in models:
+            out["text.models"] = "\n".join([model, *models])  # the default model is always a Run page choice
+    return ProviderResult(out, errors, changed, " ".join(notes))
+
+
+def _old_task_models(values: Mapping[str, str], old: Mapping[str, str], provider: Provider) -> list[str]:
+    """Steps that keep a model of the old Writing provider: they have their own model but use the Writing provider
+    (no method or server of their own), and the form did not change that model."""
+    errors = []
+    for task in TEXT_TASKS:
+        prefix = f"text.tasks.{task}."
+        model = values.get(prefix + "model", "").strip()
+        own = values.get(prefix + "method", "").strip() or values.get(prefix + "base_url", "").strip()
+        if model and not own and model == old.get(prefix + "model", "").strip():
+            errors.append(
+                f"{STEP_NAMES[task]} uses the model {model} of the old provider, which {provider.label} may not have: "
+                "choose another model for that step or empty it (Another model or provider for one step)"
+            )
+    return errors
 
 
 def _server(url: str, section: str) -> str:
@@ -527,16 +755,16 @@ def _mixed_overrides(values: Mapping[str, str]) -> list[str]:
         prefix = f"text.tasks.{task}."
         has_url = bool(values.get(prefix + "base_url", "").strip())
         has_key = any(values.get(prefix + k, "").strip() for k in ("api_key_name", "api_key_file", "api_key_env"))
+        step = STEP_NAMES[task]
         if has_key and not has_url:
             errors.append(
-                f"{prefix[:-1]} has its own key source but takes the server URL from [text]: with this preset its "
-                "key would go to the new server. Set its server URL, or empty its key fields, then fill again"
+                f"{step} has its own key source but takes the server URL from Writing: with the new Writing server "
+                "its key would go there. Set its server URL, or empty its key fields"
             )
         elif has_url and not has_key:
             errors.append(
-                f"{prefix[:-1]} has its own server URL but takes the key source from [text]: with this preset the "
-                "new key would go to its server. Set its key file or key variable, or empty its server URL, then "
-                "fill again"
+                f"{step} has its own server URL but takes the key source from Writing: the new Writing key would "
+                "go to its server. Set its key file or key variable, or empty its server URL"
             )
     return errors
 
@@ -596,7 +824,7 @@ def plan_keys(
     - "Remove": `api_key_name` is emptied and the entry deleted.
     - A block whose server changed (`old` holds the values of the file) and that keeps its saved key without a
       new one typed: the saved key is dropped, so a changed `base_url` can never receive it.
-    - An entry that `old` names but no block names any more (a preset that changed the server emptied it): deleted.
+    - An entry that `old` names but no block names any more (another provider or server emptied it): deleted.
     An entry still named by another block is not deleted. The typed values are never put in a message."""
     from news_digest import keystore
 
@@ -679,7 +907,8 @@ PATH_FIELDS = frozenset(s.name(f) for s, f in all_fields() if f.widget == "path"
 
 
 def placeholders(cfg: Config) -> dict[str, str]:
-    """What applies to an empty field: the default, or for a task the [text] value."""
+    """What applies to an empty field (said as "Default: ..." under it): the default of the config key, for a task
+    the running [text] value, for the backup voice's voice and style those of [tts]."""
     out = {}
     for s, f in all_fields():
         source = s.defaults(cfg)

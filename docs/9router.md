@@ -20,7 +20,7 @@ the account can be blocked. News Digest already supports Claude Code directly wi
 
 **Anthropic models do not work through 9router with an Anthropic API key.** 9router's Anthropic provider sends the
 `anthropic-beta: claude-code-20250219` header (the Claude Code flag) with every request, and the Anthropic API
-does not accept it for a normal API key. Use the app's own **Anthropic** preset (`method = "anthropic_compat"`)
+does not accept it for a normal API key. Use the app's own **Anthropic API** provider (`method = "anthropic_compat"`)
 with your key directly instead.
 
 ## Secure it first
@@ -44,9 +44,10 @@ $EDITOR ~/.config/9router/api-key    # paste the 9router client key, save
 
 ## Connect News Digest
 
-In Settings > AI providers, in the Text block, choose the preset **9router (on this machine)** or **9router (remote
-server)** (type the server URL next to it, for example `https://router.example.com/v1`), then click **Fill
-fields**. The preset fills:
+In Settings > AI providers, open the Writing card and choose the provider **9router**. The **Server URL** field is
+`http://localhost:20128/v1` when left empty; for a remote 9router type its URL (for example
+`https://router.example.com/v1`). Paste the 9router key in **API key** (or name the key file under Advanced). A
+save writes:
 
 ```toml
 [text]
@@ -54,12 +55,12 @@ method = "openai_compat"
 base_url = "http://localhost:20128/v1"   # or your remote URL, ending with /v1
 structured = "none"
 token_param = "max_tokens"
-api_key_file = "~/.config/9router/api-key"
+api_key_name = "text"                    # the saved key (or your api_key_file)
 ```
 
-It does not fill the model. Click **Save Writing** (the Save of that card), then **Fetch models**: the list shows the models of your
-9router providers (with a prefix such as `gemini/...`) and your combos by their names. Pick one, add it to the
-model choices, and save again. Then click **Test**. For a remote 9router with `REQUIRE_API_KEY=true`, it says that
+A new provider needs a model: type the name of one of your combos (or a model like `gemini/...`) and click **Save
+Writing**. Then **Refresh list** shows the models of your 9router providers (with a prefix such as `gemini/...`)
+and your combos by their names; pick another one there if you like, and save again. Then click **Test**. For a remote 9router with `REQUIRE_API_KEY=true`, it says that
 9router accepted the key (9router refuses remote requests without a key). A 9router on the same machine may answer
 local requests without a key; then Test says "key not checked", which is expected.
 
@@ -120,5 +121,5 @@ of a run are higher than what the app sent.
 
 ## Speech (radio)
 
-Keep `[tts]` on Gemini or OpenRouter directly (Settings has presets for both). 9router does not route Gemini or
+Keep `[tts]` on Gemini or OpenRouter directly (both are in the Voice card's Provider choice). 9router does not route Gemini or
 OpenRouter speech models; it only proxies self-hosted TTS servers.

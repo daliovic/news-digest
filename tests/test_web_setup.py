@@ -66,8 +66,9 @@ def sha_of(html: str) -> str:
 
 
 def provider(client, preset="openrouter", key="", **extra):
-    data = {"token": "tok", "config_sha": sha_of(client.get("/setup").text), "preset": preset, "preset_url": "",
-            "secret.text": key, "api_key_file": "", "api_key_env": "", **extra}  # fmt: skip
+    """Post step 2 with the Provider `preset` (a `service.text` choice) and `extra` fields (`text__base_url`)."""
+    data = {"token": "tok", "config_sha": sha_of(client.get("/setup").text), "service.text": preset,
+            "secret.text": key, **{k.replace("__", "."): v for k, v in extra.items()}}  # fmt: skip
     return client.post("/setup/provider", data=data, headers=FORM, follow_redirects=False)
 
 
@@ -236,7 +237,7 @@ def test_key_file_path_is_the_advanced_path_and_replaces_a_saved_key(tmp_path, m
     path = example_config(tmp_path)
     client, _ = site(path, monkeypatch=monkeypatch)
     provider(client, key=KEY)
-    r = provider(client, api_key_file="/run/secrets/openrouter-api-key")
+    r = provider(client, text__api_key_file="/run/secrets/openrouter-api-key")
     assert r.status_code == 303
     text = path.read_text()
     assert 'api_key_file = "/run/secrets/openrouter-api-key"' in text and "api_key_name" not in text
@@ -246,8 +247,41 @@ def test_key_file_path_is_the_advanced_path_and_replaces_a_saved_key(tmp_path, m
 def test_a_local_server_needs_no_key(tmp_path, monkeypatch):
     path = example_config(tmp_path)
     client, _ = site(path, monkeypatch=monkeypatch)
-    r = provider(client, preset="local", preset_url="http://localhost:11434/v1")
+    r = provider(client, preset="openai_compat", text__base_url="http://localhost:11434/v1")
     assert r.status_code == 303 and 'base_url = "http://localhost:11434/v1"' in path.read_text()
+
+
+def test_step_2_is_the_provider_block_of_settings(tmp_path, monkeypatch):
+    """The same macro and field names as Settings > AI providers, with only the provider, its server and its key."""
+    path = example_config(tmp_path)
+    client, _ = site(path, monkeypatch=monkeypatch)
+    html = client.get("/setup").text
+    step = html[html.index("data-setup-provider") : html.index('id="model-h"')]
+    assert 'name="service.text"' in step and 'name="secret.text"' in step and 'name="text.api_key_file"' in step
+    assert '<option value="openrouter" selected>OpenRouter</option>' in step
+    assert 'name="text.model"' not in step and 'name="text.timeout_s"' not in step  # the model is step 3
+    assert 'name="action" value="apply"' in step
+
+
+def test_apply_on_the_setup_page_shows_the_fields_and_writes_nothing(tmp_path, monkeypatch):
+    path = example_config(tmp_path)
+    client, _ = site(path, monkeypatch=monkeypatch)
+    before = path.read_bytes()
+    r = provider(client, preset="openai_compat", action="apply")
+    assert r.status_code == 200 and path.read_bytes() == before
+    step = r.text[r.text.index("data-setup-provider") : r.text.index('id="model-h"')]
+    assert '<option value="openai_compat" selected>' in step
+    assert re.search(r'data-show-for="9router anthropic_compat openai_compat">\s*<label for="p-text-base_url">', step)
+    assert "Not saved" not in step  # Apply is not a save: no errors yet
+
+
+def test_claude_code_needs_no_key_on_the_setup_page(tmp_path, monkeypatch):
+    path = example_config(tmp_path)
+    client, _ = site(path, monkeypatch=monkeypatch, claude=True)
+    r = provider(client, preset="claude_cli")
+    assert r.status_code == 303
+    text = path.read_text().split("[text]\n")[1].split("\n[")[0]
+    assert 'method = "claude_cli"' in text and "base_url" not in text and "api_key_file" not in text
 
 
 # --- write rules ------------------------------------------------------------------------------------------------
@@ -273,7 +307,7 @@ def test_the_tailscale_listener_cannot_set_the_provider(tmp_path, monkeypatch):
     main = TestClient(apps["main"], base_url=BASE, headers={"Tailscale-User-Login": "me@example.com"})
     html = main.get("/setup").text
     assert "Read only through Tailscale" in html and "Save provider" not in html
-    data = {"token": "tok", "config_sha": sha_of(html), "preset": "openrouter", "secret.text": KEY}
+    data = {"token": "tok", "config_sha": sha_of(html), "service.text": "openrouter", "secret.text": KEY}
     before = path.read_bytes()
     assert main.post("/setup/provider", data=data, headers=FORM).status_code == 403
     assert main.post("/setup/model", data={**data, "model": "x"}, headers=FORM).status_code == 403
@@ -307,7 +341,7 @@ def test_login_mode_provider_needs_an_admin_with_a_fresh_password(tmp_path, monk
     def form(c):
         html = c.get("/setup").text
         token = re.search(r'name="token" value="([^"]+)"', html)[1]
-        return html, {"token": token, "config_sha": sha_of(html), "preset": "openrouter", "secret.text": KEY}
+        return html, {"token": token, "config_sha": sha_of(html), "service.text": "openrouter", "secret.text": KEY}
 
     user = logged_in("user@example.com")
     html, data = form(user)
@@ -355,7 +389,7 @@ def test_docker_layout_with_init_docker(tmp_path, monkeypatch):
     token = re.search(r'name="token" value="([^"]+)"', html)[1]
     r = c.post("/setup/example", data={"token": token, "example": "tunisia"}, headers=origin)
     assert "Kept profile.md" in r.text  # init already copied the generic example
-    data_form = {"token": token, "config_sha": sha_of(html), "preset": "openrouter", "secret.text": KEY}
+    data_form = {"token": token, "config_sha": sha_of(html), "service.text": "openrouter", "secret.text": KEY}
     assert c.post("/setup/provider", data=data_form, headers=origin, follow_redirects=False).status_code == 303
     assert (data / "keys.json").is_file() and (tmp_path / "keys" / "master.key").is_file()
     assert not (data / "master.key").exists()  # a backup of the data folder never holds it
@@ -388,7 +422,7 @@ def test_home_checks_the_saved_key_without_the_master_key(tmp_path, monkeypatch)
 def test_same_provider_keeps_the_model_and_a_failed_list_keeps_the_other_models(tmp_path, monkeypatch):
     path = example_config(tmp_path)
     client, handlers = site(path, monkeypatch=monkeypatch)
-    provider(client, preset="local", preset_url="http://localhost:11434/v1")
+    provider(client, preset="openai_compat", text__base_url="http://localhost:11434/v1")
     handlers.model_lists = ml.ModelLists(FakeTransport([recorded(LIST_FIXTURES, "openrouter_error_401.json")] * 3), {})
     text = path.read_text().replace("[text]\n", '[text]\nmodel = "a"\nmodels = ["a", " b ", "c"]\n', 1)
     path.write_text(text)
@@ -396,7 +430,7 @@ def test_same_provider_keeps_the_model_and_a_failed_list_keeps_the_other_models(
     data = {"token": "tok", "config_sha": sha_of(client.get("/setup").text), "model": "my/model"}
     assert client.post("/setup/model", data=data, headers=FORM, follow_redirects=False).status_code == 303
     assert 'models = ["my/model", "a", "b", "c"]' in path.read_text()
-    r = provider(client, preset="local", preset_url="http://localhost:11434/v1")  # same server: model kept
+    r = provider(client, preset="openai_compat", text__base_url="http://localhost:11434/v1")  # same server: model kept
     assert r.status_code == 303 and 'model = "my/model"' in path.read_text()
 
 

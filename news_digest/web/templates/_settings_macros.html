@@ -1,8 +1,10 @@
-{#- The macros of the settings tabs (templates settings_*.html), imported with context. -#}
+{#- The macros of the settings tabs (templates settings_*.html) and of the provider step of the setup page,
+    imported with context. -#}
 {% from "_macros.html" import icon %}
 {#- The forms post as application/x-www-form-urlencoded with the page token, so they work without JS. A refused
-    form comes back with status 400, its errors and the submitted text. Undo and the provider "Test" buttons
-    need JS (static/app.js). -#}
+    form comes back with status 400, its errors and the submitted text. Undo, the provider "Test" and "Refresh
+    list" buttons need JS (static/app.js); so does showing the fields of another provider at once (without JS the
+    "Apply" button next to the Provider select does it on the server). -#}
 {% macro form_errors(name) -%}
 {% if form == name and errors %}
 <div class="form-errors" role="alert">
@@ -11,15 +13,22 @@
 </div>
 {% endif %}
 {%- endmacro %}
-{% macro provider_field(section, f) -%}
+{#- The data-show-for attribute (and `hidden`) of a field that shows only for some providers (`Field.show`). -#}
+{% macro show_for(f, chosen) -%}
+{% if f.show is not none %} data-show-for="{{ f.show|sort|join(' ') }}"{% if not f.shows_for(chosen) %} hidden{% endif %}{% endif %}
+{%- endmacro %}
+{#- One field. `chosen`: the provider of its block (None in a task override or a prices table, which show every
+    field). The config key is a small hint in Advanced and in the folded tables, never in the main fields; an
+    empty field's default is said as "Default: ..." under it. -#}
+{% macro provider_field(section, f, chosen=none, hint=true) -%}
 {% set name = section.name(f) %}{% set fid = "p-" ~ name|replace(".", "-") %}{% set value = providers["values"].get(name, "") %}{% set ph = providers.placeholders.get(name, "") %}
-<div class="field{{ ' full' if f.widget == 'textarea' }}">
-  <label for="{{ fid }}">{{ f.label }} <span class="mono help">{{ f.key }}</span></label>
+<div class="field{{ ' full' if f.widget in ('textarea', 'model') }}"{{ show_for(f, chosen) if chosen }}>
+  <label for="{{ fid }}">{{ f.label }}{% if hint %} <span class="key-hint mono">{{ f.key }}</span>{% endif %}</label>
   {% if f.widget == "select" %}
   <select class="select" id="{{ fid }}" name="{{ name }}"{% if providers.read_only %} disabled{% endif %}>
-    <option value="">{{ section.empty_label }}{% if ph %} ({{ ph }}){% endif %}</option>
-    {% if value and value not in f.choices %}<option selected>{{ value }}</option>{% endif %}
-    {% for c in f.choices %}<option{% if c == value %} selected{% endif %}>{{ c }}</option>{% endfor %}
+    <option value="">{{ section.empty_label }}{% if ph %} ({{ providers.choice_labels.get(ph, ph) }}){% endif %}</option>
+    {% if value and value not in f.choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+    {% for c in f.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ providers.choice_labels.get(c, c) }}</option>{% endfor %}
   </select>
   {% elif f.widget == "saved" %}
   {#- Write only (keystore.py): the saved key is never put in the page, only whether one is saved and for which
@@ -31,60 +40,96 @@
   {% elif value %}<span class="warn" data-saved-key="{{ section.id }}">{{ icon("circle-alert", "icon-sm") }}config.toml names the saved key {{ value }}, but it is not in the key store: enter the key again</span>{% endif %}
   <input class="input mono" id="{{ fid }}" name="secret.{{ section.id }}" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if value else 'Paste the key' }}"{% if providers.read_only %} disabled{% endif %}>
   {% if value and not providers.read_only %}<label class="switch"><input type="checkbox" name="secret_remove.{{ section.id }}"> Remove the saved key</label>{% endif %}
+  {% elif f.widget == "model" %}{{ model_field(section, f, name, fid, value) }}
   {% elif f.widget == "textarea" %}
-  <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
+  <textarea class="textarea textarea-sm" id="{{ fid }}" name="{{ name }}" spellcheck="false"{% if providers.read_only %} disabled{% endif %}>{{ value }}</textarea>
   {% else %}
-  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if ph %} placeholder="{{ ph }}"{% endif %}{% if f.key == "model" %} list="models-{{ section.id|replace('.', '-') }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
+  <input class="input{{ ' mono' if f.widget in ('path', 'env') }}" id="{{ fid }}" name="{{ name }}" value="{{ value }}"{% if f.key == "model" %} list="models-{{ section.id|replace('.', '-') }}"{% endif %} {% if f.widget == "number" %}type="text" inputmode="decimal"{% elif f.widget == "date" %}type="date"{% else %}type="text" spellcheck="false" autocomplete="off"{% endif %}{% if providers.read_only %} disabled{% endif %}>
   {% endif %}
   {% if f.help %}<span class="help">{{ f.help }}</span>{% endif %}
-  {% if f.key == "model" %}{% set lid = "models-" ~ section.id|replace(".", "-") %}
-  <datalist id="{{ lid }}" data-model-choices="{{ section.id }}">{% for m in providers.model_choices.get(section.id, ()) %}<option value="{{ m }}">{% endfor %}</datalist>
-  <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">Fetch models</button>
+  {% if ph and f.widget not in ("select", "saved", "model") and f.kind != "lines" %}<span class="help" data-default>{{ section.empty_label }}: {{ ph }}</span>{% endif %}
+  {% if f.key == "model" and f.widget != "model" %}
+  <datalist id="models-{{ section.id|replace('.', '-') }}" data-model-choices="{{ section.id }}">{% for m in providers.model_choices.get(section.id, ()) %}<option value="{{ m }}">{% endfor %}</datalist>
+  <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
   <span class="help" data-models-result="{{ section.id }}" role="status">{% if providers.model_choices.get(section.id) %}{{ providers.model_choices[section.id]|length }} models offered as choices.{% else %}Lists the models of the saved settings. Free: no model call.{% endif %}</span></span>
   {% endif %}
   {% if providers.model_notes.get(name) %}<span class="warn" data-model-note="{{ name }}">{{ icon("circle-alert", "icon-sm") }}{{ providers.model_notes[name] }}</span>{% endif %}
   {% if providers.notes.get(name) %}<span class="warn" data-key-file-note>{{ icon("circle-alert", "icon-sm") }}{{ providers.notes[name] }}</span>{% endif %}
 </div>
 {%- endmacro %}
-{#- The preset row of a block (spec section 3, "Presets"): a submit button with formaction, so it works
-    without JS. It fills the fields on the server and saves nothing. -#}
-{% macro preset_row(section) -%}
-{% set presets = providers.presets.get(section.id) %}
-{% if presets and not providers.locked %}{% set pid = "preset-" ~ section.id|replace(".", "-") %}
-<div class="form-grid preset-row" data-preset-block="{{ section.id }}">
-  <div class="field">
-    <label for="{{ pid }}">Preset</label>
-    <select class="select" id="{{ pid }}" name="preset.{{ section.id }}">
-      <option value="">Choose a provider</option>
-      {% for p in presets %}<option value="{{ p.id }}">{{ p.label }}</option>{% endfor %}
-    </select>
-    <span class="model-fetch"><button class="btn btn-secondary btn-sm" type="submit" formaction="/settings/providers/preset" name="preset_for" value="{{ section.id }}">Fill fields</button></span>
-    <span class="help">Fills the method, server URL, structured output, output limit field and a key file, and saves nothing. Not the model: pick it with Fetch models after saving.</span>
-  </div>
-  {% if presets|selectattr("url", "ne", "fixed")|list %}
-  <div class="field">
-    <label for="{{ pid }}-url">Server URL for the preset</label>
-    <input class="input mono" id="{{ pid }}-url" name="preset_url.{{ section.id }}" type="text" spellcheck="false" autocomplete="off" placeholder="https://your-host/v1">
-    <span class="help">Needed for {{ presets|selectattr("url", "equalto", "typed")|map(attribute="label")|join(", ") }}. Optional for {{ presets|selectattr("url", "equalto", "optional")|map(attribute="label")|join(", ") }}.</span>
-  </div>
-  {% endif %}
-</div>
+{#- The model of a block (F12): a select filled from the provider's list (Claude Code: its aliases), with "Choose a
+    model" first and an "Other model id" field that wins when filled; without a list, the text field alone.
+    "Refresh list" asks the provider for its free list (JS). A provider that is not saved yet has no list: its
+    model is typed (or picked after a save). -#}
+{% macro model_field(section, f, name, fid, value) -%}
+{% set choices = providers.model_choices.get(section.id, ()) %}{% set sid = section.id|replace(".", "-") %}
+{% if choices %}
+<select class="select" id="{{ fid }}" name="{{ name }}" data-model-select="{{ section.id }}"{% if providers.read_only %} disabled{% endif %}>
+  <option value="">Choose a model</option>
+  {% if value and value not in choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+  {% for m in choices %}<option value="{{ m }}" data-listed{% if m == value %} selected{% endif %}>{{ m }}</option>{% endfor %}
+</select>
+<label class="help" for="{{ fid }}-other">Other model id</label>
+<input class="input mono" id="{{ fid }}-other" name="model_other.{{ section.id }}" type="text" value="" spellcheck="false" autocomplete="off" placeholder="An id that is not in the list"{% if providers.read_only %} disabled{% endif %}>
+{% else %}
+<input class="input mono" id="{{ fid }}" name="{{ name }}" value="{{ value }}" type="text" spellcheck="false" autocomplete="off" placeholder="Choose or type a model id" list="models-{{ sid }}"{% if providers.read_only %} disabled{% endif %} data-model-input="{{ section.id }}">
+<datalist id="models-{{ sid }}" data-model-choices="{{ section.id }}"></datalist>
 {% endif %}
+<span class="model-fetch"><button class="btn btn-secondary btn-sm" type="button" data-fetch-models="{{ section.id }}">{{ icon("rotate-ccw", "icon-sm") }}Refresh list</button>
+<span class="help" data-models-result="{{ section.id }}" role="status">{% if choices and providers.provider_ids.get(section.id) == "claude_cli" %}The Claude Code aliases. The CLI picks the newest model of each.{% elif choices %}{{ choices|length }} models from the provider's list. Free: no model call.{% elif providers.provider_ids.get(section.id) != providers.file_providers.get(section.id) %}Type the model id from the provider's page, or save and then refresh the list.{% else %}Lists the models of the saved provider. Free: no model call.{% endif %}</span></span>
 {%- endmacro %}
-{#- One block per config table. The first table of a provider is open; prices and task overrides fold, and
-    open by themselves when they hold a value. `fold_first` folds the first table too (the optional fallback). -#}
+{#- The block of a card with a Provider choice (`providers.PROVIDER_SECTIONS`): Provider (with Apply for a browser
+    without JS), the fields of that provider, and the rest folded under "Advanced". `only`: the field keys to show
+    (the setup page shows the provider, the server and the key; it picks the model in its own step). -#}
+{% macro provider_block(section, only=none) -%}
+{% set chosen = providers.provider_ids.get(section.id) %}{% set in_file = providers.file_providers.get(section.id) %}
+{% set sid = section.id|replace(".", "-") %}
+{% set fields = section.fields|rejectattr("widget", "equalto", "hidden")|list %}
+{% if only %}{% set fields = fields|selectattr("key", "in", only)|list %}{% endif %}
+{% set main = fields|rejectattr("advanced")|list %}{% set advanced = fields|selectattr("advanced")|list %}
+<div class="card-pad provider-fields" data-provider-block-fields="{{ section.id }}" data-file-provider="{{ in_file }}"{% if section.id in providers.file_keys %} data-file-key{% endif %}>
+  <div class="form-grid">
+    <div class="field">
+      <label for="svc-{{ sid }}">{{ "Backup voice" if section.id == "tts.fallback" else "Provider" }}</label>
+      <div class="inline">
+        <select class="select" id="svc-{{ sid }}" name="service.{{ section.id }}" data-provider-select="{{ section.id }}"{% if providers.read_only %} disabled{% endif %}>
+          {% for p in providers.providers[section.id] %}<option value="{{ p.id }}"{% if p.id == chosen %} selected{% endif %}{% if p.id == "claude_cli" %} data-models="{{ providers.claude_aliases|join(' ') }}"{% endif %}>{{ p.label }}</option>{% endfor %}
+        </select>
+        {% if not providers.read_only %}<button class="btn btn-secondary btn-sm" type="submit" name="action" value="apply" data-apply>Apply</button>{% endif %}
+      </div>
+      <span class="help">Only the fields this provider needs are shown.<span data-apply-help> After changing it, press Apply to see them; nothing is saved.</span></span>
+    </div>
+  </div>
+  <div data-hide-for="none"{% if chosen == "none" %} hidden{% endif %}>
+    {% set moving = chosen != in_file and section.id in providers.file_keys %}
+    <p class="warn" data-key-change-note{% if not moving %} hidden{% endif %}>{{ icon("circle-alert", "icon-sm") }}The saved key belongs to the provider in config.toml. It is removed when you save another provider: paste the key of the new one.</p>
+    <div class="form-grid">{% for f in main %}{{ provider_field(section, f, chosen, hint=false) }}{% endfor %}</div>
+    {% if advanced %}
+    {% set ns = namespace(n=0) %}{% for f in advanced %}{% if f.shows_for(chosen) and providers["values"].get(section.name(f), "").strip() %}{% set ns.n = ns.n + 1 %}{% endif %}{% endfor %}
+    <details class="disclosure advanced" data-advanced="{{ section.id }}"{% if section.id in providers.open_advanced %} open{% endif %}>
+      <summary>{{ icon("chevron-right", "icon-sm") }}Advanced <span class="help">{{ advanced|map(attribute="label")|map("lower")|join(", ") }}{% if ns.n %} · <span data-changed>{{ ns.n }} set</span>{% endif %}</span></summary>
+      <div class="form-grid">{% for f in advanced %}{{ provider_field(section, f, chosen) }}{% endfor %}</div>
+    </details>
+    {% endif %}
+  </div>
+</div>
+{%- endmacro %}
+{#- The blocks of a card. The block with a Provider choice comes first; prices and task overrides fold, and open
+    by themselves when they hold a value. `fold_first` folds the first block too (the optional backup voice). -#}
 {% macro provider_sections(sections, fold_first=false) -%}
 {% for section in sections %}
-{% if loop.first and not fold_first %}
-<div class="card-pad provider-fields">
-  {{ preset_row(section) }}
-  <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
-</div>
+{% if section.id in providers.provider_ids %}
+{% if fold_first %}
+<details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
+  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }}</summary>
+  {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
+  {{ provider_block(section) }}
+</details>
+{% else %}{{ provider_block(section) }}{% endif %}
 {% else %}
 <details class="card-pad disclosure provider-fields"{% if section.id in providers.open %} open{% endif %}>
-  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }} <span class="mono help">[{{ section.id }}]</span></summary>
+  <summary>{{ icon("chevron-right", "icon-sm") }}{{ section.title }} <span class="key-hint mono">[{{ section.id }}]</span></summary>
   {% if section.note %}<p class="help">{{ section.note }}</p>{% endif %}
-  {{ preset_row(section) }}
   <div class="form-grid">{% for f in section.fields %}{{ provider_field(section, f) }}{% endfor %}</div>
 </details>
 {% endif %}
