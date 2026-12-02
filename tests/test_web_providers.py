@@ -373,6 +373,34 @@ def test_a_card_check_and_a_load_rule_error_show_together(site, config_path):
     assert 'id="p-text-model-error"' in html and 'id="p-text-timeout_s-error"' in html
 
 
+def test_a_bad_typed_key_and_a_load_rule_error_show_together(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, text__timeout_s="0", **{"secret.text": "two words"})
+    assert r.status_code == 400 and config_path.read_bytes() == before
+    html = unescape(r.text)
+    top = html.split("data-provider-errors>")[1].split("</div>")[0]
+    assert '<a href="#p-text-api_key_name">Writing: API key: ' in top
+    assert '<a href="#p-text-timeout_s">Writing: Timeout: enter a number from 1 to 86400 (seconds)' in top
+    key = re.search(r'<input [^>]*id="p-text-api_key_name"[^>]*>', html)[0]
+    assert 'aria-invalid="true" aria-describedby="p-text-api_key_name-error"' in key
+    assert "two words" not in html
+
+
+def test_a_step_server_url_error_opens_its_folds(site, config_path):
+    client, _ = site
+    r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
+    assert r.status_code == 400
+    html = unescape(r.text)
+    assert '<a href="#p-text-tasks-digest-base_url">' in html
+    control = re.search(r'<input [^>]*id="p-text-tasks-digest-base_url"[^>]*>', html)[0]
+    assert 'aria-invalid="true" aria-describedby="p-text-tasks-digest-base_url-error"' in control
+    assert '<details class="disclosure advanced" data-step-providers open>' in html
+    step = html.split('<details class="disclosure step-provider"')[1:]
+    opened = [part.split(">", 1)[0] for part in step if "[text.tasks.digest]" in part.split("</summary>")[0]]
+    assert opened == [" open"]
+
+
 def test_unchanged_form_writes_nothing(site, config_path):
     client, _ = site
     before = config_path.stat().st_mtime_ns
@@ -1016,6 +1044,27 @@ def test_apply_off_then_on_without_js_keeps_the_saved_key(site, config_path):
     fb = handlers.cfg.tts.fallback
     assert fb is not None and fb.base_url == "https://openrouter.ai/api/v1" and fb.model == "m-tts"
     assert 'api_key_name = "tts.fallback"' in config_path.read_text() and keystore.list_keys(store) == saved
+
+
+def test_a_refused_backup_off_shows_a_wrong_backup_field(site, config_path):
+    # Without JS: the backup fields stay hidden while the switch shows off, unless one of them has an error.
+    client, _ = site
+    r = choose(client, "tts.fallback", "openrouter", backup_on="on", tts__fallback__model="m-tts",
+               **{"secret.tts.fallback": "sk-or-v1-backup-key-0000"})  # fmt: skip
+    assert r.status_code == 303
+    data = {k: v for k, v in page_form(client, "tts").items() if k != "backup_on"}
+    data["tts.fallback.daily_request_cap"] = "ten"
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "it has a saved key" in r.text
+    assert '<input type="checkbox" name="backup_on" data-backup-switch>' in r.text
+    assert "<div data-backup-fields>" in r.text  # not hidden
+    assert 'href="#p-tts-fallback-daily_request_cap"' in r.text
+    assert 'id="p-tts-fallback-daily_request_cap-error"' in r.text
+    assert '<details class="disclosure advanced" data-advanced="tts.fallback" open>' in r.text
+    # no wrong backup field: the fields stay hidden
+    del data["tts.fallback.daily_request_cap"]
+    r = client.post("/settings/providers/tts", data=data, headers=FORM)
+    assert r.status_code == 400 and "<div data-backup-fields hidden>" in r.text
 
 
 def test_apply_without_js_shows_the_backup_voice_fields(site, config_path):

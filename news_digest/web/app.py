@@ -993,12 +993,16 @@ class App:
         if not errors:
             cfg, errors = pv.test_config(doc, keys.values, self.cfg.path)
         if errors:
-            labelled = pv.label_errors(errors, pv.placeholders(self.cfg))
-            return answer(False, "Not tested. Fix these first: " + "; ".join(e.text for e in labelled))
+            return answer(False, "Not tested. Fix these first: " + "; ".join(self._labelled(errors)))
         typed = next((value for name, _, value in keys.save if name == section), None)
         checks = self.checks.with_config(pv.with_typed_key(cfg, section, typed))
         result = await run_in_threadpool(checks.run, pv.TEST_KINDS[section])
         return answer(result.ok, result.message)
+
+    def _labelled(self, errors: list[str]) -> list[str]:
+        """The texts of provider errors by field label, with the fix (`pv.label_errors`), for a page or answer that
+        shows them as a list."""
+        return [e.text for e in pv.label_errors(errors, pv.placeholders(self.cfg))]
 
     def _provider_job(self, request: Request) -> str:
         job = request.path_params["job"]
@@ -1132,9 +1136,12 @@ class App:
         values, key_form, errors = su.provider_values(form, pv.file_values(doc), check=not apply)
 
         def page(errors: list[str], status: int = 400) -> Response:
-            labelled = [e.text for e in pv.label_errors(errors, pv.placeholders(self.cfg))]
             return self._setup_page(
-                request, status=status, form="provider", errors=labelled, provider_values=pv.safe_to_show(values)
+                request,
+                status=status,
+                form="provider",
+                errors=self._labelled(errors),
+                provider_values=pv.safe_to_show(values),
             )
 
         if locked == "confirm":
@@ -1197,7 +1204,7 @@ class App:
         values["text.models"] = "\n".join([model, *(m for m in others if not ids or m in ids)])
         errors, changed, _ = self._write_providers(sha, values, {}, "text")  # on the event loop, like the Settings save
         if errors:
-            return self._setup_page(request, status=400, form="model", errors=errors)
+            return self._setup_page(request, status=400, form="model", errors=self._labelled(errors))
         return RedirectResponse(f"/setup?saved={'model' if changed else 'model-same'}#model-h", status_code=303)
 
     # --- source finder (spec section 10)

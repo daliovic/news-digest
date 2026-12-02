@@ -309,8 +309,9 @@ Save rules:
   error text, and in a short list at the top of the card ("Not saved. Fix these first:") where each item names
   the block ("Writing: Timeout: ...") and links to its field. A folded part with a wrong field (Advanced, a step,
   the prices) starts open. An error about no single field (a file changed on disk, the backup key confirm) shows
-  in the list only. All of it is server side, so it works without JS. The setup page and "Test these settings"
-  use the same labelled texts.
+  in the list only. The backup voice fields show when one of them has an error, even with the switch shown off
+  (a refused "backup off"). All of it is server side, so it works without JS. The setup page (provider and model
+  steps, also in one round) and "Test these settings" use the same labelled texts.
 - The file keeps its comments, key order and formatting (the app edits it with `tomlkit`).
 - **Saved keys** (Daly, 2026-12-01). Each block with a key (`[text]`, its task overrides, `[tts]`,
   `[tts.fallback]`, `[source_finder]`) has a write-only "API key" field. A typed key (one line of printable ASCII

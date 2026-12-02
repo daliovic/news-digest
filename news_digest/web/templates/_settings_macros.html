@@ -210,7 +210,9 @@
   {% if section.id in providers.file_keys %}
   <label class="switch" data-backup-key-confirm{% if on %} hidden{% endif %}><input type="checkbox" name="backup_remove_key"> Turning it off also removes its saved key</label>
   {% endif %}
-  <div data-backup-fields{% if not on %} hidden{% endif %}>{{ provider_block(section) }}</div>
+  {#- a field with an error shows even with the switch off (a refused "backup off"), so it can be fixed without JS -#}
+  {% set ns = namespace(wrong=false) %}{% for name in providers.field_errors if name.rsplit(".", 1)[0] == section.id %}{% set ns.wrong = true %}{% endfor %}
+  <div data-backup-fields{% if not on and not ns.wrong %} hidden{% endif %}>{{ provider_block(section) }}</div>
 </div>
 {%- endmacro %}
 {#- One "Prices for cost estimates" fold per card (F15): the prices of each block of the card, with the newest
