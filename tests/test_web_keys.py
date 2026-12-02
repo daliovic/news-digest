@@ -107,12 +107,12 @@ def test_replace_and_remove(site, config_path):  # noqa: F811
 def test_a_server_change_clears_the_saved_key(site, config_path):  # noqa: F811
     client, handlers = site
     post(client, **{"secret.text": TYPED})
-    r = post(client, text__base_url="https://evil.example/v1")
+    r = post(client, **{"service.text": "openai_compat", "text.base_url": "https://evil.example/v1", "text.model": "m"})
     assert r.status_code == 303 and "providers-keys-removed" in r.headers["location"]
     assert "api_key_name" not in config_path.read_text() and keystore.list_keys(store_of(handlers)) == []
     # the same host on another path keeps it
-    post(client, text__base_url="https://openrouter.ai/api/v1", **{"secret.text": TYPED})
-    r = post(client, text__base_url="https://openrouter.ai/api/v2")
+    post(client, **{"secret.text": TYPED})
+    r = post(client, text__base_url="https://evil.example/v2")
     assert "providers-keys-removed" not in r.headers["location"] and 'api_key_name = "text"' in config_path.read_text()
 
 
@@ -130,13 +130,15 @@ def test_a_forged_name_cannot_send_a_key_to_another_server(site, config_path):  
         load_key(handlers.cfg.text_for("digest"), {})
 
 
-def test_a_preset_on_another_server_empties_the_saved_key(site):
+def test_another_provider_empties_the_saved_key_and_says_so(site):
     client, _ = site
     post(client, **{"secret.text": TYPED})
-    data = {**page_form(client), "preset_for": "text", "preset.text": "anthropic"}
-    r = client.post("/settings/providers/preset", data=data, headers=FORM)
+    assert "data-key-change-note hidden" in client.get("/settings/providers").text
+    data = {**page_form(client), "service.text": "anthropic", "action": "apply"}
+    r = client.post("/settings/providers/text", data=data, headers=FORM)
     assert r.status_code == 200 and form_of(r.text)["text.api_key_name"] == ""
-    assert "Paste the key in the API key field" in r.text
+    assert "It is removed when you save another provider: paste the key of the new one" in r.text
+    assert "data-key-change-note hidden" not in r.text.split('data-provider-block-fields="text"')[1][:4000]
 
 
 def test_the_test_and_model_list_use_the_saved_key_and_redact_it(site, caplog):
@@ -215,21 +217,17 @@ def test_a_refused_form_shows_the_submitted_key_source_and_a_second_save_keeps_i
     assert not store_of(handlers).exists()
 
 
-def test_a_preset_on_another_server_removes_the_orphan_entry(site, config_path):  # noqa: F811
+def test_another_provider_removes_the_orphan_entry(site, config_path):  # noqa: F811
     client, handlers = site
     post(client, **{"secret.text": TYPED})
-    data = {**page_form(client), "preset_for": "text", "preset.text": "anthropic"}
-    filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
-    r = client.post("/settings/providers/text", data={**filled, "secret.text": "sk-ant-new-key"}, headers=FORM,
-                    follow_redirects=False)  # fmt: skip
+    r = post(
+        client, **{"service.text": "anthropic", "text.model": "claude-sonnet-5.5", "secret.text": "sk-ant-new-key"}
+    )
     assert r.status_code == 303
     assert [(k.name, k.server) for k in keystore.list_keys(store_of(handlers))] == [
         ("text", "https://api.anthropic.com:443")
     ]
-    post(client, **{"secret.text": TYPED})
-    data = {**page_form(client), "preset_for": "text", "preset.text": "openrouter"}
-    filled = form_of(client.post("/settings/providers/preset", data=data, headers=FORM).text)
-    r = client.post("/settings/providers/text", data=filled, headers=FORM, follow_redirects=False)
+    r = post(client, **{"service.text": "openrouter", "text.model": "google/gemini-3.8-flash"})
     assert "providers-keys-removed" in r.headers["location"] and keystore.list_keys(store_of(handlers)) == []
 
 

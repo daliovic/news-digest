@@ -22,8 +22,8 @@ server.
   alias as its default model: without a `model` line, `doctor` fails on it, a digest job is refused with a message
   that says where to set it, and the setup page asks for one.
 - First-run setup page (`/setup`): while there is no digest yet and the install is not set up, Home opens it. It
-  copies an example set (generic by default), sets the `[text]` provider from a preset with the write-only API key
-  (or a key file or key variable), tests it and lists its models for free, saves a model from that list, saves the
+  copies an example set (generic by default), sets the `[text]` provider with the same Provider block as Settings
+  and the write-only API key (or a key file or key variable), tests it and lists its models for free, saves a model from that list, saves the
   profile, and links to "Run now". It works with the uv and the Docker layout.
 - `news-digest doctor` checks Python, uv, ffmpeg and numpy for the radio, the config, keys and saved keys, the data
   folder, the free check of each provider, every configured model against the provider's model list, login mode,
@@ -79,9 +79,15 @@ server.
   changed, a banner says why with the one action that unlocks it ("Open on this computer" on the Tailscale address,
   "Confirm password" in login mode) and the cards show no form; an admin sees until when providers can be changed.
   In login mode only admins see key file paths, as on the Server tab.
-  The forms have presets (OpenRouter, Google Gemini, Anthropic,
-  9router on this machine or on a server, a local OpenAI-compatible server, and Gemini or OpenRouter for speech).
-  A preset never picks the model: "Fetch models" asks the provider for its free model list. A save is checked with
+  Each card starts with a **Provider** choice in plain words (Claude Code, Codex CLI, OpenRouter, Google Gemini,
+  Anthropic API, 9router, another OpenAI- or Anthropic-compatible server; Gemini, OpenRouter or another server for
+  the voice; "No backup voice"). It sets the method and the server, and only the fields of that provider are
+  shown; the rest is folded under "Advanced", with each config key as a small hint and "Default: ..." under an
+  empty field. Changing the provider clears the model, and the save asks for a model of the new provider (also
+  for a step that kept a model of the old one); the old key source is dropped on another server. The model is a
+  select from the provider's free list ("Refresh list", Claude Code aliases without a call) with an "Other model
+  id" field, and it is always one of the Run page choices. Without JavaScript, "Apply" shows the fields of the
+  chosen provider. A save is checked with
   the config rules, keeps the comments of `config.toml` and the last 5 backups, and takes effect without a
   restart.
 - Saved keys: a write-only API key field on each provider block and on `/setup`. A typed key is saved encrypted

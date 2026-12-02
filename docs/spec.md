@@ -32,9 +32,9 @@ Made by Daly (2026-11-28):
 | Reddit | Reddit's official OAuth API, app-only (client credentials): each user registers their own Reddit app ([reddit-setup.md](reddit-setup.md)). `/r/<sub>/top?t=day` on `oauth.reddit.com`, with scores and comments. No MCP. (Daly, 2026-11-28, after the T1.1 check: the public JSON listing answered 403 "blocked by network security" on this machine.) |
 | TTS fallback provider | Live TTS uses Gemini direct (`gemini-3.8-flash-tts`, free tier: 10 requests a day per model, `min_interval_s = 35`). An optional `[tts.fallback]` provider (OpenRouter for Daly) is used only when the main provider fails: a 429 (`QuotaExceeded`) or a server error (`ProviderError`) on a section moves that section and every later section of the job to the fallback. A rejected request (`RequestRejected`, a 4xx other than 429), a key problem (`ConfigError`) and `BadAudio` do not switch. The same section is never retried on the same provider. Each provider keeps its own local counter and cap. Each section records the provider and model that made it (section 7). (Daly, 2026-11-30) |
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (Daly, 2026-11-30; section 10) |
-| Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Fetch models" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
+| Model lists (W13) | Model ids come from the provider's free model list, not from memory (Daly: "let's fetch the models for the providers instead of guessing"). Settings has a "Refresh list" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (Daly, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Radio script and digest relevance | Radio (Daly, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (Daly: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", Daly, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (Daly, 2026-12-01, Settings redesign PR 4) |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (Daly, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (Daly, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (Daly, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (Daly, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
 
 Taken by the coordinator from research recommendations (Daly can change them in review):
 
@@ -126,7 +126,7 @@ base_url = "https://openrouter.ai/api/v1"  # OpenAI-compatible includes /v1; Ant
 api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
-#                                    # "Fetch models"); `news-digest doctor` and runs refuse a [text] without a model
+#                                    # "Refresh list"); `news-digest doctor` and runs refuse a [text] without a model
 # models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
@@ -293,6 +293,9 @@ Save rules:
   it. While the window is open the tab says until when ("You can change AI providers until 14:52"). A user who
   is not an admin sees the cards read only under the banner "Only an admin can change AI providers" and gets
   403. Like the Server tab, that user sees no server path: a key file shows as "a key file", without its path. (S1, 2026-12-01; banners and window: Settings redesign PR 4.)
+- The Writing model is required for an API provider ("Writing: Model: choose a model"); Claude Code and Codex CLI
+  have a default alias. The model is always one of the Run page choices (`[text] models`): a save adds it first
+  when the list misses it.
 - An empty field removes the key, so the default (or, in a task table, the `[text]` value) applies. A task or
   prices table left with no keys is removed. A field that did not change leaves its line as it was.
 - The new file is checked with the same rules as a config load (unknown keys, key values refused, every value
@@ -305,7 +308,7 @@ Save rules:
   removed (a table uses one of the two). The page shows only "A key is saved for <server> (<date>)", a field to
   paste a new one, and "Remove the saved key". A refused form drops the typed key. A save that changes a block's
   server (scheme, host or port of its `base_url`; for a task without its own, the `[text]` one) without a new key
-  removes the block's saved key and says so; a preset that changes the server empties it in the form. The key is
+  removes the block's saved key and says so; another provider or server empties it in the form. The key is
   never in a page, a message, a log, an event or a run file. Storage, master key and rotation:
   architecture section 5.
 - The page carries a hash of the file it showed. When the file changed on disk since (a hand edit), the save is
@@ -319,50 +322,78 @@ Save rules:
   page says a restart is needed for them.
 - New provider tables are added to the form as one more table in its field list, with the same rules.
   The TTS fallback was added this way: a "Backup voice" block in the Voice card with its own "Test" button (the free
-  check of section 5, for the saved `[tts.fallback]`). Empty every fallback field to remove the table.
+  check of section 5, for the saved `[tts.fallback]`). The Provider choice "No backup voice" removes the table.
   `[source_finder]` (W11) was added the same way, as the Finding sources card with its own "Test" button.
 
-**Presets** (S1). The `[text]`, `[tts]` and `[tts.fallback]` blocks of the form have a "Preset" choice and a
-"Fill fields" button (a submit button with `formaction="/settings/providers/preset"`, so it works without JS). It
-posts the card's form; the page comes back with that block filled in its open card and **nothing written**. The
-card's Save then saves as usual. A preset fills only the provider keys, never `model` or `models`: the user saves, then picks the
-model with "Fetch models" (model ids come from the provider's list, never from the app).
+**Providers** (Settings redesign PR 5, replacing the presets of S1). The first field of the Writing, Voice,
+Backup voice and Finding sources blocks is **Provider**, a select in plain words. It is not a config key: it sets
+the block's `method` (TTS: `provider`) and `base_url`, and the page derives the shown provider from those keys
+(`providers.provider_of`: a known server by scheme, host and port, else "Other ... server"). No new config key.
 
-| Preset (`[text]`) | `method` | `base_url` | `structured` | `token_param` | key file |
-|---|---|---|---|---|---|
-| OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` | `json_schema` | `max_tokens` | `~/.config/openrouter/api-key` |
-| Google Gemini (OpenAI-compatible endpoint) | `openai_compat` | `https://generativelanguage.googleapis.com/v1beta/openai` | `json_schema` | `max_tokens` | `~/.config/gemini/api-key` |
-| Anthropic | `anthropic_compat` | `https://api.anthropic.com` | `json_schema` | (removed) | `~/.config/anthropic/api-key` |
-| 9router (on this machine) | `openai_compat` | `http://localhost:20128/v1` | `none` | `max_tokens` | `~/.config/9router/api-key` |
-| 9router (remote server) | `openai_compat` | the typed URL | `none` | `max_tokens` | `~/.config/9router/api-key` |
-| Local OpenAI-compatible server | `openai_compat` | the typed URL, else `http://localhost:8080/v1` | `none` | `max_tokens` | none |
+| Provider (Writing, Finding sources) | `method` | `base_url` | `structured`, `token_param` on a change | Key |
+|---|---|---|---|---|
+| Claude Code (your Claude subscription) | `claude_cli` | removed | | none (the CLI login) |
+| Codex CLI (your ChatGPT subscription), Writing only | `codex_cli` | removed | | none |
+| OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` | `json_schema`, `max_tokens` | yes |
+| Google Gemini, Writing only | `openai_compat` | `https://generativelanguage.googleapis.com/v1beta/openai` | `json_schema`, `max_tokens` | yes |
+| Anthropic API | `anthropic_compat` | `https://api.anthropic.com` | `json_schema`, removed | yes |
+| 9router, Writing only | `openai_compat` | the Server URL field, `http://localhost:20128/v1` when empty | `none`, `max_tokens` | optional |
+| Other OpenAI-compatible server, Writing only | `openai_compat` | the Server URL field (required) | `none`, `max_tokens` | optional |
+| Other Anthropic-compatible server | `anthropic_compat` | the Server URL field (required) | `json_schema`, removed | yes |
 
-`[tts]` and `[tts.fallback]` presets: Google Gemini (`provider = "gemini"`, `base_url` removed, key file
-`~/.config/gemini/api-key`) and OpenRouter (`openai_compat`, `https://openrouter.ai/api/v1`, key file
-`~/.config/openrouter/api-key`). 9router is not a TTS preset: it only proxies self-hosted TTS servers.
+| Provider (Voice, Backup voice) | `provider` | `base_url` |
+|---|---|---|
+| Google Gemini (free tier) | `gemini` | removed |
+| OpenRouter | `openai_compat` | `https://openrouter.ai/api/v1` |
+| Other OpenAI-compatible server | `openai_compat` | the Server URL field (required) |
+| No backup voice (Backup voice only) | every `[tts.fallback]` and `[tts.fallback.prices]` key removed | |
 
-- A typed URL gets `https://` when it has no scheme and `/v1` when it has no path; it must be an http or https URL.
-- The key source (`api_key_file`, `api_key_env`) stays when the method and the server (host and port) stay the
-  same. Otherwise `api_key_file` becomes the preset's suggestion and `api_key_env` is emptied, so a key never goes
-  to another server without the user seeing it in the form. The server is the scheme, host and effective port:
-  `https://h` to `http://h` is another server (the key would travel in plain text).
-- A `[text]` preset that changes the method or server is refused (400, nothing filled) while a task override sets
-  only one half of its server and key: its own key source without a `base_url` (its key would go to the new
-  server), or its own `base_url` without a key source (the new `[text]` key would go to its server). The error names
-  the override; the user sets or empties the other half, then fills again. A warning was not chosen, because a
-  save after it would still send the key.
+Finding sources offers only providers whose web search tool the finder knows (section 10): Claude Code,
+OpenRouter, Anthropic API and another Anthropic-compatible server.
+
+- **Fields per provider.** Only the fields of the chosen provider are shown: Server URL only for 9router and the
+  "Other" servers; the API key (and, under Advanced, the key file and key variable) not for Claude Code or Codex
+  CLI; Budget per run only for Claude Code; structured answers only for API providers; the output limit field
+  only for OpenAI-compatible servers. A save empties the fields that do not belong to the chosen provider, so a
+  Claude Code budget never stays on OpenRouter.
+- **Advanced.** Everything else of the block is folded under "Advanced" (Run page choices, timeout, token limits,
+  structured answers, output limit field, key file and key variable; Voice: the free tier limits; Finding sources:
+  the search limits). Its summary names what is inside and how many are set. Each Advanced field shows its config
+  key as a small hint; main fields show none. An empty field says its default under it ("Default: 600"; in a step
+  override, "Same as Writing: ..."), instead of a grey placeholder.
+- **A provider change** (another provider than in the file): the model and the Run page choices that the form did
+  not change are emptied, the save is refused until a model is chosen ("Writing: Model: choose a model of
+  Anthropic API"), and so is a step (task override) that keeps its own model but follows the Writing provider
+  ("Write the radio script uses the model opus of the old provider ..."). The recommended `structured` and
+  `token_param` of the table above replace the file's values that the form did not change.
+- **The key source** (`api_key_name`, `api_key_file`, `api_key_env`) stays when the method and the server (scheme,
+  host and effective port) stay the same. On another server it is emptied unless the form changed it (a saved
+  key is then deleted, see "Saved keys"), so a key never goes to another server unseen: `https://h` to `http://h`
+  is another server (the key would travel in plain text). The block shows, before the save, that the saved key is
+  removed and asks for the key of the new provider.
+- **A typed Server URL** gets `https://` when it has no scheme and `/v1` when it has no path; it must be an http or
+  https URL. When the old provider did not show the field (a fixed URL), the URL the form sends back is the old
+  fixed one and counts as empty.
+- **Task overrides** that set only one half of their server and key are refused when the Writing server changes:
+  their own key source without a `base_url` (their key would go to the new server), or their own `base_url`
+  without a key source (the new Writing key would go to their server). The error names the step; the user sets or
+  empties the other half. A warning was not chosen, because a save after it would still send the key.
+- **Without JS**, an "Apply" button next to the Provider select posts the card (`action=apply`): the card comes
+  back with the fields of the chosen provider and **nothing written**. With JS (`static/app.js`) the fields switch
+  at once and Apply is hidden. Both use the same save rules, which the server applies at Save in any case.
 - 9router uses `structured = "none"` because it drops `response_format` for some providers (its OpenAI to Gemini
   translation) without an error; the app's prompt, checks and one retry keep the answer valid
   ([9router.md](9router.md)). `news-digest doctor` warns when a block that looks like 9router (port 20128, or a
   model list with `owned_by: "combo"` entries) uses another value.
-- Like a save, it answers 403 on the Tailscale listener, which shows no preset choice. In login mode it follows
-  the save rule too: only an admin who confirmed the password in the last 10 minutes sees and uses the presets.
+- Like a save, Apply answers 403 on the Tailscale listener and in login mode without an admin's recent password.
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
-model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Fetch
-models" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
-`base_url` and key source, as the "Test" button does; a task without its own table uses `[text]`) and offers
-the ids as choices of the model field (a `datalist`: any text can still be typed). A model list never calls a
+model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
+list" button. It asks the provider's free list for the **saved** config of that block (its method or provider,
+`base_url` and key source, as the "Test" button does; a task without its own table uses `[text]`). In the main
+block of a card the model is then a select ("Choose a model", the listed ids) with an "Other model id" field that
+wins when filled; Claude Code offers its aliases without a call. Without a list, and for a provider that is not
+saved yet, the model is a text field (a task override's model field always is, with the list as a `datalist`). A model list never calls a
 model, never searches and uses no quota.
 
 | Method or provider | List call | Filter |
@@ -371,7 +402,7 @@ model, never searches and uses no quota.
 | `openai_compat` TTS on OpenRouter | `GET {base_url}/models?output_modalities=speech` | none (the speech models, served by `/audio/speech`) |
 | `openai_compat` on another server | `GET {base_url}/models` | none (no common filter: a TTS list can hold text models) |
 | `anthropic_compat` | `GET {base_url}/v1/models?limit=1000`, then `after_id` while `has_more` (at most 10 pages) | none |
-| `gemini` TTS | `GET {base_url}/models?pageSize=1000`, then `pageToken` (at most 10 pages) | models with both `generateContent` and `countTokens`; `models/` is dropped. Gemini has no output field, so text models stay in the list; the doctor line and the "Fetch models" result say "this list does not tell TTS models from text models" |
+| `gemini` TTS | `GET {base_url}/models?pageSize=1000`, then `pageToken` (at most 10 pages) | models with both `generateContent` and `countTokens`; `models/` is dropped. Gemini has no output field, so text models stay in the list; the doctor line and the "Refresh list" result say "this list does not tell TTS models from text models" |
 | `claude_cli` | none: the CLI has no list command | the aliases `fable`, `opus`, `sonnet`, `haiku`, which the CLI resolves itself |
 | `codex_cli` | none | none |
 
@@ -574,7 +605,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `GET /settings`, `GET /settings/{tab}` | settings, one page per tab (section 6): `/settings` (General), `profile`, `sources`, `feedback`, `providers`, `server`; any other tab is 404 |
 | `POST /settings/prefs`, `POST /settings/mutes`, `POST /settings/profile`, `POST /settings/sources`, `POST /settings/sources/mute`, `POST /settings/sources/unmute` | the settings forms (mute and unmute: field `source`, section 6, Sources); a saved form redirects (303) to its tab with `?saved=`, a refused one shows its tab again with status 400 |
 | `POST /settings/providers/{job}` | the form of one AI providers card, `job` = `text`, `tts` or `source_finder` (section 3, "Edited in Settings"): saves only that job's tables; a form with the page token, like the other settings forms; 400 with the errors and nothing written when a check fails; 403 on the Tailscale listener (local listener only) and in login mode without an admin's recent password; 404 for another `job`. The old single-form `POST /settings/providers` is removed (405). |
-| `POST /settings/providers/preset` | the "Fill fields" button of a block (section 3, "Presets"): the card comes back filled, nothing written |
+| `POST /settings/providers/{job}` with `action=apply` | the "Apply" button next to a Provider select (no JS, section 3, "Providers"): the card comes back with the fields of the chosen provider, nothing written. The old `POST /settings/providers/preset` is removed. |
 | `GET /run` | run page: start, current job, last jobs; `?job=<id>` shows that job (the old `/jobs` answers 308 to it, query kept) |
 | `POST /api/jobs` | body `{kind: "digest", window?, model?}`, `{kind: "radio", run_id, rewrite_script?, section?}` (`section`: Regenerate section) or `{kind: "source_finder", confirm: true}` (400 without `confirm`); 409 if a job is running |
 | `GET /api/jobs/{id}` | job state |
@@ -599,9 +630,10 @@ Server-rendered with Jinja2. One CSS file based on today's `template.html` and `
 column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS uses logical properties.
 
 - **Setup** (`/setup`, A2): what the app does and what is missing (profile, sources, text provider), then five
-  steps: 1. copy the generic or the Tunisia example (files that exist are kept), 2. the text provider (a `[text]`
-  preset, its server URL when it needs one, and the write-only API key; a key file or key variable under "Use a
-  key file or a key variable instead"), 3. "Test and list models" and the model from the fetched list (a new provider removes the old model, so this
+  steps: 1. copy the generic or the Tunisia example (files that exist are kept), 2. the text provider: the
+  Provider block of Settings > AI providers (the same template macro, field names and save rules), with only the
+  provider, its server URL when it needs one, the write-only API key, and a key file or key variable under
+  "Advanced", 3. "Test and list models" and the model from the fetched list (a new provider removes the old model, so this
   step is needed before "Run now") (a typed id
   only when the list cannot be fetched), 4. the profile in a text box (the example text until a profile exists),
   5. "Run now" (a link to the run page) once everything is set up. Home opens it while there is no digest and
@@ -711,7 +743,9 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
     backup voice `[tts.fallback]` and their prices) and Finding sources (`[source_finder]`). Each card header
     says in plain words what the job does and its saved settings (the provider by name, such as "OpenRouter" or
     "Claude Code", the model, the key source); "Change" (a `<details>`, no JS needed) opens the card's own form
-    and Save (section 3), and a refused save comes back with that card open. When the page may not save
+    and Save (section 3), and a refused save comes back with that card open. The form starts with "Provider"
+    (with "Apply" when JS is off), then the model (a select from the provider's list with "Other model id"),
+    the fields that provider needs, and "Advanced" (section 3, "Providers"). When the page may not save
     providers, a banner at the top says why with the one action that unlocks it, and the cards have no form.
   - The other content: the profile editor, a "Test" button
   per provider (it checks the saved config, free: no model call, no quota), TTS quota left today (local count,
@@ -721,7 +755,7 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   The Writing card shows the `[text] model`; the restart notice also shows on AI providers, with a link to Server. Through Tailscale the
   AI providers cards are read only too, and in login mode they need an admin who confirmed the password (section 3). A value in the file that looks like a key is never shown in a
   field, even when the file fails the checks. The Finding sources card edits
-  `[source_finder]` and has its own "Test" button. Every block with a model field has a "Fetch models" button (section 3,
+  `[source_finder]` and has its own "Test" button. Every block with a model field has a "Refresh list" button (section 3,
   "Model lists").
 - **About**: version, MIT license, music credits with links, a note on third-party content.
 

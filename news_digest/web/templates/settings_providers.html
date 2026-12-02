@@ -1,6 +1,6 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% from "_settings_macros.html" import form_errors, provider_sections with context %}
 {#- One card per AI job (Writing, Voice, Finding sources; `providers.JOBS`). Each card has a header in plain words
     with the saved settings, a Test button, and its own form and Save button (POST /settings/providers/<job>) that
     changes only that job's tables. When the page may not save providers, the cards show the header only and a
@@ -22,13 +22,13 @@
   <form action="/settings/providers/{{ job.id }}" method="post" data-job-form="{{ job.id }}">
     <input type="hidden" name="token" value="{{ token }}">
     <input type="hidden" name="{{ providers.sha_field }}" value="{{ providers.sha }}">
-    {#- Enter in a field submits with the first submit button: keep it this card's Save, not a preset's "Fill fields". -#}
+    {#- Enter in a field submits with the first submit button: keep it this card's Save, not a block's "Apply". -#}
     <button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save {{ job.title }}</button>
     {% if form == "providers" and errors and providers.job == job.id %}<div class="card-pad">{{ form_errors("providers") }}
       {% if providers.edit_job == job.id %}<p class="confirm-again"><a class="btn btn-primary btn-sm" href="/account/confirm?next=/settings/providers" target="_blank" rel="noopener">Confirm password</a>
         <span class="help">It opens in a new tab. Then come back here and press Save again: what you typed stays.</span></p>{% endif %}
     </div>{% endif %}
-    {% if providers.preset_note and not errors and providers.job == job.id %}<p class="card-pad notice" role="status" data-preset-note>{{ icon("circle-check", "icon-sm") }}{{ providers.preset_note }}</p>{% endif %}
+    {% if providers.provider_note and not errors and providers.job == job.id %}<p class="card-pad notice" role="status" data-provider-note>{{ icon("circle-check", "icon-sm") }}{{ providers.provider_note }}</p>{% endif %}
     {{ provider_sections(job.sections[:2]) if job.id == "tts" else provider_sections(job.sections) }}
     {% if job.id == "tts" %}{{ provider_sections(job.sections[2:], fold_first=true) }}{% endif %}
     <div class="form-foot card-pad">
@@ -82,7 +82,7 @@
               <div class="row-title">Writing</div>
               <div class="job-sub">Picks the stories, writes the digest and the radio script.</div>
               <div class="kv">
-                <span><b>{{ provider_label(t.method, t.base_url) }}</b></span>
+                <span><b>{{ provider_label("text") }}</b></span>
                 <span>Model <b>{{ t.model or "not set" }}</b></span>
                 {% if t.method == "claude_cli" %}<span>Budget <b>${{ "%.2f"|format(t.max_budget_usd) }} per run</b></span>{% endif %}
                 {{ key_state(t) }}
@@ -103,7 +103,7 @@
               <div class="row-title">Voice</div>
               <div class="job-sub">Reads the radio episode aloud.</div>
               <div class="kv">
-                <span><b>{{ provider_label(v.provider, v.base_url) }}</b></span>
+                <span><b>{{ provider_label("tts") }}</b></span>
                 <span>Model <b>{{ v.model }}</b></span>
                 <span>Voice <b>{{ v.voice }}</b></span>
                 {{ key_state(v) }}
@@ -116,7 +116,7 @@
           <div class="provider" data-provider-fallback>
             <span class="icon-tile">{{ icon("rotate-ccw") }}</span>
             <div>
-              <div class="row-title">Backup voice: {{ provider_label(fb.provider, fb.base_url) if fb else "not set" }}</div>
+              <div class="row-title">Backup voice: {{ provider_label("tts.fallback") if fb else "not set" }}</div>
               {% if fb %}
               <div class="kv">
                 <span>Model <b>{{ fb.model }}</b></span>
@@ -144,7 +144,7 @@
               <div class="row-title">Finding sources</div>
               <div class="job-sub">Searches the web for new feeds when you press Find sources. Never on a schedule.</div>
               <div class="kv">
-                <span><b>{{ provider_label(f.text.method, f.text.base_url) }}</b></span>
+                <span><b>{{ provider_label("source_finder") }}</b></span>
                 <span>Model <b>{{ f.text.model or "not set" }}</b></span>
                 <span>Up to <b>{{ f.max_candidates }}</b> feeds per search</span>
                 {{ key_state(f.text) }}

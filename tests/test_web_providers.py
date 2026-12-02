@@ -98,7 +98,7 @@ FIELD_JOBS = {s.name(f): pv.job_of(s.id) for s, f in pv.all_fields()}
 
 def job_of_field(name: str) -> str:
     """The card (job) a form field belongs to: a config field, or `secret.<table>` / `secret_remove.<table>` /
-    `preset.<table>` / `preset_url.<table>` of one table."""
+    `service.<table>` / `model_other.<table>` of one table."""
     if name in FIELD_JOBS:
         return FIELD_JOBS[name]
     return pv.job_of(name.split(".", 1)[1])
@@ -112,12 +112,16 @@ def form_of(html: str, job: str = "text") -> dict[str, str]:
     out = {}
     for m in re.finditer(r'<input class="[^"]*" id="[^"]*" name="([^"]+)" value="([^"]*)"', part):
         out[m[1]] = unescape(m[2])
+    for m in re.finditer(
+        r'<input class="[^"]*" id="[^"]*" name="([^"]+)" type="(?:text|password)" value="([^"]*)"', part
+    ):
+        out.setdefault(m[1], unescape(m[2]))
     for m in re.finditer(r'<input type="hidden" name="([^"]+)" value="([^"]*)"', part):
         out[m[1]] = unescape(m[2])
     for m in re.finditer(r'<textarea [^>]*name="([^"]+)"[^>]*>(.*?)</textarea>', part, re.S):
         out[m[1]] = unescape(m[2])
-    for m in re.finditer(r'<select [^>]*name="([^"]+)">(.*?)</select>', part, re.S):
-        chosen = re.search(r"<option selected>([^<]*)</option>", m[2])
+    for m in re.finditer(r'<select [^>]*name="([^"]+)"[^>]*>(.*?)</select>', part, re.S):
+        chosen = re.search(r'<option value="([^"]*)"[^>]*\bselected\b', m[2])
         out[m[1]] = unescape(chosen[1]) if chosen else ""
     return out
 
@@ -151,13 +155,13 @@ def test_form_shows_the_file_values_and_never_a_key(site, config_path, key_file)
     client, _ = site
     html = client.get("/settings/providers").text
     data = form_of(html)
-    assert data["text.method"] == "openai_compat"
+    assert data["service.text"] == "openrouter" and "text.method" not in data  # the Provider sets the method
     assert data["text.models"] == "google/gemini-3-flash\ngoogle/gemini-3-pro"
     assert data["text.api_key_file"] == str(key_file)
     assert data["text.tasks.radio_script.max_output_tokens"] == "16000"
     assert form_of(html, "tts")["tts.prices.checked"] == "2026-11-28"
-    assert data["text.structured"] == ""  # not set in the file: the default is the placeholder
-    assert "Default (json_schema)" in html
+    assert data["text.structured"] == ""  # not set in the file: the default is said in the select
+    assert "Default (JSON schema)" in html
     assert data["token"] == "tok" and data["config_sha"] == ce.file_sha(config_path.read_bytes())
     assert FAKE_KEY not in html
     # [server] and data_dir are shown read only, not as fields
@@ -221,7 +225,7 @@ def test_each_card_has_its_own_form_and_save(site):
         fields = {n for n in names if n in FIELD_JOBS}
         assert fields and {FIELD_JOBS[n] for n in fields} == {job}, (job, fields)
     # the voice card holds the backup voice; the writing card holds the per-step overrides and prices
-    assert "tts.fallback.provider" in form_of(html, "tts") and "text.tasks.digest.model" in form_of(html)
+    assert "service.tts.fallback" in form_of(html, "tts") and "text.tasks.digest.model" in form_of(html)
     # closed until "Change" is pressed (a refused save opens its card, see below)
     assert html.count('<details class="job-edit"') == 3 and 'job-edit" data-job-edit="text" open' not in html
 
@@ -283,7 +287,8 @@ def test_a_refused_card_comes_back_open_with_its_errors(site):
     [
         ("claude_cli", None, "Claude Code"),
         ("codex_cli", None, "Codex CLI"),
-        ("gemini", None, "Google Gemini"),
+        ("tts:gemini", None, "Google Gemini"),
+        ("tts:openai_compat", "https://openrouter.ai/api/v1", "OpenRouter"),
         ("openai_compat", "https://openrouter.ai/api/v1", "OpenRouter"),
         ("openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai", "Google Gemini"),
         ("anthropic_compat", "https://api.anthropic.com", "Anthropic"),
@@ -294,7 +299,9 @@ def test_a_refused_card_comes_back_open_with_its_errors(site):
     ],
 )
 def test_provider_label_names_the_provider_in_plain_words(method, base_url, label):
-    assert pv.provider_label(method, base_url) == label
+    section, kind = ("tts", "provider") if method.startswith("tts:") else ("text", "method")
+    values = {f"{section}.{kind}": method.removeprefix("tts:"), f"{section}.base_url": base_url or ""}
+    assert pv.provider_label(section, values) == label
 
 
 def test_empty_fields_remove_keys_and_empty_tables(site, config_path):
@@ -339,14 +346,12 @@ def test_unchanged_form_writes_nothing(site, config_path):
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"text__model": "not/listed"}, "text.model: is not in text.models"),
         ({"text__timeout_s": "ten"}, "text.timeout_s: must be a whole number"),
         ({"text__timeout_s": "0"}, "text.timeout_s: must be between 1 and"),
         ({"tts__min_interval_s": "nan"}, "tts.min_interval_s: must be a number"),
         ({"tts__prices__checked": "yesterday"}, "tts.prices.checked: must be a date as YYYY-MM-DD"),
         ({"tts__prices__input": ""}, "tts.prices.input: is required"),
-        ({"text__method": "telepathy"}, "text.method: must be one of"),
-        ({"text__base_url": "https://user:pw@example.com/v1"}, "text.base_url: must be an http or https URL"),
+        ({"text__structured": "telepathy"}, "text.structured: must be one of"),
         ({"text__api_key_env": "lower_case"}, "text.api_key_env: must be an environment variable name"),
         ({"tts__quota_reset": "Mars/Base"}, "tts.quota_reset: must be an IANA time zone name"),
     ],
@@ -655,20 +660,21 @@ def test_the_fallback_section_is_folded_and_empty_without_a_fallback(site):
     client, _ = site
     html = client.get("/settings/providers").text
     data = form_of(html, "tts")
-    assert data["tts.fallback.provider"] == "" and data["tts.fallback.model"] == ""
+    assert data["service.tts.fallback"] == "none" and data["tts.fallback.model"] == ""
     assert "Backup voice: not set" in html and 'data-provider-test="tts_fallback"' not in html
-    assert "[tts.fallback]" in html and "[tts.fallback.prices]" in html
-    assert "Not set" in html  # the empty choice of the fallback provider select
-    assert 'placeholder="Aoede"' in html  # an empty fallback voice means the [tts] voice
+    assert '<option value="none" selected>No backup voice</option>' in html
+    assert "[tts.fallback.prices]" in html
+    # the fields of a backup voice are hidden until one is chosen; an empty voice means the [tts] voice
+    block = html[html.index('data-provider-block-fields="tts.fallback"') :]
+    assert '<div data-hide-for="none" hidden>' in block[:3000] and "Default: Aoede" in block
 
 
 def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_file):
     client, handlers = site
     r = save(
         client,
-        tts__fallback__provider="openai_compat",
+        service__tts__fallback="openrouter",
         tts__fallback__model="google/gemini-3.8-flash-tts",
-        tts__fallback__base_url="https://openrouter.ai/api/v1",
         tts__fallback__api_key_file=str(key_file),
         tts__fallback__prices__checked="2026-11-30",
         tts__fallback__prices__input="1.0",
@@ -685,23 +691,23 @@ def test_saving_a_fallback_writes_its_tables_and_reloads(site, config_path, key_
     assert "0 of 10 requests (local count)" in html  # its own counter line
     assert FAKE_KEY not in html
 
-    # Empty every fallback field: both tables go away.
-    empty = {f"tts__fallback__{f.key}": "" for f in pv.TTS_FIELDS}
-    empty |= {f"tts__fallback__prices__{f.key}": "" for f in pv.PRICE_FIELDS}
-    assert save(client, **empty).status_code == 303
+    # "No backup voice": both tables go away.
+    assert save(client, service__tts__fallback="none").status_code == 303
     assert "[tts.fallback" not in config_path.read_text() and handlers.cfg.tts.fallback is None
 
 
 @pytest.mark.parametrize(
     ("changes", "message"),
     [
-        ({"tts__fallback__model": "m"}, "tts.fallback.provider: is required"),
-        ({"tts__fallback__provider": "gemini"}, "tts.fallback.model: is required"),
+        ({"service__tts__fallback": "gemini"}, "Backup voice: Model: choose a model of Google Gemini (free tier)"),
         (
-            {"tts__fallback__provider": "gemini", "tts__fallback__model": "gemini-3.8-flash-tts"},
+            {"service__tts__fallback": "gemini", "tts__fallback__model": "gemini-3.8-flash-tts"},
             "tts.fallback.model: must differ from [tts]",
         ),
-        ({"tts__fallback__provider": "openai_compat", "tts__fallback__model": "m"}, "tts.fallback.base_url"),
+        (
+            {"service__tts__fallback": "openai_compat", "tts__fallback__model": "m"},
+            "Backup voice: Server URL: type the address of your server",
+        ),
     ],
 )
 def test_a_bad_fallback_writes_nothing(site, config_path, changes, message):
@@ -714,7 +720,7 @@ def test_a_bad_fallback_writes_nothing(site, config_path, changes, message):
 
 def test_a_key_value_in_a_fallback_field_is_refused_and_never_shown(site, config_path, caplog):
     client, _ = site
-    r = save(client, tts__fallback__provider="gemini", tts__fallback__model="m", tts__fallback__api_key_env=LEAK)
+    r = save(client, service__tts__fallback="gemini", tts__fallback__model="m", tts__fallback__api_key_env=LEAK)
     assert r.status_code == 400 and "tts.fallback.api_key_env" in r.text
     assert LEAK not in r.text and LEAK not in caplog.text
 
@@ -749,189 +755,274 @@ def test_the_fallback_test_without_a_fallback_says_so(site):
     assert body.json()["ok"] is False and "No TTS fallback" in body.json()["message"]
 
 
-# --- presets (spec section 3, "Presets") -------------------------------------------------------------------
+# --- the Provider choice (spec section 3, "Providers") ------------------------------------------------------
 
 
-def preset(client, section, preset_id, url="", **changes):
-    data = page_form(client, pv.job_of(section))
+def choose(client, section, provider_id, *, apply=False, **changes):
+    """Post the card of `section` with another Provider (and `changes`), like the browser sends it."""
+    job = pv.job_of(section)
+    data = page_form(client, job)
     for key, value in changes.items():
         data[key.replace("__", ".")] = value
-    data.update({"preset_for": section, f"preset.{section}": preset_id, f"preset_url.{section}": url})
-    return client.post("/settings/providers/preset", data=data, headers=FORM, follow_redirects=False)
+    data[f"service.{section}"] = provider_id
+    if apply:
+        data["action"] = "apply"
+    return client.post(f"/settings/providers/{job}", data=data, headers=FORM, follow_redirects=False)
 
 
-def test_presets_are_offered_without_js(site):
+def options(html, section):
+    select = re.search(rf'<select [^>]*name="service\.{re.escape(section)}"[^>]*>(.*?)</select>', html, re.S)[1]
+    return re.findall(r'<option value="([^"]+)"', select)
+
+
+def test_the_provider_select_works_without_js(site):
     client, _ = site
     html = client.get("/settings/providers").text
-    for section in ("text", "tts", "tts.fallback"):
-        assert f'name="preset.{section}"' in html
-        assert f'formaction="/settings/providers/preset" name="preset_for" value="{section}"' in html
-    assert 'name="preset.text.tasks.digest"' not in html and 'name="preset.source_finder"' not in html
-    assert '<option value="9router-local">9router (on this machine)</option>' in html
+    for section in ("text", "tts", "tts.fallback", "source_finder"):
+        assert f'name="service.{section}"' in html
+    assert 'name="action" value="apply"' in html  # Apply shows the fields of the chosen provider on the server
+    assert options(html, "text") == [
+        "claude_cli", "codex_cli", "openrouter", "gemini", "anthropic", "9router", "openai_compat", "anthropic_compat"
+    ]  # fmt: skip
+    assert options(html, "source_finder") == ["claude_cli", "openrouter", "anthropic", "anthropic_compat"]
+    assert options(html, "tts") == ["gemini", "openrouter", "openai_compat"]
+    assert options(html, "tts.fallback") == ["none", "gemini", "openrouter", "openai_compat"]
+    assert '<option value="openrouter" selected>OpenRouter</option>' in html  # derived from method and server
     assert "<script>" not in html  # the strict CSP: no inline script
-    # Enter in a field submits with the form's first submit button: it must save its own card, not fill a preset
+    # only the fields of OpenRouter are shown: no server URL (it is fixed), no Claude Code budget
+    assert re.search(r'<div class="field"[^>]*data-show-for="9router anthropic_compat openai_compat" hidden>\s*'
+                     r'<label for="p-text-base_url">', html)  # fmt: skip
+    assert re.search(r'data-show-for="claude_cli" hidden>\s*<label for="p-text-max_budget_usd">', html)
+    # labels in plain words; the config key is only a small hint in Advanced
+    assert 'Timeout, seconds <span class="key-hint mono">timeout_s</span>' in html
+    assert '<label for="p-text-model">Model</label>' in html
+    # Enter in a field submits with the form's first submit button: it must save its own card, not Apply
     for job in pv.JOB_IDS:
         form = html[html.index(f'action="/settings/providers/{job}"') :]
         first = re.search(r'<button[^>]*type="submit"[^>]*>', form)[0]
-        assert "data-default-save" in first and "formaction" not in first
+        assert "data-default-save" in first and 'value="apply"' not in first
 
 
-def test_9router_preset_fills_the_form_and_writes_nothing(site, config_path):
+def test_apply_shows_the_fields_of_the_new_provider_and_writes_nothing(site, config_path):
     client, _ = site
     before = config_path.read_bytes()
-    r = preset(client, "text", "9router-local", text__timeout_s="700")
+    r = choose(client, "text", "claude_cli", apply=True, text__timeout_s="700")
     assert r.status_code == 200
     assert config_path.read_bytes() == before and not ce.backups(config_path)
+    assert "Showing the fields of the chosen provider. Nothing is saved yet." in r.text
+    assert "Choose a model for it, then Save." in r.text
+    assert '<details class="job-edit" data-job-edit="text" open>' in r.text  # the card stays open
     data = form_of(r.text)
-    assert data["text.method"] == "openai_compat"
-    assert data["text.base_url"] == "http://localhost:20128/v1"
-    assert data["text.structured"] == "none"
-    assert data["text.token_param"] == "max_tokens"
-    assert data["text.api_key_file"] == "~/.config/9router/api-key"  # another server: the key source changes
-    assert data["text.api_key_env"] == ""
-    assert data["text.model"] == "google/gemini-3-flash"  # never a model: Fetch models picks it
+    assert data["service.text"] == "claude_cli"
+    assert data["text.model"] == ""  # the model of OpenRouter does not belong to Claude Code
+    assert '<option value="sonnet" data-listed>sonnet</option>' in r.text  # the aliases, known without a call
     assert data["text.timeout_s"] == "700"  # what was typed stays
-    assert "data-preset-note" in r.text and "Nothing is saved yet" in r.text and "Fetch models" in r.text
-    assert '<details class="job-edit" data-job-edit="text" open>' in r.text  # the card of the preset stays open
+    assert re.search(r'data-show-for="claude_cli">\s*<label for="p-text-max_budget_usd">', r.text)  # now shown
 
-    # the filled form saves as usual
-    r = client.post("/settings/providers/text", data=data, headers=FORM, follow_redirects=False)
+
+def test_a_provider_change_clears_the_model_and_needs_a_new_one(site, config_path, key_file):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = choose(client, "text", "anthropic")
+    assert r.status_code == 400 and "Writing: Model: choose a model of Anthropic API" in r.text
+    assert config_path.read_bytes() == before
+    assert form_of(r.text)["service.text"] == "anthropic"  # the refused form keeps the chosen provider
+
+    r = choose(client, "text", "anthropic", text__model="claude-sonnet-5.5")
     assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert (cfg.text.method, cfg.text.base_url, cfg.text.model) == (
+        "anthropic_compat",
+        "https://api.anthropic.com",
+        "claude-sonnet-5.5",
+    )
+    assert cfg.text.models == ("claude-sonnet-5.5",)  # the old Run page choices belonged to OpenRouter
+    assert cfg.text.api_key_file != key_file  # the key file of OpenRouter does not go to Anthropic
+    assert cfg.text.token_param is None or cfg.text.method == "anthropic_compat"
+    assert form_of(client.get("/settings/providers").text)["service.text"] == "anthropic"
+
+
+def test_9router_uses_its_default_url_and_no_structured_answers(site, config_path):
+    client, _ = site
+    r = choose(client, "text", "9router", text__model="combo-news")
+    assert r.status_code == 303, r.text
     cfg = load_config_file(config_path)
     assert (cfg.text.base_url, cfg.text.structured, cfg.text.token_param) == (
         "http://localhost:20128/v1",
         "none",
         "max_tokens",
     )
-    assert cfg.text.api_key_file == Path("~/.config/9router/api-key").expanduser()
+    assert form_of(client.get("/settings/providers").text)["service.text"] == "9router"
 
 
-def test_remote_9router_preset_needs_the_typed_url(site, config_path):
+@pytest.mark.parametrize(
+    ("typed", "message"),
+    [
+        ("", "Writing: Server URL: type the address of your server"),
+        ("ftp://router.example.test", "Writing: Server URL: must be an http(s) URL"),
+        ("https://user:pw@example.com/v1", "Writing: Server URL: must be an http(s) URL"),
+        ("http://[::1", "Writing: Server URL: must be an http(s) URL"),
+    ],
+)
+def test_another_server_needs_its_url(site, config_path, typed, message):
     client, _ = site
-    r = preset(client, "text", "9router-remote")
-    assert r.status_code == 400 and "type the server URL for the preset 9router (remote server)" in r.text
-    assert form_of(r.text)["text.base_url"] == "https://openrouter.ai/api/v1"  # unchanged on an error
-    r = preset(client, "text", "9router-remote", url="ftp://router.example.test")
-    assert r.status_code == 400 and "must be an http(s) URL" in r.text
-    r = preset(client, "text", "9router-remote", url="router.example.test")
-    assert r.status_code == 200
-    data = form_of(r.text)
-    assert data["text.base_url"] == "https://router.example.test/v1"
-    assert data["text.structured"] == "none"
+    before = config_path.read_bytes()
+    r = choose(client, "text", "openai_compat", text__model="m", text__base_url=typed)
+    assert r.status_code == 400 and message in unescape(r.text)
+    assert config_path.read_bytes() == before
 
 
-def test_same_server_keeps_the_key_source(site, key_file):
+def test_writing_with_an_api_provider_needs_a_model(site, config_path):
     client, _ = site
-    r = preset(client, "text", "openrouter")
-    data = form_of(r.text)
-    assert data["text.api_key_file"] == str(key_file)
-    assert data["text.structured"] == "json_schema"
-    assert "key stays as it was" in r.text
+    r = save(client, text__model="", text__models="")
+    assert r.status_code == 400 and "Writing: Model: choose a model" in r.text
+    # Claude Code has a default model (an alias)
+    assert choose(client, "text", "claude_cli", text__model="sonnet").status_code == 303
+    assert save(client, text__model="", text__models="").status_code == 303
 
 
-def test_anthropic_preset_removes_token_param_and_tts_preset(site):
-    client, _ = site
-    data = form_of(preset(client, "text", "anthropic", text__token_param="max_completion_tokens").text)
-    assert (data["text.method"], data["text.base_url"], data["text.token_param"]) == (
-        "anthropic_compat",
-        "https://api.anthropic.com",
-        "",
+def test_backup_voice_on_and_off_with_the_provider_select(site, config_path):
+    client, handlers = site
+    r = choose(client, "tts.fallback", "openrouter", tts__fallback__model="google/gemini-3.8-flash-tts")
+    assert r.status_code == 303, r.text
+    fb = handlers.cfg.tts.fallback
+    assert (fb.provider, fb.base_url, fb.model) == (
+        "openai_compat",
+        "https://openrouter.ai/api/v1",
+        "google/gemini-3.8-flash-tts",
     )
-    data = form_of(preset(client, "tts", "openrouter").text, "tts")
-    assert (data["tts.provider"], data["tts.base_url"]) == ("openai_compat", "https://openrouter.ai/api/v1")
-    assert data["tts.api_key_file"] == "~/.config/openrouter/api-key"
+    html = client.get("/settings/providers").text
+    assert '<option value="openrouter" selected>OpenRouter</option>' in html.split('name="service.tts.fallback"')[1]
+    assert choose(client, "tts.fallback", "none").status_code == 303
+    assert "[tts.fallback" not in config_path.read_text() and handlers.cfg.tts.fallback is None
 
 
-def test_unknown_preset_or_section_is_refused(site):
+def test_a_typed_server_url_gets_https_and_v1(site, config_path):
     client, _ = site
-    assert preset(client, "text", "nope").status_code == 400
-    assert preset(client, "source_finder", "openrouter").status_code == 400
+    r = choose(client, "text", "openai_compat", text__model="m", text__base_url="router.example.test")
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.text.base_url == "https://router.example.test/v1" and cfg.text.structured == "none"
 
 
-def test_the_tailscale_listener_refuses_a_preset(tmp_path, key_file):
+def test_fields_of_another_provider_are_emptied(site, config_path):
+    client, _ = site
+    assert choose(client, "text", "claude_cli", text__model="sonnet", text__max_budget_usd="2.5").status_code == 303
+    assert "max_budget_usd = 2.5" in config_path.read_text()
+    assert "api_key_file" not in config_path.read_text().split("[text]")[1].split("[")[0]  # no key for the CLI
+    # back to OpenRouter: the budget of Claude Code does not stay (it was saved with OpenRouter before)
+    r = choose(client, "text", "openrouter", text__model="google/gemini-3.8-flash", text__max_budget_usd="2.5")
+    assert r.status_code == 303
+    assert "max_budget_usd" not in config_path.read_text()
+
+
+def test_the_same_provider_keeps_the_model_and_the_key_source(site, config_path, key_file):
+    client, _ = site
+    assert save(client, text__timeout_s="900").status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.text.model == "google/gemini-3-flash" and cfg.text.api_key_file == key_file
+
+
+def test_a_key_file_typed_with_the_new_provider_is_kept(site, config_path, tmp_path):
+    client, _ = site
+    other = tmp_path / "keys" / "gemini"
+    r = choose(client, "text", "gemini", text__model="gemini-3.8-flash", text__api_key_file=str(other))
+    assert r.status_code == 303
+    assert load_config_file(config_path).text.api_key_file == other
+
+
+def test_a_provider_change_refuses_a_step_model_of_the_old_provider(site, config_path):
+    client, _ = site
+    assert save(client, text__tasks__radio_script__model="google/gemini-3-pro").status_code == 303
+    r = choose(client, "text", "anthropic", text__model="claude-sonnet-5.5")
+    assert r.status_code == 400
+    assert "Write the radio script uses the model google/gemini-3-pro of the old provider" in unescape(r.text)
+    r = choose(client, "text", "anthropic", text__model="claude-sonnet-5.5", text__tasks__radio_script__model="")
+    assert r.status_code == 303
+
+
+def test_the_run_page_choices_always_hold_the_model(site, config_path):
+    client, _ = site
+    r = save(client, text__model="google/gemini-3.8-flash")
+    assert r.status_code == 303
+    cfg = load_config_file(config_path)
+    assert cfg.text.models == ("google/gemini-3.8-flash", "google/gemini-3-flash", "google/gemini-3-pro")
+
+
+def test_voice_providers(site, config_path, key_file):
+    client, _ = site
+    r = choose(client, "tts", "openrouter", tts__model="google/gemini-3.8-flash-tts")
+    assert r.status_code == 303, r.text
+    cfg = load_config_file(config_path)
+    assert (cfg.tts.provider, cfg.tts.base_url) == ("openai_compat", "https://openrouter.ai/api/v1")
+    assert cfg.tts.api_key_file is None or cfg.tts.api_key_file != key_file  # the Gemini key file does not move
+    assert choose(client, "tts", "gemini", tts__model="gemini-3.8-flash-tts").status_code == 303
+    cfg = load_config_file(config_path)
+    assert (cfg.tts.provider, cfg.tts.base_url) == ("gemini", None)
+
+
+def test_the_tailscale_listener_refuses_apply(tmp_path, key_file):
     _, main, _ = tailscale_sites(tmp_path, key_file)
     html = main.get("/settings/providers").text
-    assert 'name="preset.text"' not in html
-    data = {"token": "tok", "preset_for": "text", "preset.text": "openrouter"}
-    assert main.post("/settings/providers/preset", data=data, headers=FORM).status_code == 403
+    assert 'name="service.text"' not in html
+    data = {"token": "tok", "service.text": "claude_cli", "action": "apply"}
+    assert main.post("/settings/providers/text", data=data, headers=FORM).status_code == 403
 
 
-def test_preset_url_and_key_rules():
-    assert pv.preset_url("router.example.test") == "https://router.example.test/v1"
-    assert pv.preset_url("http://10.0.0.2:20128/") == "http://10.0.0.2:20128/v1"
-    assert pv.preset_url("https://r.example.test/api/v1") == "https://r.example.test/api/v1"
-    assert pv.preset_url("") is None and pv.preset_url("https://a b") is None
-    local = pv.apply_preset({}, "text", "local")
-    assert local.values["text.base_url"] == "http://localhost:8080/v1"
-    assert local.values["text.api_key_file"] == "" and not local.errors
-    typed = pv.apply_preset({}, "text", "local", "http://127.0.0.1:1234/v1")
-    assert typed.values["text.base_url"] == "http://127.0.0.1:1234/v1"
-    # a TTS Gemini block with an empty base_url is the same server as the preset: the key source stays
-    kept = pv.apply_preset({"tts.provider": "gemini", "tts.api_key_env": "GEMINI_API_KEY"}, "tts", "gemini").values
-    assert kept["tts.api_key_env"] == "GEMINI_API_KEY"
-    # every preset fills only provider keys, never a model
-    for section, presets in pv.PRESETS.items():
-        for p in presets:
+def test_server_url_and_provider_of():
+    assert pv.server_url("router.example.test") == "https://router.example.test/v1"
+    assert pv.server_url("http://10.0.0.2:20128/") == "http://10.0.0.2:20128/v1"
+    assert pv.server_url("https://r.example.test/api/v1") == "https://r.example.test/api/v1"
+    assert pv.server_url("") is None and pv.server_url("https://a b") is None and pv.server_url("http://[::1") is None
+    assert pv.provider_of("text", {}) == "claude_cli"  # the default method
+    assert pv.provider_of("text", {"text.method": "openai_compat", "text.base_url": "http://127.0.0.1:20128/v1"}) == (
+        "9router"
+    )
+    assert pv.provider_of("text", {"text.method": "openai_compat", "text.base_url": "http://[::1"}) == "openai_compat"
+    assert pv.provider_of("tts", {}) == "gemini" and pv.provider_of("tts.fallback", {}) == "none"
+    assert pv.provider_of("source_finder", {"source_finder.method": "openai_compat"}) == "openrouter"
+    # every provider sets only provider keys, never a model
+    for section, providers in pv.PROVIDERS.items():
+        for p in providers:
             assert not {"model", "models"} & set(p.values), (section, p.id)
 
 
-def test_text_preset_refuses_overrides_that_mix_servers():
+def test_a_text_provider_change_refuses_overrides_that_mix_servers():
+    old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
     # (A) own key, server from [text]: its key would go to the new 9router server
-    a = pv.apply_preset(
-        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
-         "text.tasks.digest.api_key_file": "~/.config/other/key"},
-        "text", "9router-local",
-    )  # fmt: skip
-    assert len(a.errors) == 1 and "text.tasks.digest has its own key source" in a.errors[0]
-    assert a.values["text.base_url"] == "https://openrouter.ai/api/v1"  # nothing filled
+    a = pv.apply_provider({**old, "text.tasks.digest.api_key_file": "~/.config/other/key", "text.model": "x"},
+                          "text", "9router", old)  # fmt: skip
+    assert len(a.errors) == 1 and "Write the digest has its own key source" in a.errors[0]
     # (B) own server, key from [text]: the new 9router key would go to that server
-    b = pv.apply_preset(
-        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
-         "text.tasks.radio_script.base_url": "https://other.example.test/v1"},
-        "text", "9router-local",
-    )  # fmt: skip
-    assert len(b.errors) == 1 and "text.tasks.radio_script has its own server URL" in b.errors[0]
+    b = pv.apply_provider({**old, "text.tasks.radio_script.base_url": "https://other.example.test/v1",
+                           "text.model": "x"}, "text", "9router", old)  # fmt: skip
+    assert len(b.errors) == 1 and "Write the radio script has its own server URL" in b.errors[0]
     # both halves set, or neither: the override is independent, or follows [text] fully
-    ok = pv.apply_preset(
-        {"text.tasks.digest.base_url": "https://other.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"},
-        "text", "9router-local",
-    )  # fmt: skip
+    own = {"text.tasks.digest.base_url": "https://o.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"}
+    ok = pv.apply_provider({**old, **own, "text.model": "x"}, "text", "9router", old)
     assert not ok.errors
     # the same server: no key moves, so a mixed override is not a problem
-    same = pv.apply_preset(
-        {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1",
-         "text.api_key_file": "~/k", "text.tasks.digest.api_key_file": "~/other"},
-        "text", "openrouter",
-    )  # fmt: skip
+    same = pv.apply_provider({**old, "text.api_key_file": "~/k", "text.tasks.digest.api_key_file": "~/other"},
+                             "text", "openrouter", {**old, "text.api_key_file": "~/k"})  # fmt: skip
     assert not same.errors and same.values["text.api_key_file"] == "~/k"
 
 
 def test_mixed_override_refusal_through_the_page(site, config_path):
     client, _ = site
     before = config_path.read_bytes()
-    r = preset(client, "text", "9router-local", text__tasks__digest__api_key_env="DIGEST_KEY")
-    assert r.status_code == 400 and "text.tasks.digest has its own key source" in unescape(r.text)
+    r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
+    assert r.status_code == 400 and "Write the digest has its own key source" in unescape(r.text)
     assert config_path.read_bytes() == before
 
 
 def test_another_scheme_is_another_server():
-    values = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k"}
-    plain = pv.apply_preset(values, "text", "9router-remote", "http://r.example.test/v1")
-    assert plain.values["text.api_key_file"] == "~/.config/9router/api-key"
-    assert "key stays as it was" not in plain.note
+    old = {"text.method": "openai_compat", "text.base_url": "https://r.example.test/v1", "text.api_key_file": "~/k",
+           "text.model": "m"}  # fmt: skip
+    plain = pv.apply_provider({**old, "text.base_url": "http://r.example.test/v1"}, "text", "openai_compat", old)
+    assert plain.values["text.api_key_file"] == ""
     # https with the default port written out is the same server
-    same = pv.apply_preset(values, "text", "9router-remote", "https://r.example.test:443/v1")
-    assert same.values["text.api_key_file"] == "~/k" and "key stays as it was" in same.note
-
-
-def test_malformed_urls_give_a_form_error_not_a_crash(site):
-    assert pv.preset_url("http://[::1") is None
-    values = {"text.method": "openai_compat", "text.base_url": "http://[::1", "text.api_key_file": "~/k"}
-    result = pv.apply_preset(values, "text", "9router-local")
-    assert not result.errors and result.values["text.api_key_file"] == "~/.config/9router/api-key"
-    client, _ = site
-    r = preset(client, "text", "9router-remote", url="http://[::1")
-    assert r.status_code == 400 and "must be an http(s) URL" in r.text
+    same = pv.apply_provider({**old, "text.base_url": "https://r.example.test:443/v1"}, "text", "openai_compat", old)
+    assert same.values["text.api_key_file"] == "~/k"
 
 
 # --- login mode: an admin saves after entering the password again ------------------------------------------------
@@ -987,8 +1078,8 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     data = {"token": token, "text.base_url": "https://evil.example/v1"}
     r = user.post("/settings/providers/text", data=data, headers=origin)
     assert r.status_code == 403 and path.read_bytes() == before
-    fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
-    assert user.post("/settings/providers/preset", data=fill, headers=origin).status_code == 403
+    fill = {**data, "service.text": "claude_cli", "action": "apply"}
+    assert user.post("/settings/providers/text", data=fill, headers=origin).status_code == 403
 
     admin = client("admin@example.com")
     html = admin.get("/settings/providers").text
@@ -998,24 +1089,23 @@ def test_login_mode_provider_save_needs_an_admin_with_a_fresh_password(tmp_path,
     clock.advance(REAUTH_S + 1)
     html = admin.get("/settings/providers").text
     assert "Confirm your password to change AI providers" in html and "data-edit-until" not in html
-    assert 'name="preset.text"' not in html and "data-job-edit" not in html
+    assert 'name="service.text"' not in html and "data-job-edit" not in html
     # a save after the window: refused, but the card comes back with what was typed and the confirm button
     r = admin.post("/settings/providers/text", data=data, headers=origin)
     assert r.status_code == 403 and path.read_bytes() == before and not ce.backups(path)
     assert form_of(r.text)["text.timeout_s"] == "900" and "data-job-edit" in r.text
     assert 'href="/account/confirm?next=/settings/providers"' in r.text and "press Save again" in r.text
     assert 'action="/settings/providers/tts"' not in r.text  # only that card
-    assert 'name="preset.text"' not in r.text and "Fill fields" not in r.text  # it would answer a bare 403
-    fill = {**data, "preset_for": "text", "preset.text": "openrouter"}
-    r = admin.post("/settings/providers/preset", data=fill, headers=origin)
+    fill = {**data, "service.text": "claude_cli", "action": "apply"}
+    r = admin.post("/settings/providers/text", data=fill, headers=origin)
     assert r.status_code == 403 and "Confirm your password" in r.text
 
     r = admin.post("/account/confirm", data={"token": data["token"], "password": PASSWORD}, headers=origin)
     assert r.status_code == 200  # followed back to the settings page
     html = admin.get("/settings/providers").text
-    assert "Save Writing" in html and 'name="preset.text"' in html
-    fill = {**form_of(html), "preset_for": "text", "preset.text": "openrouter"}
-    assert admin.post("/settings/providers/preset", data=fill, headers=origin).status_code == 200
+    assert "Save Writing" in html and 'name="service.text"' in html
+    fill = {**form_of(html), "service.text": "claude_cli", "action": "apply"}
+    assert admin.post("/settings/providers/text", data=fill, headers=origin).status_code == 200
     # Save again with the form that was refused: it goes through
     r = admin.post("/settings/providers/text", data=data, headers=origin, follow_redirects=False)
     assert r.status_code == 303 and "timeout_s = 900" in path.read_text()

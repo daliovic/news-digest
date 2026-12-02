@@ -107,7 +107,7 @@ MAX_TERMS = 10
 RECENT_RUNS = 5
 RECENT_JOB_RUNS = 20  # runs offered by the run page's "Make radio"
 RECENT_FEEDBACK = 60
-RESOLVED_JOBS = 10  # jobs searched for the model the Claude CLI resolved (Fetch models of a claude_cli block)
+RESOLVED_JOBS = 10  # jobs searched for the model the Claude CLI resolved (Refresh list of a claude_cli block)
 MAX_JSON_BODY = 16 * 1024
 SAVED_NOTES = {
     "prefs": "Preferences saved",
@@ -419,7 +419,7 @@ class App:
         edit_job: str | None = None,
     ) -> Response:
         """A settings tab (`tab`, or the tab of `form`). After a refused form, `form` names it and its fields keep
-        the submitted values. `provider_job`: the AI providers card the errors or the preset note belong to (its
+        the submitted values. `provider_job`: the AI providers card the errors or the Apply note belong to (its
         form starts open). `edit_job`: a card whose form is shown even though the page is read only (a save
         refused because the password must be confirmed again keeps what was typed)."""
         tab = tab or FORM_TABS.get(form or "", "general")
@@ -487,7 +487,7 @@ class App:
             ),
             provider_jobs=pv.JOBS,
             edit_until=self._edit_until(request),
-            provider_label=pv.provider_label,
+            provider_label=lambda section: pv.provider_label(section, pv.config_values(self.cfg, section)),
         )
 
     @staticmethod
@@ -535,9 +535,9 @@ class App:
         """The provider form: fields from the file as written (or the refused form's values), placeholders from
         the running config, key file warnings, and what needs a restart. A value that looks like a key is never
         shown, even one written by hand in a file that fails the checks. `read_only`: why this request may not
-        save providers (see `_providers_locked`), or None. `note`: what a preset just filled. `admin`: False for
-        a login-mode user who is not an admin, who never gets a server path (key files, config file, master key),
-        the same rule as the Server tab."""
+        save providers (see `_providers_locked`), or None. `note`: said above the card (the Apply button).
+        `admin`: False for a login-mode user who is not an admin, who never gets a server path (key files, config
+        file, master key), the same rule as the Server tab."""
         out: dict[str, Any] = {
             "sections": pv.SECTIONS,
             "text_sections": pv.TEXT_SECTIONS,
@@ -558,8 +558,12 @@ class App:
             "local_port": self.cfg.server.local_port,
             "model_notes": {},
             "model_choices": {},
-            "presets": pv.PRESETS,
-            "preset_note": note,
+            "providers": pv.PROVIDERS,
+            "provider_ids": {},  # the Provider choice each block shows (from its values)
+            "file_providers": {},  # ... and the one of the file, to tell a change that is not saved yet
+            "choice_labels": pv.CHOICE_LABELS,
+            "claude_aliases": ml.CLAUDE_ALIASES,
+            "provider_note": note,
             "saved_keys": {},
             "master_note": None,
         }
@@ -569,14 +573,24 @@ class App:
             raw, doc = ce.read_document(self.cfg.path)
         except ce.EditError as e:
             error = str(e) if admin else pv.short_error(str(e), self.cfg.path)
-            out.update(error=error, values={}, notes={}, sha="", open=set())
+            out.update(error=error, values={}, notes={}, sha="", open=set(), open_advanced=set(), file_keys=set())
             return out
         shown = pv.safe_to_show(values if values is not None else pv.file_values(doc))
         out.update(values=shown, notes=pv.key_file_notes(shown), sha=sha or ce.file_sha(raw), open=pv.filled(shown))
+        out["open_advanced"] = {name.rsplit(".", 1)[0] for name in out["notes"]}  # a key file warning is in there
         master = keystore.default_master_path(self.cfg.path)
         out["saved_keys"] = pv.saved_keys(shown, keystore.store_path(self.cfg.data_dir), master)
         out["master_note"] = keystore.master_note(master, self.cfg.data_dir)
         out["model_choices"], out["model_notes"] = self._model_hints(shown)
+        in_file = pv.file_values(doc)
+        out["provider_ids"] = {s: pv.provider_of(s, shown) for s in pv.PROVIDER_SECTIONS}
+        out["file_providers"] = {s: pv.provider_of(s, in_file) for s in pv.PROVIDER_SECTIONS}
+        out["file_keys"] = {s for s in pv.PROVIDER_SECTIONS if in_file.get(f"{s}.api_key_name", "").strip()}
+        for section, chosen in out["provider_ids"].items():
+            if chosen != out["file_providers"][section]:  # the list belongs to the provider of the file
+                out["model_choices"].pop(section, None)
+            if chosen == "claude_cli" and section not in out["model_choices"]:
+                out["model_choices"][section] = ml.CLAUDE_ALIASES  # known without a call
         if not admin:
             out.update(values=pv.without_paths(shown), notes={}, master_note=None)
         try:
@@ -875,8 +889,12 @@ class App:
 
     async def save_providers(self, request: Request) -> Response:
         """The form of one AI providers card (`POST /settings/providers/<job>`, spec section 3, "Edited in
-        Settings"): the card's tables only, the other tables as written. Check the new file with the load rules, back
-        up and write it, then reload the config. Nothing is written when a check fails."""
+        Settings"): the card's tables only, the other tables as written. The Provider choice of a block sets its
+        method and server (`pv.card_values`). Check the new file with the load rules, back up and write it, then
+        reload the config. Nothing is written when a check fails.
+
+        The "Apply" button next to a Provider select (for a browser without JS; `action=apply`) sends the same form:
+        the card comes back with the fields of the chosen provider and nothing is written."""
         # A page user could point base_url and the key source at a server of theirs, and Test would send the key
         # there: providers are edited only from this machine, or in login mode by an admin who just entered the
         # password again (architecture section 7).
@@ -884,9 +902,11 @@ class App:
         locked = self._provider_edit_lock(request)
         form = await _form(request)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]
-        values = pv.job_values(form, job, self._file_values())
+        apply = (form.get("action") or [""])[0] == "apply"
+        result = pv.card_values(form, job, self._file_values(), check=not apply)
+        values = result.values
 
-        def refuse(errors: list[str], status: int = 400, edit_job: str | None = None) -> Response:
+        def page(errors: list[str], status: int = 400, edit_job: str | None = None, note: str = "") -> Response:
             return self._settings_page(
                 request,
                 status=status,
@@ -896,13 +916,21 @@ class App:
                 config_sha=sha,
                 provider_job=job,
                 edit_job=edit_job,
+                provider_note=note,
             )
 
         if locked == "confirm":  # the form comes back with what was typed (never a key) and the confirm button
-            return refuse([CONFIRM_PROVIDERS], status=403, edit_job=job)
+            return page([CONFIRM_PROVIDERS], status=403, edit_job=job)
+        if apply:
+            note = "Showing the fields of the chosen provider. Nothing is saved yet."
+            if result.changed:
+                note += " Choose a model for it, then Save."
+            return page([], status=200, note=" ".join(filter(None, [note, result.note])))
+        if result.errors:
+            return page(result.errors)
         errors, changed, keys = self._write_providers(sha, values, form, job)
         if errors:
-            return refuse(errors)
+            return page(errors)
         if not changed and not keys:
             return RedirectResponse("/settings/providers?saved=providers-same", status_code=303)
         note = "providers-keys-removed" if keys.notes else "providers-keys" if keys.save else "providers"
@@ -921,34 +949,6 @@ class App:
         except ce.EditError:
             return {}
         return pv.file_values(doc)
-
-    async def apply_provider_preset(self, request: Request) -> Response:
-        """The "Fill" button of a provider block (spec section 3, "Presets"): the card comes back with the block
-        filled from the chosen preset. Nothing is written; the card's Save saves as usual. Works without JS (a
-        submit button with `formaction`)."""
-        if self._provider_edit_lock(request) == "confirm":  # the same rule as a save: a preset prepares one
-            raise HTTPException(403, CONFIRM_PROVIDERS)
-        form = await _form(request)
-        section = (form.get("preset_for") or [""])[0]
-        if section not in pv.PRESETS:
-            raise HTTPException(400, "preset_for must be one of " + ", ".join(pv.PRESETS))
-        job = pv.job_of(section)
-        result = pv.apply_preset(
-            pv.job_values(form, job, self._file_values()),
-            section,
-            (form.get(f"preset.{section}") or [""])[0],
-            (form.get(f"preset_url.{section}") or [""])[0],
-        )
-        return self._settings_page(
-            request,
-            status=400 if result.errors else 200,
-            form="providers",
-            errors=tuple(result.errors),
-            provider_values=pv.safe_to_show(result.values),
-            config_sha=(form.get(pv.SHA_FIELD) or [""])[0],
-            provider_note=result.note,
-            provider_job=job,
-        )
 
     # --- first-run setup (A2, web/setup.py): the same write rules as Settings
 
@@ -989,9 +989,6 @@ class App:
             config_error, sha, values = str(e), "", {}
         else:
             config_error, sha, values = None, ce.file_sha(raw), pv.safe_to_show(pv.file_values(doc))
-        typed = provider_values or {}
-        master = keystore.default_master_path(self.cfg.path)
-        saved_key = pv.saved_keys(values, keystore.store_path(self.cfg.data_dir), master).get("text")
         return self.render(
             request,
             "setup.html",
@@ -1015,10 +1012,14 @@ class App:
             sha_field=pv.SHA_FIELD,
             text=self.cfg.text,
             values=values,
-            typed=typed,
-            presets=pv.TEXT_PRESETS,
-            current_preset=su.current_preset(values),
-            saved_key=saved_key,
+            providers=self._provider_form(
+                provider_values,
+                sha,
+                read_only=self._providers_locked(request),
+                admin=self._is_admin(request),
+            ),
+            setup_fields=su.SETUP_FIELDS,
+            provider_label=pv.provider_label("text", pv.config_values(self.cfg, "text")),
             uses_api=self.cfg.text.method in API_TEXT_METHODS,
             task_models=su.own_task_models(self.cfg),
             locked=self._providers_locked(request),
@@ -1051,37 +1052,41 @@ class App:
         return RedirectResponse("/setup?saved=profile#profile-h", status_code=303)
 
     async def setup_provider(self, request: Request) -> Response:
-        """Save `[text]` from a preset (spec section 3, "Presets") and the key. The main path is the write-only API
-        key field of Settings (the same `secret.text` field and `pv.plan_keys` rules: saved encrypted for the
-        preset's server); a key file or key variable is the advanced path. The model is picked in the next step,
-        from the provider's list."""
+        """Save `[text]` from the Provider block of Settings (`su.provider_values`: the provider, its server and the
+        key) with the same write rules. The main path is the write-only API key field (`secret.text`, saved encrypted
+        for the provider's server); a key file or key variable is under Advanced. The model is picked in the next
+        step, from the provider's list. The "Apply" button (`action=apply`, no JS) shows the fields of the chosen
+        provider and writes nothing."""
         locked = self._provider_edit_lock(request)
         form = await _form(request)
-        typed = {name: (form.get(name) or [""])[0].strip() for name in su.PROVIDER_FIELDS}
-        shown = pv.safe_to_show(typed)
         sha = (form.get(pv.SHA_FIELD) or [""])[0]
-
-        def refuse(errors: list[str], status: int = 400) -> Response:
-            return self._setup_page(request, status=status, form="provider", errors=errors, provider_values=shown)
-
-        if locked == "confirm":
-            return refuse([CONFIRM_PROVIDERS], status=403)
+        apply = (form.get("action") or [""])[0] == "apply"
         try:
             _, doc = ce.read_document(self.cfg.path)
         except ce.EditError as e:
-            return refuse([str(e)])
-        values, key_form, errors = su.provider_values(pv.file_values(doc), typed, (form.get(su.KEY_FIELD) or [""])[0])
+            return self._setup_page(request, status=400, form="provider", errors=[str(e)])
+        values, key_form, errors = su.provider_values(form, pv.file_values(doc), check=not apply)
+
+        def page(errors: list[str], status: int = 400) -> Response:
+            return self._setup_page(
+                request, status=status, form="provider", errors=errors, provider_values=pv.safe_to_show(values)
+            )
+
+        if locked == "confirm":
+            return page([CONFIRM_PROVIDERS], status=403)
+        if apply:
+            return page([], status=200)
         if errors:
-            return refuse(errors)
+            return page(errors)
         # called on the event loop like the Settings save: no await between its hash check and its write
         errors, changed, keys = self._write_providers(sha, values, key_form, "text")
         if errors:
-            return refuse(errors)
+            return page(errors)
         note = "provider" if changed or keys else "provider-same"
         return RedirectResponse(f"/setup?saved={note}#model-h", status_code=303)
 
     async def setup_check(self, request: Request) -> Response:
-        """The provider "Test" and "Fetch models" of the saved `[text]` together (both free: no model call, no
+        """The provider "Test" and the model list of the saved `[text]` together (both free: no model call, no
         quota). The key goes only in a request header and is never shown."""
         await _form(request)  # a form with the token, like the other setup forms
         result = await run_in_threadpool(self.checks.run, "text")
@@ -1768,7 +1773,6 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings/sources", handlers.save_sources, methods=["POST"]),
         Route("/settings/sources/mute", handlers.mute_source, methods=["POST"]),
         Route("/settings/sources/unmute", handlers.unmute_source, methods=["POST"]),
-        Route("/settings/providers/preset", handlers.apply_provider_preset, methods=["POST"]),
         Route("/settings/providers/{job}", handlers.save_providers, methods=["POST"]),
         Route("/settings/sources/find", handlers.find_sources),
         Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),

@@ -243,18 +243,41 @@
     }).then(function () { busy(button, false); });
   }
 
-  // "Fetch models": the free model list of a provider block's saved settings fills the model field's datalist.
-  // Ids come from the server and are set as text and attribute values only. Free text stays allowed.
+  // "Refresh list": the free model list of a provider block's saved settings fills the model select (or the
+  // datalist of the model field when the block has no list yet). Ids come from the server and are set as text and
+  // attribute values only. "Other model id" stays allowed. A provider that is not saved yet has no list here.
   function fetchModels(button) {
     var section = button.getAttribute("data-fetch-models");
     var result = document.querySelector('[data-models-result="' + section + '"]');
     var list = document.querySelector('[data-model-choices="' + section + '"]');
+    var select = document.querySelector('[data-model-select="' + section + '"]');
+    var block = document.querySelector('[data-provider-block-fields="' + section + '"]');
+    var chooser = document.querySelector('[data-provider-select="' + section + '"]');
+    if (block && chooser && chooser.value !== block.getAttribute("data-file-provider")) {
+      if (result) {
+        result.className = "help";
+        result.textContent = "The list is of the saved provider. Type the model id, or save first and then refresh the list.";
+      }
+      return;
+    }
     busy(button, true);
     if (result) { result.className = "help"; result.textContent = "Fetching the model list..."; }
     post("/api/providers/models", { section: section }).then(function (data) {
       if (!result) return;
       if (!data.ok) { result.className = "warn"; result.textContent = data.message; return; }
-      if (list) {
+      if (select) {
+        var current = select.value;
+        Array.prototype.slice.call(select.querySelectorAll("option[data-listed]")).forEach(function (o) { o.remove(); });
+        data.models.forEach(function (id) {
+          if (id === current && select.querySelector('option[value="' + CSS.escape(id) + '"]')) return;
+          var option = document.createElement("option");
+          option.value = id;
+          option.textContent = id;
+          option.setAttribute("data-listed", "");
+          if (id === current) option.selected = true;
+          select.appendChild(option);
+        });
+      } else if (list) {
         while (list.firstChild) list.removeChild(list.firstChild);
         data.models.forEach(function (id) {
           var option = document.createElement("option");
@@ -278,6 +301,67 @@
       if (result) { result.className = "warn"; result.textContent = err.message; }
     }).then(function () { busy(button, false); });
   }
+
+  // Provider select of a settings card (spec section 3, "Providers"): show the fields of the chosen provider at
+  // once. Without this script the "Apply" button next to it does the same on the server. Hidden fields are
+  // disabled, so the form sends only what the chosen provider uses (the server empties the rest anyway). Another
+  // provider than the saved one has no model yet: the model goes back to "Choose a model".
+  function showProvider(select, first) {
+    var block = document.querySelector('[data-provider-block-fields="' + select.getAttribute("data-provider-select") + '"]');
+    if (!block) return;
+    var chosen = select.value;
+    var other = chosen !== block.getAttribute("data-file-provider");
+    block.querySelectorAll("[data-show-for]").forEach(function (el) {
+      var on = el.getAttribute("data-show-for").split(" ").indexOf(chosen) >= 0;
+      el.hidden = !on;
+      el.querySelectorAll("input, select, textarea").forEach(function (c) { c.disabled = !on; });
+    });
+    block.querySelectorAll("[data-hide-for]").forEach(function (el) {
+      el.hidden = el.getAttribute("data-hide-for").split(" ").indexOf(chosen) >= 0;
+    });
+    block.querySelectorAll("[data-apply], [data-apply-help]").forEach(function (el) { el.hidden = true; });
+    if (first) return;
+    var note = block.querySelector("[data-key-change-note]");
+    if (note) note.hidden = !(other && block.hasAttribute("data-file-key"));
+    var model = block.querySelector("[data-model-select]");
+    if (model) {
+      block.querySelectorAll("[data-model-select] option[data-listed]").forEach(function (o) { o.hidden = other; });
+      if (other) model.value = "";
+      else model.querySelectorAll("option").forEach(function (o) { o.selected = o.defaultSelected; });
+    }
+    var input = block.querySelector("[data-model-input]");
+    if (input) input.value = other ? "" : input.defaultValue;
+    // Models known without a call (the Claude Code aliases) are offered at once.
+    var option = select.options[select.selectedIndex];
+    var known = option && option.getAttribute("data-models");
+    var list = block.querySelector("[data-model-choices]");
+    if (known && input && list) {
+      while (list.firstChild) list.removeChild(list.firstChild);
+      known.split(" ").forEach(function (id) {
+        var o = document.createElement("option");
+        o.value = id;
+        list.appendChild(o);
+      });
+    } else if (known && model) {
+      model.querySelectorAll("option[data-known]").forEach(function (o) { o.remove(); });
+      known.split(" ").forEach(function (id) {
+        var o = document.createElement("option");
+        o.value = id;
+        o.textContent = id;
+        o.setAttribute("data-known", "");
+        model.appendChild(o);
+      });
+    }
+    if (model && !known) model.querySelectorAll("option[data-known]").forEach(function (o) { o.remove(); });
+  }
+
+  document.addEventListener("change", function (event) {
+    var select = event.target.closest("[data-provider-select]");
+    if (select) showProvider(select, false);
+  });
+  document.addEventListener("DOMContentLoaded", function () {
+    document.querySelectorAll("[data-provider-select]").forEach(function (s) { showProvider(s, true); });
+  });
 
   document.addEventListener("click", function (event) {
     var el = event.target.closest(

@@ -1,6 +1,6 @@
 {% extends "settings.html" %}
 {% from "_macros.html" import icon %}
-{% from "_settings_macros.html" import form_errors, provider_field, preset_row, provider_sections with context %}
+{% from "_settings_macros.html" import form_errors with context %}
 {% block tab %}
       <section aria-labelledby="sources-h">
         {%- set ns = namespace(n=0) %}{% for sec in source_list or () %}{% set ns.n = ns.n + sec.rows|length %}{% endfor %}

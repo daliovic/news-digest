@@ -102,7 +102,7 @@ This setup has not been tested end to end yet.
 Open the app. While there is no digest yet and the install is not set up, Home opens the setup page (`/setup`):
 
 1. Copy an example profile and sources (generic or Tunisia). A file that is already there is kept.
-2. Pick a text provider preset and paste its API key (or name a key file or a key variable instead).
+2. Choose the text provider and paste its API key (or, under Advanced, name a key file or a key variable).
 3. Click **Test and list models** (free, no model call) and pick a model from the provider's list.
 4. Edit your profile, then click **Run now** for the first digest.
 
@@ -136,8 +136,10 @@ paid fallback.
 
 ## Providers
 
-Settings > AI providers (and the setup page) has presets for the API providers below (not for Claude Code). A preset fills the server URL and the method, never the model:
-**Fetch models** asks the provider for its list (free, no model call).
+Settings > AI providers (and the setup page) starts each job with a **Provider** choice: Claude Code, Codex CLI,
+the API providers below, 9router, or another OpenAI- or Anthropic-compatible server. It sets the server and the
+method and shows only the fields that provider needs; a new provider needs a model chosen for it. **Refresh list**
+asks the provider for its models (free, no model call).
 
 - **OpenRouter**: many models with one key, and it reports the cost of each call.
 - **Google Gemini**: text through its OpenAI-compatible endpoint, and the radio voice. Has a free tier.

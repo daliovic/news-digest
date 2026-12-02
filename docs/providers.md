@@ -41,17 +41,24 @@ api_key_file = "~/.config/anthropic/api-key"
 
 `codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
 
-Settings > AI providers has **presets** that fill the method, server URL, structured output and key file for
-OpenRouter, Google Gemini, Anthropic, 9router and a local OpenAI-compatible server. Choose one and click **Fill
-fields**; nothing is saved until you click the card's **Save** (each job, Writing, Voice and Finding sources, has its own card and Save). A preset never picks the model: use **Fetch models**
-after saving.
+In Settings > AI providers each job (Writing, Voice and Finding sources) has its own card and Save, and starts with
+a **Provider** choice: Claude Code, Codex CLI, OpenRouter, Google Gemini, Anthropic API, 9router, or another
+OpenAI- or Anthropic-compatible server. It sets the method and the server URL (and, for 9router and other
+servers, structured answers off), and shows only the fields that provider needs. The rest (Run page choices,
+timeout, token limits, structured answers, key file and key variable) is under **Advanced**. Without JavaScript,
+press **Apply** next to the choice to see the fields of the new provider; nothing is saved until **Save**.
+
+Changing the provider clears the model, because model ids differ between providers: the save asks for a model
+of the new provider. Type its id (from the provider's page), save, then use **Refresh list** to pick from the
+list.
 
 To spread tasks over several providers with automatic fallback, you can run [9router](9router.md) yourself
 and point News Digest at it. Read [9router.md](9router.md) first: it must have a key, and it needs
 `structured = "none"`.
 
-Model ids change often, so do not guess them. In Settings > AI providers, **Fetch models** (next to each model field)
-asks the provider for its list of models (free: no model call) and offers the ids as choices. A saved model that
+Model ids change often, so do not guess them. In Settings > AI providers, **Refresh list** (next to each model field)
+asks the provider for its list of models (free: no model call) and offers the ids as choices, with an **Other
+model id** field for an id that is not in the list. A saved model that
 the list does not name gets a warning, and `news-digest doctor` checks every configured model the same way. For
 `claude_cli` the choices are the Claude Code aliases (`fable`, `opus`, `sonnet`, `haiku`), which the CLI resolves
 itself; after a run, the button also shows which full model id an alias meant.

@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon %}
-{#- The first-run setup page (A2, web/setup.py). Every form posts with the page token and works without JS. The
-    API key field is write only, like in Settings > AI providers: it is never filled back. -#}
+{% from "_settings_macros.html" import provider_block with context %}
+{#- The first-run setup page (A2, web/setup.py). Every form posts with the page token and works without JS. Step 2
+    is the Provider block of Settings > AI providers (the same macro and field names): the API key field is write
+    only and never filled back. -#}
 {% macro form_errors(name) -%}
 {% if form == name and errors %}
 <div class="form-errors" role="alert">
@@ -62,47 +64,13 @@
           <input type="hidden" name="token" value="{{ token }}">
           <input type="hidden" name="{{ sha_field }}" value="{{ sha }}">
           {{ form_errors("provider") }}
-          <p class="help">Now: <b>{{ text.method }}</b>{% if text.base_url %} at <span class="mono">{{ text.base_url }}</span>{% endif %}, model <b>{{ text.model or "not set" }}</b>.</p>
+          <p class="help">Now: <b>{{ provider_label }}</b>{% if text.base_url %} at <span class="mono">{{ text.base_url }}</span>{% endif %}, model <b>{{ text.model or "not set" }}</b>.</p>
           {% if locked == "tailscale" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only through Tailscale. Set the provider from this machine (http://127.0.0.1:{{ local_port }}/setup): a changed server and key could send a key to another server.</p>
           {% elif locked == "not_admin" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only: only an admin can set the provider.</p>
           {% elif locked == "confirm" %}<p class="warn" data-providers-read-only>{{ icon("circle-alert", "icon-sm") }}Read only until you <a href="/account/confirm?next=/setup%23provider-h">confirm your password</a>: a changed server and key could send a key to another server.</p>{% endif %}
-          <div class="form-grid">
-            <div class="field">
-              <label for="setup-preset">Provider</label>
-              {% set chosen = typed.get("preset") or current_preset %}
-              <select class="select" id="setup-preset" name="preset"{% if locked %} disabled{% endif %}>
-                <option value="">Choose a provider</option>
-                {% for p in presets %}<option value="{{ p.id }}"{% if p.id == chosen %} selected{% endif %}>{{ p.label }}</option>{% endfor %}
-              </select>
-            </div>
-            <div class="field">
-              <label for="setup-url">Server URL</label>
-              <input class="input mono" id="setup-url" name="preset_url" type="text" value="{{ typed.get('preset_url', '') }}" spellcheck="false" autocomplete="off" placeholder="https://your-host/v1"{% if locked %} disabled{% endif %}>
-              <span class="help">Only for {{ presets|selectattr("url", "ne", "fixed")|map(attribute="label")|join(" and ") }}.</span>
-            </div>
-            <div class="field full">
-              <label for="setup-key">API key</label>
-              {% if saved_key and saved_key.problem %}<span class="warn" data-saved-key data-key-broken>{{ icon("circle-alert", "icon-sm") }}A key is saved but cannot be used: {{ saved_key.problem }}</span>
-              {% elif saved_key %}<span class="valid" data-saved-key>{{ icon("circle-check", "icon-sm") }}A key is saved for {{ saved_key.info.server or "this provider" }} ({{ saved_key.info.saved_at[:10] }})</span>{% endif %}
-              <input class="input mono" id="setup-key" name="secret.text" type="password" value="" autocomplete="new-password" spellcheck="false" placeholder="{{ 'Paste a new key to replace it' if saved_key else 'Paste the key' }}"{% if locked %} disabled{% endif %}>
-              <span class="help">Write only: the key is saved encrypted, used only for this provider's server, and never shown again. A local server may need no key.</span>
-            </div>
-          </div>
-          <details class="disclosure provider-fixed"{% if typed.get("api_key_file") or typed.get("api_key_env") %} open{% endif %}>
-            <summary>Use a key file or a key variable instead</summary>
-            <div class="form-grid">
-              <div class="field">
-                <label for="setup-key-file">Key file</label>
-                <input class="input mono" id="setup-key-file" name="api_key_file" type="text" value="{{ typed.get('api_key_file', '') }}" spellcheck="false" autocomplete="off" placeholder="~/.config/openrouter/api-key"{% if locked %} disabled{% endif %}>
-                <span class="help">A file that holds only the key (mode 600).</span>
-              </div>
-              <div class="field">
-                <label for="setup-key-env">Key variable</label>
-                <input class="input mono" id="setup-key-env" name="api_key_env" type="text" value="{{ typed.get('api_key_env', '') }}" spellcheck="false" autocomplete="off" placeholder="OPENROUTER_API_KEY"{% if locked %} disabled{% endif %}>
-                <span class="help">An environment variable of the app. It wins over the other two.</span>
-              </div>
-            </div>
-          </details>
+          {#- Enter in a field submits with the first submit button: keep it Save, not Apply. -#}
+          {% if not locked %}<button class="visually-hidden" type="submit" tabindex="-1" aria-hidden="true" data-default-save>Save provider</button>{% endif %}
+          {{ provider_block(providers.sections[0], only=setup_fields) }}
           {% if not locked %}<div class="form-foot"><button class="btn btn-primary" type="submit">Save provider</button></div>{% endif %}
         </form>
         {% endif %}
