@@ -52,6 +52,8 @@ The web pages use the [Poppins](https://github.com/itfoundry/Poppins) font, bund
 `news_digest/web/static/fonts/` (weights 400, 500, 600 and 700, Latin and Latin Extended subsets). The files come
 unchanged from the `@fontsource/poppins` 5.3.0 npm package (https://fontsource.org, built from the Google Fonts
 release). Arabic text uses the system Arabic fonts, because Poppins has no Arabic letters.
+The same copyright and license text ships next to the font files, in `news_digest/web/static/fonts/OFL.txt`, so
+every copy of the fonts (the package and the Docker image) carries it.
 
 ```
 Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)

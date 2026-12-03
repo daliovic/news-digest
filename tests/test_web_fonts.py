@@ -66,3 +66,12 @@ def test_fonts_are_served_as_woff2_without_a_session(login_site):
             assert r.headers["content-type"] == "font/woff2"
             assert r.content[:4] == b"wOF2"
     assert "font-src 'self'" in CSP
+
+
+def test_the_font_license_ships_next_to_the_fonts():
+    # OFL 1.1 condition 2: the copyright and license go with every copy of the fonts (wheel and Docker image
+    # carry the static folder, not THIRD_PARTY.md).
+    text = (web_app.static_dir() / "fonts" / "OFL.txt").read_text(encoding="utf-8")
+    assert text.startswith("Copyright 2020 The Poppins Project Authors (https://github.com/itfoundry/Poppins)")
+    assert "SIL OPEN FONT LICENSE Version 1.1 - 26 February 2007" in text
+    assert all(part in text for part in ("PREAMBLE", "PERMISSION & CONDITIONS", "TERMINATION", "DISCLAIMER"))

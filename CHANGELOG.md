@@ -15,7 +15,8 @@ All notable changes to this project are listed here. The format follows
     no second stylesheet and no font service.
   - The Poppins font (weights 400 to 700, Latin and Latin Extended) is bundled in `static/fonts/` and served by
     the app, so the CSP stays `font-src 'self'`. Its license (SIL Open Font License 1.1) is in THIRD_PARTY.md.
-    Arabic text keeps the system Arabic fonts.
+    Arabic text keeps the system Arabic fonts. The license also ships next to the fonts
+    (`static/fonts/OFL.txt`), so the package and the Docker image carry it.
   - Every hover, keyboard focus and pressed state is written out for both themes, so buttons, links, sidebar
     items, chips, tiles, rows and inputs react the same way in light and dark mode. Text keeps WCAG AA contrast.
   - "Why it matters" and "What to do" share one shaded block on a story card; status pills in lists have one
