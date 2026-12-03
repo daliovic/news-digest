@@ -89,6 +89,7 @@
   --ok-text: #166534; --warn-text: #92400e; --bad-text: #b91c1c;
   --soft-mix: 10%;            /* how strong a tinted background is */
   --hover-mix: 5%;            /* how strong a hover tint is (stronger in dark mode, where it shows less) */
+  --press-step: 16%;          /* how much deeper a pressed accent tint is (stronger in dark mode) */
   --backdrop: rgb(15 23 42 / 0.45);
   --shadow: 0 1px 2px rgb(15 23 42 / 0.04);
   --shadow-pop: 0 12px 32px rgb(15 23 42 / 0.12);
@@ -128,6 +129,7 @@
     --ok-text: #4ade80; --warn-text: #fbbf24; --bad-text: #f87171;
     --soft-mix: 18%;
     --hover-mix: 9%;
+    --press-step: 26%;
     --backdrop: rgb(0 0 0 / 0.6);
     --shadow: none;
     --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
@@ -150,6 +152,7 @@
   --ok-text: #4ade80; --warn-text: #fbbf24; --bad-text: #f87171;
   --soft-mix: 18%;
   --hover-mix: 9%;
+  --press-step: 26%;
   --backdrop: rgb(0 0 0 / 0.6);
   --shadow: none;
   --shadow-pop: 0 12px 32px rgb(0 0 0 / 0.5);
@@ -162,6 +165,8 @@
   --accent-text: color-mix(in srgb, var(--accent) 88%, #000);
   --accent-soft: color-mix(in srgb, var(--accent) var(--soft-mix), transparent);
   --accent-soft-2: color-mix(in srgb, var(--accent) calc(var(--soft-mix) + 10%), transparent);  /* hover on soft */
+  --accent-soft-3: color-mix(in srgb, var(--accent) calc(var(--soft-mix) + var(--press-step)), transparent);  /* pressed on soft */
+  --ink-press: color-mix(in srgb, var(--ink-hover) 80%, var(--bg));  /* pressed dark button */
   --accent-ring: color-mix(in srgb, var(--accent) calc(var(--soft-mix) + 14%), transparent);  /* focus halo */
   --ok-soft: color-mix(in srgb, var(--ok) calc(var(--soft-mix) + 2%), transparent);
   --warn-soft: color-mix(in srgb, var(--warn) calc(var(--soft-mix) + 4%), transparent);
@@ -244,6 +249,8 @@ kbd { font-family: var(--font-mono); }
 .nav a:active, .nav-btn:active { background: var(--press); }
 .nav a[aria-current="page"] { background: var(--accent-soft); color: var(--accent-text); }
 .nav a[aria-current="page"]:hover { background: var(--accent-soft-2); color: var(--accent-text); }
+.nav a[aria-current="page"]:active { background: var(--accent-soft-3);
+  color: color-mix(in srgb, var(--accent-text) 70%, var(--text)); }  /* text a step stronger: AA on the deeper tint */
 .nav a:focus-visible, .nav-btn:focus-visible { outline-offset: -2px; }
 .nav .count { margin-inline-start: auto; font-size: 12px; color: var(--muted); font-weight: 500;
   font-variant-numeric: tabular-nums; }
@@ -301,7 +308,7 @@ kbd { font-family: var(--font-mono); }
 .btn:hover { text-decoration: none; }
 .btn-primary { background: var(--ink); color: var(--ink-fg); }
 .btn-primary:hover { background: var(--ink-hover); }
-.btn-primary:active { background: color-mix(in srgb, var(--ink-hover) 80%, var(--bg)); }
+.btn-primary:active { background: var(--ink-press); }
 .btn-secondary { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 .btn-secondary:hover { background: var(--surface-hover); border-color: color-mix(in srgb, var(--muted) 45%, var(--border-strong)); }
 .btn-secondary:active { background: var(--surface-press); }
@@ -387,6 +394,7 @@ a.pill-dev:hover { background: var(--accent-soft-2); }
 .tile:active .icon-tile { background: var(--surface-press); }
 .tile.is-primary .icon-tile { background: var(--ink); color: var(--ink-fg); border-color: var(--ink); }
 .tile.is-primary:hover .icon-tile { background: var(--ink-hover); border-color: var(--ink-hover); }
+.tile.is-primary:active .icon-tile { background: var(--ink-press); border-color: var(--ink-press); }
 @media (min-width: 961px) {
   .tiles { grid-auto-columns: 120px; justify-content: center; }
   .tile-nav { display: none; }
