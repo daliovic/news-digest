@@ -6,8 +6,8 @@
   <meta name="nd-token" content="{{ token }}">
   <title>{% block title %}{{ doc_title or (page_title ~ " · News Digest") }}{% endblock %}</title>
   <link rel="manifest" href="/manifest.webmanifest">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#0e0e0f" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">
   <link rel="icon" href="/static/icons/icon.svg" type="image/svg+xml">
   <link rel="icon" href="/static/icons/favicon-32.png" sizes="32x32" type="image/png">
   <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
@@ -39,10 +39,10 @@
     <div class="sidebar-foot nav">
       <a href="/about"{% if current == "about" %} aria-current="page"{% endif %}>{{ icon("info") }}About</a>
       {% if account %}
-      <a href="/account"{% if current == "account" %} aria-current="page"{% endif %}>{{ icon("settings") }}Account</a>
+      <a href="/account"{% if current == "account" %} aria-current="page"{% endif %}>{{ icon("user") }}Account</a>
       <form class="logout" action="/logout" method="post">
         <input type="hidden" name="token" value="{{ token }}">
-        <button class="btn btn-ghost btn-sm" type="submit">Sign out</button>
+        <button class="nav-btn" type="submit">{{ icon("log-out") }}Sign out</button>
       </form>
       {% endif %}
       <div class="version">v{{ version }} · {{ mode }}</div>

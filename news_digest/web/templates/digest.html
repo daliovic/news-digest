@@ -1,15 +1,15 @@
 {% extends "base.html" %}
 {% from "_macros.html" import icon, story_card, item_row, done_count, stat %}
 {% block content %}
-      <section class="page-head start" aria-labelledby="day">
+      <section class="page-head" aria-labelledby="day">
         <div class="eyebrow">{{ digest.eyebrow }}</div>
         <h1 class="page-title" id="day">{{ digest.heading }}</h1>
+        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         {% if digest.stats %}
         <div class="stats">
           {% for s in digest.stats %}<span>{{ stat(s) }}</span>{% endfor %}
         </div>
         {% endif %}
-        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         <div class="btn-row">
           {% if digest.has_radio %}
           <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("headphones", "icon-sm") }}Listen</a>
