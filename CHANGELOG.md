@@ -6,6 +6,30 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- New look for the whole web UI, in the Daly UI style ("Quiet") approved on 2026-12-03. The structure stays the
+  same (sidebar with areas, top bar with search, the radio card, "For you", story cards, area lists); every page
+  now uses one set of tokens, type and colors, in light and dark mode. Details:
+  - The Daly UI tokens and the rules the app uses are ported into the one stylesheet, `static/app.css`. There is
+    no second stylesheet and no font service.
+  - The Poppins font (weights 400 to 700, Latin and Latin Extended) is bundled in `static/fonts/` and served by
+    the app, so the CSP stays `font-src 'self'`. Its license (SIL Open Font License 1.1) is in THIRD_PARTY.md.
+    Arabic text keeps the system Arabic fonts. The license also ships next to the fonts
+    (`static/fonts/OFL.txt`), so the package and the Docker image carry it.
+  - Every hover, keyboard focus and pressed state is written out for both themes, so buttons, links, sidebar
+    items, chips, tiles, rows and inputs react the same way in light and dark mode. Text keeps WCAG AA contrast.
+  - "Why it matters" and "What to do" share one shaded block on a story card; status pills in lists have one
+    width; disabled buttons are flat grey; the digest page head is centered like Home.
+  - The sidebar bottom block has its own Account icon and a "Sign out" row in the style of the other items.
+  - The browser theme color follows the new page backgrounds (`#f7f8fa` light, `#0b0d12` dark). The web app
+    manifest keeps the dark background, now `#0b0d12`.
+
+### Fixed
+
+- The Run page marks "Run" in the sidebar. It marked no item, because the page used the same template name for
+  its job as the sidebar uses for the active item.
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed

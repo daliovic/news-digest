@@ -61,7 +61,7 @@ def test_manifest_colors_are_the_dark_background_of_the_css(site):
     css = site.get("/static/app.css").text
     dark = re.search(r"prefers-color-scheme: dark\)\s*\{[^{]*\{[^}]*?--bg: (#[0-9a-f]{6});", css).group(1)
     data = json.loads(site.get("/manifest.webmanifest").content)
-    assert data["theme_color"] == data["background_color"] == dark == "#0e0e0f"
+    assert data["theme_color"] == data["background_color"] == dark == "#0b0d12"
 
 
 def test_manifest_icons_are_served_with_their_sizes(site):
@@ -95,8 +95,8 @@ def test_layout_links_the_manifest_and_icons(site, path):
     html = site.get(path).text
     head = html.split("</head>", 1)[0]
     assert '<link rel="manifest" href="/manifest.webmanifest">' in head
-    assert '<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">' in head
-    assert '<meta name="theme-color" content="#0e0e0f" media="(prefers-color-scheme: dark)">' in head
+    assert '<meta name="theme-color" content="#f7f8fa" media="(prefers-color-scheme: light)">' in head
+    assert '<meta name="theme-color" content="#0b0d12" media="(prefers-color-scheme: dark)">' in head
     assert '<link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">' in head
     assert 'href="/static/icons/icon.svg" type="image/svg+xml"' in head
     for href in re.findall(r'<link rel="(?:manifest|icon|apple-touch-icon)"[^>]* href="([^"]+)"', head):

@@ -33,7 +33,7 @@
               <label class="switch"><input type="checkbox" name="radio_auto"{% if prefs.radio_auto %} checked{% endif %}> Make the episode after each digest</label>
               <span class="help">It uses the speech provider (AI providers tab).</span>
             </div>
-            <div class="field">
+            <div class="field full">
               <label for="music">Background music</label>
               <select class="select" id="music" name="music">
                 {% for track in music_choices %}<option value="{{ track.value }}"{% if track.value == prefs.music %} selected{% endif %}>{{ track.label }}</option>{% endfor %}
