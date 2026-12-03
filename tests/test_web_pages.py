@@ -443,6 +443,14 @@ def test_renamed_pages_redirect_with_the_query_string(site, old, new):
     assert site.get(old).status_code == 200  # the client follows it to the page
 
 
+@pytest.mark.parametrize("path", ["/", "/archive", "/run", "/radio"])
+def test_sidebar_marks_the_page_it_is_on(site, path):
+    html = site.get(path).text
+    nav = html.split('<nav class="nav">', 1)[1].split("</nav>", 1)[0]
+    assert nav.count('aria-current="page"') == 1
+    assert f'<a href="{path}" aria-current="page">' in nav
+
+
 def test_sidebar_links_use_the_new_page_urls(site):
     html = site.get("/").text
     assert '<a href="/archive">' in html and '<a href="/run">' in html

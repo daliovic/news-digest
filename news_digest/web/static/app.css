@@ -360,7 +360,7 @@ a.pill-dev:hover { background: var(--accent-soft-2); }
 
 .section-head { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3);
   margin-bottom: var(--space-3); }
-.section-head h2 { font-size: 18px; }
+.section-head h2 { font-size: 18px; letter-spacing: 0; }  /* Poppins spaces are narrow: no tightening below 20 px */
 .section-head .icon-tile { width: 32px; height: 32px; border-radius: 9px; border: 0;
   background: var(--accent-soft); color: var(--accent-text); }
 .section-head .count { color: var(--muted); font-size: 14px; font-weight: 500; }
@@ -398,7 +398,7 @@ a.pill-dev:hover { background: var(--accent-soft-2); }
 .card-pad { padding: var(--space-5); }
 .card + .card { margin-top: var(--space-3); }
 .card-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
-.card-head h2, .card-head h3 { font-size: 16px; }
+.card-head h2, .card-head h3 { font-size: 16px; letter-spacing: 0; }
 .card-head .spacer { flex: 1; }
 .card-pad > .card-head + * { margin-top: var(--space-3); }
 .card-pad > p + p { margin-top: var(--space-2); }
@@ -937,7 +937,7 @@ section[id] { scroll-margin-top: calc(var(--topbar-h) + var(--space-3)); }
 .disclosure[open] summary { margin-bottom: var(--space-2); }
 .script { font-size: 16px; line-height: 1.9; }
 .script[dir="rtl"] { font-family: var(--font-ar); font-size: 18px; }
-.script-title { font-size: 14px; font-weight: 600; color: var(--muted); margin: var(--space-5) 0 var(--space-2); }
+.script-title { font-size: 14px; font-weight: 600; letter-spacing: 0; color: var(--muted); margin: var(--space-5) 0 var(--space-2); }
 .script-title:first-child { margin-top: 0; }
 .script p + p { margin-top: var(--space-2); }
 @media (max-width: 640px) {

@@ -68,41 +68,41 @@
         {% endif %}
       </section>
 
-      {% if current %}
-      {% set job = current.job %}
+      {% if shown_job %}
+      {% set job = shown_job.job %}
       <section aria-labelledby="job-h">
         <div class="section-head">
-          <h2 id="job-h">{{ "Current job" if current.live else "Job " ~ job.id }}</h2>
+          <h2 id="job-h">{{ "Current job" if shown_job.live else "Job " ~ job.id }}</h2>
           <span class="spacer"></span>
-          {% if current.has_episode %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}/radio" data-open-episode>Open episode {{ icon("chevron-right", "icon-sm") }}</a>
-          {% elif current.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>
-          {% elif current.has_proposals %}<a class="btn btn-secondary btn-sm" href="/settings/sources#proposals" data-open-proposals>Open proposals {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
+          {% if shown_job.has_episode %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}/radio" data-open-episode>Open episode {{ icon("chevron-right", "icon-sm") }}</a>
+          {% elif shown_job.has_digest %}<a class="btn btn-secondary btn-sm" href="/r/{{ job.run_id }}" data-open-digest>Open digest {{ icon("chevron-right", "icon-sm") }}</a>
+          {% elif shown_job.has_proposals %}<a class="btn btn-secondary btn-sm" href="/settings/sources#proposals" data-open-proposals>Open proposals {{ icon("chevron-right", "icon-sm") }}</a>{% endif %}
         </div>
-        <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ current.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
+        <div class="card job" data-job="{{ job.id }}" data-status="{{ job.status }}" data-events="/api/jobs/{{ job.id }}/events" data-after="{{ shown_job.line_count }}"{% if job.run_id %} data-run="{{ job.run_id }}"{% endif %}>
           <div class="card-head pad">
             {{ job_pill(job) }}
             <div class="row-main">
-              <div class="row-title">{{ current.title }}</div>
-              <div class="row-meta">{% for m in current.meta %}<span>{{ m }}</span>{% endfor %}<span>Job {{ job.id }}</span></div>
+              <div class="row-title">{{ shown_job.title }}</div>
+              <div class="row-meta">{% for m in shown_job.meta %}<span>{{ m }}</span>{% endfor %}<span>Job {{ job.id }}</span></div>
             </div>
-            {% if current.live %}
+            {% if shown_job.live %}
             <form action="/api/jobs/{{ job.id }}/cancel" method="post" data-cancel-form>
               <input type="hidden" name="token" value="{{ token }}">
-              <button class="btn btn-secondary btn-sm" type="submit"{% if not current.can_cancel %} disabled title="This job runs in another process (news-digest run); stop it there"{% endif %}>{{ icon("x", "icon-sm") }}Cancel</button>
+              <button class="btn btn-secondary btn-sm" type="submit"{% if not shown_job.can_cancel %} disabled title="This job runs in another process (news-digest run); stop it there"{% endif %}>{{ icon("x", "icon-sm") }}Cancel</button>
             </form>
             {% endif %}
           </div>
-          {% if current.stages %}
+          {% if shown_job.stages %}
           <ol class="stages" aria-label="Stages">
-            {% for sid, label, state in current.stages %}
+            {% for sid, label, state in shown_job.stages %}
             <li class="stage is-{{ state }}" data-stage="{{ sid }}"><span class="stage-mark" aria-hidden="true">{{ icon("check", "icon-sm") }}</span><span class="stage-label">{{ label }}</span><span class="visually-hidden stage-state">{{ state }}</span></li>
             {% endfor %}
           </ol>
           {% endif %}
           <div class="job-error row-error"{% if not (job.error and job.status != "ok") %} hidden{% endif %}>{{ job.error or "" }}</div>
-          <div class="log-head">{{ icon("file-text", "icon-sm") }}Log<span class="spacer"></span><span class="log-live" data-live{% if not current.live %} hidden{% endif %}>{{ icon("loader", "icon-sm spin") }}Live</span></div>
+          <div class="log-head">{{ icon("file-text", "icon-sm") }}Log<span class="spacer"></span><span class="log-live" data-live{% if not shown_job.live %} hidden{% endif %}>{{ icon("loader", "icon-sm spin") }}Live</span></div>
           <ol class="log" aria-live="polite" data-log>
-            {% for line in current.lines %}
+            {% for line in shown_job.lines %}
             <li class="log-{{ line.type }}"><time>{{ line.time }}</time><span>{{ line.text }}</span></li>
             {% else %}
             <li class="log-empty" data-log-empty><span>No events yet.</span></li>

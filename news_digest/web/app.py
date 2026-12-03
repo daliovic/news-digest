@@ -1412,7 +1412,7 @@ class App:
             "Run",
             status=status,
             error=error,
-            current=current,
+            shown_job=current,  # not "current": that name is the active sidebar item (render)
             running=running,
             jobs=[self._job_row(j) for j in jobs],
             models=self.cfg.text.models,
