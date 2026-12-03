@@ -24,6 +24,11 @@ All notable changes to this project are listed here. The format follows
   - The browser theme color follows the new page backgrounds (`#f7f8fa` light, `#0b0d12` dark). The web app
     manifest keeps the dark background, now `#0b0d12`.
 
+### Fixed
+
+- The Run page marks "Run" in the sidebar. It marked no item, because the page used the same template name for
+  its job as the sidebar uses for the active item.
+
 ## [0.1.1] - 2026-12-02
 
 ### Fixed
