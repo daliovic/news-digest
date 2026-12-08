@@ -46,6 +46,7 @@ from news_digest.radio.script import (
     INTRO,
     MERGE_JOIN,
     OUTRO,
+    RADIO_ARTICLE_CHARS,
     WORDS_PER_MINUTE,
     PlanSection,
     build_plan,
@@ -152,21 +153,24 @@ def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
 
 
 def article_brief(article: dict) -> str:
-    """What the radio script gets for one story (spec section 11): the key facts of its article and of the pages
-    other outlets give (`more`: a fallback page for an article not read, context pages), one line per outlet; or
-    the article text when the run has no facts (`[digest] extract_facts` off, the extract step failed, or an older
-    run). Empty when there is nothing to tell."""
-    lines = []
-    facts = article.get("facts")
-    if isinstance(facts, list):
-        if facts:
-            lines.append(" ".join(str(f) for f in facts))
-    elif article.get("status") == "ok":
-        return str(article.get("text") or "")
-    for page in article.get("more") or []:
-        if isinstance(page, dict) and isinstance(page.get("facts"), list) and page["facts"]:
-            lines.append(f"{page.get('outlet') or 'another outlet'}: " + " ".join(str(f) for f in page["facts"]))
-    return "\n".join(lines)
+    """What the radio script gets for one story (spec section 11): the article text when the page was read, then
+    the key facts of the pages other outlets give (`more`: a fallback page for an article not read, context pages),
+    one line per outlet. Facts are only added: they never replace the text of a page that was read (its own facts
+    come from that text). The text is cut so the outlet lines fit in RADIO_ARTICLE_CHARS, keeping at least half
+    for the text. No text when the extract step said the page is about another story. Empty when there is nothing
+    to tell."""
+    text = ""
+    if article.get("status") == "ok" and article.get("same_story") is not False:
+        text = str(article.get("text") or "")
+    others = [
+        f"{page.get('outlet') or 'another outlet'}: " + " ".join(str(f) for f in page["facts"])
+        for page in article.get("more") or []
+        if isinstance(page, dict) and isinstance(page.get("facts"), list) and page["facts"]
+    ]
+    if text and others:
+        room = RADIO_ARTICLE_CHARS - sum(len(line) + 1 for line in others)
+        text = text[: max(room, RADIO_ARTICLE_CHARS // 2)]
+    return "\n".join([text, *others] if text else others)
 
 
 def _read_json(path: Path) -> dict:

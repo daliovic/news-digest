@@ -441,9 +441,9 @@ def test_settings_page_shows_key_paths_never_keys(data_dir, key_file):
     html = site.get("/settings/providers").text
     assert str(key_file) in html
     assert FAKE_KEY not in html
-    # API methods have no spend cap, so the page shows the worst case: 2 tasks (rank, extract), 2 attempts each
-    retries = "up to 8 calls if the provider fails and the retries run"
-    assert f"Worst case per run <b>4 calls, 432,000 tokens (set prices to see the cost); {retries}</b>" in html
+    # API methods have no spend cap, so the page shows the worst case: rank (search off, so no extract), 2 attempts
+    retries = "up to 4 calls if the provider fails and the retries run"
+    assert f"Worst case per run <b>2 calls, 216,000 tokens (set prices to see the cost); {retries}</b>" in html
 
 
 def test_provider_test_refuses_an_unknown_kind(site):

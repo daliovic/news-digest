@@ -21,7 +21,7 @@ import threading
 import urllib.parse
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from news_digest.config import SearchConfig
 from news_digest.pipeline.fetch import DESC_CHARS, TITLE_CHARS, clean, normalize_url, safe_url
@@ -37,6 +37,7 @@ class Hit:
     title: str
     published: dt.datetime | None = None  # aware UTC; None when the backend gives no date
     snippet: str = ""
+    exact: bool = True  # False when `published` is only known to the day ("1 day ago", "April 30, 2025")
 
     @property
     def host(self) -> str:
@@ -92,7 +93,7 @@ def clean_hits(hits: Iterable[Hit]) -> tuple[Hit, ...]:
             continue
         seen.add(key)
         published = h.published.astimezone(dt.UTC) if h.published is not None else None
-        out.append(Hit(url, title, published, clean(h.snippet, DESC_CHARS)))
+        out.append(Hit(url, title, published, clean(h.snippet, DESC_CHARS), h.exact))
     return tuple(out)
 
 
@@ -101,29 +102,40 @@ def clean_hits(hits: Iterable[Hit]) -> tuple[Hit, ...]:
 AGE = re.compile(r"^\s*(\d{1,4})\s+(minute|hour|day|week|month|year)s?\s+ago\s*$", re.IGNORECASE)
 AGE_HOURS = {"minute": 1 / 60, "hour": 1, "day": 24, "week": 24 * 7, "month": 24 * 30, "year": 24 * 365}
 DATE_FORMATS = ("%B %d, %Y", "%b %d, %Y", "%d %B %Y", "%d %b %Y", "%Y-%m-%d")
+DAY = dt.timedelta(days=1)
 
 
-def parse_age(text: str | None, now: dt.datetime) -> dt.datetime | None:
-    """A backend's page age as a UTC time: "11 days ago", "April 30, 2025", an ISO date. None when unknown.
+class PageAge(NamedTuple):
+    when: dt.datetime | None  # aware UTC; None when unknown
+    exact: bool  # False when `when` is only known to the day: it can be off by up to one day either way
 
-    "N days ago" has day precision: it gives `now` minus N days."""
+
+def parse_age(text: str | None, now: dt.datetime) -> PageAge:
+    """A backend's page age as a UTC time: "11 days ago", "April 30, 2025", an ISO date.
+
+    "N days ago" (or weeks, months, years) gives `now` minus N days, and a date with no time gives its midnight
+    UTC: both are only known to the day, so `exact` is False. Minutes, hours and a full ISO time are exact."""
     if not text or not isinstance(text, str):
-        return None
+        return PageAge(None, False)
     m = AGE.match(text)
     if m:
-        return now.astimezone(dt.UTC) - dt.timedelta(hours=int(m[1]) * AGE_HOURS[m[2].lower()])
+        unit = m[2].lower()
+        when = now.astimezone(dt.UTC) - dt.timedelta(hours=int(m[1]) * AGE_HOURS[unit])
+        return PageAge(when, unit in ("minute", "hour"))
     value = text.strip()
     try:
         when = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return when.astimezone(dt.UTC) if when.tzinfo else when.replace(tzinfo=dt.UTC)
     except ValueError:
         pass
+    else:
+        exact = "T" in value or " " in value  # "2026-12-07" alone is a day
+        return PageAge(when.astimezone(dt.UTC) if when.tzinfo else when.replace(tzinfo=dt.UTC), exact)
     for fmt in DATE_FORMATS:
         try:
-            return dt.datetime.strptime(value, fmt).replace(tzinfo=dt.UTC)
+            return PageAge(dt.datetime.strptime(value, fmt).replace(tzinfo=dt.UTC), False)
         except ValueError:
             continue
-    return None
+    return PageAge(None, False)
 
 
 def in_window(published: dt.datetime | None, since: dt.datetime, now: dt.datetime) -> bool:

@@ -234,7 +234,7 @@ class _Run:
         profile = self._read_profile(cfg.data_dir / "profile.md")
         feedback = self.steps.feedback()
         shown = self.steps.shown(cfg.digest.history_runs)
-        if self.budget is not None and cfg.search.news_searches > 0:
+        if self.budget is not None and self.budget.left("news") > 0:  # else the search_plan call is for nothing
             raw = self._search_news(raw, hours, profile, feedback)
 
         self._stage("cluster")

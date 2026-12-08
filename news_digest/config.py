@@ -132,7 +132,9 @@ class DigestConfig:
     areas: tuple[Area, ...] = ()
     per_area: int = 6  # the most stories an area section shows
     read_top: int = 8  # articles read, for the best stories of all areas
-    extract_facts: bool = True  # the `extract` task turns the pages read into key facts (spec section 11)
+    # The `extract` task turns the pages read into key facts (spec section 11). When the file does not set it, it is
+    # on only when [search] has a backend: with search off it would be one more model call per run for little gain.
+    extract_facts: bool = False
 
 
 @dataclass(frozen=True)
@@ -484,7 +486,8 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     data_dir = c.path(data, "data_dir", "", None) or _expand_default(DEFAULT_DATA_DIR, c)
 
     server = _parse_server(c, c.table(data, "server", ""))
-    digest = _parse_digest(c, c.table(data, "digest", ""))
+    search = _parse_search(c, c.table(data, "search", ""))
+    digest = _parse_digest(c, c.table(data, "digest", ""), search_on=search.enabled)
     text_table = c.table(data, "text", "")
     text = _parse_text(c, text_table, "text.", TextConfig(), top=True)
     tasks: dict[str, TextConfig] = {}
@@ -506,7 +509,6 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         reddit = _parse_reddit(c, reddit_table) if isinstance(data["reddit"], dict) else None
     fetch = _parse_fetch(c, c.table(data, "fetch", ""))
     finder = _parse_source_finder(c, c.table(data, "source_finder", ""))
-    search = _parse_search(c, c.table(data, "search", ""))
 
     if c.errors:
         raise ConfigError(c.errors)
@@ -639,7 +641,8 @@ def _parse_server(c: "_Checker", t: dict) -> ServerConfig:
     )
 
 
-def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
+def _parse_digest(c: "_Checker", t: dict, *, search_on: bool) -> DigestConfig:
+    """[digest]. `search_on`: [search] has a backend (the default of extract_facts)."""
     p = "digest."
     c.unknown_keys(t, DIGEST_KEYS, p)
     window = c.get(t, "window", p, "str", "24h", check=check_window)
@@ -651,7 +654,7 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
         areas = _parse_areas(c, raw_areas)
     per_area = c.get(t, "per_area", p, "int", 6, check=_int_range(1, 20))
     read_top = c.get(t, "read_top", p, "int", 8, check=_int_range(0, 20))
-    extract = c.get(t, "extract_facts", p, "bool", True)
+    extract = c.get(t, "extract_facts", p, "bool", search_on)
     return DigestConfig(window, hours, history_runs, areas, per_area, read_top, extract)
 
 

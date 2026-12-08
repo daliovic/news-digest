@@ -148,5 +148,6 @@ def parse_hits(data: Any, now: dt.datetime) -> tuple[tuple[Hit, ...], str | None
             if not isinstance(r, dict) or r.get("type") != "web_search_result" or not isinstance(r.get("url"), str):
                 continue
             title = r.get("title") if isinstance(r.get("title"), str) else ""
-            hits.append(Hit(r["url"], title or "", parse_age(r.get("page_age"), now)))
+            age = parse_age(r.get("page_age"), now)
+            hits.append(Hit(r["url"], title or "", age.when, exact=age.exact))
     return tuple(hits), error

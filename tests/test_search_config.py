@@ -11,7 +11,16 @@ from tests.test_config import errors_of, fake_home, write  # noqa: F401 (fake_ho
 def test_search_is_off_by_default(tmp_path):
     cfg = load_config_file(write(tmp_path, ""))
     assert cfg.search.backend == "off" and not cfg.search.enabled
-    assert cfg.digest.extract_facts is True
+    assert cfg.digest.extract_facts is False  # no extra model call per run without search
+
+
+def test_extract_facts_follows_search_unless_set(tmp_path):
+    exa = '[search]\nbackend = "exa"\napi_key_env = "X"\n'
+    assert load_config_file(write(tmp_path, exa)).digest.extract_facts is True
+    off_set = exa + "[digest]\nextract_facts = false\n"
+    assert load_config_file(write(tmp_path, off_set)).digest.extract_facts is False
+    on_set = "[digest]\nextract_facts = true\n"
+    assert load_config_file(write(tmp_path, on_set)).digest.extract_facts is True
 
 
 def test_exa_with_budget_and_saved_key(tmp_path):

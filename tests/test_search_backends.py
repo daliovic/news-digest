@@ -191,14 +191,15 @@ def test_openrouter_hits_come_from_the_annotations_without_dates():
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("11 days ago", NOW - dt.timedelta(days=11)),
-        ("3 hours ago", NOW - dt.timedelta(hours=3)),
-        ("1 week ago", NOW - dt.timedelta(days=7)),
-        ("April 30, 2025", dt.datetime(2025, 4, 30, tzinfo=dt.UTC)),
-        ("2026-12-07T09:30:00.000Z", dt.datetime(2026, 12, 7, 9, 30, tzinfo=dt.UTC)),
-        ("2026-12-07", dt.datetime(2026, 12, 7, tzinfo=dt.UTC)),
-        ("yesterday-ish", None),
-        (None, None),
+        ("11 days ago", (NOW - dt.timedelta(days=11), False)),  # day precision
+        ("1 day ago", (NOW - dt.timedelta(days=1), False)),
+        ("3 hours ago", (NOW - dt.timedelta(hours=3), True)),
+        ("1 week ago", (NOW - dt.timedelta(days=7), False)),
+        ("April 30, 2025", (dt.datetime(2025, 4, 30, tzinfo=dt.UTC), False)),
+        ("2026-12-07T09:30:00.000Z", (dt.datetime(2026, 12, 7, 9, 30, tzinfo=dt.UTC), True)),
+        ("2026-12-07", (dt.datetime(2026, 12, 7, tzinfo=dt.UTC), False)),
+        ("yesterday-ish", (None, False)),
+        (None, (None, False)),
     ],
 )
 def test_parse_age(text, expected):
@@ -304,4 +305,8 @@ def test_estimate_per_backend():
     priced = estimate(search_cfg("anthropic", prices=prices))
     assert priced.cost_usd == pytest.approx(10 * (0.01 + (25_000 * 0.10 + 1024 * 0.50) / 1e6))
     orouter = estimate(search_cfg("openrouter", price_usd=0.005))
-    assert orouter.cost_usd == pytest.approx(0.05)
+    assert orouter.cost_usd is None  # the model tokens are not counted, so the searches alone are no upper limit
+    assert orouter.price_per_search == 0.005 and any("[search.prices]" in n for n in orouter.notes)
+    or_prices = TextPrices(dt.date(2026, 12, 8), 0.10, 0.40, "google/gemini-3.5-flash-lite")
+    or_priced = estimate(search_cfg("openrouter", price_usd=0.005, prices=or_prices))
+    assert or_priced.cost_usd is not None and or_priced.cost_usd > 0.05  # the searches plus the model tokens

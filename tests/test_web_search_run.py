@@ -14,10 +14,12 @@ from news_digest.config import SearchConfig
 from news_digest.jobs import event_text
 from news_digest.pipeline.articles import PageRead, published_time, read_page
 from news_digest.pipeline.digest import run_digest
-from news_digest.pipeline.fetch import Response
+from news_digest.pipeline.fetch import Response, iso_minutes
 from news_digest.pipeline.validate import check_extract
+from news_digest.pipeline.web import Query, news_items
 from news_digest.radio.episode import article_brief, plan_for_run
-from news_digest.search.base import Hit, SearchError
+from news_digest.radio.script import RADIO_ARTICLE_CHARS
+from news_digest.search.base import Hit, SearchBudget, SearchError
 from news_digest.search.fake import FakeSearch
 from news_digest.store import db as store_db
 from news_digest.textgen.fake import FakeText
@@ -89,7 +91,9 @@ def page_reader(log=None):
 def cfg(tmp_path):
     base = example_config(tmp_path / "data")
     search = SearchConfig(backend="exa", api_key_env="X", news_searches=2, fallback_searches=2, context_searches=1)
-    cfg = dataclasses.replace(base, search=search, digest=dataclasses.replace(base.digest, read_top=3))
+    # extract_facts on, as config.toml gives it when [search] has a backend
+    digest = dataclasses.replace(base.digest, read_top=3, extract_facts=True)
+    cfg = dataclasses.replace(base, search=search, digest=digest)
     cfg.data_dir.mkdir()
     (cfg.data_dir / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
     return cfg
@@ -271,7 +275,9 @@ def test_radio_plan_uses_the_facts_and_the_other_outlets(cfg, db):
     plan = plan_for_run(run_cfg, RUN_ID, outcome.digest)
     stories = {e["headline"]: e for p in plan for e in p.entries if e["type"] == "story"}
     bank = stories["Examplia bank finds card skimmers on cash machines in Sampleton"]
-    assert bank["article"] == "fact of a1\nctx-one.example: fact of a1.m1"
+    # the article text of the page read stays; the facts of the other outlet are added (its own facts are not)
+    articles = {a["ref"]: a for a in load(outcome.run_dir / "articles.json")["articles"]}
+    assert bank["article"] == articles["a1"]["text"] + "\nctx-one.example: fact of a1.m1"
 
 
 def test_extract_off_makes_no_fallback_or_context_search(cfg, db):
@@ -374,3 +380,74 @@ def test_read_page_gives_the_text_and_the_date_through_the_guard():
     page = read_page("https://x.example/a", transport)
     assert page.status == "ok" and page.published == dt.datetime(2026, 11, 27, 21, 0, tzinfo=dt.UTC)
     assert read_page("file:///etc/passwd", transport).status == "failed"  # the guard refuses it
+
+
+def test_article_brief_keeps_the_text_and_adds_the_other_outlets():
+    text = "The bank found skimmers. " * 10
+    read = {"status": "ok", "text": text, "same_story": True, "facts": ["fact"]}
+    # same_story with no facts (the extract step gave none): the text is still told
+    assert article_brief({**read, "facts": []}) == text
+    more = [
+        {"outlet": "ctx.example", "facts": ["Two arrests.", "Cards blocked."]},
+        {"outlet": "x.example", "facts": []},  # no facts: no line
+    ]
+    assert article_brief({**read, "more": more}) == text + "\nctx.example: Two arrests. Cards blocked."
+    # a page about another story gives no text; a page not read gives only the other outlets
+    assert article_brief({**read, "same_story": False, "facts": []}) == ""
+    assert article_brief({"status": "paywall", "more": more}) == "ctx.example: Two arrests. Cards blocked."
+    # a long text is cut so the outlet lines fit, keeping at least half of the room for the text
+    long = {**read, "text": "x" * 5000, "more": more}
+    brief = article_brief(long)
+    assert len(brief) <= RADIO_ARTICLE_CHARS and brief.endswith("ctx.example: Two arrests. Cards blocked.")
+    many = [{"outlet": f"o{n}.example", "facts": ["f" * 300]} for n in range(10)]
+    assert article_brief({**read, "text": "x" * 5000, "more": many}).startswith("x" * (RADIO_ARTICLE_CHARS // 2) + "\n")
+
+
+def test_no_search_plan_call_when_the_budget_allows_no_search(cfg, db):
+    run_cfg = dataclasses.replace(cfg, search=dataclasses.replace(cfg.search, max_searches=0))
+    search = FakeSearch({"*": []})
+    fake = FakeText(answers())
+    do_run(run_cfg, db, fake, steps_with(search))
+    assert fake.calls("search_plan") == [] and search.calls == []
+
+
+DAY_OLD = dt.timedelta(days=1)
+
+
+def test_a_day_precision_age_at_the_window_edge_is_checked_on_the_page():
+    """Anthropic's "1 day ago" is a page 24 to 47 hours old: at the start of a 24 h window the page decides."""
+    since = NOW - dt.timedelta(hours=24)
+    edge = NOW - DAY_OLD  # what parse_age("1 day ago") gives: inside the window by itself
+    hits = [
+        Hit("https://old-page.example/a", "A page two days old", edge, exact=False),
+        Hit("https://new-page.example/b", "A page of last night", edge, exact=False),
+        Hit("https://exact.example/c", "An exact time inside the window", NOW - dt.timedelta(hours=23)),
+    ]
+    pages = {
+        "https://old-page.example/a": PageRead("https://old-page.example/a", "ok", "t", NOW - dt.timedelta(hours=40)),
+        "https://new-page.example/b": PageRead("https://new-page.example/b", "ok", "t", NOW - dt.timedelta(hours=20)),
+    }
+    reads = []
+
+    def read(url):
+        reads.append(url)
+        return pages[url]
+
+    search_cfg = SearchConfig(backend="exa", api_key_env="X", news_searches=1)
+    budget = SearchBudget(FakeSearch({"*": hits}), search_cfg)
+    items, warnings = news_items(
+        budget, [Query("money", "q")], {"items": []}, since=since, now=NOW, read_page=read, muted=(),
+        cancel=threading.Event(),
+    )  # fmt: skip
+    assert [i["url"] for i in items] == ["https://new-page.example/b", "https://exact.example/c"]
+    assert items[0]["published"] == iso_minutes(NOW - dt.timedelta(hours=20))  # the page's time
+    assert sorted(reads) == ["https://new-page.example/b", "https://old-page.example/a"]  # the exact one is not read
+    assert warnings == ["web search: 1 result(s) left out (no publish time inside the run window)"]
+    # with a longer window the same day-precision age is far from the edge: no page read
+    reads.clear()
+    budget = SearchBudget(FakeSearch({"*": hits[:1]}), search_cfg)
+    items, _ = news_items(
+        budget, [Query("money", "q")], {"items": []}, since=NOW - dt.timedelta(hours=72), now=NOW, read_page=read,
+        muted=(), cancel=threading.Event(),
+    )  # fmt: skip
+    assert [i["url"] for i in items] == ["https://old-page.example/a"] and reads == []

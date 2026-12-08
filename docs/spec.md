@@ -236,8 +236,8 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # checked = "2026-12-08"
 # input = 0.10
 # output = 0.50
-# The digest's [digest] extract_facts = true (the default) turns the pages read into key facts with the
-# "extract" step; fallback and context searches need it.
+# The digest's [digest] extract_facts turns the pages read into key facts with the "extract" step; fallback and
+# context searches need it. Not set, it is on when [search] has a backend and off when search is off.
 
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
@@ -1197,7 +1197,9 @@ forbid storing, mixing and crawling the results.
 **Budget**: `max_searches` for the run, and `news_searches`, `fallback_searches`, `context_searches` for each
 use. Each call counts before it is made (a provider that reports more counts them all), so a run never makes more
 calls than the budget. The run page shows the worst case (searches and cost, `GET /api/search/estimate`), and
-`doctor` too. A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
+`doctor` too. The cost is null (unknown) when it cannot be an upper limit: a model backend (OpenRouter, Anthropic)
+without `[search.prices]`, whose model tokens are then not counted. The search_plan step runs only when the budget
+allows a news search (`news_searches` and `max_searches` above 0). A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
 `web_search`), the `runs` table (`web_searches`, and `cost_usd` with them) and the `done` event.
 
 **Where search enters the flow:**
@@ -1210,8 +1212,10 @@ calls than the budget. The run page shows the worst case (searches and cost, `GE
    Google News links are dropped. Muting the source "Web search" drops them all. The items join the same
    clustering and rank step as feed items.
 2. Better reading (stage `read`): the step `extract` ("Pick the key facts of the articles", `[digest]
-   extract_facts`, default on) reads every page read for the top stories and writes up to 6 key facts per page and
-   whether the page reports the story. The radio script gets these facts instead of the capped article text. When
+   extract_facts`, default on when `[search]` has a backend, off when search is off) reads every page read for the
+   top stories and writes up to 6 key facts per page and whether the page reports the story. The radio script keeps
+   the capped article text of a page that was read; the facts of the pages of other outlets (fallback, context) are
+   added to it, one line per outlet. When
    an article is a paywall, a Google News link or failed, a `fallback` search with the story's title finds another
    outlet's page.
 3. More context for the radio: for the top stories (the ones the radio tells in full), best first, a `context`

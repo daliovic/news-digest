@@ -55,7 +55,7 @@ def test_digest_renders(site):
     # the source title is the link's tooltip
     assert 'title="Made-up router firmware patch fixes a remote login flaw">Router firmware patch' in html
     assert "2 warnings in this run" in text and "Example Broken Feed" in text
-    assert "Generated 08:03 (Africa/Tunis)" in text and "2.0k in · 400 out · $0.00" in text  # rank and extract
+    assert "Generated 08:03 (Africa/Tunis)" in text and "1.0k in · 200 out · $0.00" in text  # rank (search off)
     assert "13 items" in text and "2 articles read" in text and "13 stories" in text
     # the feed error count links to the run's list of feed errors
     assert f'6 feeds (<a class="stat-link" href="/r/{RUN}/feed-errors">1 error</a>)' in html

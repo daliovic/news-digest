@@ -4,7 +4,8 @@ A run makes at most `min(max_searches, news_searches + fallback_searches + conte
 (`SearchBudget` counts each call before it is made). Each costs:
 - exa: `price_usd`, else Exa's "auto" price (the results asked for are at most 10, all included);
 - openrouter: `price_usd`, else Exa's price through OpenRouter, plus the tokens of the model call (OpenRouter
-  reports the real cost after the run; the estimate counts the tokens only with `[search.prices]`);
+  reports the real cost after the run). Without `[search.prices]` the cost is None (unknown), as the tokens are
+  not counted and the searches alone are not an upper limit;
 - anthropic: `price_usd`, else $10 per 1,000 searches, plus the tokens priced with `[search.prices]`: at most
   TOKENS_IN_PER_SEARCH input tokens (the results are input tokens) and MAX_TOKENS output tokens per call.
 The `search_plan` and `extract` model steps are text steps like `rank` (their limits are in `[text]`).
@@ -70,5 +71,9 @@ def estimate(cfg: SearchConfig) -> SearchEstimate:
         cost = None
         notes.append("cost unknown: the search results are input tokens of the model (set [search.prices])")
     else:
-        notes.append("searches only: the model tokens are added to the cost OpenRouter reports after the run")
+        cost = None  # the searches alone are not an upper limit: the model tokens are not counted
+        notes.append(
+            "cost unknown: the model tokens are not counted (set [search.prices]); OpenRouter reports "
+            "the real cost after the run"
+        )
     return SearchEstimate(cfg.backend, n, price, cost, tuple(notes))

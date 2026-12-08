@@ -16,10 +16,11 @@ All notable changes to this project are listed here. The format follows
   top story behind a paywall or a Google News link, and other outlets on the top stories for the radio. The run page
   and `doctor` show the worst case; `digest.json` (`search`, `usage_by_stage.web_search`), the job log and the
   `runs` table (new `web_searches` column, migration 0007) record the searches and their cost.
-- Key facts of the top articles: a new `extract` step (`[digest] extract_facts`, on by default) reads the pages of
-  the top stories, like Claude Code's WebFetch, and writes up to 6 key facts per page and whether the page reports
-  the story. The radio script gets the facts, one line per outlet, instead of the capped article text. Settings
-  has a model row for each new step ("Plan the web searches", "Pick the key facts of the articles").
+- Key facts of the top articles: a new `extract` step (`[digest] extract_facts`, on by default when `[search]` has
+  a backend) reads the pages of the top stories, like Claude Code's WebFetch, and writes up to 6 key facts per page
+  and whether the page reports the story. The radio script keeps the article text of a page read and gets the facts
+  of the other outlets' pages, one line per outlet. Settings has a model row for each new step ("Plan the web
+  searches", "Pick the key facts of the articles").
 
 - Optional reasoning effort per text step: `reasoning = "none" | "minimal" | "low" | "medium" | "high"` in `[text]` or
   `[text.tasks.<task>]` (Settings > AI providers > Writing, Advanced, "Reasoning", also in each step's own

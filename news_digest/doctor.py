@@ -429,9 +429,9 @@ def _check_search(cfg: Config, p: Probes) -> list[Check]:
     if not s.enabled:
         return [Check(INFO, "web search", "off ([search] backend); the digest uses the feeds only")]
     est = estimate(s)
-    cost = f"{est.cost_usd:.3f} USD" if est.cost_usd is not None else "cost unknown"
+    cost = f"at most {est.cost_usd:.3f} USD" if est.cost_usd is not None else "cost unknown"
     model = f" with {s.model}" if s.model else ""
-    out = [Check(INFO, "web search", f"{s.backend}{model}: up to {est.searches} searches per run, at most {cost}")]
+    out = [Check(INFO, "web search", f"{s.backend}{model}: up to {est.searches} searches per run, {cost}")]
     if s.api_key_file is None and s.api_key_env is None and s.api_key_saved is None:
         out.append(Check(FAIL, "search key", f"no key set in [search] (backend {s.backend} needs one)"))
     else:

@@ -33,7 +33,7 @@ from typing import Any
 from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS, ARTICLE_WORKERS, PageRead, is_google_news
 from news_digest.pipeline.fetch import fold, iso_minutes, normalize_url
 from news_digest.pipeline.validate import FACT_CHARS, MAX_FACTS
-from news_digest.search.base import Hit, SearchBudget, host_of, in_window
+from news_digest.search.base import DAY, Hit, SearchBudget, host_of, in_window
 
 WEB_SOURCE = "Web search"  # the `source` of search items (mute it to drop every search item)
 FALLBACK_DAYS = 7
@@ -128,11 +128,15 @@ def _dates(
     now: dt.datetime,
     cancel: threading.Event,
 ) -> list[dt.datetime | None]:
-    """The publish time of each hit: the backend's when it is inside the window, else the page's."""
+    """The publish time of each hit: the backend's when it is surely inside the window, else the page's.
+
+    A backend time known only to the day ("1 day ago") can be off by a day: near the start of the window the page
+    is read, so a page 24 to 47 hours old is not taken as new."""
 
     def one(pair: tuple[Query, Hit]) -> dt.datetime | None:
         hit = pair[1]
-        if hit.published is not None and in_window(hit.published, since, now):
+        surely_in = hit.published is not None and (hit.exact or hit.published - DAY >= since)
+        if surely_in and in_window(hit.published, since, now):
             return hit.published
         if hit.published is not None and hit.published < since - dt.timedelta(days=2):
             return hit.published  # clearly old: no page read needed

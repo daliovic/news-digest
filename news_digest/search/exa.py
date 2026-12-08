@@ -87,12 +87,12 @@ def parse_hits(data: Any) -> tuple[Hit, ...]:
         if not isinstance(r, dict) or not isinstance(r.get("url"), str):
             continue
         title = r.get("title") if isinstance(r.get("title"), str) else ""
-        published = parse_age(r.get("publishedDate"), now) if isinstance(r.get("publishedDate"), str) else None
+        age = parse_age(r.get("publishedDate"), now)
         snippet = ""
         highlights = r.get("highlights")
         if isinstance(highlights, list) and highlights and isinstance(highlights[0], str):
             snippet = highlights[0]
-        hits.append(Hit(r["url"], title or "", published, snippet))
+        hits.append(Hit(r["url"], title or "", age.when, snippet, age.exact))
     return tuple(hits)
 
 
