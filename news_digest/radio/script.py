@@ -115,10 +115,9 @@ def build_plan_v2(
     areas: Sequence[Area],
     max_sections: int,
     texts: Mapping[str, str],
-    sources: Mapping[str, Sequence[str]],
 ) -> list[PlanSection]:
-    """The section plan of a v2 digest. `texts`: the article text of an item ref (articles read `ok`);
-    `sources`: the source names of a cluster id."""
+    """The section plan of a v2 digest. `texts`: the article text of an item ref (articles read `ok`). The source
+    names come from each item's `sources`."""
     if max_sections < MIN_SECTIONS:
         raise ValueError(f"max_sections must be at least {MIN_SECTIONS}")
     top = set(digest.get("top") or [])
@@ -130,8 +129,8 @@ def build_plan_v2(
             cid = item.get("cluster")
             entry: dict[str, Any] = {"type": "story" if cid in top else "item"}
             entry |= {k: item[k] for k in ITEM_FIELDS if item.get(k)}
-            if sources.get(cid):
-                entry["sources"] = list(sources[cid])
+            if item.get("sources"):
+                entry["sources"] = [str(n) for n in item["sources"]]
             text = texts.get(str(item.get("ref"))) if cid in top else None
             if text:
                 entry["article"] = text[:RADIO_ARTICLE_CHARS]

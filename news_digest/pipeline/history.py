@@ -6,7 +6,9 @@ the `for_you` stories and the section items that have a valid slug; a section it
 
 `shown_stories` is the history of the v2 flow, which drops stories already shown (`cluster.drop_shown`): every
 "For you" story and section item of the last runs (both flows), with the canonical URLs of the refs it links
-(from that run's `raw.json` and `articles.json`) and its headline.
+(from that run's `raw.json` and `articles.json`), its headline and the source titles of those refs (the item
+titles in `raw.json`; an article ref `aN` has the title of the item it was read from). The titles let a later run
+find the story again when the headline is in another language than its sources.
 """
 
 import json
@@ -52,10 +54,12 @@ def shown_stories(data_dir: Path, limit: int) -> list[ShownStory]:
         digest = _read_digest(folder / "digest.json")
         if digest is None:
             continue
-        urls = ref_urls(_read_digest(folder / "raw.json"), _read_digest(folder / "articles.json"))
+        raw, articles = _read_digest(folder / "raw.json"), _read_digest(folder / "articles.json")
+        urls, titles = ref_urls(raw, articles), ref_titles(raw, articles)
         for obj, refs in _shown(digest):
             found = frozenset(u for ref in refs for u in urls.get(ref, ()))
-            out.append(ShownStory(run_id, found, _text(obj.get("headline"))))
+            names = tuple(dict.fromkeys(titles[ref] for ref in refs if titles.get(ref)))
+            out.append(ShownStory(run_id, found, _text(obj.get("headline")), names))
         taken += 1
         if taken == limit:
             break
@@ -88,6 +92,20 @@ def ref_urls(raw: Any, articles: Any) -> dict[str, set[str]]:
         if a.get("url"):
             found.add(canonical_url(str(a["url"])))
         out[str(a.get("ref"))] = found
+    return out
+
+
+def ref_titles(raw: Any, articles: Any) -> dict[str, str]:
+    """Each ref of a run to its source title: the item title, and for an article the title of its item."""
+    out = {
+        str(item.get("ref")): item["title"]
+        for item in _dicts(raw.get("items") if isinstance(raw, dict) else None)
+        if isinstance(item.get("title"), str) and item["title"].strip()
+    }
+    for a in _dicts(articles.get("articles") if isinstance(articles, dict) else None):
+        title = out.get(str(a.get("source_ref")))
+        if title:
+            out[str(a.get("ref"))] = title
     return out
 
 

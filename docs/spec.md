@@ -113,8 +113,8 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 window = "24h"
 for_you_max = 8
 history_runs = 5
-flow = "classic"                     # or "v2": the app groups and ranks the stories, one cheap rank call writes a
-                                     # note per story (architecture 3.4, "Flow v2"); default "classic"
+flow = "classic"                     # or "v2": the app groups and ranks the stories, one rank call writes a
+                                     # headline and a note per story (architecture 3.4, "Flow v2"); default "classic"
 per_area = 6                         # v2: stories per area section (1 to 20)
 read_top = 8                         # v2: articles read for the best stories of all areas (0 to 20)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
@@ -590,11 +590,13 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
   "version": 2, "flow": "v2", "run_id": "2026-12-09-0800", "generated_at": "...", "window_hours": 24,
   "method": {"kind": "openai_compat", "model": "<the rank model>"},
   "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
-            "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "articles_read": 6},
+            "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "merged": 4,
+            "articles_read": 6},
   "usage": {...}, "usage_by_stage": {"rank": {...}}, "warnings": [],
   "sections": [
     {"id": "security", "items": [
-      {"cluster": "c12", "ref": "41", "refs": ["41", "r3"], "headline": "<title of ref 41>",
+      {"cluster": "c12", "ref": "41", "refs": ["41", "r3", "57"], "headline": "<written by the rank step>",
+       "title": "<title of ref 41>", "sources": ["The Hacker News", "r/netsec", "BleepingComputer"],
        "slug": "<made from the title>", "note": "<one line from the rank step>", "score": 4}]}
   ],
   "top": ["c12", "c3"]
@@ -603,17 +605,20 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
 
 - No `overview`, `for_you`, forums or `also` section. `sections` follows the order of `[digest] areas`; an area
   with no story is left out; each has at most `per_area` items, best first (score, then sources, then newest).
-- `ref` is the item the title comes from; `refs` are all items of the story (the page shows the other sources as
-  "Also: <source>" links). `headline` is that item's title as fetched (not written by a model). `slug` is made
-  from the title in code (ASCII letters and digits; "story-<hash>" for a title without them, and a 6-character
+- `ref` is the item the title comes from; `refs` are all items of the story, with those of the clusters the rank
+  step merged into it (`same_as`; the page shows the other sources as "Also: <source>" links). `headline` is
+  written by the rank step in the configured language; `title` is the title of `ref` as fetched (the page shows
+  it as the link's tooltip); `sources` are the source names of the story, one per outlet (the radio script gets
+  them). `slug` is made from `title` in code (ASCII letters and digits; "story-<hash>" for a title without them, and a 6-character
   title hash added when the slug keeps under 12 characters or under half of the title's letters; unique in the
   run),
   so the classic history and the "developing" list see v2 stories.
 - `top`: the cluster ids of the stories whose articles were read (`articles.json`), best first, at most
   `read_top`. The radio script uses them.
 - `stories`: clusters of the run; `shown_before`: clusters left out because an earlier run showed one of their
-  links; `shown_close`: clusters sent to rank marked `shown` (a title close to an earlier story); `ranked`:
-  stories the rank step kept.
+  links, or an item with the same title words; `shown_close`: clusters sent to rank marked `shown` (a title near
+  a source title or headline of an earlier story); `ranked`: stories the rank step kept, after merging;
+  `merged`: clusters merged into another story by `same_as`.
 
 ### 4.3 SQLite (`app.db`)
 

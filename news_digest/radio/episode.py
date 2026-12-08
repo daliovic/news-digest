@@ -145,25 +145,14 @@ def load_digest(cfg: Config, run_id: str) -> dict:
 
 def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
     """The section plan of the run: `build_plan` for a classic digest; for a v2 digest `build_plan_v2` with the
-    text of the articles read `ok` (`articles.json`, by the ref of the item they were read from) and the source
-    names of each story (`raw.json`: the outlet or source of each ref, then the `also_in` sources)."""
+    text of the articles read `ok` (`articles.json`, by the ref of the item they were read from). The source names
+    of each story are in its digest item (`sources`)."""
     if digest.get("flow") != "v2":
         return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
     folder = runs.run_dir(cfg.data_dir, run_id)
     articles = _read_json(folder / "articles.json").get("articles") or []
     texts = {str(a.get("source_ref")): str(a.get("text") or "") for a in articles if a.get("status") == "ok"}
-    raw_items = {str(i.get("ref")): i for i in _read_json(folder / "raw.json").get("items") or []}
-    sources: dict[str, list[str]] = {}
-    for section in digest.get("sections") or []:
-        for item in section.get("items") or []:
-            names: list[str] = []
-            for ref in item.get("refs") or [item.get("ref")]:
-                raw_item = raw_items.get(str(ref)) or {}
-                for name in [raw_item.get("outlet") or raw_item.get("source"), *raw_item.get("also_in", [])]:
-                    if name and name not in names:
-                        names.append(str(name))
-            sources[str(item.get("cluster"))] = names
-    return build_plan_v2(digest, cfg.digest.areas, cfg.radio.max_sections, texts, sources)
+    return build_plan_v2(digest, cfg.digest.areas, cfg.radio.max_sections, texts)
 
 
 def _read_json(path: Path) -> dict:

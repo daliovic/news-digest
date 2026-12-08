@@ -11,8 +11,8 @@ Inputs of the `shortlist` and `digest` tasks (a dict):
   `{ref, source_ref, status, text}` from `articles.json`, without URLs).
 
 Inputs of the `rank` task (the v2 flow, a dict): `areas`, `language`, `profile` and `feedback` as above; `clusters`,
-the list of compact cluster lines (`pipeline.cluster.Cluster.line`: `id`, `title`, `area`, `source`, `sources`);
-`keep_max`, the most stories to return.
+the list of compact cluster lines (`pipeline.cluster.Cluster.line`: `id`, `title`, `area`, `source`, `sources`,
+and `shown` when set); `per_area`, the stories each area section shows; `keep_max`, the most stories to return.
 
 Inputs of the `radio_script` task (a dict):
 - `plan`: the section plan, a list of `radio.script.PlanSection` (`build_plan`);
@@ -36,6 +36,7 @@ from typing import Any
 
 from news_digest.finder.candidates import check_candidates
 from news_digest.pipeline.validate import (
+    RANK_HEADLINE_CHARS,
     RANK_NOTE_CHARS,
     check_digest,
     check_rank,
@@ -141,6 +142,8 @@ def rank_system_prompt(inputs: dict) -> str:
             "areas": "\n".join(f"- `{a.id}`: {a.title}" for a in areas),
             "area_ids": ", ".join(f"`{a.id}`" for a in areas),
             "keep_max": str(inputs["keep_max"]),
+            "per_area": str(inputs["per_area"]),
+            "headline_chars": str(RANK_HEADLINE_CHARS),
             "note_chars": str(RANK_NOTE_CHARS),
         },
     )

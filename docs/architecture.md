@@ -285,31 +285,58 @@ models, each retry repeating about 30k tokens.
    model input in v2.
 2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
    (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
-   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), at least 3 shared words; a title of
-   at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two
-   stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers
-   key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5; titles
-   whose numbers differ ("9.1", "9.2") never match. An item joins a cluster by title only when it is close to an
-   item of the cluster and to its first item, so titles do not chain. A cluster has an id (`cN`), the title of
-   its first item that is not a Reddit post or a Google News item, its distinct sources (with the `also_in` of
-   the fetch dedupe), canonical URLs, the area of its source section when that is a configured area (else none:
-   the rank step gives one) and the newest time. Then the stories shown in the last `history_runs` runs
-   (`history.shown_stories`: every story and item of those runs, both flows, with the URLs of their refs) are
-   used: a cluster that shares a URL with one is dropped; a cluster whose title is only close to a shown headline
-   is kept and its rank line says `"shown": "<that earlier headline>"`, so the rank step can keep a follow-up and
-   leave out a repeat.
-3. **Rank** (task `rank`, `[text.tasks.rank]`, meant for a cheap model): input = profile, feedback and one compact
-   line per cluster (`id`, `title`, `area`, main `source`, number of distinct `sources`, and `shown` when set; no
-   URL, no description). Output
-   `{"keep": [{"id", "score" (1 to 5), "area", "note"}]}`: a flat list; stories that are not for the reader are
-   left out. Rules (`check_rank`): known ids, no repeats, a configured area, a note with the usual text rules
-   (cap 200 characters, the prompt asks for 160). More stories than `per_area` times the number of areas is not
-   an error: the best are kept with a warning. The input is small (a few thousand tokens), so the one retry with
-   the error list is cheap. When the cluster lines do not fit the step's `max_input_tokens`, the stories with
-   the fewest sources (then the oldest) are left out first, with a warning.
+   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
+   point ("5,6" and "5.6" both give "5.6"), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on words of 4 letters or more ("claims" and "claim"), at least 3 shared
+   words; a title of at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS
+   update" stay two stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and
+   "central bank lowers key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in
+   the longer one or a Jaccard index of 0.5; titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never
+   match (a whole number matches a decimal with the same whole part: "31" and "31,1 milliards"). An item
+   joins a cluster by title only when it is close to an item of the cluster and to its first item, so titles do
+   not chain. This first pass is strict on purpose: outlets word one story very differently (the live test of
+   2026-12-08 found the Nvidia export story in 5 clusters), so the rank step merges the repeats it sees (step 3).
+   A cluster has an id (`cN`), the title of its first item that is not a Reddit post or a Google News item
+   (`primary`), the titles of all its items, its sources (`source_names`: one per outlet, names that differ only
+   in case, accents or punctuation count once, and the `also_in` of a Google News item, which names other Google
+   News feeds and not outlets, is left out), canonical URLs, the area of the `primary` item's source section when
+   that is a configured area (else none: the rank step gives one; a broad feed such as a Google News search in
+   the money section gave wrong hints when any item's section counted) and the newest time.
+   Then the stories shown in the last `history_runs` runs (`history.shown_stories`: every story and item of
+   those runs, both flows, with the URLs of their refs, the headline shown and the source titles of their refs)
+   are used. A cluster is dropped when it shares a URL with one, or when each of its item titles has the same
+   words as a shown source title of at least 5 words (the same article from another link). A short or recurring
+   title ("Coupure d'eau à Tunis") can be a new event, and a cluster with another title can carry a follow-up:
+   those are only marked. A kept cluster whose item titles are near
+   a shown story's source titles or headline (the same words, or at least 3 shared words that are at least half of the shorter
+   title, numbers not different: looser than the clustering rule, since a mark drops nothing) gets
+   `"shown": "<that earlier headline>"` in its rank line, so the rank step can keep a follow-up and leave out a
+   repeat. Matching on source titles finds repeats when the digest showed a headline in another language (an
+   English headline for French sources).
+3. **Rank** (task `rank`, `[text.tasks.rank]`, its own model so a user can pick a cheaper one; the example uses
+   `google/gemini-3.8-flash`, reasoning minimal, because flash-lite left areas empty and repeated the titles in
+   the 2026-12-08 test): input = profile, feedback and one compact line per cluster (`id`, `title`, `area`, main
+   `source`, number of distinct `sources`, and `shown` when set; no URL, no description). The prompt gets
+   `per_area` and asks the model to aim for that many stories in every area when there are enough relevant
+   ones, and never to leave an area empty when a clearly relevant story exists. Output
+   `{"keep": [{"id", "same_as" (ids), "headline", "note", "area", "score" (1 to 5)}]}`: a flat list; stories
+   that are not for the reader are left out. `headline` is written in the configured language (at most 100
+   characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
+   headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
+   the simplest shape for small models. Rules (`check_rank`): known kept ids, no kept id twice, a configured
+   area, a headline and a note with the usual text rules (note cap 200 characters, the prompt asks for 160).
+   `same_as` is never an error, so it never costs a retry, and it is untrusted (a title can try to pull other
+   stories in): `flow_v2.same_as_links` ignores, with a warning, unknown ids, ids past the first 4 of a list and
+   ids whose cluster shares no title word or number with the kept one, and a story joins at most 5 clusters. A
+   `same_as` id that is also kept, or in two lists, is merged (`flow_v2.ranked_stories`): lists that share an id join, the story takes the headline, note, area and score of
+   its best entry (highest score, then the first) and its cluster, and the refs, titles, sources and URLs of the
+   other clusters are added (`cluster.merge_clusters`). More stories than `per_area` times the number of areas
+   is not an error: the best are kept with a warning. The input is small, so the one retry with the error list
+   is cheap. When the cluster lines do not fit the step's `max_input_tokens`, the stories with the fewest
+   sources (then the oldest) are left out first, with a warning.
 4. **Sections** (`pipeline/flow_v2.py`, no model): one per area in config order, the best `per_area` stories each
-   (score, then sources, then newest). Each item: the title, the note, the refs (link, sources and time come from
-   the refs, as for classic items). No "For you", forums or "Also happening".
+   (score, then sources, then newest). Each item: the rank headline, the source title (the page shows it as the
+   link's tooltip), the source names, the note, the refs (link and time come from the refs, as for classic
+   items). No "For you", forums or "Also happening".
 5. **Read**: the articles of the best `read_top` stories of all sections (the ref of the title), with the read
    step and SSRF guard above. `top` in `digest.json` lists them.
 6. **Save**: `digest.json` with `"flow": "v2"` (spec 4.2), the run row, the `done` event.
@@ -318,14 +345,15 @@ models, each retry repeating about 30k tokens.
    stays its own job, started by "Make radio episode" or by the scheduler after the scheduled digest
    (`radio_auto` and `[radio] enabled`), so its estimate, quota check, "Try again" and "Rewrite script" work as
    for classic runs. For a v2 run its plan (`radio.episode.plan_for_run`, `radio.script.build_plan_v2`) is intro,
-   one section per area, outro: a `story` line for each top story (headline, note, source names and the article
+   one section per area, outro: a `story` line for each top story (headline, note, source names from the digest
+   item, and the article
    text, capped at 2,500 characters, when it was read) and an `item` line for the others. The prompt gets the v2
    data part (`tasks.RADIO_DATA_LINES`); the output format is the same, so TTS, join and mix do not change.
    `radio/script.json` keeps the `usage` and `model` of the call.
 
 Expected tokens per run (estimates, to check in the live comparison): classic about 60k input (two calls with the
-brief) plus 3k output; v2 rank about 4k to 8k input (one line of about 20 tokens per story, a few hundred stories
-after the history drop) plus 1k to 2k output, and the radio script about 6k to 10k input (8 articles of at most
+brief) plus 3k output; v2 rank about 16k input in the live test (317 lines of about 40 tokens, the profile and
+the prompt) plus 2k to 3k output (a headline and a note per story), and the radio script about 6k to 10k input (8 articles of at most
 2,500 characters plus the notes) plus its script. The rank retry repeats only the rank input.
 
 Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web

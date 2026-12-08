@@ -28,8 +28,6 @@ All notable changes to this project are listed here. The format follows
 - `news-digest compare-runs` compares a classic and a v2 run: tokens and cost of every step (shortlist, digest,
   rank, radio script), totals with and without the radio script, top stories in both runs and section items with
   the same link.
-- The example config shows one OpenRouter key with two models: `google/gemini-3.8-flash` for writing and
-  `google/gemini-3.5-flash-lite` for the rank step (ids and prices from the OpenRouter model list, 2026-12-08).
 
 ### Removed
 
@@ -40,6 +38,27 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- The rank step writes a short headline in the configured language for each story (French sources showed French
+  headlines before) and a note on why it matters to the reader, which must not repeat the headline. The page
+  shows the headline; the source title is the link's tooltip. Items in `digest.json` get `title` and `sources`.
+- The rank step merges repeats: each kept story has a `same_as` list of the other cluster lines of the same
+  story, and the app joins their links and sources. The list is untrusted: unknown ids (no retry), ids past the
+  first 4 and ids whose story shares no title word with the kept one are ignored with a warning, and a story
+  joins at most 5 lines. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
+  digit number counts as a word ("Nano Banana 3"), a decimal is one number ("5,6" is "5.6") and a final "s" is
+  folded ("claims", "claim").
+- The rank prompt asks for `per_area` stories in every area when there are enough relevant ones, and never an
+  empty area when a clearly relevant story exists. It also says when a score of 5 fits.
+- History: the app keeps the source titles of the stories shown in the last runs. A story whose titles all have
+  the same words as a shown source title of 5 words or more is left out. A short or recurring title, or a story
+  near a shown one (in its source titles, not only in the headline the digest showed), is marked `shown`, so a
+  repeat in another language or from another link no longer comes back unless the rank step says it adds
+  something. The prompt tells the model to ignore a `shown` mark that is about a different event.
+- The area hint of a story comes from the section of its title item only (a Reuters item from a Google News feed
+  in the money section made politics stories "money"). The sources count counts each outlet once (spelling
+  variants, and Google News feed names from `also_in`, no longer count).
+- The example config uses `google/gemini-3.8-flash` for the rank step (reasoning minimal) instead of flash-lite.
+- `news-digest compare-runs` sizes its columns to the longest cell, so long model ids no longer touch.
 - The job log line of every digest run shows the tokens and cost per model step (it did only for two-stage runs).
 
 ## [0.1.3] - 2026-12-08

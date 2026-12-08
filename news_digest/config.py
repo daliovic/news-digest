@@ -122,8 +122,8 @@ class DigestConfig:
     history_runs: int = 5
     areas: tuple[Area, ...] = ()
     # "classic": shortlist, read, then the digest task writes every section. "v2": the app groups the items into
-    # stories, the rank task scores them and writes one note each, and the app builds the area sections
-    # (pipeline/flow_v2.py).
+    # stories, the rank task scores them, merges repeats and writes a headline and a note each, and the app builds
+    # the area sections (pipeline/flow_v2.py).
     flow: str = "classic"
     per_area: int = 6  # v2: stories per area section
     read_top: int = 8  # v2: articles read, for the best stories of all areas

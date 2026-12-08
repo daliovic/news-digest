@@ -20,8 +20,8 @@ Rules for `digest`:
 A digest answer accepted on the retry that has no items in a section the rejected answer had with items is
 not an error (the prompt allows a missing or empty section), but `dropped_sections` gives a warning for it.
 
-Rules for `rank` (the v2 flow): known cluster ids, no repeats, a configured area and a one-line note with the
-same text rules (`check_rank`).
+Rules for `rank` (the v2 flow): known cluster ids, no kept id twice, a configured area, and a headline and a
+one-line note with the same text rules (`check_rank`). `same_as` is checked in `flow_v2.ranked_stories`.
 
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
@@ -63,8 +63,10 @@ TEXT_LIMITS = {
     "label": 60,
     "reason": 200,
     "rank_note": 200,  # the prompt asks for RANK_NOTE_CHARS; the cap leaves room, so a slightly long note passes
+    "rank_headline": 140,  # the prompt asks for RANK_HEADLINE_CHARS
 }
 RANK_NOTE_CHARS = 160
+RANK_HEADLINE_CHARS = 100
 
 
 @dataclass(frozen=True)
@@ -301,8 +303,10 @@ def _filled_section_ids(data: Any) -> list[str]:
 
 
 def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: Iterable[str]) -> list[str]:
-    """App rules for the `rank` answer: known cluster ids, no repeats, a configured area and a note with the text
-    rules. The score range is in the schema. More entries than asked are not an error: the flow keeps the best."""
+    """App rules for the `rank` answer: known cluster ids (kept and `same_as`), no kept id twice, a configured area,
+    and a headline and a note with the text rules. The score range is in the schema. More entries than asked are
+    not an error: the flow keeps the best. `same_as` is never an error (a retry would cost a whole rank call):
+    `flow_v2.ranked_stories` ignores the ids it cannot use, with a warning, and merges the others."""
     errors: list[str] = []
     known, areas = set(cluster_ids), list(area_ids)
     seen: set[str] = set()
@@ -316,6 +320,7 @@ def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: It
         seen.add(cid)
         if entry["area"] not in areas:
             errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
+        errors += text_errors(f"{p}.headline", "rank_headline", entry["headline"])
         errors += text_errors(f"{p}.note", "rank_note", entry["note"])
     return errors
 
