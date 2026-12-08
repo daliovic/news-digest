@@ -5,6 +5,11 @@
 - `json_schema`: `output_config: {format: {type: "json_schema", schema}}`;
 - `none`: no `output_config` (prompt and validation only), for servers that do not support it;
 - `json_object` has no Messages equivalent and is a ConfigError.
+`reasoning` (a [text] or step setting, absent by default) adds `output_config: {effort: <level>}`, the Messages API
+effort (https://platform.claude.com/docs/en/build-with-claude/effort): `low`, `medium` or `high`
+(`config.ANTHROPIC_EFFORTS`). Current Claude models always think, and the hidden thinking counts against
+`max_tokens`, so a lower effort leaves more of it for the answer. Without the setting no effort is sent (the model's
+default applies).
 The body has `max_tokens` (required by the Messages API, from `max_output_tokens` of the task config) and no
 `tools`, except for a request with `web_search` (the source finder, spec section 10): then `tools` holds only the
 server tool `web_search_20250305` with `max_uses`. Later versions (`web_search_20260209` and up) run code on the
@@ -21,7 +26,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from news_digest.config import TextConfig
+from news_digest.config import ANTHROPIC_EFFORTS, TextConfig
 from news_digest.textgen.base import (
     AdapterRequest,
     AdapterResponse,
@@ -62,7 +67,7 @@ HINT_400 = "if this server does not support output_config, set structured to non
 
 def request_body(request: AdapterRequest) -> dict[str, Any]:
     """The Messages body. Only these keys are ever sent: no tools (but the web search server tool for a request
-    with `web_search`), no files, no other settings."""
+    with `web_search`), no files, no other settings (but the effort, when `reasoning` is set)."""
     cfg = request.cfg
     body: dict[str, Any] = {
         "model": cfg.model,
@@ -70,12 +75,21 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         "system": request.system,
         "messages": [{"role": "user", "content": request.user}],
     }
+    output_config: dict[str, Any] = {}
     if cfg.structured == "json_schema":
-        body["output_config"] = {"format": {"type": "json_schema", "schema": request.schema}}
+        output_config["format"] = {"type": "json_schema", "schema": request.schema}
     elif cfg.structured != "none":
         raise ConfigError(
             f"structured mode {cfg.structured!r} is not supported by anthropic_compat (use json_schema or none)"
         )
+    if cfg.reasoning is not None:
+        if cfg.reasoning not in ANTHROPIC_EFFORTS:
+            raise ConfigError(
+                f"reasoning {cfg.reasoning!r} is not supported by anthropic_compat (use low, medium or high)"
+            )
+        output_config["effort"] = cfg.reasoning
+    if output_config:
+        body["output_config"] = output_config
     if request.web_search is not None:
         body["tools"] = [{"type": WEB_SEARCH_TOOL, "name": "web_search", "max_uses": request.web_search.max_uses}]
     return body
@@ -109,7 +123,8 @@ class AnthropicCompat:
                 "type": "detail",
                 "task": request.task,
                 "detail": f"POST {host_of(base)} v1/messages (model {cfg.model}, "
-                f"structured {cfg.structured}, max_tokens {cfg.max_output_tokens})",
+                f"structured {cfg.structured}, max_tokens {cfg.max_output_tokens}"
+                + (f", effort {cfg.reasoning})" if cfg.reasoning is not None else ")"),
             }
         )
         hint = HINT_400 if cfg.structured == "json_schema" else ""

@@ -1475,7 +1475,10 @@ def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
     )
     assert "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there." in html
     field = html[html.rindex('<div class="field', 0, html.index('name="text.reasoning"')) :]
-    assert field.startswith('<div class="field" data-show-for="gemini openai_compat openrouter">')
+    assert field.startswith(
+        '<div class="field" data-show-for="anthropic anthropic_compat gemini openai_compat openrouter">'
+    )
+    assert "Anthropic takes Low, Medium or High (its effort; Claude always thinks)." in html
     assert "Same as Writing</option>" in _select(html, "text.tasks.rank.reasoning")
     assert 'name="source_finder.reasoning"' not in html  # the finder has no reasoning line
 
@@ -1516,5 +1519,6 @@ def test_a_provider_without_reasoning_empties_the_field():
     old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
     values = {**old, "text.reasoning": "low", "text.model": "x"}
     assert pv.apply_provider(values, "text", "gemini", old).values["text.reasoning"] == "low"
-    for provider in ("9router", "claude_cli", "anthropic"):
+    assert pv.apply_provider(values, "text", "anthropic", old, check=False).values["text.reasoning"] == "low"
+    for provider in ("9router", "claude_cli"):
         assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider

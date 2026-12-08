@@ -933,6 +933,7 @@ def test_login_mode_defaults(tmp_path):
 # --- reasoning ----------------------------------------------------------------------------------------------
 
 OPENROUTER_TEXT = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "a/b"\n'
+ANTHROPIC_TEXT = '[text]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
 
 
 def test_reasoning_is_absent_by_default(tmp_path):
@@ -978,10 +979,14 @@ def test_reasoning_is_accepted_for_the_known_servers(tmp_path, base_url):
         ('[text]\nreasoning = "low"\n', "text.reasoning", "claude_cli has no reasoning setting"),
         ('[text]\nmethod = "codex_cli"\nreasoning = "low"\n', "text.reasoning", "codex_cli has no reasoning setting"),
         (
-            '[text]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
-            'reasoning = "low"\n',
+            ANTHROPIC_TEXT + 'reasoning = "none"\n',
             "text.reasoning",
-            "anthropic_compat sends no thinking settings",
+            "anthropic_compat takes low, medium or high (the Anthropic effort), not none",
+        ),
+        (
+            ANTHROPIC_TEXT + 'reasoning = "minimal"\n',
+            "text.reasoning",
+            "not minimal: current Claude models always think",
         ),
         (
             '[text]\nmethod = "openai_compat"\nbase_url = "http://localhost:20128/v1"\nmodel = "m"\n'
@@ -1011,7 +1016,24 @@ def test_reasoning_is_refused_where_the_app_cannot_send_it(tmp_path, body, key, 
     error = one_error(tmp_path, body)
     assert f": {key}: " in error and words in error, error
     if "not supported" in error:
-        assert "Remove the line" in error
+        assert "Remove the line" in error or error.endswith("Use low"), error
+
+
+def test_reasoning_is_accepted_for_anthropic_compat_at_the_effort_levels(tmp_path):
+    for level in ("low", "medium", "high"):
+        assert load_config_file(write(tmp_path, ANTHROPIC_TEXT + f'reasoning = "{level}"\n')).text.reasoning == level
+
+
+def test_an_anthropic_step_does_not_get_a_writing_level_it_cannot_take(tmp_path):
+    """[text] on OpenRouter with "minimal", the rank step on Anthropic: not sent there, and the config warns;
+    "low" is inherited as usual."""
+    step = '[text.tasks.rank]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + 'reasoning = "minimal"\n' + step))
+    assert cfg.text_for("rank").reasoning is None and cfg.text_for("radio_script").reasoning == "minimal"
+    assert len(cfg.warnings) == 1 and "rank: the [text] reasoning is not sent" in cfg.warnings[0]
+    assert "not minimal" in cfg.warnings[0]
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + 'reasoning = "low"\n' + step))
+    assert cfg.text_for("rank").reasoning == "low" and cfg.warnings == ()
 
 
 def test_a_step_on_another_provider_does_not_get_the_writing_reasoning(tmp_path):

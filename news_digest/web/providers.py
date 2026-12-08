@@ -118,7 +118,8 @@ TEXT_API = OPENAI_SERVERS | {"anthropic", "anthropic_compat"}
 TYPED_URL = frozenset({"9router", "openai_compat", "anthropic_compat"})
 # The providers whose reasoning field the app knows (config.REASONING_FORMATS). "Other OpenAI-compatible server"
 # shows it too (it may be api.openai.com); the save refuses it for an unknown server. 9router is not supported.
-REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat"})
+# The Anthropic providers send it as the effort (low, medium or high; the save refuses None and Minimal there).
+REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat", "anthropic", "anthropic_compat"})
 REASONING_LABELS = (
     ("none", "None (no reasoning, where the model allows it)"),
     ("minimal", "Minimal"),
@@ -211,7 +212,8 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
                 "are cut. "
                 + ("Default: nothing is sent, so the model's own default applies. " if top else blank + " ")
                 + "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there. "
-                + "OpenRouter, OpenAI and Google Gemini only."
+                + "Anthropic takes Low, Medium or High (its effort; Claude always thinks). "
+                + "OpenRouter, OpenAI, Google Gemini and Anthropic only."
             ),
             show=REASONING_PROVIDERS,
             advanced=True,

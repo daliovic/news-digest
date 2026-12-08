@@ -308,7 +308,8 @@ def test_claude_code_needs_no_key_on_the_setup_page(tmp_path, monkeypatch):
     r = provider(client, preset="claude_cli")
     assert r.status_code == 303
     text = path.read_text().split("[text]\n")[1].split("\n[")[0]
-    assert 'method = "claude_cli"' in text and "base_url" not in text and "api_key_file" not in text
+    keys = [line.split("=")[0].strip() for line in text.splitlines() if "=" in line and not line.startswith("#")]
+    assert 'method = "claude_cli"' in text and "base_url" not in keys and "api_key_file" not in keys
 
 
 # --- write rules ------------------------------------------------------------------------------------------------

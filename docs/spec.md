@@ -19,7 +19,7 @@ Made by the owner (2026-11-28):
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
 | Output token limit field | `[text] token_param` (also per task): `max_tokens` (default) or `max_completion_tokens`, which OpenAI reasoning models need. Only `openai_compat` reads it; `anthropic_compat` always sends `max_tokens`. (owner decision, 2026-11-28) |
-| Reasoning effort | `[text] reasoning` (also per task): `none`, `minimal`, `low`, `medium` or `high`; absent (the default) sends nothing, so the request is as before. Only `openai_compat` on a server whose field is known sends it: OpenRouter (`reasoning: {effort}`), OpenAI and Google Gemini (`reasoning_effort`). The config check refuses it for other servers (9router included), `anthropic_compat` and the CLI methods; a task that inherits it but uses such a provider does not send it, and the config warns (doctor). Some models refuse `none` (OpenRouter models with mandatory reasoning, Gemini 3 and newer, some OpenAI models): `minimal` is the lowest level they take. Reasoning tokens are output tokens, so a lower effort leaves more of `max_output_tokens` for the answer. (2026-12-08, after the two-stage live test cut a Gemini answer) |
+| Reasoning effort | `[text] reasoning` (also per task): `none`, `minimal`, `low`, `medium` or `high`; absent (the default) sends nothing, so the request is as before. `openai_compat` sends it on a server whose field is known: OpenRouter (`reasoning: {effort}`), OpenAI and Google Gemini (`reasoning_effort`). `anthropic_compat` sends `low`, `medium` or `high` as the Messages API effort (`output_config.effort`); `none` and `minimal` are a config error there, because current Claude models always think (thinking cannot be turned off). The config check refuses it for other `openai_compat` servers (9router included) and the CLI methods; a task that inherits a level its provider cannot send does not send it, and the config warns (doctor). Some models refuse `none` (OpenRouter models with mandatory reasoning, Gemini 3 and newer, some OpenAI models): `minimal` is the lowest level they take. Reasoning tokens are output tokens, so a lower effort leaves more of `max_output_tokens` for the answer; the Anthropic thinking is hidden but counts against `max_tokens` too, so `anthropic_compat` needs a high `max_output_tokens` (rank 16000 or more, radio script 32000 or more). (2026-12-08, after the two-stage live test cut a Gemini answer; Anthropic effort 2026-12-09, after the Anthropic model matrix) |
 | Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (the owner listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
 | TTS default model | `gemini-3.8-flash-tts` stays the default (owner decision, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (owner decision, 2026-11-28) |
@@ -135,11 +135,13 @@ api_key_file = "~/.config/openrouter/api-key"
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 # reasoning = "low"                  # none | minimal | low | medium | high; absent (default): not sent. On
-#                                    # OpenRouter, OpenAI or Google Gemini only; also per step in [text.tasks.<task>].
+#                                    # OpenRouter, OpenAI, Google Gemini and anthropic_compat (low, medium or high
+#                                    # only: Claude always thinks); also per step in [text.tasks.<task>].
 #                                    # Gemini 3 and some OpenAI models refuse none: use minimal or low there
 timeout_s = 600
 max_input_tokens = 100000
-max_output_tokens = 8000             # required by Anthropic-compatible APIs
+max_output_tokens = 8000             # Anthropic-compatible APIs require it; reasoning and the hidden Claude thinking
+                                     # count as output, so leave room (anthropic_compat: 16000+ rank, 32000+ script)
 # [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
 # checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
 # input = 0.00                       # copy the real prices of your model here; the app never guesses them

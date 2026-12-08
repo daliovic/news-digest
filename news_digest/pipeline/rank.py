@@ -6,8 +6,9 @@ computes.
   fit, the stories with the fewest sources (then the oldest) are left out first, and a warning says how many.
 - `ranked_stories`: the rank answer joined to its clusters, with the clusters the model says are the same story
   merged (`same_as`, see below), best first: score, then number of sources, then the newest time, then the
-  cluster order. Over `keep_max` stories, the best `keep_max` are kept (a warning, not a retry: the answer is
-  valid, only longer than asked).
+  cluster order. Over `per_area` stories in an area, the best `per_area` of that area are kept (a warning, not a
+  retry: the answer is valid, only longer than asked). The cut is per area, not over all areas, so a crowded area
+  never takes the slots of a quiet one.
 - Merging: every kept id and the ids of its `same_as` list are one story, and lists that share an id join (a
   `same_as` id that the model also kept on its own, or put in two lists, is not an error). `same_as` is
   untrusted (a title can ask the model to merge other stories, and a weak model can merge two events), so the
@@ -85,7 +86,7 @@ def rank_lines(clusters: Sequence[Cluster], budget: int, cost: Callable[[list[di
 
 
 def ranked_stories(
-    answer: Sequence[Mapping], clusters: Mapping[str, Cluster], keep_max: int
+    answer: Sequence[Mapping], clusters: Mapping[str, Cluster], per_area: int
 ) -> tuple[list[Ranked], list[str]]:
     """(stories best first, warnings). The answer passed `check_rank`, so every kept id is known and not repeated.
     The `same_as` ids are checked here (`same_as_links`): the ones that cannot be used are ignored, with a warning,
@@ -142,12 +143,20 @@ def ranked_stories(
             headline, note = clusters[main].title.strip(), ""
         out.append(Ranked(cluster, int(e["score"]), str(e["area"]), note, headline, tuple(others)))
     out.sort(key=_order)
-    if len(out) > keep_max:
+    counts: dict[str, int] = {}
+    kept: list[Ranked] = []
+    for r in out:  # best first, so the first `per_area` of each area are its best
+        counts[r.area] = counts.get(r.area, 0) + 1
+        if counts[r.area] <= per_area:
+            kept.append(r)
+    over = {area: n for area, n in counts.items() if n > per_area}
+    if over:
+        areas = ", ".join(f"{area} {n}" for area, n in over.items())
         warnings.append(
-            f"rank: the model kept {len(out)} stories, more than the {keep_max} asked; the best {keep_max} are used"
+            f"rank: the model kept more than the {per_area} stories asked per area ({areas}); "
+            f"the best {per_area} of each area are used"
         )
-        out = out[:keep_max]
-    return out, warnings
+    return kept, warnings
 
 
 def shown_repeat(group: Sequence[str], entries: Sequence[Mapping], clusters: Mapping[str, Cluster]) -> bool:
