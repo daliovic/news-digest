@@ -256,7 +256,6 @@ never changes it:
 | `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `reasoning`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
 | `[text.tasks.<task>]` (`shortlist`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
-| `[digest]` | `pipeline` (the select "Digest steps" of the Writing card) |
 | `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_name`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
@@ -519,7 +518,6 @@ The model writes the content fields. The app adds the rest.
   "method": {"kind": "claude_cli", "model": "sonnet"},
   "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6, "for_you_with_text": 5},
   "usage": {"input_tokens": 28100, "output_tokens": 4200, "cost_usd": 0.12},
-  "pipeline": "single",
   "usage_by_stage": {"shortlist": {"input_tokens": 14000, "output_tokens": 600, "cost_usd": 0.05},
                      "digest": {"input_tokens": 14100, "output_tokens": 3600, "cost_usd": 0.07}},
   "warnings": ["TAP: feed failed (HTTPError 404)"],
