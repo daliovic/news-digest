@@ -1542,3 +1542,32 @@ def test_the_anthropic_preset_writes_32000_output_tokens_and_keeps_a_written_val
     }
     out = pv.apply_provider({**anthropic, "text.model": "x"}, "text", "openrouter", anthropic, check=False).values
     assert out["text.max_output_tokens"] == ""
+
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "config.example.toml"
+
+
+def test_an_install_from_the_example_gets_32000_when_it_picks_anthropic():
+    """`news-digest init` copies the example: its [text] must not write an output limit, so the preset applies."""
+    old = pv.file_values(ce.read_document(EXAMPLE)[1])
+    assert old["text.max_output_tokens"] == "" and old["text.tasks.radio_script.max_output_tokens"] == "32000"
+    out = pv.apply_provider({**old, "text.model": "x"}, "text", "anthropic", old, check=False).values
+    assert out["text.max_output_tokens"] == "32000"
+
+
+def test_the_output_limit_hint_is_the_limit_an_empty_field_gets(tmp_path):
+    def hints(body: str) -> dict[str, str]:
+        path = tmp_path / "config.toml"
+        path.write_text(body, encoding="utf-8")
+        return pv.placeholders(load_config_file(path))
+
+    anthropic = '[text]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    openrouter = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "m"\n'
+    step = '[text.tasks.rank]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "m"\n'
+    h = hints(anthropic + step)
+    assert h["text.max_output_tokens"] == "32000" and h["text.tasks.rank.max_output_tokens"] == "8000"
+    assert h["text.tasks.radio_script.max_output_tokens"] == "32000"
+    h = hints(openrouter + "max_output_tokens = 12000\n")
+    assert h["text.max_output_tokens"] == "8000" and h["text.tasks.rank.max_output_tokens"] == "12000"
+    finder = '[source_finder]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    assert hints(openrouter + finder)["source_finder.max_output_tokens"] == "32000"

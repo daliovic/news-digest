@@ -133,9 +133,10 @@ def test_window_in_days(tmp_path):
 def test_task_override_merges_with_text(tmp_path):
     cfg = load_config_file(EXAMPLE)
     radio = cfg.text_for("radio_script")
-    assert radio.max_output_tokens == 16000 and radio.model is None  # the [text] model, not set yet
+    assert radio.max_output_tokens == 32000 and radio.model is None  # the [text] model, not set yet
     assert radio.method == "openai_compat" and radio.timeout_s == 600
     assert cfg.text_for("rank") is cfg.text
+    assert cfg.text.max_output_tokens == 8000 and not cfg.text.max_output_set  # the example does not write it
     with pytest.raises(ValueError):
         cfg.text_for("nope")
 

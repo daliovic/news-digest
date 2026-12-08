@@ -29,7 +29,9 @@ All notable changes to this project are listed here. The format follows
 - `max_output_tokens` defaults to 32000 for `anthropic_compat` (8000 stays the default of the other methods),
   because Claude's hidden thinking counts against it and a radio script needs about 32000. A value written in the
   config always wins; a step inherits a written `[text]` value, and otherwise takes its own method's default. The
-  Anthropic presets of Settings write 32000.
+  Anthropic presets of Settings write 32000, and the "Default:" hints of Settings show the limit that applies. The
+  example config no longer writes 8000 in `[text]` (so a new install that picks Anthropic gets 32000), and its
+  `[text.tasks.radio_script]` limit is now 32000.
 - An Anthropic API example in `examples/config.example.toml`: rank on `claude-opus-5-5`, radio script on
   `claude-sonnet-5-5`, with their prices, and a note on the cheaper Haiku 5.5 rank.
 - Optional reasoning effort per text step: `reasoning = "none" | "minimal" | "low" | "medium" | "high"` in `[text]` or

@@ -44,6 +44,7 @@ from news_digest.config import (
     SourceFinderConfig,
     TextConfig,
     TtsConfig,
+    default_max_output_tokens,
     parse_config,
 )
 
@@ -280,6 +281,20 @@ TTS_FIELDS = (
     ),
 )
 
+
+def _writing_defaults(cfg: Config) -> TextConfig:
+    """What an empty Writing field means: the TextConfig default, and the output limit of the saved method."""
+    return replace(TextConfig(), max_output_tokens=default_max_output_tokens(cfg.text.method))
+
+
+def _step_defaults(cfg: Config, task: str) -> TextConfig:
+    """What an empty step field means: the Writing value, but an output limit that Writing did not write is the
+    default of the step's own method (an Anthropic step under OpenRouter gets 32000)."""
+    if cfg.text.max_output_set:
+        return cfg.text
+    return replace(cfg.text, max_output_tokens=default_max_output_tokens(cfg.text_for(task).method))
+
+
 STEP_NAMES = {
     "search_plan": "Plan the web searches",
     "rank": "Rank the stories",
@@ -287,7 +302,7 @@ STEP_NAMES = {
     "radio_script": "Write the radio script",
 }
 TEXT_SECTIONS = (
-    Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
+    Section("text", "Writing", _text_fields(top=True), defaults=_writing_defaults, test="text"),
     Section(
         "text.prices",
         "Prices for cost estimates",
@@ -299,7 +314,7 @@ TEXT_SECTIONS = (
             f"text.tasks.{task}",
             f"{STEP_NAMES[task]} (one step)",
             _text_fields(top=False),
-            defaults=lambda cfg: cfg.text,
+            defaults=lambda cfg, task=task: _step_defaults(cfg, task),
             note="Empty fields use the Writing settings above.",
             empty_label="Same as Writing",
         )
@@ -343,8 +358,11 @@ class _FinderDefaults:
 
     def __init__(self, cfg: Config):
         self._finder = SourceFinderConfig()
+        self._method = cfg.source_finder.text.method
 
     def __getattr__(self, name: str) -> Any:
+        if name == "max_output_tokens":  # the finder never inherits [text]: its own method's default
+            return default_max_output_tokens(self._method)
         if hasattr(self._finder, name):
             return getattr(self._finder, name)
         return getattr(self._finder.text, name)

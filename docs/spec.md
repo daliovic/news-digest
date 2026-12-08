@@ -140,8 +140,8 @@ token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reason
 #                                    # Gemini 3 and some OpenAI models refuse none: use minimal or low there
 timeout_s = 600
 max_input_tokens = 100000
-max_output_tokens = 8000             # default 8000, 32000 for anthropic_compat; reasoning and the hidden Claude
-                                     # thinking count as output, so leave room (anthropic_compat: 32000 for a script)
+# max_output_tokens = 8000           # absent: 8000, or 32000 for anthropic_compat (Anthropic-compatible APIs require
+#                                    # it, and reasoning and the hidden Claude thinking count as output)
 # [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
 # checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
 # input = 0.00                       # copy the real prices of your model here; the app never guesses them
@@ -157,8 +157,8 @@ max_output_tokens = 8000             # default 8000, 32000 for anthropic_compat;
 
 [text.tasks.radio_script]            # optional per-task override (any [text] key)
 # model = "provider/model-id"        # a stronger model for the script, if you want one
-max_output_tokens = 16000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens; on
-                                     # anthropic_compat write 32000 here (the hidden thinking counts as output)
+max_output_tokens = 32000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens, and the
+                                     # hidden Claude thinking counts as output; a limit costs nothing unless used
 
 [radio]                              # optional; needs a TTS key (see docs/radio.md)
 enabled = false
