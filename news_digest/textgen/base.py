@@ -185,6 +185,9 @@ class OutputCut(InvalidOutput):
             f"max_output_tokens in [text] or [text.tasks.{task}]; a reasoning model also spends output tokens on "
             "its reasoning"
         )
+        shown = "; ".join(errors[:2]) + (f" (and {len(errors) - 2} more)" if len(errors) > 2 else "")
+        if shown:
+            message += f". Errors: {shown}"
         super().__init__(task, errors, raw_paths, usage, message)
 
 
@@ -352,9 +355,6 @@ def generate(
                 for w in warnings:
                     on_event({"type": "warning", "task": spec.name, "message": w})
                 return TextResult(data, usage, attempt, raw_path, tuple(raw_paths), tuple(answered), tuple(warnings))
-            if response.cut:
-                raise OutputCut(spec.name, attempt, cfg.max_output_tokens, errors, raw_paths, usage)
-            previous = data
             on_event(
                 {
                     "type": "warning",
@@ -363,6 +363,9 @@ def generate(
                     "errors": errors[:MAX_ERRORS_SHOWN],
                 }
             )
+            if response.cut:
+                raise OutputCut(spec.name, attempt, cfg.max_output_tokens, errors, raw_paths, usage)
+            previous = data
         raise InvalidOutput(spec.name, errors, raw_paths, usage)
     except TextGenError as e:
         if not isinstance(e, InvalidOutput):  # InvalidOutput already carries the usage of both attempts

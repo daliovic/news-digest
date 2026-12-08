@@ -303,16 +303,18 @@ def _check_sections(sections: list, ctx: RunContext, story_refs: Mapping[str, st
     return errors
 
 
-def dropped_sections(previous: Any, data: Mapping[str, Any]) -> list[str]:
+def dropped_sections(previous: Any, data: Mapping[str, Any], ctx: RunContext) -> list[str]:
     """Warnings for the sections that a digest answer accepted on the retry left out (or left empty), while the
     rejected answer before it had them with items.
 
     Not a rule: the prompt allows a missing or empty section (a quiet day, nothing very big for `also`), so a
     digest without a section is valid. But a retry that fixes errors in a section by dropping it would lose
     content without a word, so the run log and digest.json say it. `previous` may be any parsed JSON (it failed
-    the checks), so it is read with care.
+    the checks), so it is read with care. A section of `previous` whose id is not a section id (an area of `ctx`,
+    `forums` or `also`) is not counted: the retry had to rename or drop it.
     """
-    before = _filled_section_ids(previous)
+    allowed = (*ctx.area_ids, FORUMS, ALSO)
+    before = [sid for sid in _filled_section_ids(previous) if sid in allowed]
     after = set(_filled_section_ids(data))
     missing = [sid for sid in before if sid not in after]
     if not missing:

@@ -410,9 +410,25 @@ def test_valid_cut_answer_is_kept(cfg):
 
 def test_cut_answer_that_breaks_an_app_rule_is_not_retried(cfg):
     fake = FakeText({"shortlist": [cut_answer('{"n": 0}')]})
+    events = []
     with pytest.raises(base.OutputCut) as info:
-        run(fake, cfg)
+        run(fake, cfg, events=events)
     assert info.value.errors == ["n: must be more than 0"]
+    assert str(info.value).endswith(". Errors: n: must be more than 0")
+    warnings = [e for e in events if e["type"] == "warning"]
+    assert warnings == [
+        {
+            "type": "warning",
+            "task": "shortlist",
+            "message": "shortlist: attempt 1 gave invalid output (1 errors)",
+            "errors": ["n: must be more than 0"],
+        }
+    ]
+
+
+def test_cut_error_shows_the_first_two_errors():
+    err = base.OutputCut("digest", 1, 100, ["e1", "e2", "e3", "e4"], [], Usage())
+    assert str(err).endswith(". Errors: e1; e2 (and 2 more)")
 
 
 # --- missing keys that allow null (structured = "none") ---------------------------------------------------

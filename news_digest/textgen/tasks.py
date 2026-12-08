@@ -285,7 +285,7 @@ DIGEST = Task(
     system=lambda inputs: system_prompt("digest", inputs),
     user=lambda inputs: user_input(inputs, with_articles=True),
     check=lambda data, inputs: check_digest(data, inputs["context"]),
-    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data),
+    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
 )
 
 # Stage B of the two-stage digest: the digest task over the notes of stage A. Its name is `digest`, so it uses
@@ -296,7 +296,7 @@ DIGEST_TWO_STAGE = Task(
     system=lambda inputs: system_prompt("digest", inputs, articles="notes"),
     user=lambda inputs: user_input(inputs, with_articles=True, notes=True),
     check=lambda data, inputs: check_digest(data, inputs["context"]),
-    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data),
+    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
 )
 
 UNDERSTAND = Task(
