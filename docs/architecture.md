@@ -703,7 +703,7 @@ Docker image ([docs/docker.md](docker.md)):
   `[text]` with these methods in the image and warns for `[source_finder]`.
 - Login mode is used in every container setup, also behind a Tailscale sidecar: the identity header rule of
   `remote_access = "tailscale"` needs `tailscaled` on the same machine, which is the uv install.
-- CI (`.github/workflows/docker.yml`): every pull request builds the image (linux/amd64, not pushed) and runs
+- CI (`.github/workflows/docker.yml`): every pull request that is not a draft builds the image (linux/amd64, not pushed) and runs
   `scripts/docker-smoke.sh` (first start, `/healthz`, the login page, `user add`, `doctor` must not crash, data
   kept over a new container). A `v<version>` tag that matches `__version__` (PEP 440) pushes
   `ghcr.io/<owner>/news-digest:<version>` for linux/amd64 and linux/arm64 (QEMU), and `:latest` only for a final
