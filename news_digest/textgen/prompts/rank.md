@@ -25,7 +25,9 @@ The decision areas, in priority order:
   (the area of its main source, or null when the source has none; it is only a hint), the main `source` and
   `sources` (how many outlets carry the story).
   `shown`, when present, is the headline of a close story from an earlier digest: keep the story only when it
-  adds something new to that headline (a follow-up, a fix, a decision, a new number), else leave it out.
+  adds something new to that headline (a follow-up, a fix, a decision, a new number), else leave it out. The app
+  sets `shown` from shared words, so it can be wrong: if the story is a different event than the `shown`
+  headline, ignore `shown` and judge the story as usual.
 - `feedback` lines: the reader's muted topics and the stories they liked or disliked.
 
 ## How to judge every story

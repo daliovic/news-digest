@@ -8,7 +8,10 @@ area sections and the stories to read. `pipeline.digest` runs the flow; this mod
   cluster order. Over `keep_max` stories, the best `keep_max` are kept (a warning, not a retry: the answer is
   valid, only longer than asked).
 - Merging: every kept id and the ids of its `same_as` list are one story, and lists that share an id join (a
-  `same_as` id that the model also kept on its own, or put in two lists, is not an error). The story takes the
+  `same_as` id that the model also kept on its own, or put in two lists, is not an error). `same_as` is
+  untrusted, so `same_as_links` ignores, with a warning: unknown ids (no retry for them), ids past the first
+  MAX_SAME_AS of a list, and ids whose cluster shares no title word or number with the kept one; a story never
+  joins more than MAX_MERGED clusters. The story takes the
   headline, note, area and score of its best entry (highest score, then the first in the answer) and its
   cluster; the refs, titles, sources and URLs of the other clusters are added (`cluster.merge_clusters`).
 - `build_sections`: one section per configured area with stories, in config order, each with the best `per_area`
@@ -28,8 +31,10 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from news_digest.config import Area
-from news_digest.pipeline.cluster import Cluster, merge_clusters
+from news_digest.pipeline.cluster import Cluster, merge_clusters, title_words
 
+MAX_SAME_AS = 4  # ids used from one `same_as` list
+MAX_MERGED = 5  # clusters in one merged story
 SLUG_CHARS = 60
 SLUG_MIN_CHARS = 12  # a shorter slug gets the title hash, as does one that keeps under half of the title's letters
 NOT_SLUG = re.compile(r"[^a-z0-9]+")
@@ -65,9 +70,11 @@ def rank_lines(clusters: Sequence[Cluster], budget: int, cost: Callable[[list[di
 
 def ranked_stories(
     answer: Sequence[Mapping], clusters: Mapping[str, Cluster], keep_max: int
-) -> tuple[list[Ranked], str | None]:
-    """(stories best first, warning or None). The answer passed `check_rank`, so every id is known and a kept id
-    is not repeated."""
+) -> tuple[list[Ranked], list[str]]:
+    """(stories best first, warnings). The answer passed `check_rank`, so every kept id is known and not repeated.
+    The `same_as` ids are checked here (`same_as_links`): the ones that cannot be used are ignored, with a warning,
+    never a retry."""
+    links, warnings = same_as_links(answer, clusters)
     parent: dict[str, str] = {}
 
     def find(cid: str) -> str:
@@ -75,11 +82,16 @@ def ranked_stories(
             cid = parent[cid]
         return cid
 
-    for e in answer:
-        for other in e["same_as"]:
-            a, b = find(str(e["id"])), find(str(other))
-            if a != b:
-                parent[b] = a
+    size: dict[str, int] = {}
+    for main, other in links:
+        a, b = find(main), find(other)
+        if a == b:
+            continue
+        if size.get(a, 1) + size.get(b, 1) > MAX_MERGED:
+            warnings.append(f"rank: {other} not merged into {main}: a story joins at most {MAX_MERGED} lines")
+            continue
+        parent[b] = a
+        size[a] = size.get(a, 1) + size.get(b, 1)
     best: dict[str, tuple[int, Mapping]] = {}  # group root -> (answer position, entry)
     for n, e in enumerate(answer):
         root = find(str(e["id"]))
@@ -95,21 +107,44 @@ def ranked_stories(
         main = str(e["id"])
         others = sorted((c for c in members[root] if c != main), key=_num)
         cluster = merge_clusters(clusters[main], [clusters[c] for c in others]) if others else clusters[main]
-        out.append(
-            Ranked(
-                cluster,
-                int(e["score"]),
-                str(e["area"]),
-                str(e["note"]).strip(),
-                str(e["headline"]).strip(),
-                tuple(others),
-            )
-        )
+        headline, note = str(e["headline"]).strip(), str(e["note"]).strip()
+        out.append(Ranked(cluster, int(e["score"]), str(e["area"]), note, headline, tuple(others)))
     out.sort(key=_order)
-    if len(out) <= keep_max:
-        return out, None
-    warning = f"rank: the model kept {len(out)} stories, more than the {keep_max} asked; the best {keep_max} are used"
-    return out[:keep_max], warning
+    if len(out) > keep_max:
+        warnings.append(
+            f"rank: the model kept {len(out)} stories, more than the {keep_max} asked; the best {keep_max} are used"
+        )
+        out = out[:keep_max]
+    return out, warnings
+
+
+def same_as_links(
+    answer: Sequence[Mapping], clusters: Mapping[str, Cluster]
+) -> tuple[list[tuple[str, str]], list[str]]:
+    """The (kept id, other id) pairs of the `same_as` lists that may be merged, and a warning for each id that is
+    ignored: an unknown id, the entry's own id, ids past the first MAX_SAME_AS of a list, and an id whose cluster
+    shares no title word or number with the kept one (titles are untrusted: one title, or a weak model, must not
+    pull unrelated stories into one)."""
+    pairs: list[tuple[str, str]] = []
+    warnings: list[str] = []
+    for e in answer:
+        main = str(e["id"])
+        others = [str(o) for o in e["same_as"] if str(o) != main]
+        if len(others) > MAX_SAME_AS:
+            warnings.append(f"rank: {main} lists {len(others)} ids in same_as; only the first {MAX_SAME_AS} are used")
+            others = others[:MAX_SAME_AS]
+        for other in others:
+            if other not in clusters:
+                warnings.append(f"rank: unknown id {other} in the same_as of {main} ignored")
+            elif not _words(clusters[main]) & _words(clusters[other]):
+                warnings.append(f"rank: {other} not merged into {main}: their titles share no word")
+            else:
+                pairs.append((main, other))
+    return pairs, warnings
+
+
+def _words(cluster: Cluster) -> frozenset[str]:
+    return frozenset().union(*(title_words(t) for t in cluster.titles or [cluster.title]))
 
 
 def build_sections(ranked: Sequence[Ranked], areas: Sequence[Area], per_area: int) -> list[dict]:

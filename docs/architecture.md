@@ -285,12 +285,13 @@ models, each retry repeating about 30k tokens.
    model input in v2.
 2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
    (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
-   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a one digit number kept ("Nano
-   Banana 3"), a final Latin "s" folded on words of 4 letters or more ("claims" and "claim"), at least 3 shared
+   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
+   point ("5,6" and "5.6" both give "5.6"), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on words of 4 letters or more ("claims" and "claim"), at least 3 shared
    words; a title of at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS
    update" stay two stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and
    "central bank lowers key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in
-   the longer one or a Jaccard index of 0.5; titles whose numbers differ ("9.1", "9.2") never match. An item
+   the longer one or a Jaccard index of 0.5; titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never
+   match (a whole number matches a decimal with the same whole part: "31" and "31,1 milliards"). An item
    joins a cluster by title only when it is close to an item of the cluster and to its first item, so titles do
    not chain. This first pass is strict on purpose: outlets word one story very differently (the live test of
    2026-12-08 found the Nvidia export story in 5 clusters), so the rank step merges the repeats it sees (step 3).
@@ -302,9 +303,11 @@ models, each retry repeating about 30k tokens.
    the money section gave wrong hints when any item's section counted) and the newest time.
    Then the stories shown in the last `history_runs` runs (`history.shown_stories`: every story and item of
    those runs, both flows, with the URLs of their refs, the headline shown and the source titles of their refs)
-   are used. A cluster is dropped when it shares a URL with one, or when one of its item titles has the same
-   words as a shown source title (the same article from another link). A kept cluster whose item titles are near
-   a shown story's source titles or headline (at least 3 shared words that are at least half of the shorter
+   are used. A cluster is dropped when it shares a URL with one, or when each of its item titles has the same
+   words as a shown source title of at least 5 words (the same article from another link). A short or recurring
+   title ("Coupure d'eau à Tunis") can be a new event, and a cluster with another title can carry a follow-up:
+   those are only marked. A kept cluster whose item titles are near
+   a shown story's source titles or headline (the same words, or at least 3 shared words that are at least half of the shorter
    title, numbers not different: looser than the clustering rule, since a mark drops nothing) gets
    `"shown": "<that earlier headline>"` in its rank line, so the rank step can keep a follow-up and leave out a
    repeat. Matching on source titles finds repeats when the digest showed a headline in another language (an
@@ -319,10 +322,12 @@ models, each retry repeating about 30k tokens.
    that are not for the reader are left out. `headline` is written in the configured language (at most 100
    characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
    headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
-   the simplest shape for small models. Rules (`check_rank`): known ids (kept and `same_as`), no kept id twice,
-   a configured area, a headline and a note with the usual text rules (note cap 200 characters, the prompt asks
-   for 160). A `same_as` id that is also kept, or in two lists, is not an error: the app merges them all
-   (`flow_v2.ranked_stories`): lists that share an id join, the story takes the headline, note, area and score of
+   the simplest shape for small models. Rules (`check_rank`): known kept ids, no kept id twice, a configured
+   area, a headline and a note with the usual text rules (note cap 200 characters, the prompt asks for 160).
+   `same_as` is never an error, so it never costs a retry, and it is untrusted (a title can try to pull other
+   stories in): `flow_v2.same_as_links` ignores, with a warning, unknown ids, ids past the first 4 of a list and
+   ids whose cluster shares no title word or number with the kept one, and a story joins at most 5 clusters. A
+   `same_as` id that is also kept, or in two lists, is merged (`flow_v2.ranked_stories`): lists that share an id join, the story takes the headline, note, area and score of
    its best entry (highest score, then the first) and its cluster, and the refs, titles, sources and URLs of the
    other clusters are added (`cluster.merge_clusters`). More stories than `per_area` times the number of areas
    is not an error: the best are kept with a warning. The input is small, so the one retry with the error list

@@ -20,8 +20,8 @@ Rules for `digest`:
 A digest answer accepted on the retry that has no items in a section the rejected answer had with items is
 not an error (the prompt allows a missing or empty section), but `dropped_sections` gives a warning for it.
 
-Rules for `rank` (the v2 flow): known cluster ids (also in `same_as`), no kept id twice, a configured area, and
-a headline and a one-line note with the same text rules (`check_rank`).
+Rules for `rank` (the v2 flow): known cluster ids, no kept id twice, a configured area, and a headline and a
+one-line note with the same text rules (`check_rank`). `same_as` is checked in `flow_v2.ranked_stories`.
 
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
@@ -305,8 +305,8 @@ def _filled_section_ids(data: Any) -> list[str]:
 def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: Iterable[str]) -> list[str]:
     """App rules for the `rank` answer: known cluster ids (kept and `same_as`), no kept id twice, a configured area,
     and a headline and a note with the text rules. The score range is in the schema. More entries than asked are
-    not an error: the flow keeps the best. A `same_as` id that is also kept, or in two lists, is not an error
-    either: the flow merges all of them into one story (`flow_v2.ranked_stories`)."""
+    not an error: the flow keeps the best. `same_as` is never an error (a retry would cost a whole rank call):
+    `flow_v2.ranked_stories` ignores the ids it cannot use, with a warning, and merges the others."""
     errors: list[str] = []
     known, areas = set(cluster_ids), list(area_ids)
     seen: set[str] = set()
@@ -318,9 +318,6 @@ def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: It
         elif cid in seen:
             errors.append(f"{p}.id: id {_q(cid)} is repeated")
         seen.add(cid)
-        for other in entry["same_as"]:
-            if other not in known:
-                errors.append(f"{p}.same_as: unknown id {_q(other)} (use only the ids of the cluster lines)")
         if entry["area"] not in areas:
             errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
         errors += text_errors(f"{p}.headline", "rank_headline", entry["headline"])

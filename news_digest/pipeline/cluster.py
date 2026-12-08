@@ -6,17 +6,20 @@ No model and no embeddings: two items are the same story when
    post that links an article joins the feed item of that article; an item without a URL never matches by URL),
    or
 2. their titles are close (`similar`): after `title_words` (lowercase words, punctuation and a small list of
-   English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1" or
-   "CVE-2026-1234" is one word, and a one digit number such as the "3" of "Nano Banana 3" is kept; a word of at
-   least PLURAL_MIN letters that ends in a Latin "s" (not "ss") loses it, so "claims" and "claim" or "réserves"
-   and "réserve" match), they share at least MIN_SHARED words, and
+   English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1", "5,6" (made
+   "5.6", so a French decimal comma never gives two one digit words) or "CVE-2026-1234" is one word, and a one
+   digit number such as the "3" of "Nano Banana 3" is kept; a word of at least PLURAL_MIN letters that ends in a
+   Latin "s" (not "ss") loses it, so "claims" and "claim" or "réserves" and "réserve" match), they share at
+   least MIN_SHARED words, and
    - when the shorter title has at most SHORT_TITLE_EXACT words, all its words are in the longer one ("Apple
      releases iOS update" and "Apple releases macOS update" are two stories);
    - when it has at most SHORT_TITLE words, all of them but one are ("Tunisia central bank cuts key rate to 7%"
      and "Tunisia's central bank lowers key interest rate to 7%" are one story; two same-day headlines on one
      decision, such as "raises" and "keeps" the rate, are one event too);
    - else at least OVERLAP of the shorter title is in the longer one, or the Jaccard index is at least JACCARD.
-   When both titles have numbers and share none ("version 9.1" and "version 9.2"), they are different stories.
+   When both titles have numbers and none match ("version 9.1" and "version 9.2", "5,6 %" and "6,5 %"), they are
+   different stories. A whole number matches a decimal with the same whole part ("31 milliards" and "31,1
+   milliards").
 
 An item joins a cluster by URL, or by title when its title is close both to an item of the cluster and to the
 cluster's first item, so a chain of titles that each look like the next one does not become one story.
@@ -35,11 +38,13 @@ article, not other outlets.
 `drop_shown` uses the stories shown in the last runs (`ShownStory`, from `history.shown_stories`), with the source
 titles of their items (any language) next to the headline the digest showed (often in another language):
 
-- a cluster is dropped when one of its URLs was shown, or when one of its item titles has the same words
-  (`title_words`) as a source title of a shown story (the same article again, from another link);
-- a kept cluster whose item titles are near a shown story's source titles or headline gets that earlier
-  headline in `shown` (the story that shares the most words): it may be a follow-up, so the rank step decides,
-  and its line says `"shown": "<earlier headline>"` so the model can see what is new. "Near" (`near_shown`) is
+- a cluster is dropped when one of its URLs was shown, or when each of its item titles has the same words
+  (`title_words`) as a source title of a shown story and those titles have at least DROP_MIN_WORDS words (the
+  same article again, from another link). A short title ("Coupure d'eau à Tunis") or a cluster with another,
+  new title is only marked `shown` (below): a recurring title can be a new event, so the rank step decides;
+- a kept cluster whose item titles are the same as, or near, a shown story's source titles or headline gets that
+  earlier headline in `shown` (the story that shares the most words): it may be a follow-up, so the rank step
+  decides, and its line says `"shown": "<earlier headline>"` so the model can see what is new. "Near" (`near_shown`) is
   looser than rule 2, because a mark drops nothing: at least MIN_SHARED shared words that are at least
   SHOWN_OVERLAP of the shorter title, with the number rule of rule 2. Two outlets rarely word one story the same
   way ("Devises : 86 jours d'importation en réserve" and "Réserves en devises : la Tunisie passe sous le seuil
@@ -61,7 +66,11 @@ JACCARD = 0.5  # shared words / all words of both titles (longer titles)
 OVERLAP = 0.8  # shared words / words of the shorter title (longer titles)
 SHOWN_OVERLAP = 0.5  # `near_shown`: shared words / words of the shorter title
 PLURAL_MIN = 4  # a Latin word of at least this many letters loses a final "s" (not "ss")
-WORD = re.compile(r"\w+(?:[.\-]\w+)*", re.UNICODE)  # "9.1", "cve-2026-1234" and "e-mail" stay one word
+# A number with a decimal point or comma is one word first ("5,6" and "5.6" both give "5.6"), then "9.1",
+# "cve-2026-1234" and "e-mail" stay one word.
+WORD = re.compile(r"\d+(?:[.,]\d+)+|\w+(?:[.\-]\w+)*", re.UNICODE)
+DECIMAL = re.compile(r"\d+(?:[.,]\d+)+")
+DROP_MIN_WORDS = 5  # a title repeat drops a story only when the title has at least this many words (else: mark)
 NOT_NAME = re.compile(r"[^a-z0-9]+")
 # Words that say nothing about the story: English, French and Arabic (the languages of the example sources), and
 # the prefixes of Hacker News posts ("Show HN:", "Ask HN:", "Launch HN:").
@@ -111,7 +120,15 @@ def title_words(title: str) -> frozenset[str]:
     """The words of a title that can tell two stories apart: lowercase (NFKC), no stop words, no one letter word
     (a one digit number stays), a final "s" off a long Latin word."""
     text = unicodedata.normalize("NFKC", title).casefold()
-    return frozenset(_singular(w) for w in WORD.findall(text) if (len(w) > 1 or w.isdigit()) and w not in STOP_WORDS)
+    return frozenset(
+        _number(w) if DECIMAL.fullmatch(w) else _singular(w)
+        for w in WORD.findall(text)
+        if (len(w) > 1 or w.isdigit()) and w not in STOP_WORDS
+    )
+
+
+def _number(word: str) -> str:
+    return word.replace(",", ".")
 
 
 def _singular(word: str) -> str:
@@ -125,8 +142,7 @@ def similar(a: frozenset[str], b: frozenset[str]) -> bool:
     shared = len(a & b)
     if shared < MIN_SHARED:
         return False
-    numbers_a, numbers_b = {w for w in a if _has_digit(w)}, {w for w in b if _has_digit(w)}
-    if numbers_a and numbers_b and not numbers_a & numbers_b:
+    if _numbers_differ(a, b):
         return False
     shorter = min(len(a), len(b))
     if shorter <= SHORT_TITLE_EXACT:
@@ -136,13 +152,28 @@ def similar(a: frozenset[str], b: frozenset[str]) -> bool:
     return shared / shorter >= OVERLAP or shared / len(a | b) >= JACCARD
 
 
+def _numbers_differ(a: frozenset[str], b: frozenset[str]) -> bool:
+    """Both titles have numbers and none of them match. A whole number matches itself and a decimal with the same
+    whole part ("31" and "31.1 milliards"), but two decimals match only when equal ("9.1" and "9.2" differ)."""
+    numbers_a, numbers_b = {w for w in a if _has_digit(w)}, {w for w in b if _has_digit(w)}
+    if not numbers_a or not numbers_b:
+        return False
+    return not any(_same_number(x, y) for x in numbers_a for y in numbers_b)
+
+
+def _same_number(x: str, y: str) -> bool:
+    if x == y:
+        return True
+    whole = (x, y) if x.isdigit() else (y, x)
+    return whole[0].isdigit() and DECIMAL.fullmatch(whole[1]) is not None and whole[1].split(".")[0] == whole[0]
+
+
 def near_shown(a: frozenset[str], b: frozenset[str]) -> bool:
     """A title near a shown title (module docstring, `drop_shown`): looser than `similar`, only to mark."""
     shared = len(a & b)
     if shared < MIN_SHARED:
         return False
-    numbers_a, numbers_b = {w for w in a if _has_digit(w)}, {w for w in b if _has_digit(w)}
-    if numbers_a and numbers_b and not numbers_a & numbers_b:
+    if _numbers_differ(a, b):
         return False
     return shared / min(len(a), len(b)) >= SHOWN_OVERLAP
 
@@ -189,17 +220,17 @@ def drop_shown(clusters: Sequence[Cluster], shown: Sequence[ShownStory]) -> tupl
     """(kept, dropped), by the rules of the module docstring. `shown` is newest run first, so on a tie the newest
     earlier story names the follow-up."""
     urls = {u for s in shown for u in s.urls}
-    same = {title_words(t) for s in shown for t in s.titles} - {frozenset()}
+    same = {w for s in shown for t in s.titles if len(w := title_words(t)) >= DROP_MIN_WORDS}
     earlier = [(s.headline, [title_words(t) for t in (*s.titles, s.headline) if t]) for s in shown]
     kept, dropped = [], []
     for c in clusters:
-        words = [title_words(t) for t in c.titles or [c.title]]
-        if any(u in urls for u in c.urls) or any(w in same for w in words):
+        words = [w for w in (title_words(t) for t in c.titles or [c.title]) if w]
+        if any(u in urls for u in c.urls) or (words and all(w in same for w in words)):
             dropped.append(c)
             continue
         best, best_shared = "", 0
         for headline, shown_words in earlier:
-            shared = max((len(w & h) for w in words for h in shown_words if near_shown(w, h)), default=0)
+            shared = max((len(w & h) for w in words for h in shown_words if w == h or near_shown(w, h)), default=0)
             if shared > best_shared:
                 best, best_shared = headline, shared
         c.shown = best

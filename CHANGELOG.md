@@ -42,14 +42,18 @@ All notable changes to this project are listed here. The format follows
   headlines before) and a note on why it matters to the reader, which must not repeat the headline. The page
   shows the headline; the source title is the link's tooltip. Items in `digest.json` get `title` and `sources`.
 - The rank step merges repeats: each kept story has a `same_as` list of the other cluster lines of the same
-  story, and the app joins their links and sources. The code clustering stays the first pass, a bit looser: a one
-  digit number counts as a word ("Nano Banana 3") and a final "s" is folded ("claims", "claim").
+  story, and the app joins their links and sources. The list is untrusted: unknown ids (no retry), ids past the
+  first 4 and ids whose story shares no title word with the kept one are ignored with a warning, and a story
+  joins at most 5 lines. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
+  digit number counts as a word ("Nano Banana 3"), a decimal is one number ("5,6" is "5.6") and a final "s" is
+  folded ("claims", "claim").
 - The rank prompt asks for `per_area` stories in every area when there are enough relevant ones, and never an
   empty area when a clearly relevant story exists. It also says when a score of 5 fits.
-- History: the app keeps the source titles of the stories shown in the last runs. A story whose item has the same
-  title words as a shown source title is left out, and one that is near a shown story (in its source titles,
-  not only in the headline the digest showed) is marked `shown`, so a repeat in another language or from another
-  link no longer comes back unless the rank step says it adds something.
+- History: the app keeps the source titles of the stories shown in the last runs. A story whose titles all have
+  the same words as a shown source title of 5 words or more is left out. A short or recurring title, or a story
+  near a shown one (in its source titles, not only in the headline the digest showed), is marked `shown`, so a
+  repeat in another language or from another link no longer comes back unless the rank step says it adds
+  something. The prompt tells the model to ignore a `shown` mark that is about a different event.
 - The area hint of a story comes from the section of its title item only (a Reuters item from a Google News feed
   in the money section made politics stories "money"). The sources count counts each outlet once (spelling
   variants, and Google News feed names from `also_in`, no longer count).

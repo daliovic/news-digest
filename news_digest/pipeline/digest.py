@@ -332,11 +332,12 @@ class _Run:
         if lines:
             inputs = rank_inputs(cfg, profile, feedback, lines)
             result = self._generate(RANK, inputs, rank_cfg)
-            ranked, warning = flow_v2.ranked_stories(result.data["keep"], by_id, keep_max)
-            self._warn([warning] if warning else [])
-            merged = sum(len(r.merged) for r in ranked)
-            if merged:
-                self.on_event({"type": "detail", "detail": f"rank: {merged} repeated stories merged into others"})
+            ranked, warnings = flow_v2.ranked_stories(result.data["keep"], by_id, keep_max)
+            self._warn(warnings)
+            merges = [f"{r.cluster.id} <- {', '.join(r.merged)}" for r in ranked if r.merged]
+            if merges:
+                detail = f"rank: {sum(len(r.merged) for r in ranked)} repeated stories merged ({'; '.join(merges)})"
+                self.on_event({"type": "detail", "detail": detail})
         sections = flow_v2.build_sections(ranked, cfg.digest.areas, cfg.digest.per_area)
         top = flow_v2.top_stories(ranked, sections, cfg.digest.read_top)
 

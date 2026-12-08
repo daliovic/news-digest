@@ -13,7 +13,15 @@ import pytest
 from news_digest.config import ConfigError, parse_config
 from news_digest.jobs import event_text, stage_states
 from news_digest.pipeline import flow_v2
-from news_digest.pipeline.cluster import ShownStory, cluster_items, drop_shown, merge_clusters, similar, title_words
+from news_digest.pipeline.cluster import (
+    ShownStory,
+    cluster_items,
+    drop_shown,
+    merge_clusters,
+    near_shown,
+    similar,
+    title_words,
+)
 from news_digest.pipeline.digest import rank_inputs, run_digest
 from news_digest.pipeline.history import shown_stories
 from news_digest.pipeline.validate import check_rank
@@ -347,8 +355,8 @@ def test_sections_keep_the_best_per_area_in_config_order():
         {"id": "c5", "same_as": [], "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
         {"id": "c12", "same_as": [], "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
     ]
-    ranked, warning = ranked_for(answer)
-    assert warning is None
+    ranked, warnings = ranked_for(answer)
+    assert warnings == []
     assert [r.cluster.id for r in ranked] == ["c2", "c3", "c1", "c12", "c4", "c5"]
     sections = flow_v2.build_sections(ranked, example_config().digest.areas, per_area=2)
     assert [s["id"] for s in sections] == ["money", "security", "work"]  # life has no story: left out
@@ -374,8 +382,8 @@ def test_more_stories_than_asked_keeps_the_best_with_a_warning():
         {"id": f"c{n}", "same_as": [], "headline": "Headline.", "score": 1 + n % 5, "area": "work", "note": "N."}
         for n in range(1, 8)
     ]
-    ranked, warning = ranked_for(answer, keep_max=3)
-    assert [r.score for r in ranked] == [5, 4, 3] and "more than the 3 asked" in warning
+    ranked, warnings = ranked_for(answer, keep_max=3)
+    assert [r.score for r in ranked] == [5, 4, 3] and "more than the 3 asked" in warnings[0]
 
 
 def test_rank_lines_fit_the_budget_dropping_the_least_covered_first():
@@ -698,8 +706,8 @@ def test_rank_merges_the_same_story_listed_in_same_as():
         # a lower-scored repeat kept on its own and joined to c2 through its own list: one story, c2's entry wins
         entry("c3", 4, "security", headline="Second wording", same_as=["c1", "c3"]),
     ]
-    ranked, warning = flow_v2.ranked_stories(answer, clusters, 24)
-    assert warning is None and [r.cluster.id for r in ranked] == ["c2", "c4"]
+    ranked, warnings = flow_v2.ranked_stories(answer, clusters, 24)
+    assert warnings == [] and [r.cluster.id for r in ranked] == ["c2", "c4"]
     exchange = ranked[0]
     assert exchange.headline == "Exchange flaw under attack" and exchange.merged == ("c1", "c3")
     assert exchange.cluster.refs == ["2", "1", "3"] and exchange.cluster.sources == ["HN", "BC", "THN"]
@@ -710,15 +718,63 @@ def test_rank_merges_the_same_story_listed_in_same_as():
     assert section["items"][0]["refs"] == ["2", "1", "3"] and section["items"][0]["sources"] == ["HN", "BC", "THN"]
 
 
-def test_same_as_ids_must_be_known_but_overlaps_are_not_errors():
-    inputs = rank_task_inputs()
-    ids = [line["id"] for line in inputs["clusters"]]
-    errors = check_rank({"keep": [entry("c2", same_as=["c99"])]}, ids, AREAS)
-    assert any("keep[0].same_as: unknown id" in e for e in errors)
-    overlap = {"keep": [entry("c2", same_as=["c3"]), entry("c3"), entry("c4", same_as=["c3", "c4"])]}
-    assert check_rank(overlap, ids, AREAS) == []
-    ranked, _ = ranked_for(overlap["keep"])
-    assert [(r.cluster.id, r.merged) for r in ranked] == [("c2", ("c3", "c4"))]
+def nvidia_clusters():
+    titles = [
+        "US alleges Chinese CEO worked with Megaspeed to divert Nvidia technology to China",
+        "US charges 3 men with diverting Nvidia GPUs to sell to Megaspeed",
+        "Executive linked to Megaspeed charged with conspiring to divert Nvidia chips",
+        "US government accuses executive of diverting Nvidia AI chips to China",
+        "Nvidia chips smuggling case widens to a fifth man",
+        "Nvidia export probe names a sixth company",
+        "Sample Runtime 9.1 released",
+    ]
+    items = [item(str(n), t, f"https://n{n}.example/x", source=f"Outlet {n}") for n, t in enumerate(titles, 1)]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    assert len(clusters) == 7  # the code misses these repeats
+    return clusters
+
+
+def test_same_as_is_never_an_error_and_overlaps_merge():
+    ids = [line["id"] for line in rank_task_inputs()["clusters"]]
+    # an unknown same_as id must not cost a whole rank retry
+    assert check_rank({"keep": [entry("c2", same_as=["c99"])]}, ids, AREAS) == []
+    clusters = nvidia_clusters()
+    overlap = [entry("c1", 4, same_as=["c2"]), entry("c2", 3), entry("c3", 5, same_as=["c2", "c3", "c99"])]
+    ranked, warnings = flow_v2.ranked_stories(overlap, clusters, 24)
+    # one story; the later entry with the higher score wins its group: its headline, area and id
+    assert [(r.cluster.id, r.merged, r.score) for r in ranked] == [("c3", ("c1", "c2"), 5)]
+    assert warnings == ["rank: unknown id c99 in the same_as of c3 ignored"]
+
+
+def test_a_later_higher_score_entry_wins_its_group():
+    clusters = nvidia_clusters()
+    answer = [
+        entry("c1", 2, "work", headline="First", same_as=["c4"]),
+        entry("c7", 3, "work", headline="Runtime"),
+        entry("c4", 5, "security", headline="Best"),
+    ]
+    ranked, _ = flow_v2.ranked_stories(answer, clusters, 24)
+    assert [(r.cluster.id, r.headline, r.area, r.merged) for r in ranked] == [
+        ("c4", "Best", "security", ("c1",)),
+        ("c7", "Runtime", "work", ()),
+    ]
+
+
+def test_same_as_is_capped_and_needs_a_shared_word():
+    clusters = nvidia_clusters()
+    # an injected title or a weak model lists every id: only the first MAX_SAME_AS are used
+    greedy = [entry("c1", 4, same_as=["c2", "c3", "c4", "c5", "c6", "c7"])]
+    ranked, warnings = flow_v2.ranked_stories(greedy, clusters, 24)
+    assert flow_v2.MAX_SAME_AS == 4 and ranked[0].merged == ("c2", "c3", "c4", "c5")
+    assert warnings == ["rank: c1 lists 6 ids in same_as; only the first 4 are used"]
+    # a cluster that shares no title word with the kept one is not merged
+    ranked, warnings = flow_v2.ranked_stories([entry("c1", 4, same_as=["c7", "c2"])], clusters, 24)
+    assert ranked[0].merged == ("c2",) and warnings == ["rank: c7 not merged into c1: their titles share no word"]
+    # lists that join cannot grow one story past MAX_MERGED clusters
+    chain = [entry("c1", 4, same_as=["c2", "c3", "c4"]), entry("c5", 3, same_as=["c6", "c1"])]
+    ranked, warnings = flow_v2.ranked_stories(chain, clusters, 24)
+    assert sorted(len(r.merged) + 1 for r in ranked) == [2, 4]
+    assert warnings == [f"rank: c1 not merged into c5: a story joins at most {flow_v2.MAX_MERGED} lines"]
 
 
 def test_rank_headline_rules_and_language():
@@ -750,6 +806,7 @@ def test_rank_prompt_asks_to_fill_every_area():
     system = RANK.system(rank_task_inputs())
     assert "The page shows up to 6 stories in each area" in system and "Aim for 6 stories in every area" in system
     assert "Never leave an area empty when a clearly relevant story for it is in the data" in system
+    assert "if the story is a different event than the `shown`\n  headline, ignore `shown`" in system
     assert "actively\n  exploited flaw" in system
     four = dataclasses.replace(base, digest=dataclasses.replace(base.digest, per_area=4))
     inputs = rank_task_inputs(four)
@@ -804,7 +861,38 @@ def test_history_matches_any_item_title_of_a_cluster():
     one = merge_clusters(first, [second])
     assert one.title == items[0]["title"] and one.titles == [items[0]["title"], items[1]["title"]]
     kept, dropped = drop_shown([one], shown)
-    assert dropped == [one] and kept == []  # its second item has the shown source title
+    # its second item repeats the shown source title, but its first title is new: marked, the rank step decides
+    assert dropped == [] and kept == [one] and one.shown == "Linux TCP port hijack"
+    # every title of the cluster repeats a long shown title: dropped
+    long_title = "Unprivileged users can hijack TCP ports on Linux kernels"
+    again = cluster_items([item("3", long_title, "https://new.example/3")], AREAS)
+    kept, dropped = drop_shown(again, [ShownStory("r", frozenset(), "Linux flaw", (long_title,))])
+    assert dropped == again and kept == []
+
+
+@pytest.mark.parametrize("title", ["Coupure d'eau à Tunis", "Bitcoin price today", "Taux de change du dinar"])
+def test_a_short_recurring_title_is_marked_not_dropped(title):
+    shown = [ShownStory("2026-12-07-0700", frozenset({"https://old.example/1"}), "Water cut in Tunis", (title,))]
+    [c] = cluster_items([item("1", title, "https://new.example/2")], AREAS)
+    kept, dropped = drop_shown([c], shown)
+    assert dropped == [] and kept == [c] and c.shown == "Water cut in Tunis"
+
+
+def test_decimal_commas_stay_one_number():
+    assert title_words("Inflation à 5,6 % en novembre") == frozenset({"inflation", "5.6", "novembre"})
+    assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2.300", "cve", "notice"})
+    # 5,6 and 6,5 are other numbers: not one story, and not a repeat of a shown one
+    a, b = title_words("Inflation à 5,6 % en novembre"), title_words("Inflation à 6,5 % en novembre")
+    assert not similar(a, b) and not near_shown(a, b)
+    # a French 5,6 matches an English 5.6
+    assert title_words("Inflation 5,6 %") & title_words("Inflation at 5.6%") == {"inflation", "5.6"}
+    # a whole number matches a decimal with the same whole part; two decimals only when equal
+    c, d = (
+        title_words("Les crédits aux ménages dépassent 31 milliards"),
+        title_words("Crédits aux ménages: 31,1 milliards"),
+    )
+    assert near_shown(c, d)
+    assert not similar(title_words("Sample Runtime 9.1 released"), title_words("Sample Runtime 9.2 released"))
 
 
 def test_shown_stories_keep_the_source_titles(tmp_path):
@@ -844,7 +932,7 @@ def test_v2_run_writes_rank_headlines_merges_and_drops_repeats_by_title(cfg, db)
     assert money["items"][0]["headline"] == "Bank warns of card skimmers"
     assert money["items"][0]["title"] == "Fictional Bank of Examplia warns customers about card skimming"
     assert security["items"][0]["refs"] == ["3", "1"] and first.digest["stats"]["merged"] == 1
-    assert {"type": "detail", "detail": "rank: 1 repeated stories merged into others"} in events
+    assert {"type": "detail", "detail": "rank: 1 repeated stories merged (c3 <- c1)"} in events
 
     # a later fetch: the same items under new links (another outlet or a tracking change)
     raw = json.loads((FIXTURES / "raw.json").read_text())
