@@ -23,9 +23,13 @@ All notable changes to this project are listed here. The format follows
   of the other outlets' pages, one line per outlet. Settings has a model row for each new step ("Plan the web
   searches", "Pick the key facts of the articles").
 - `reasoning` works for `anthropic_compat`: `low`, `medium` or `high` is sent as the Messages API effort
-  (`output_config.effort`). `none` and `minimal` are a config error there, because current Claude models always
-  think. The hidden thinking counts against `max_output_tokens`, so the docs now say to leave room (rank 16000 or
-  more, radio script 32000 or more). Settings shows the Reasoning field for the Anthropic providers too.
+  (`output_config.effort`). `none` and `minimal` are a config error there, because the app sends only the
+  Anthropic effort (`low`, `medium` or `high`), never a thinking setting. Settings shows the Reasoning field for
+  the Anthropic providers too.
+- `max_output_tokens` defaults to 32000 for `anthropic_compat` (8000 stays the default of the other methods),
+  because Claude's hidden thinking counts against it and a radio script needs about 32000. A value written in the
+  config always wins; a step inherits a written `[text]` value, and otherwise takes its own method's default. The
+  Anthropic presets of Settings write 32000.
 - An Anthropic API example in `examples/config.example.toml`: rank on `claude-opus-5-5`, radio script on
   `claude-sonnet-5-5`, with their prices, and a note on the cheaper Haiku 5.5 rank.
 - Optional reasoning effort per text step: `reasoning = "none" | "minimal" | "low" | "medium" | "high"` in `[text]` or

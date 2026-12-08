@@ -26,6 +26,7 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
+    ANTHROPIC_MAX_OUTPUT_TOKENS,
     FINDER_METHODS,
     REASONING_LEVELS,
     SEARCH_BACKENDS,
@@ -212,7 +213,7 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
                 "are cut. "
                 + ("Default: nothing is sent, so the model's own default applies. " if top else blank + " ")
                 + "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there. "
-                + "Anthropic takes Low, Medium or High (its effort; Claude always thinks). "
+                + "Anthropic takes Low, Medium or High (the app sends only its effort). "
                 + "OpenRouter, OpenAI, Google Gemini and Anthropic only."
             ),
             show=REASONING_PROVIDERS,
@@ -221,7 +222,17 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
         ),
         Field("timeout_s", "Timeout, seconds", kind="int", widget="number", advanced=True),
         Field("max_input_tokens", "Most input tokens per call", kind="int", widget="number", advanced=True),
-        Field("max_output_tokens", "Most output tokens per call", kind="int", widget="number", advanced=True),
+        Field(
+            "max_output_tokens",
+            "Most output tokens per call",
+            kind="int",
+            widget="number",
+            help=(
+                "Reasoning and Claude's hidden thinking count as output. Default: 32000 on Anthropic, "
+                "8000 on the others."
+            ),
+            advanced=True,
+        ),
         Field(
             "max_budget_usd",
             "Budget per run (USD)",
@@ -637,14 +648,24 @@ def _text_provider(id: str, label: str, method: str, base_url: str, **kw: Any) -
     structured = kw.pop("structured", "json_schema")
     token_param = kw.pop("token_param", "max_tokens" if method == "openai_compat" else "")
     values = {"method": method, "base_url": base_url, "structured": structured, "token_param": token_param}
+    # Claude's hidden thinking counts as output: the Anthropic presets write the larger default (empty: 8000)
+    values["max_output_tokens"] = str(ANTHROPIC_MAX_OUTPUT_TOKENS) if method == "anthropic_compat" else ""
     return Provider(id, label, values, **kw)
 
 
 TEXT_PROVIDERS = (
     Provider(
-        "claude_cli", "Claude Code (your Claude subscription)", {"method": "claude_cli", "base_url": ""}, key="no"
+        "claude_cli",
+        "Claude Code (your Claude subscription)",
+        {"method": "claude_cli", "base_url": "", "max_output_tokens": ""},
+        key="no",
     ),
-    Provider("codex_cli", "Codex CLI (your ChatGPT subscription)", {"method": "codex_cli", "base_url": ""}, key="no"),
+    Provider(
+        "codex_cli",
+        "Codex CLI (your ChatGPT subscription)",
+        {"method": "codex_cli", "base_url": "", "max_output_tokens": ""},
+        key="no",
+    ),
     _text_provider("openrouter", "OpenRouter", "openai_compat", "https://openrouter.ai/api/v1"),
     _text_provider(
         "gemini", "Google Gemini", "openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -849,13 +870,13 @@ def apply_provider(
         return ProviderResult(out, changed=changed)
     errors: list[str] = []
     kind = _kind_key(section)
+    old_provider = find_provider(section, before)
     # the same provider keeps its keys as written (an unset method stays unset; a URL with another path stays)
     out[f"{section}.{kind}"] = old.get(f"{section}.{kind}", "") if not changed else provider.values[kind]
     if provider.url == "fixed":
         out[f"{section}.base_url"] = old.get(f"{section}.base_url", "") if not changed else provider.values["base_url"]
     else:
         typed = out.get(f"{section}.base_url", "").strip()
-        old_provider = find_provider(section, before)
         hidden_before = changed and (old_provider is None or old_provider.url == "fixed")
         if hidden_before and typed == old.get(f"{section}.base_url", "").strip():
             typed = ""  # the old provider did not show the field: this is its fixed URL, not something typed
@@ -875,6 +896,16 @@ def apply_provider(
             name = f"{section}.{key}"
             if key in provider.values and out.get(name, "") == old.get(name, ""):
                 out[name] = provider.values[key]
+        # the output limit follows the provider only while it is a preset value (empty, or the old provider's): a
+        # number the user wrote stays
+        name, old_limit = f"{section}.max_output_tokens", old.get(f"{section}.max_output_tokens", "").strip()
+        preset_before = old_provider.values.get("max_output_tokens", "") if old_provider else ""
+        if (
+            "max_output_tokens" in provider.values
+            and out.get(name, "").strip() == old_limit
+            and old_limit in ("", preset_before)
+        ):
+            out[name] = provider.values["max_output_tokens"]
         for key in ("model", "models"):
             name = f"{section}.{key}"
             if name in out and out[name].strip() == old.get(name, "").strip():

@@ -40,12 +40,12 @@ structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
 # reasoning = "low"                  # none | minimal | low | medium | high; absent (default): not sent. On
 #                                    # OpenRouter, OpenAI, Google Gemini and anthropic_compat (low, medium or high
-#                                    # only: Claude always thinks); also per step in [text.tasks.<task>].
+#                                    # only: the app sends the Anthropic effort); also per step in [text.tasks.<task>].
 #                                    # Gemini 3 and some OpenAI models refuse none: use minimal or low there
 timeout_s = 600
 max_input_tokens = 100000
-max_output_tokens = 8000             # Anthropic-compatible APIs require it; reasoning and the hidden Claude thinking
-                                     # count as output, so leave room (anthropic_compat: 16000+ rank, 32000+ script)
+max_output_tokens = 8000             # default 8000, 32000 for anthropic_compat; reasoning and the hidden Claude
+                                     # thinking count as output, so leave room (anthropic_compat: 32000 for a script)
 # [text.prices]                      # optional, API methods only: USD per 1M tokens of the [text] model above
 # checked = "2026-11-28"             # the date you read them on the provider's page; a warning after 60 days
 # input = 0.00                       # copy the real prices of your model here; the app never guesses them
@@ -65,15 +65,15 @@ max_output_tokens = 8000             # Anthropic-compatible APIs require it; rea
 # api_key_file = "~/.config/anthropic/api-key"
 # model = "claude-sonnet-5-5"
 # structured = "json_schema"
-# max_output_tokens = 32000          # Claude always thinks and the hidden thinking counts as output: a script
-#                                    # needs 32000 or more (set it in [text.tasks.radio_script] below too)
+# max_output_tokens = 32000          # the anthropic_compat default: the hidden thinking counts as output
+# With this block, also change max_output_tokens in the [text.tasks.radio_script] table below to 32000 (its 16000
+# cuts some Sonnet scripts), and keep only one [text.tasks.rank] table (TOML refuses the same table twice).
 # [text.prices]
 # checked = "2026-12-08"
 # input = 2.00
 # output = 10.00
 # [text.tasks.rank]
-# model = "claude-opus-5-5"
-# max_output_tokens = 16000          # 16000 or more: a rank can spend about 10000 tokens thinking
+# model = "claude-opus-5-5"           # keeps the 32000 output limit of [text]: a rank can think about 10000 tokens
 # # reasoning = "low"                # optional: the Anthropic effort (low | medium | high), less hidden thinking
 # [text.tasks.rank.prices]
 # checked = "2026-12-08"
@@ -96,7 +96,8 @@ max_output_tokens = 8000             # Anthropic-compatible APIs require it; rea
 
 [text.tasks.radio_script]            # optional per-task override (any [text] key)
 # model = "provider/model-id"        # a stronger model for the script, if you want one
-max_output_tokens = 16000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens
+max_output_tokens = 16000            # the msa-tunisia rules (full Arabic diacritics) need a lot of tokens; on
+                                     # anthropic_compat write 32000 here (the hidden thinking counts as output)
 
 [radio]                              # optional; needs a TTS key (see docs/radio.md)
 enabled = false

@@ -38,6 +38,10 @@ GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an e
 
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
+# The output limit when no table sets max_output_tokens. Claude thinks before it answers on the Messages API, and the
+# hidden thinking counts against max_tokens, so anthropic_compat starts higher (a radio script needs 32000).
+DEFAULT_MAX_OUTPUT_TOKENS = 8000
+ANTHROPIC_MAX_OUTPUT_TOKENS = 32000
 DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
@@ -51,8 +55,8 @@ REASONING_FORMATS = {
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "openai",
 }
-# The levels that anthropic_compat takes: the Anthropic effort levels of REASONING_LEVELS. Current Claude models
-# always think (thinking cannot be turned off), so "none" and "minimal" have no Anthropic equivalent.
+# The levels that anthropic_compat takes: the Anthropic effort levels of REASONING_LEVELS. The app sends only the
+# effort (`output_config.effort`), never a thinking setting, so "none" and "minimal" have no Anthropic equivalent.
 ANTHROPIC_EFFORTS = ("low", "medium", "high")
 TEXT_TASKS = ("search_plan", "rank", "extract", "radio_script")
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
@@ -162,7 +166,7 @@ class TextConfig:
     models: tuple[str, ...] = (DEFAULT_CLI_MODEL,)
     timeout_s: int = 600
     max_input_tokens: int = 100_000
-    max_output_tokens: int = 8000
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     max_budget_usd: float = 1.0
     base_url: str | None = None
     structured: str = "json_schema"
@@ -174,6 +178,9 @@ class TextConfig:
     # (ANTHROPIC_EFFORTS only); None: not sent
     api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
     api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
+    # True when a table set max_output_tokens (a step or the finder inherits it). False: the method's default
+    # (`default_max_output_tokens`), so an anthropic_compat step under an openai_compat [text] gets 32000.
+    max_output_set: bool = False
     # A key typed in Settings for one "Test" of the form values (spec section 3, "Test before save"): set only in
     # memory for that check, never read from or written to a file, and never in a repr. It wins over the others.
     api_key_typed: str | None = field(default=None, repr=False, compare=False)
@@ -711,7 +718,8 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         models = tuple(c.get(t, "models", p, "list[str]", list(base.models), check=_check_models))
     timeout_s = c.get(t, "timeout_s", p, "int", base.timeout_s, check=_int_range(1, 24 * 3600))
     max_in = c.get(t, "max_input_tokens", p, "int", base.max_input_tokens, check=_int_range(1000, 10_000_000))
-    max_out = c.get(t, "max_output_tokens", p, "int", base.max_output_tokens, check=_int_range(1, 1_000_000))
+    max_out_base = base.max_output_tokens if base.max_output_set else default_max_output_tokens(method)
+    max_out = c.get(t, "max_output_tokens", p, "int", max_out_base, check=_int_range(1, 1_000_000))
     budget = c.get(t, "max_budget_usd", p, "float", base.max_budget_usd, check=_float_range(0.0, 1000.0, True))
     base_url = c.get(t, "base_url", p, "str", base.base_url, check=_check_url)
     structured = c.get(t, "structured", p, "str", base.structured, check=_enum(STRUCTURED_MODES))
@@ -750,7 +758,13 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         prices,
         reasoning,
         api_key_name=key_name,
+        max_output_set=base.max_output_set or "max_output_tokens" in t,
     )
+
+
+def default_max_output_tokens(method: str) -> int:
+    """max_output_tokens when no table sets it: higher for anthropic_compat (see ANTHROPIC_MAX_OUTPUT_TOKENS)."""
+    return ANTHROPIC_MAX_OUTPUT_TOKENS if method == "anthropic_compat" else DEFAULT_MAX_OUTPUT_TOKENS
 
 
 def reasoning_format(method: str, base_url: str | None) -> str | None:
@@ -771,8 +785,8 @@ def reasoning_refused(method: str, base_url: str | None, level: str) -> str | No
         if level in ANTHROPIC_EFFORTS:
             return None
         return (
-            f"anthropic_compat takes low, medium or high (the Anthropic effort), not {level}: current Claude "
-            "models always think, so thinking cannot be turned off. Use low"
+            f"anthropic_compat takes low, medium or high, not {level}: the app sends only the Anthropic effort "
+            "(low, medium or high), never a thinking setting. Use low"
         )
     if reasoning_format(method, base_url) is not None:
         return None

@@ -1478,7 +1478,7 @@ def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
     assert field.startswith(
         '<div class="field" data-show-for="anthropic anthropic_compat gemini openai_compat openrouter">'
     )
-    assert "Anthropic takes Low, Medium or High (its effort; Claude always thinks)." in html
+    assert "Anthropic takes Low, Medium or High (the app sends only its effort)." in html
     assert "Same as Writing</option>" in _select(html, "text.tasks.rank.reasoning")
     assert 'name="source_finder.reasoning"' not in html  # the finder has no reasoning line
 
@@ -1522,3 +1522,23 @@ def test_a_provider_without_reasoning_empties_the_field():
     assert pv.apply_provider(values, "text", "anthropic", old, check=False).values["text.reasoning"] == "low"
     for provider in ("9router", "claude_cli"):
         assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider
+
+
+def test_the_anthropic_preset_writes_32000_output_tokens_and_keeps_a_written_value():
+    """Switching to Anthropic sets 32000 unless the user wrote a value; leaving it drops the preset again."""
+    old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
+    out = pv.apply_provider({**old, "text.model": "x"}, "text", "anthropic", old, check=False).values
+    assert out["text.max_output_tokens"] == "32000"
+    written = {**old, "text.max_output_tokens": "12000"}
+    out = pv.apply_provider({**written, "text.model": "x"}, "text", "anthropic", written, check=False).values
+    assert out["text.max_output_tokens"] == "12000"
+    typed = {**old, "text.max_output_tokens": "20000", "text.model": "x"}
+    assert pv.apply_provider(typed, "text", "anthropic", old, check=False).values["text.max_output_tokens"] == "20000"
+    anthropic = {
+        "text.method": "anthropic_compat",
+        "text.base_url": "https://api.anthropic.com",
+        "text.model": "m",
+        "text.max_output_tokens": "32000",
+    }
+    out = pv.apply_provider({**anthropic, "text.model": "x"}, "text", "openrouter", anthropic, check=False).values
+    assert out["text.max_output_tokens"] == ""

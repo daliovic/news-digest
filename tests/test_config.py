@@ -981,12 +981,18 @@ def test_reasoning_is_accepted_for_the_known_servers(tmp_path, base_url):
         (
             ANTHROPIC_TEXT + 'reasoning = "none"\n',
             "text.reasoning",
-            "anthropic_compat takes low, medium or high (the Anthropic effort), not none",
+            "anthropic_compat takes low, medium or high, not none",
         ),
         (
             ANTHROPIC_TEXT + 'reasoning = "minimal"\n',
             "text.reasoning",
-            "not minimal: current Claude models always think",
+            "not minimal: the app sends only the Anthropic effort",
+        ),
+        (
+            OPENROUTER_TEXT + '[text.tasks.radio_script]\nmethod = "anthropic_compat"\n'
+            'base_url = "https://api.anthropic.com"\nmodel = "m"\nreasoning = "none"\n',
+            "text.tasks.radio_script.reasoning",
+            "anthropic_compat takes low, medium or high, not none",
         ),
         (
             '[text]\nmethod = "openai_compat"\nbase_url = "http://localhost:20128/v1"\nmodel = "m"\n'
@@ -1022,6 +1028,24 @@ def test_reasoning_is_refused_where_the_app_cannot_send_it(tmp_path, body, key, 
 def test_reasoning_is_accepted_for_anthropic_compat_at_the_effort_levels(tmp_path):
     for level in ("low", "medium", "high"):
         assert load_config_file(write(tmp_path, ANTHROPIC_TEXT + f'reasoning = "{level}"\n')).text.reasoning == level
+
+
+def test_max_output_tokens_defaults_to_32000_on_anthropic_compat_only(tmp_path):
+    """No table writes it: anthropic_compat gets 32000, the others 8000, a step and the finder their own method's
+    default. A written value always wins and a step inherits it."""
+    cfg = load_config_file(write(tmp_path, ANTHROPIC_TEXT))
+    assert cfg.text.max_output_tokens == 32000 and cfg.text_for("rank").max_output_tokens == 32000
+    step = '[text.tasks.rank]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + step))
+    assert cfg.text.max_output_tokens == 8000 and cfg.text_for("rank").max_output_tokens == 32000
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + "max_output_tokens = 8000\n" + step))
+    assert cfg.text_for("rank").max_output_tokens == 8000  # written in [text]: the step inherits it
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + step + "max_output_tokens = 12000\n"))
+    assert cfg.text_for("rank").max_output_tokens == 12000
+    cfg = load_config_file(write(tmp_path, ANTHROPIC_TEXT + "max_output_tokens = 16000\n"))
+    assert cfg.text.max_output_tokens == 16000 and cfg.text_for("radio_script").max_output_tokens == 16000
+    step = '[text.tasks.rank]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "m"\n'
+    assert load_config_file(write(tmp_path, ANTHROPIC_TEXT + step)).text_for("rank").max_output_tokens == 8000
 
 
 def test_an_anthropic_step_does_not_get_a_writing_level_it_cannot_take(tmp_path):

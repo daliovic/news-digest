@@ -35,9 +35,11 @@ api_key_file = "~/.config/openrouter/api-key"
 method = "anthropic_compat"
 base_url = "https://api.anthropic.com"
 model = "claude-sonnet-5-5"
-max_output_tokens = 8000
 api_key_file = "~/.config/anthropic/api-key"
 ```
+
+Without a `max_output_tokens` line, `anthropic_compat` gets 32000 (other methods 8000): Claude's hidden thinking
+counts as output, and a radio script needs about that much. A value you write always wins.
 
 `codex_cli` (Codex CLI with a ChatGPT login) is planned and does not work yet.
 

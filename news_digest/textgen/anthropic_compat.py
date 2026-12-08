@@ -7,9 +7,9 @@
 - `json_object` has no Messages equivalent and is a ConfigError.
 `reasoning` (a [text] or step setting, absent by default) adds `output_config: {effort: <level>}`, the Messages API
 effort (https://platform.claude.com/docs/en/build-with-claude/effort): `low`, `medium` or `high`
-(`config.ANTHROPIC_EFFORTS`). Current Claude models always think, and the hidden thinking counts against
-`max_tokens`, so a lower effort leaves more of it for the answer. Without the setting no effort is sent (the model's
-default applies).
+(`config.ANTHROPIC_EFFORTS`). Models that think hide the thinking, but it counts against `max_tokens`, so a lower
+effort leaves more of it for the answer (and `max_output_tokens` defaults to 32000 here). Without the setting no
+effort is sent (the model's default applies).
 The body has `max_tokens` (required by the Messages API, from `max_output_tokens` of the task config) and no
 `tools`, except for a request with `web_search` (the source finder, spec section 10): then `tools` holds only the
 server tool `web_search_20250305` with `max_uses`. Later versions (`web_search_20260209` and up) run code on the

@@ -477,12 +477,15 @@ limit goes under `[text] token_param` for `openai_compat`: `max_tokens` (default
 by the `base_url` host (`config.REASONING_FORMATS`): OpenRouter gets its unified `reasoning: {"effort": <level>}`,
 OpenAI and Google's OpenAI compatibility layer get `reasoning_effort: <level>`, and `anthropic_compat` gets the
 Messages API effort, `output_config: {effort: <level>}` next to the format (`low`, `medium` or `high`,
-`config.ANTHROPIC_EFFORTS`; current Claude models always think, so `none` and `minimal` are a config error). Without
+`config.ANTHROPIC_EFFORTS`; the app sends only the effort, never a thinking setting, so `none` and `minimal` are a
+config error). Without
 the line no reasoning key is sent. The config check refuses the line for any other `openai_compat` server (9router
 and local servers: their field is not known, and a guess could be refused or ignored) and the CLI methods; a task
 that inherits from `[text]` a level its provider cannot send does not send it, with a config warning. The Claude
 thinking is hidden but counts against `max_tokens` (a Haiku rank wrote about 10k output tokens for 1.5k of answer),
-so `anthropic_compat` needs a high `max_output_tokens`. Not every model
+so `anthropic_compat` needs a high `max_output_tokens`: when no table writes one, `config.default_max_output_tokens`
+gives `anthropic_compat` 32000 instead of 8000 (`TextConfig.max_output_set` tells a step whether its `[text]` value
+was written or is the default, so it takes its own method's default). Not every model
 takes every level: OpenRouter models with mandatory reasoning, Gemini 3 and newer and some OpenAI models refuse
 `none`, so `minimal` is the lowest level for them (Gemini maps it to its own lowest thinking level); the provider's
 error names a refused level. The structured setting is `response_format` for `openai_compat`,
