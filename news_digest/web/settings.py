@@ -383,7 +383,9 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has one text task (rank). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
+    A run has the text tasks rank, extract (with `[digest] extract_facts`) and search_plan (with a `[search]`
+    backend and news searches). The web searches themselves are not in this line: the run page and `doctor` show
+    their worst case (`search.estimate`). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
     invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds the
     retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed, but
     one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
@@ -394,7 +396,9 @@ def worst_case(cfg: Config) -> str | None:
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tasks = {"rank": 1}
+    tasks = {"search_plan": int(cfg.search.enabled and cfg.search.news_searches > 0), "rank": 1,
+             "extract": int(cfg.digest.extract_facts)}  # fmt: skip
+    tasks = {task: n for task, n in tasks.items() if n}
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)
