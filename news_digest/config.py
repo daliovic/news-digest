@@ -41,6 +41,15 @@ API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
 DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
+REASONING_LEVELS = ("none", "low", "medium", "high")  # [text] reasoning; absent: no reasoning field is sent
+# The reasoning field of each openai_compat server whose docs we checked, by base_url host (architecture 3.5):
+# "openrouter" sends OpenRouter's `reasoning: {effort}` object, "openai" the Chat Completions `reasoning_effort`
+# (OpenAI, and Google's OpenAI compatibility layer). Other servers (9router, local servers) are not supported.
+REASONING_FORMATS = {
+    "openrouter.ai": "openrouter",
+    "api.openai.com": "openai",
+    "generativelanguage.googleapis.com": "openai",
+}
 TEXT_TASKS = ("shortlist", "understand", "digest", "radio_script")  # `understand`: two-stage digest only
 DIGEST_PIPELINES = ("single", "two_stage")  # [digest] pipeline; "single" is the default
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
@@ -146,6 +155,7 @@ class TextConfig:
     api_key_env: str | None = None
     token_param: str = "max_tokens"  # body field of the output limit (openai_compat)
     prices: TextPrices | None = None  # API methods only; claude_cli reports its own cost
+    reasoning: str | None = None  # REASONING_LEVELS, openai_compat on a REASONING_FORMATS host only; None: not sent
     api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
     api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
     # A key typed in Settings for one "Test" of the form values (spec section 3, "Test before save"): set only in
@@ -315,6 +325,7 @@ TEXT_KEYS = {
     "api_key_env",
     "api_key_name",
     "token_param",
+    "reasoning",
     "prices",
     "tasks",
 }
@@ -445,6 +456,12 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     if reddit is not None:
         key_files.append(("reddit.client_secret_file", reddit.client_secret_file))
     warnings = _key_file_warnings(path, key_files)
+    for task, tc in tasks.items():
+        if text.reasoning is not None and tc.reasoning is None:
+            warnings.append(
+                f"text.tasks.{task}: the [text] reasoning is not sent for this step: "
+                f"{reasoning_unsupported(tc.method, tc.base_url)}"
+            )
     return Config(
         path=path,
         data_dir=data_dir,
@@ -624,6 +641,12 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
     token_param = c.get(t, "token_param", p, "str", base.token_param, check=_enum(TOKEN_PARAMS))
     if base_url is not None:
         base_url = base_url.rstrip("/")
+    reasoning = c.get(t, "reasoning", p, "str", base.reasoning, check=_enum(REASONING_LEVELS))
+    if reasoning is not None and reasoning_format(method, base_url) is None:
+        if "reasoning" in t:
+            why = reasoning_unsupported(method, base_url)
+            c.error(p + "reasoning", f"is not supported here: {why}. Remove the line")
+        reasoning = None  # inherited from [text] by a step with another provider that has no reasoning field
     if method in API_TEXT_METHODS and not base_url and "base_url" not in t:
         c.error(p + "base_url", f"is required when method is {method!r}")
     if method == "anthropic_compat" and base_url and base_url.endswith("/v1"):
@@ -646,7 +669,29 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         key_env,
         token_param,
         prices,
+        reasoning,
         api_key_name=key_name,
+    )
+
+
+def reasoning_format(method: str, base_url: str | None) -> str | None:
+    """How a table sends `reasoning` (a REASONING_FORMATS value), or None when it cannot: only openai_compat on a
+    server whose reasoning field we know."""
+    if method != "openai_compat" or not base_url:
+        return None
+    return REASONING_FORMATS.get(_url_host(base_url))
+
+
+def reasoning_unsupported(method: str, base_url: str | None) -> str:
+    """Why a table cannot send `reasoning` (for the config error and warning)."""
+    if method in ("claude_cli", "codex_cli"):
+        return f"{method} has no reasoning setting in this app (the CLI picks its own)"
+    if method == "anthropic_compat":
+        return "anthropic_compat sends no thinking settings in this app"
+    host = _url_host(base_url) if base_url else ""
+    return (
+        f"the app knows the reasoning field of OpenRouter, OpenAI and Google Gemini only, not of "
+        f"{host or 'this server'} (9router and other servers could refuse or ignore a guess)"
     )
 
 
@@ -819,7 +864,9 @@ def _parse_source_finder(c: "_Checker", t: dict) -> SourceFinderConfig:
     d = SourceFinderConfig()
     if "models" in t:
         c.error(p + "models", "unknown key (the source finder uses one model: set model)")
-    text_part = {k: v for k, v in t.items() if k not in FINDER_KEYS and k != "models"}
+    if "reasoning" in t:
+        c.error(p + "reasoning", "unknown key (reasoning is a setting of the [text] steps only)")
+    text_part = {k: v for k, v in t.items() if k not in FINDER_KEYS and k not in ("models", "reasoning")}
     text = _parse_text(c, text_part, p, d.text, top=False)
     if isinstance(text.model, str):
         text = replace(text, models=(text.model,))

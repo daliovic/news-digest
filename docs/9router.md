@@ -75,6 +75,13 @@ Markdown code block (```` ```json ... ``` ````); the app reads such an answer wi
 any other. `news-digest doctor` warns when a server that looks like 9router (port
 20128, or a model list with combos) uses another value.
 
+### No `reasoning` line
+
+The `reasoning` setting (`[text]` or a task) is not supported with 9router: we have not checked whether 9router
+passes a reasoning field on, or in which format, to each of its providers. A save or a config load refuses the
+line for a 9router server. To lower the reasoning of a model, set it in 9router itself if it can, or use the
+provider directly (OpenRouter, OpenAI or Google Gemini) for that step.
+
 ## One combo per task
 
 Make one combo in 9router for each text task, so you can change the models of a task in 9router without editing

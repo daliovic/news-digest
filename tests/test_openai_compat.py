@@ -6,7 +6,7 @@ import threading
 import pytest
 
 from news_digest.textgen.base import AdapterRequest, AuthError, ConfigError, ProviderError, Timeout, Usage, WebSearch
-from news_digest.textgen.http_api import HttpResponse
+from news_digest.textgen.http_api import HttpResponse, json_body
 from news_digest.textgen.openai_compat import OpenAICompat, check_connection, model_turns, request_body
 from tests.textgen_http import FAKE_KEY, SCHEMA, FakeTransport, adapter_request, prices_for, recorded, text_cfg
 
@@ -348,3 +348,52 @@ def test_answer_model_same_as_asked_and_cut_to_one_line():
     body["model"] = "a\nb  " + "x" * 300
     result, _, _ = call([HttpResponse(200, json.dumps(body).encode(), {})])
     assert result.model.startswith("a b x") and len(result.model) == 200
+
+
+# --- reasoning (the optional per-step effort) ------------------------------------------------------------------
+
+OPENAI = "https://api.openai.com/v1"
+GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+@pytest.mark.parametrize("level", ["none", "low", "medium", "high"])
+@pytest.mark.parametrize(
+    ("base_url", "field"),
+    [(OPENROUTER, "openrouter"), (OPENAI, "reasoning_effort"), (GEMINI, "reasoning_effort")],
+)
+def test_reasoning_is_sent_in_the_format_of_the_server(base_url, field, level):
+    without = request_body(adapter_request(text_cfg("openai_compat", base_url=base_url)))
+    body = request_body(adapter_request(text_cfg("openai_compat", base_url=base_url, reasoning=level)))
+    if field == "openrouter":
+        assert body.pop("reasoning") == {"effort": level}
+    else:
+        assert body.pop("reasoning_effort") == level
+    assert body == without  # nothing else changes
+
+
+@pytest.mark.parametrize("base_url", [OPENROUTER, OPENAI, GEMINI, "https://api.example.test/v1"])
+def test_no_reasoning_line_sends_the_same_body_as_before(base_url):
+    cfg = text_cfg("openai_compat", base_url=base_url, structured="none")
+    _, sent, events = call([recorded("openai_chat_ok.json")], cfg)
+    expected = {
+        "model": "test-model",
+        "messages": [{"role": "system", "content": "system prompt"}, {"role": "user", "content": "user input"}],
+        "max_tokens": 8000,
+    }
+    assert sent.body == json_body(expected)  # byte for byte
+    assert "reasoning" not in events[0]["detail"]
+
+
+def test_reasoning_is_in_the_job_log_detail():
+    _, sent, events = call(
+        [recorded("openai_chat_ok.json")], text_cfg("openai_compat", base_url=OPENAI, reasoning="low")
+    )
+    assert sent.json()["reasoning_effort"] == "low"
+    assert events[0]["detail"].endswith("max_tokens 8000, reasoning low)")
+
+
+@pytest.mark.parametrize("base_url", ["https://api.example.test/v1", "http://localhost:20128/v1"])
+def test_reasoning_for_an_unknown_server_is_refused_not_guessed(base_url):
+    """The config check refuses it first; the adapter refuses it too rather than send a guess."""
+    with pytest.raises(ConfigError, match="reasoning is not supported"):
+        request_body(adapter_request(text_cfg("openai_compat", base_url=base_url, reasoning="low")))

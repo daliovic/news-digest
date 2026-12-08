@@ -409,7 +409,14 @@ socket is then shut down), and the answer is read up to 16 MB. The helper connec
 only if the caller is still waiting, so a cancel during connect spends no quota. The body has only
 `model`, the messages, the output token limit (the task's `max_output_tokens`) and the structured setting. The
 limit goes under `[text] token_param` for `openai_compat`: `max_tokens` (default) or `max_completion_tokens`
-(OpenAI reasoning models refuse `max_tokens`); `anthropic_compat` always sends `max_tokens`. The structured setting is `response_format` for `openai_compat`,
+(OpenAI reasoning models refuse `max_tokens`); `anthropic_compat` always sends `max_tokens`. An optional
+`reasoning` line (`[text]` or a task; `none`, `low`, `medium`, `high`) adds the server's own reasoning field, picked
+by the `base_url` host (`config.REASONING_FORMATS`): OpenRouter gets its unified `reasoning: {"effort": <level>}`,
+OpenAI and Google's OpenAI compatibility layer get `reasoning_effort: <level>`. Without the line no reasoning key is
+sent. The config check refuses the line for any other server (9router and local servers: their field is not known,
+and a guess could be refused or ignored), for `anthropic_compat` (no thinking settings) and the CLI methods; a task
+that inherits it from `[text]` but uses such a provider does not send it, with a config warning. Not every model
+takes every level (some cannot turn reasoning off): the provider's error then names it. The structured setting is `response_format` for `openai_compat`,
 `output_config.format` for `anthropic_compat` (`structured = "none"` drops it; `json_object` is refused for
 `anthropic_compat`). The key comes from the variable in `api_key_env` when it is set, else from `api_key_file`; with
 neither, no key header is sent (local servers). A key must be printable ASCII without spaces, else a

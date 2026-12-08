@@ -1477,3 +1477,64 @@ def test_the_digest_pipeline_is_a_select_of_the_writing_card(site, config_path):
     assert r.status_code == 303 and "pipeline" not in tomllib.loads(config_path.read_text()).get("digest", {})
     r = save(client, digest__pipeline="both")
     assert r.status_code == 400 and "must be one of: single, two_stage" in r.text
+
+
+# --- reasoning ----------------------------------------------------------------------------------------------
+
+
+def _select(html: str, name: str) -> str:
+    start = html.index(f'name="{name}"')
+    return html[start : html.index("</select>", start)]
+
+
+def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    writing = _select(html, "text.reasoning")
+    assert '<option value="">Default</option>' in writing
+    assert '<option value="none">None (no reasoning, where the model allows it)</option>' in writing
+    assert '<option value="low">Low</option>' in writing and '<option value="high">High</option>' in writing
+    field = html[html.rindex('<div class="field', 0, html.index('name="text.reasoning"')) :]
+    assert field.startswith('<div class="field" data-show-for="gemini openai_compat openrouter">')
+    assert "Same as Writing</option>" in _select(html, "text.tasks.digest.reasoning")
+    assert 'name="source_finder.reasoning"' not in html  # the finder has no reasoning line
+
+
+def test_reasoning_save_round_trip(site, config_path):
+    client, handlers = site
+    r = save(client, text__reasoning="low")
+    assert r.status_code == 303
+    assert tomllib.loads(config_path.read_text())["text"]["reasoning"] == "low"
+    assert handlers.cfg.text.reasoning == "low" and handlers.cfg.text_for("digest").reasoning == "low"
+    html = client.get("/settings/providers").text
+    assert '<option value="low" selected>Low</option>' in _select(html, "text.reasoning")
+    assert "Same as Writing (Low)</option>" in _select(html, "text.tasks.digest.reasoning")
+    r = save(client, text__tasks__digest__reasoning="none")
+    assert r.status_code == 303
+    data = tomllib.loads(config_path.read_text())
+    assert data["text"]["reasoning"] == "low" and data["text"]["tasks"]["digest"] == {"reasoning": "none"}
+    assert handlers.cfg.text_for("digest").reasoning == "none"
+    html = client.get("/settings/providers").text
+    assert '<option value="none" selected>None (no reasoning' in _select(html, "text.tasks.digest.reasoning")
+    # emptied: the line goes, and the request is as before
+    assert save(client, text__reasoning="", text__tasks__digest__reasoning="").status_code == 303
+    data = tomllib.loads(config_path.read_text())
+    assert "reasoning" not in data["text"] and "digest" not in data["text"].get("tasks", {})
+    assert "reasoning =" not in config_path.read_text()
+    assert handlers.cfg.text.reasoning is None
+
+
+def test_reasoning_is_refused_for_a_step_on_a_cli(site, config_path):
+    client, _ = site
+    before = config_path.read_bytes()
+    r = save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__reasoning="low")
+    assert r.status_code == 400 and config_path.read_bytes() == before
+    assert "claude_cli has no reasoning setting in this app" in unescape(r.text)
+
+
+def test_a_provider_without_reasoning_empties_the_field():
+    old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
+    values = {**old, "text.reasoning": "low", "text.model": "x"}
+    assert pv.apply_provider(values, "text", "gemini", old).values["text.reasoning"] == "low"
+    for provider in ("9router", "claude_cli", "anthropic"):
+        assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider

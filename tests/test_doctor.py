@@ -527,3 +527,20 @@ def test_digest_pipeline_lines(tmp_path):
         by_name(checks, "digest pipeline")[0].detail
         == "[text.tasks.understand] is set, but [digest] pipeline is single"
     )
+
+
+def test_a_step_that_cannot_send_the_writing_reasoning_is_a_warning(tmp_path):
+    calls = Calls()
+    body = API_TEXT.format(key=key_file(tmp_path, "text")).replace("api.example.test", "openrouter.ai")
+    body += 'reasoning = "low"\n[text.tasks.digest]\nmethod = "claude_cli"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
+    [warning] = [c for c in by_name(checks, "config") if c.status == WARN]
+    assert warning.detail.startswith("text.tasks.digest: the [text] reasoning is not sent for this step: claude_cli")
+
+
+def test_reasoning_on_an_unknown_server_fails_the_config_check(tmp_path):
+    body = API_TEXT.format(key=key_file(tmp_path, "text")) + 'reasoning = "low"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls()))
+    [fail] = by_name(checks, "config")
+    assert fail.status == FAIL and "text.reasoning: is not supported here" in fail.detail
+    assert "not of api.example.test" in fail.detail

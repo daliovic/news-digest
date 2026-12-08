@@ -14,6 +14,13 @@ provider's native search it forwards `max_uses` to Anthropic only, so a Gemini m
 most `max_uses` + 1 model turns (`model_turns`). The key goes in `Authorization: Bearer`; with no key configured (a
 local server), no Authorization header is sent.
 
+`reasoning` (a [text] or step setting, absent by default) adds the server's own reasoning field, picked by the
+base_url host (`config.REASONING_FORMATS`): OpenRouter's unified `reasoning: {"effort": <level>}` object
+(https://openrouter.ai/docs/guides/best-practices/reasoning-tokens), or `reasoning_effort: <level>` for OpenAI
+(https://developers.openai.com/api/reference/resources/chat) and Google's OpenAI compatibility layer
+(https://ai.google.dev/gemini-api/docs/openai). "none" is sent as such: it turns reasoning off where the model
+allows it. Without the setting the body has no reasoning key at all. The config check refuses it for other servers.
+
 The "Test" check never calls a model: OpenRouter `GET /key` checks the key; any other server gets
 `GET {base_url}/models` with the key. When a key is set, a second `GET /models` without it tells whether the
 server checks keys: a 401 or 403 there means the first answer accepted the key (9router with `REQUIRE_API_KEY`);
@@ -24,7 +31,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from news_digest.config import TOKEN_PARAMS, TextConfig
+from news_digest.config import REASONING_LEVELS, TOKEN_PARAMS, TextConfig, reasoning_format, reasoning_unsupported
 from news_digest.textgen.base import (
     AdapterRequest,
     AdapterResponse,
@@ -68,7 +75,7 @@ HINT_400 = "if this server does not support json_schema, set structured to json_
 
 def request_body(request: AdapterRequest) -> dict[str, Any]:
     """The Chat Completions body. Only these keys are ever sent: no tools (but OpenRouter's web search server tool
-    for a request with `web_search`), no files, no other settings."""
+    for a request with `web_search`), no files, no other settings (but the reasoning field, when set)."""
     cfg = request.cfg
     if cfg.token_param not in TOKEN_PARAMS:
         raise ConfigError(f"unknown token_param {cfg.token_param!r} for openai_compat")
@@ -89,6 +96,8 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         body["response_format"] = {"type": "json_object"}
     elif cfg.structured != "none":
         raise ConfigError(f"unknown structured mode {cfg.structured!r} for openai_compat")
+    if cfg.reasoning is not None:
+        body.update(reasoning_field(cfg))
     if request.web_search is not None:
         if host_of(cfg.base_url or "") != OPENROUTER_HOST:
             raise ConfigError("web search with openai_compat needs OpenRouter (base_url on openrouter.ai)")
@@ -100,6 +109,18 @@ def request_body(request: AdapterRequest) -> dict[str, Any]:
         # one last turn with tools off, so the request makes at most model_turns(max_uses) model turns.
         body["stop_server_tools_when"] = [{"type": "step_count_is", "step_count": search.max_uses}]
     return body
+
+
+def reasoning_field(cfg: TextConfig) -> dict[str, Any]:
+    """The body key that sets the reasoning effort, in the format of the server (see the module docstring)."""
+    if cfg.reasoning not in REASONING_LEVELS:
+        raise ConfigError(f"unknown reasoning {cfg.reasoning!r} for openai_compat")
+    found = reasoning_format(cfg.method, cfg.base_url)
+    if found == "openrouter":
+        return {"reasoning": {"effort": cfg.reasoning}}
+    if found == "openai":
+        return {"reasoning_effort": cfg.reasoning}
+    raise ConfigError(f"reasoning is not supported: {reasoning_unsupported(cfg.method, cfg.base_url)}")
 
 
 def exa_search_price(max_results: int) -> float:
@@ -139,7 +160,8 @@ class OpenAICompat:
                 "type": "detail",
                 "task": request.task,
                 "detail": f"POST {host_of(base)} chat/completions (model {cfg.model}, "
-                f"structured {cfg.structured}, {cfg.token_param} {cfg.max_output_tokens})",
+                f"structured {cfg.structured}, {cfg.token_param} {cfg.max_output_tokens}"
+                + (f", reasoning {cfg.reasoning})" if cfg.reasoning is not None else ")"),
             }
         )
         response = self.transport.request(

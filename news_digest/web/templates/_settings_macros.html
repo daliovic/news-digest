@@ -44,9 +44,9 @@
   <label for="{{ fid }}">{{ f.label }}{% if hint %} <span class="key-hint mono">{{ f.key }}</span>{% endif %}</label>
   {% if f.widget == "select" %}
   <select class="select" id="{{ fid }}" name="{{ name }}"{{ invalid(name, fid) }}{% if providers.read_only %} disabled{% endif %}>
-    <option value="">{{ section.empty_label }}{% if ph %} ({{ providers.choice_labels.get(ph, ph) }}){% endif %}</option>
+    <option value="">{{ section.empty_label }}{% if ph %} ({{ f.choice_label(ph, providers.choice_labels) }}){% endif %}</option>
     {% if value and value not in f.choices %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
-    {% for c in f.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ providers.choice_labels.get(c, c) }}</option>{% endfor %}
+    {% for c in f.choices %}<option value="{{ c }}"{% if c == value %} selected{% endif %}>{{ f.choice_label(c, providers.choice_labels) }}</option>{% endfor %}
   </select>
   {% elif f.widget == "saved" %}
   {#- Write only (keystore.py): the saved key is never put in the page, only whether one is saved and for which
