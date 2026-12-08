@@ -92,7 +92,16 @@ class HttpTransport:
         return HttpResponse(r.status, r.body, r.headers)
 
 
-def load_key(cfg: TextConfig, environ: Mapping[str, str] | None = None) -> str | None:
+class KeySource(Protocol):
+    """The key fields of a config table ([text], a task, [source_finder], [search])."""
+
+    api_key_typed: str | None
+    api_key_env: str | None
+    api_key_file: Path | None
+    api_key_saved: Any
+
+
+def load_key(cfg: KeySource, environ: Mapping[str, str] | None = None) -> str | None:
     """The API key, or None when the config names no key (local servers such as Ollama need none).
 
     The variable named in `api_key_env` wins when it is set and not empty. Otherwise the key comes from the saved

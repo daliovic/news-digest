@@ -1,4 +1,4 @@
-"""Resolve refs ("12", "rN", "aN") to display data (spec 4.2).
+"""Resolve refs ("12", "rN", "sN", "aN") to display data (spec 4.2).
 
 A digest names its sources only by ref. This module reads a run's `raw.json` (and `articles.json` when it
 exists) and turns each ref into what a page shows: the link, the source name, the time, points and comments.
@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-REF = re.compile(r"^[ra]?[0-9]{1,7}$")
+REF = re.compile(r"^[rsa]?[0-9]{1,7}$")
 ARTICLE_STATUSES = ("ok", "paywall", "failed", "feed_only")
 
 

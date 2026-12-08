@@ -220,7 +220,8 @@ def test_each_card_has_its_own_form_and_save(site):
     client, _ = site
     html = client.get("/settings/providers").text
     assert "AI providers" in html
-    for job, title in (("text", "Writing"), ("tts", "Voice"), ("source_finder", "Finding sources")):
+    cards = (("text", "Writing"), ("tts", "Voice"), ("source_finder", "Finding sources"), ("search", "Web search"))
+    for job, title in cards:
         form = html[html.index(f'action="/settings/providers/{job}"') :]
         form = form[: form.index("</form>")]
         assert f"Save {title}</button>" in form and 'name="token"' in form and 'name="config_sha"' in form
@@ -230,7 +231,7 @@ def test_each_card_has_its_own_form_and_save(site):
     # the voice card holds the backup voice; the writing card holds the per-step overrides and prices
     assert "service.tts.fallback" in form_of(html, "tts") and "text.tasks.rank.model" in form_of(html)
     # closed until "Change" is pressed (a refused save opens its card, see below)
-    assert html.count('<details class="job-edit"') == 3 and 'job-edit" data-job-edit="text" open' not in html
+    assert html.count('<details class="job-edit"') == 4 and 'job-edit" data-job-edit="text" open' not in html
 
 
 def test_a_card_save_never_changes_another_card(site, config_path):
@@ -592,6 +593,7 @@ def test_every_form_field_is_a_known_config_key():
         DIGEST_KEYS,
         FINDER_KEYS,
         PRICE_KEYS,
+        SEARCH_KEYS,
         TASK_KEYS,
         TEXT_KEYS,
         TTS_FALLBACK_KEYS,
@@ -608,6 +610,8 @@ def test_every_form_field_is_a_known_config_key():
         "tts.fallback.prices": PRICE_KEYS,
         "source_finder": (TASK_KEYS - {"models", "prices"}) | FINDER_KEYS,
         "source_finder.prices": PRICE_KEYS,
+        "search": SEARCH_KEYS,
+        "search.prices": PRICE_KEYS,
     }
     for section, f in pv.all_fields():
         keys = TASK_KEYS if section.id.startswith("text.tasks.") else known[section.id]
@@ -1393,7 +1397,8 @@ def test_a_step_with_its_own_provider_says_so(site):
 def test_one_prices_fold_per_card_with_its_summary(site, config_path):
     client, _ = site
     html = client.get("/settings/providers").text
-    assert html.count("Prices for cost estimates") == 3  # Writing, Voice (voice and backup voice), Finding sources
+    # Writing, Voice (voice and backup voice), Finding sources, Web search
+    assert html.count("Prices for cost estimates") == 4
     voice = html[html.index('data-prices="tts"') :][:6000]
     assert "Prices checked 28 Nov 2026" in voice  # [tts.prices] of the config
     assert 'data-price-block="tts.prices"' in voice and 'data-price-block="tts.fallback.prices"' in voice
@@ -1406,8 +1411,8 @@ def test_the_worst_case_is_money_with_prices(site, config_path):
     r = save(client, text__prices__checked="2026-12-01", text__prices__input="0.5", text__prices__output="3")
     assert r.status_code == 303
     html = client.get("/settings/providers").text
-    # 1 task (rank) x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.148; with the provider retries
-    # 4 calls
+    # search off, so no extract step: rank x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.148; with
+    # the provider retries 4 calls
     line = "about $0.15 (2 calls, 216,000 tokens); up to $0.30 (4 calls) if the provider fails and the retries run"
     assert f"Worst case per run <b>{line}</b>" in html
     assert f"Worst case per run: {line}." in html
@@ -1420,6 +1425,7 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     from news_digest.web.settings import worst_case
 
     cfg = load_config_file(config_path)
+    # rank only (extract is off by default with search off), two attempts
     assert worst_case(cfg) == f"2 calls, 216,000 tokens (set prices to see the cost){RETRIES}"
     from dataclasses import replace
 
@@ -1437,6 +1443,14 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     assert worst_case(own) == (
         f"2 calls, 216,000 tokens (set [text.tasks.rank.prices] in the config file to see the cost){RETRIES}"
     )
+    # web search adds the search_plan step, and extract on adds its step
+    search = replace(priced, search=replace(priced.search, backend="exa"))
+    assert worst_case(search).startswith("about $0.43 (4 calls, 432,000 tokens)")
+    extract = replace(search, digest=replace(search.digest, extract_facts=True))
+    assert worst_case(extract).startswith("about $0.65 (6 calls, 648,000 tokens)")
+    # a budget with no news search left makes no search_plan call
+    no_news = replace(extract, search=replace(extract.search, max_searches=0))
+    assert worst_case(no_news).startswith("about $0.43 (4 calls, 432,000 tokens)")
 
 
 # --- reasoning ----------------------------------------------------------------------------------------------

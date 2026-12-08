@@ -23,6 +23,7 @@ Tests inject a guard (for example one that allows a loopback test server) or a r
 import codecs
 import contextlib
 import dataclasses
+import datetime as dt
 import http.client
 import ipaddress
 import json
@@ -41,7 +42,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 from news_digest.pipeline.collect import write_atomic
-from news_digest.pipeline.fetch import Request, Response, Transport, build_transport, fold
+from news_digest.pipeline.fetch import Request, Response, Transport, build_transport, fold, parse_date
 
 ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4)
 MAX_ARTICLE_BYTES = 2 * 1024 * 1024
@@ -486,27 +487,70 @@ def is_google_news(item: dict) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class PageRead:
+    """One page read through the guard: its final URL, status (`ok`, `paywall` or `failed`), text (`ok` only),
+    the publish time the page declares (aware UTC, or None) and why it failed."""
+
+    url: str
+    status: str
+    text: str = ""
+    published: dt.datetime | None = None
+    error: str | None = None
+
+
+def read_page(
+    url: str, transport: Transport, guard: Guard = PUBLIC_WEB, *, deadline_s: float = ARTICLE_DEADLINE_S
+) -> PageRead:
+    """Fetch one page and read its text, paywall signs and publish time. Never raises for a page problem."""
+    try:
+        page = get_page(url, transport, guard, deadline_s=deadline_s)
+        text, paywall = page_text(page.response)
+        published = published_time(_decode(page.response))
+    except Paywall:
+        return PageRead(url, "paywall")
+    except Exception as e:
+        return PageRead(url, "failed", error=_reason(e))
+    if paywall:
+        return PageRead(page.url, "paywall", published=published)
+    if len(text) < MIN_TEXT_CHARS:
+        return PageRead(page.url, "failed", published=published, error="no article text found on the page")
+    return PageRead(page.url, "ok", text, published)
+
+
 def read_article(
     article: Article, transport: Transport, guard: Guard = PUBLIC_WEB, *, deadline_s: float = ARTICLE_DEADLINE_S
 ) -> Article:
     """Fetch one article and set its final URL, status and text. Never raises for a page problem."""
-    try:
-        page = get_page(article.url, transport, guard, deadline_s=deadline_s)
-        article.url = page.url
-        text, paywall = page_text(page.response)
-    except Paywall:
-        article.status = "paywall"
-        return article
-    except Exception as e:
-        article.status, article.error = "failed", _reason(e)
-        return article
-    if paywall:
-        article.status = "paywall"
-    elif len(text) < MIN_TEXT_CHARS:
-        article.status, article.error = "failed", "no article text found on the page"
-    else:
-        article.status, article.text = "ok", text
+    found = read_page(article.url, transport, guard, deadline_s=deadline_s)
+    article.url, article.status, article.text, article.error = found.url, found.status, found.text, found.error
     return article
+
+
+# The publish time a page declares: a <meta> tag, a JSON-LD "datePublished", or a <time datetime> tag.
+DATE_META = re.compile(
+    r"""<meta\b[^>]*\b(?:property|name|itemprop)\s*=\s*["']?(?:article:published_time|og:published_time|"""
+    r"""datePublished|pubdate|publishdate|publish-date|parsely-pub-date|sailthru\.date|dc\.date|"""
+    r"""dc\.date\.issued|dcterms\.created)["']?[^>]*>""",
+    re.IGNORECASE,
+)
+META_CONTENT = re.compile(r"""\bcontent\s*=\s*["']([^"']{6,40})["']""", re.IGNORECASE)
+JSONLD_DATE = re.compile(r'"datePublished"\s*:\s*"([^"]{6,40})"')
+TIME_TAG = re.compile(r"""<time\b[^>]*\bdatetime\s*=\s*["']([^"']{6,40})["']""", re.IGNORECASE)
+DATE_SCAN_CHARS = 512 * 1024  # dates are in the head or near the top of the article
+
+
+def published_time(html_text: str) -> dt.datetime | None:
+    """The first publish time the page declares, as aware UTC, or None."""
+    head = html_text[:DATE_SCAN_CHARS]
+    found = [m.group(1) for tag in DATE_META.finditer(head) for m in [META_CONTENT.search(tag.group(0))] if m]
+    found += JSONLD_DATE.findall(head)
+    found += TIME_TAG.findall(head)
+    for value in found:
+        when = parse_date(value)
+        if when is not None:
+            return when
+    return None
 
 
 def _reason(e: BaseException) -> str:

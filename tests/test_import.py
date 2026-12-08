@@ -114,6 +114,7 @@ def test_runs_rows(cfg, conn, old):
         "cost_usd": None,
         "error": None,
         "has_radio": 0,
+        "web_searches": None,
     }
 
 

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from news_digest.config import API_TEXT_METHODS, Config
+from news_digest.config import API_TEXT_METHODS, Config, TextConfig
 from news_digest.pipeline import reddit
 from news_digest.pipeline.collect import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
@@ -332,8 +332,42 @@ class ProviderChecks:
             "tts": self.tts,
             "tts_fallback": self.tts_fallback,
             "source_finder": lambda: self.text_check(self.cfg.source_finder.text),
+            "search": self.search,
         }
         return checks[kind]()
+
+    def search(self) -> ProviderResult:
+        """The free check of `[search]` (spec section 11): no search, no model call. OpenRouter checks the key with
+        `GET /key`, Anthropic with `GET /v1/models` (the text checks); Exa has no free check, so only the key is
+        read."""
+        from news_digest.textgen.base import TextGenError
+        from news_digest.textgen.http_api import load_key
+
+        s = self.cfg.search
+        if not s.enabled:
+            return ProviderResult(True, "Web search is off")
+        if s.backend == "exa":
+            try:
+                key = load_key(s, self.environ)
+            except TextGenError as e:
+                return ProviderResult(False, str(e) or type(e).__name__)
+            if not key:
+                return ProviderResult(False, "Exa needs an API key")
+            return ProviderResult(True, "Exa key found (not checked: Exa has no free check; the first run shows it)")
+        method = "openai_compat" if s.backend == "openrouter" else "anthropic_compat"
+        text = TextConfig(
+            method=method,
+            model=s.model,
+            models=(s.model,) if s.model else (),
+            base_url=s.url,
+            api_key_file=s.api_key_file,
+            api_key_env=s.api_key_env,
+            api_key_name=s.api_key_name,
+            api_key_saved=s.api_key_saved,
+            api_key_typed=s.api_key_typed,
+            timeout_s=s.timeout_s,
+        )
+        return self.text_check(text)
 
     def text(self) -> ProviderResult:
         return self.text_check(self.cfg.text)
@@ -383,7 +417,9 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has one text task (rank). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
+    A run has the text tasks rank, extract (with `[digest] extract_facts`) and search_plan (with a `[search]`
+    backend and a news search budget). The web searches themselves are not in this line: the run page and `doctor` show
+    their worst case (`search.estimate`). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
     invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds the
     retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed, but
     one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
@@ -394,7 +430,10 @@ def worst_case(cfg: Config) -> str | None:
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tasks = {"rank": 1}
+    news_searches = min(cfg.search.news_searches, cfg.search.max_searches) if cfg.search.enabled else 0
+    tasks = {"search_plan": int(news_searches > 0), "rank": 1,
+             "extract": int(cfg.digest.extract_facts)}  # fmt: skip
+    tasks = {task: n for task, n in tasks.items() if n}
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)

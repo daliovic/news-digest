@@ -6,6 +6,9 @@ the retry, so they name the field and say what is wrong in plain words.
 Rules for `rank`: known cluster ids, no kept id twice, a configured area, and a headline and a one-line note with
 the text rules (`check_rank`). `same_as` is checked in `rank.ranked_stories`.
 
+Rules for `search_plan` (`check_search_plan`): a configured area and a query with the text rules. Rules for
+`extract` (`check_extract`): every page id once, and facts with the text rules.
+
 Text rules (`text_errors`): not empty, under the length cap, no web address (`http:`, `https:`, `://`, `www.`,
 `mailto:`, or a host with a path like `a.example/x`, checked after NFKC normalization) and no em dash.
 """
@@ -27,9 +30,14 @@ TEXT_LIMITS = {
     "reason": 200,  # a source finder candidate (finder.candidates)
     "rank_note": 200,  # the prompt asks for RANK_NOTE_CHARS; the cap leaves room, so a slightly long note passes
     "rank_headline": 140,  # the prompt asks for RANK_HEADLINE_CHARS
+    "search_query": 200,  # search.base.QUERY_CHARS: the prompt asks for SEARCH_QUERY_CHARS
+    "fact": 320,  # the prompt asks for FACT_CHARS
 }
 RANK_NOTE_CHARS = 160
 RANK_HEADLINE_CHARS = 100
+SEARCH_QUERY_CHARS = 120
+FACT_CHARS = 240
+MAX_FACTS = 6  # facts per page (extract)
 
 
 def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: Iterable[str]) -> list[str]:
@@ -52,6 +60,40 @@ def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: It
             errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
         errors += text_errors(f"{p}.headline", "rank_headline", entry["headline"])
         errors += text_errors(f"{p}.note", "rank_note", entry["note"])
+    return errors
+
+
+def check_search_plan(data: Mapping[str, Any], area_ids: Iterable[str]) -> list[str]:
+    """App rules for the `search_plan` answer: a configured area and a query with the text rules. More queries than
+    asked, or two for one area, are not errors: the run keeps the first query of each area, up to the cap."""
+    errors: list[str] = []
+    areas = list(area_ids)
+    for i, entry in enumerate(data.get("queries", [])):
+        p = f"queries[{i}]"
+        if entry["area"] not in areas:
+            errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
+        errors += text_errors(f"{p}.query", "search_query", entry["query"])
+    return errors
+
+
+def check_extract(data: Mapping[str, Any], page_ids: Iterable[str]) -> list[str]:
+    """App rules for the `extract` answer: every page id once and no other, and facts with the text rules. More
+    than MAX_FACTS facts is not an error (the run keeps the first ones)."""
+    errors: list[str] = []
+    wanted, seen = list(page_ids), set()
+    for i, entry in enumerate(data.get("pages", [])):
+        p = f"pages[{i}]"
+        pid = entry["id"]
+        if pid not in wanted:
+            errors.append(f"{p}.id: unknown id {_q(pid)} (use only the ids of the page lines)")
+        elif pid in seen:
+            errors.append(f"{p}.id: id {_q(pid)} is repeated")
+        seen.add(pid)
+        for j, fact in enumerate(entry["facts"][:MAX_FACTS]):
+            errors += text_errors(f"{p}.facts[{j}]", "fact", fact)
+    missing = [pid for pid in wanted if pid not in seen]
+    if missing:
+        errors.append(f"pages: no entry for the page ids {', '.join(missing)} (write one entry for every page)")
     return errors
 
 
@@ -88,4 +130,4 @@ def _q(value: Any, limit: int = 60) -> str:
     return text if len(text) <= limit else text[: limit - 4] + "...'"
 
 
-__all__ = ["TEXT_LIMITS", "check_rank", "has_web_address", "text_errors"]
+__all__ = ["TEXT_LIMITS", "check_extract", "check_rank", "check_search_plan", "has_web_address", "text_errors"]

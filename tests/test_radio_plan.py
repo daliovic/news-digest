@@ -120,7 +120,7 @@ def test_prompt_and_input(cfg):
     plan = plan_for_run(cfg, RUN, run_digest())
     inputs = {"plan": plan, "radio": cfg.radio, "run_date": dt.date(2026, 11, 28), "profile": ""}
     system, user = RADIO_SCRIPT.system(inputs), RADIO_SCRIPT.user(inputs)
-    assert "the `article` text: take the facts of the story from it" in system and "There is no `overview`" in system
+    assert "the key facts of the story" in system and "There is no `overview`" in system
     assert "`summary`" not in system and "`world`" not in system and "`basis`" not in system
     assert "Card skimmers were found on twelve cash machines" in user and '"sources":["Example Security Wire"]' in user
 

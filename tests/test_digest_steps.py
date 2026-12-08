@@ -43,7 +43,10 @@ def cfg(tmp_path, monkeypatch):
     data.mkdir(mode=0o700)
     (data / "sources.json").write_text((FIXTURES / "sources.json").read_text(encoding="utf-8"), encoding="utf-8")
     (data / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
-    return dataclasses.replace(example_config(data), reddit=RedditConfig("abcdefgh1234", secret))
+    base = example_config(data)
+    # No extract step here: these tests compare the files the real steps write (test_web_search_run.py has it).
+    digest = dataclasses.replace(base.digest, extract_facts=False)
+    return dataclasses.replace(base, reddit=RedditConfig("abcdefgh1234", secret), digest=digest)
 
 
 @pytest.fixture

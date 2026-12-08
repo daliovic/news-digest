@@ -18,7 +18,9 @@ and never take news facts from it.
   covers several parts: treat them in the order of its titles.
 - The other lines are today's stories, each with the `section` that may use it. `story` lines are the main
   stories: a `headline`, a `note` on why it matters to the listener, the `sources` that report it and, when the
-  app could read it, the `article` text: take the facts of the story from it. `item` lines are shorter: a
+  app could read it, the `article`: the key facts of the story (the first line from its main source, then a line
+  per other outlet, starting with the outlet's name), or the article text. Take the facts of the story from it;
+  when outlets differ on a fact, say who reports what. `item` lines are shorter: a
   `headline`, a `note` and the `sources`. There is no `overview`: `intro` previews the main stories.
 
 ## The sections

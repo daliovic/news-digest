@@ -35,7 +35,7 @@ Made by the owner (2026-11-28):
 | Source finder (W11) | A configurable provider (`[source_finder]`) searches the web for news feeds that match the profile and the decision areas. The app, not the model, checks each candidate (SSRF guard, a real RSS or Atom feed with recent items, not paywall only, not a duplicate). Proposals show in Settings > Sources, where each one is accepted (added to `sources.json`) or rejected (never proposed again). It runs only on demand, after the cost estimate is confirmed; never on a schedule. The model gets the provider's web search tool and nothing else: no file access, no fetch, no code execution. This is the only exception to the "no tools" rule. (owner decision, 2026-11-30; section 10) |
 | Model lists (W13) | Model ids come from the provider's free model list, not from memory (the owner: "let's fetch the models for the providers instead of guessing"). Settings has a "Refresh list" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (owner decision, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Radio script and digest relevance | Radio (owner decision, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (the owner: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", owner decision, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
-| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (owner decision, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (owner decision, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (owner decision, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (owner decision, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
+| Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]`, `[source_finder.prices]`, `[search]` and `[search.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (owner decision, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (owner decision, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources, Web search), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (owner decision, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (owner decision, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
 | One digest flow | The flow of 0.2 (cluster in code, one rank call, sections in code) is the only flow; the first flow (shortlist and digest calls, "For you", forums, "Also happening") was removed with no backward compatibility, since nobody used the app yet. Runs of that flow stay in the archive with a short "made by an older version" page. (owner decision, 2026-12-08, after the two live comparisons of 2026-12-08) |
 
 Taken by the coordinator from research recommendations (the owner can change them in review):
@@ -215,6 +215,29 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # search_price_usd = 0.01            # USD per web search, for the estimate and the cost (Anthropic: 0.01; unset with OpenRouter: Exa, 0.007 + 0.001 per result above 10)
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
+
+# [search]                           # optional: web search in a digest run (section 11); off by default
+# backend = "exa"                    # off | exa (its own key, preferred) | openrouter | anthropic. A Gemini key
+#                                    # alone has no backend: Google's grounding terms forbid this use
+# model = "claude-haiku-5-5"         # openrouter and anthropic only (required there): the model that runs the
+#                                    # provider's search tool, once per search; a small one is enough
+# api_key_name / api_key_file / api_key_env   # the backend's key, as in [text]
+# base_url = "https://api.exa.ai"    # default per backend (Exa, OpenRouter, Anthropic)
+# max_searches = 10                  # the whole run (0 to 50)
+# news_searches = 4                  # find news: at most one query per area, written by the search_plan step
+# fallback_searches = 3              # a top story behind a paywall or a Google News link: another outlet
+# context_searches = 3               # the top stories the radio uses: other outlets on the same story
+# results_per_search = 5             # 1 to 10
+# price_usd = 0.007                  # USD per search; default: Exa 0.007, Anthropic 0.01, OpenRouter Exa 0.007
+# country = "FR"                     # optional, ISO code to localize results (Exa, Anthropic; Anthropic refuses
+#                                    # some codes, TN for example)
+# blocked_domains = ["example.com"]  # never use results from these sites
+# [search.prices]                    # token prices of the search model (anthropic; OpenRouter reports its cost)
+# checked = "2026-12-08"
+# input = 0.10
+# output = 0.50
+# The digest's [digest] extract_facts turns the pages read into key facts with the "extract" step; fallback and
+# context searches need it. Not set, it is on when [search] has a backend and off when search is off.
 
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
@@ -498,8 +521,8 @@ model, never searches and uses no quota.
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
-| `articles.json` | read step | `aN` refs (in the order of the top stories): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out). Web search items (section 11) come last, with refs `sN`, `source` "Web search", `outlet` the site and `via_search` true |
+| `articles.json` | read step | `aN` refs (in the order of the top stories): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched). With the extract step (section 11): `facts` (key facts of the page, empty when the page is about another story) and `same_story`, and `more`: pages of other outlets found by web search, each with `use` (`fallback` or `context`), `url`, `outlet`, `title`, `text` and `facts` |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
 | `outputs/<task>-<attempt>.meta.json` | pipeline | `task`, `attempt`, `method`, `requested_model`, `answered_model` (the `model` field of the API answer, null when the method gives none), `input_tokens`, `output_tokens`, `cost_usd` of that attempt. A router (a 9router combo, OpenRouter) can answer with another model than the one asked for; the "model answered" job log line and the `done` event (`answered_models`) name it too |
@@ -518,9 +541,15 @@ digest from it in code.
   "method": {"kind": "openai_compat", "model": "<the rank model>"},
   "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
             "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "merged": 4,
-            "articles_read": 6},
-  "usage": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017},
-  "usage_by_stage": {"rank": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017}},
+            "articles_read": 6, "search_items": 3, "web_searches": 7, "pages_added": 4},
+  "usage": {"input_tokens": 26000, "output_tokens": 2500, "cost_usd": 0.071},
+  "usage_by_stage": {"search_plan": {"input_tokens": 1500, "output_tokens": 200, "cost_usd": 0.001},
+                     "web_search": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.049, "web_searches": 7},
+                     "rank": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017},
+                     "extract": {"input_tokens": 8500, "output_tokens": 800, "cost_usd": 0.004}},
+  "search": {"backend": "exa", "searches": 7, "by_use": {"news": 4, "fallback": 1, "context": 2},
+             "cost_usd": 0.049, "input_tokens": 0, "output_tokens": 0,
+             "queries": [{"use": "news", "query": "Tunisia central bank key rate", "results": 5}]},
   "warnings": ["TAP: feed failed (HTTPError 404)"],
   "sections": [
     {"id": "security", "items": [
@@ -532,7 +561,7 @@ digest from it in code.
 }
 ```
 
-- Refs are strings: `"12"` feed item, `"rN"` Reddit post. Every ref exists in this run's `raw.json`; the page
+- Refs are strings: `"12"` feed item, `"rN"` Reddit post, `"sN"` web search item. Every ref exists in this run's `raw.json`; the page
   takes the link, source, time, points and comments from them.
 - `sections` follows the order of `[digest] areas`; an area with no story is left out; each has at most
   `per_area` items, best first (score, then sources, then newest).
@@ -557,8 +586,13 @@ digest from it in code.
   because an earlier run showed one of their links, or an item with the same title words; `shown_close`:
   clusters sent to rank marked `shown` (a title near a source title or headline of an earlier story); `ranked`:
   stories the rank step kept, after merging; `merged`: clusters merged into another story by `same_as`;
-  `articles_read` = articles with status `ok`.
-- `usage_by_stage`: the tokens and cost of each model stage (`rank`). `news-digest compare-runs <run A> <run B>`
+  `articles_read` = articles with status `ok`; `search_items`: web search items added to `raw.json`;
+  `web_searches`: searches of the run; `pages_added`: fallback and context pages kept by the extract step.
+- `search` (only with a `[search]` backend, section 11): the backend, the searches (in total and per use), their
+  cost and tokens, and each query with its use, the number of results kept after cleaning, and an error when it
+  failed.
+- `usage_by_stage`: the tokens and cost of each model stage (`search_plan`, `rank`, `extract`) and of the web
+  searches (`web_search`, with `web_searches`). `usage` is the whole run, searches included. `news-digest compare-runs <run A> <run B>`
   reads it, and the `usage` and `model` that `radio/script.json` keeps of its `radio_script` call.
 - A `digest.json` of another version (the flow before 0.2: version 1 or 2, also an imported archive) is listed in
   the archive with a page that says an older version of the app made it. It is not shown, not read on the radio
@@ -569,7 +603,8 @@ digest from it in code.
 ```sql
 runs     (id TEXT PK, created_at, status TEXT,              -- running | ok | failed | cancelled
           method TEXT, model TEXT, window_hours INT, items INT, feed_errors INT,
-          input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT)
+          input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT,
+          web_searches INT)                                  -- searches of the run (section 11); cost_usd has them
 jobs     (id INTEGER PK, kind TEXT,                          -- digest | radio | source_finder
           run_id TEXT, status TEXT,                          -- queued | running | ok | failed | cancelled
           trigger TEXT,                                      -- manual | schedule | cli
@@ -673,6 +708,7 @@ page token (`X-ND-Token` header, or `token` field of an `application/x-www-form-
 | `POST /api/prefs/mute` | `{kind: "source" or "topic", value}` (one line, 1 to 120 characters); the "Mute" button on digest items mutes the source, as today; topics are muted in the settings form |
 | `GET /settings/sources/find` | the "Find sources" confirm page: what is sent, the worst case cost, and the start button |
 | `GET /api/sources/estimate` | the worst case of one source finder job (calls, tokens, cost or why it is unknown); local, no network call |
+| `GET /api/search/estimate` | the worst case of the web searches of one digest run (section 11): searches, price per search, cost or null, notes; local |
 | `POST /settings/sources/proposals/{id}/accept` | form with `section`: add the proposal's feed to `sources.json` (checked by `parse_sources`, atomic write) and mark it accepted; 400 when `sources.json` does not pass the checks or already has the feed, 404 when it is not a pending proposal |
 | `POST /settings/sources/proposals/{id}/reject` | mark a pending proposal rejected (it is never proposed again); 404 when it is not pending |
 | `POST /api/providers/models` | `{section: "text", "text.tasks.<task>", "tts", "tts.fallback" or "source_finder"}`: the free model list of that block's saved provider (section 3, "Model lists"); answers `{ok, models, source, listed, unknown, note, resolved, fetched_at}` (`unknown`: the block's saved models that the list does not name; `note`: a limit of the list, for Gemini TTS that it does not tell TTS models from text models) or `{ok: false, message}`; 400 for another section |
@@ -1137,3 +1173,64 @@ exists must be chosen again); the name is the feed's title (else the site name),
 The new file must pass `parse_sources` and is written atomically (temp file and rename). It is written as JSON
 with each source on one line (the `_comment` key and the sections are kept); other formatting by hand (blank
 lines) is not kept. Reject marks the proposal `rejected`. Both are plain forms with the token, like the other settings forms.
+
+## 11. Web search in the digest (phase 2)
+
+Decision D12 (notes repo, 2026-12-08, research in `research/web-search-backends-2026-12-08.md`): search the web
+"more or less like Claude Code does", with up to about 10 searches per run. Off by default (`[search] backend =
+"off"`), so a run without it is the same as before (plus the extract step, below).
+
+**Backends** (`news_digest/search/`, one interface: one query in, hits with URL, title, publish time when known
+and a snippet out, plus the searches billed and their cost):
+
+| Backend | Key | Recency | Dates | Cost per search |
+|---|---|---|---|---|
+| `exa` (preferred) | its own Exa key ($10 free credit per month) | `category: news`, `startPublishedDate` | `publishedDate` | `costDollars.total`, else $0.007 |
+| `openrouter` | the OpenRouter key | none | none: read from the page | what OpenRouter reports (Exa engine $0.007 + model tokens) |
+| `anthropic` | an Anthropic key | none | `page_age` ("11 days ago"), else the page | $0.01 + model tokens (`[search.prices]`) |
+
+`openrouter` and `anthropic` call `[search] model` with the provider's server tool only (`openrouter:web_search`
+engine exa, `web_search_20250305`), one search per call, and take the hits from the tool results (annotations,
+result blocks), never from the model's text. With a Gemini key only, search stays off: Google's grounding terms
+forbid storing, mixing and crawling the results.
+
+**Settings**: AI providers > Web search, a card like the others: the Provider choice is the backend (Off, Exa,
+OpenRouter, Anthropic), then the model (OpenRouter, Anthropic), the key (write only, saved encrypted for the
+backend's address) and the budget. Its Test makes no search and calls no model.
+
+**Budget**: `max_searches` for the run, and `news_searches`, `fallback_searches`, `context_searches` for each
+use. Each call counts before it is made (a provider that reports more counts them all), so a run never makes more
+calls than the budget. The run page shows the worst case (searches and cost, `GET /api/search/estimate`), and
+`doctor` too. The cost is null (unknown) when it cannot be an upper limit: a model backend (OpenRouter, Anthropic)
+without `[search.prices]`, whose model tokens are then not counted. The search_plan step runs only when the budget
+allows a news search (`news_searches` and `max_searches` above 0). A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
+`web_search`), the `runs` table (`web_searches`, and `cost_usd` with them) and the `done` event.
+
+**Where search enters the flow:**
+
+1. Find news (stage `search`, after the context stage): the `search_plan` step (its own model row "Plan the web
+   searches") writes at most one query per area for the profile (no private details: the query goes to the search
+   provider), each runs once over the run window. A hit becomes a `raw.json` item (`sN`) only when its publish time
+   is inside the window: the backend's, else the one the page declares (meta tags, JSON-LD `datePublished`, `<time
+   datetime>`, read through the SSRF guard). Hits without a time, already in the feeds, from a muted outlet, or
+   Google News links are dropped. Muting the source "Web search" drops them all. The items join the same
+   clustering and rank step as feed items.
+2. Better reading (stage `read`): the step `extract` ("Pick the key facts of the articles", `[digest]
+   extract_facts`, default on when `[search]` has a backend, off when search is off) reads every page read for the
+   top stories and writes up to 6 key facts per page and whether the page reports the story. The radio script keeps
+   the capped article text of a page that was read; the facts of the pages of other outlets (fallback, context) are
+   added to it, one line per outlet. When
+   an article is a paywall, a Google News link or failed, a `fallback` search with the story's title finds another
+   outlet's page.
+3. More context for the radio: for the top stories (the ones the radio tells in full), best first, a `context`
+   search finds up to 2 pages of outlets the story does not have yet. The radio script gets their facts as one line
+   per outlet.
+
+Fallback and context pages are kept only when the extract step says they report the same story, so they run only
+with `extract_facts` on. A failed `search_plan` or `extract` step, or a failed search, is a warning: the run goes
+on with the feeds and the article text.
+
+**Security**: search results and pages are untrusted data like feed items: the same cleaning (HTML, control and
+bidi characters, length caps, http(s) URLs only), every page through the SSRF guard, and the prompt injection rules
+in the prompts (`<untrusted_data>` JSON lines). No model gets a tool, except the search tool itself in the
+`openrouter` and `anthropic` backends.

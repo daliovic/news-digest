@@ -56,11 +56,13 @@ SHUTDOWN_WAIT_S = 20.0  # a CLI adapter gets SIGINT, then SIGTERM after 10 s, th
 DIGEST_STAGES = (
     ("fetch", "Fetch feeds"),
     ("context", "Profile, history and feedback"),
+    ("search", "Search the web"),  # only when [search] has a backend (spec section 11)
     ("cluster", "Group the stories"),
     ("rank", "Rank the stories"),
     ("read", "Read articles"),
     ("save", "Save"),
 )
+OPTIONAL_STAGES = frozenset({"search"})  # shown only when the job sends it (or may still send it)
 STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES, "source_finder": finder_job.FINDER_STAGES}
 KIND_LABELS = {"digest": "Digest", "radio": "Radio", "source_finder": "Find sources"}
 STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
@@ -372,6 +374,8 @@ def event_text(event: dict) -> str:
         return "Episode saved: " + ", ".join(parts)
     if kind == "done":
         parts = [f"{event.get('input_tokens') or 0} tokens in", f"{event.get('output_tokens') or 0} out"]
+        if event.get("web_searches"):
+            parts.append(f"{event['web_searches']} web searches")
         if isinstance(event.get("cost_usd"), int | float):
             parts.append(f"${event['cost_usd']:.2f}")
         elif event.get("cost_note"):
@@ -402,6 +406,8 @@ def _stage_text(event: dict) -> str:
         if not isinstance(u, dict):
             continue
         text = f"{stage} {u.get('input_tokens') or 0} in, {u.get('output_tokens') or 0} out"
+        if u.get("web_searches"):
+            text += f", {u['web_searches']} searches"
         if isinstance(u.get("cost_usd"), int | float):
             text += f", ${u['cost_usd']:.3f}"
         parts.append(text)
@@ -427,6 +433,13 @@ def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, 
     """(stage id, label, state) for the stage list: done, current, failed or pending."""
     stages = STAGES.get(kind, ())
     seen = [e.get("stage") for e in events if e.get("type") == "stage"]
+    reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
+    # A stage that runs only with some settings (web search) is left out once the job went past it without it.
+    stages = tuple(
+        (sid, label)
+        for i, (sid, label) in enumerate(stages)
+        if sid not in OPTIONAL_STAGES or sid in seen or (status == "running" and i > reached)
+    )
     reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
     out = []
     for i, (sid, label) in enumerate(stages):

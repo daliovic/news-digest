@@ -1,0 +1,41 @@
+{
+ "note": "built from the response shape of https://exa.ai/docs/reference/search (read 2026-12-08); no Exa key was available for a live recording",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "requestId": "b5947044c4b78efa9552a7c89b306d95",
+  "searchTime": 812,
+  "results": [
+   {
+    "id": "https://www.example-news.com/2026/12/07/central-bank-rate",
+    "title": "Central bank keeps key rate at 7%",
+    "url": "https://www.example-news.com/2026/12/07/central-bank-rate",
+    "publishedDate": "2026-12-07T09:30:00.000Z",
+    "author": "A. Writer",
+    "favicon": "https://www.example-news.com/favicon.ico"
+   },
+   {
+    "id": "https://news.example.org/markets/rates",
+    "title": "Rates: what the decision means for loans",
+    "url": "https://news.example.org/markets/rates",
+    "publishedDate": null,
+    "author": null
+   },
+   {
+    "id": "https://old.example.net/2025/rate",
+    "title": "Central bank cuts the key rate",
+    "url": "https://old.example.net/2025/rate",
+    "publishedDate": "2025-12-31T18:00:00.000Z",
+    "author": null
+   }
+  ],
+  "costDollars": {
+   "total": 0.007,
+   "search": {
+    "neural": 0.007
+   }
+  }
+ }
+}

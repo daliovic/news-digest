@@ -46,6 +46,7 @@ from news_digest.radio.script import (
     INTRO,
     MERGE_JOIN,
     OUTRO,
+    RADIO_ARTICLE_CHARS,
     WORDS_PER_MINUTE,
     PlanSection,
     build_plan,
@@ -143,12 +144,46 @@ def load_digest(cfg: Config, run_id: str) -> dict:
 
 
 def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
-    """The section plan of the run (`build_plan`) with the text of the articles read `ok` (`articles.json`, by the
-    ref of the item they were read from). The source names of each story are in its digest item (`sources`)."""
+    """The section plan of the run (`build_plan`) with the article text of each story (`article_brief`, by the
+    ref of the item it was read from). The source names of each story are in its digest item (`sources`)."""
     folder = runs.run_dir(cfg.data_dir, run_id)
     articles = _read_json(folder / "articles.json").get("articles") or []
-    texts = {str(a.get("source_ref")): str(a.get("text") or "") for a in articles if a.get("status") == "ok"}
-    return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections, texts)
+    texts = {str(a.get("source_ref")): article_brief(a) for a in articles if isinstance(a, dict)}
+    return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections, {k: v for k, v in texts.items() if v})
+
+
+def article_brief(article: dict) -> str:
+    """What the radio script gets for one story (spec section 11): the article text when the page was read, then
+    the key facts of the pages other outlets give (`more`: a fallback page for an article not read, context pages),
+    one line per outlet. Facts are only added: they never replace the text of a page that was read (its own facts
+    come from that text). No text when the extract step said the page is about another story. Empty when there is
+    nothing to tell.
+
+    The brief fits in RADIO_ARTICLE_CHARS (the cap of `build_plan`), so nothing is cut in the middle of a fact: the
+    outlet lines keep whole facts while they fit in the room the text leaves (the text keeps at least half), an
+    outlet with no fact that fits is left out, and the text gets the rest."""
+    text = ""
+    if article.get("status") == "ok" and article.get("same_story") is not False:
+        text = str(article.get("text") or "")
+    room = RADIO_ARTICLE_CHARS - (min(len(text), RADIO_ARTICLE_CHARS // 2) + 1 if text else 0)
+    others: list[str] = []
+    used = 0  # characters of the outlet lines, each with its newline
+    for page in article.get("more") or []:
+        if not (isinstance(page, dict) and isinstance(page.get("facts"), list)):
+            continue
+        line = f"{page.get('outlet') or 'another outlet'}:"
+        facts = 0
+        for fact in page["facts"]:
+            if used + len(line) + len(str(fact)) + 2 > room:  # the space before the fact and the line's newline
+                break
+            line += " " + str(fact)
+            facts += 1
+        if facts:
+            others.append(line)
+            used += len(line) + 1
+    if not text:
+        return "\n".join(others)
+    return "\n".join([text[: RADIO_ARTICLE_CHARS - used], *others])
 
 
 def _read_json(path: Path) -> dict:

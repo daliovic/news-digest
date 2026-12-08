@@ -57,11 +57,12 @@ def finish_run(
     output_tokens: int | None = None,
     cost_usd: float | None = None,
     error: str | None = None,
+    web_searches: int | None = None,
 ) -> None:
     if status not in RUN_STATUSES or status == "running":
         raise ValueError(f"not a final run status: {status!r}")
     conn.execute(
         "UPDATE runs SET status = ?, items = ?, feed_errors = ?, input_tokens = ?, output_tokens = ?, cost_usd = ?, "
-        "error = ? WHERE id = ?",
-        (status, items, feed_errors, input_tokens, output_tokens, cost_usd, error, run_id),
+        "error = ?, web_searches = ? WHERE id = ?",
+        (status, items, feed_errors, input_tokens, output_tokens, cost_usd, error, web_searches, run_id),
     )

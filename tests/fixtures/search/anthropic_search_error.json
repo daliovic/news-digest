@@ -1,0 +1,43 @@
+{
+ "note": "shape from the web search tool docs (Errors), 2026-12-08",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "msg_err",
+  "type": "message",
+  "role": "assistant",
+  "model": "claude-haiku-5-5",
+  "stop_reason": "end_turn",
+  "content": [
+   {
+    "type": "server_tool_use",
+    "id": "srvtoolu_1",
+    "name": "web_search",
+    "input": {
+     "query": "q"
+    }
+   },
+   {
+    "type": "web_search_tool_result",
+    "tool_use_id": "srvtoolu_1",
+    "content": {
+     "type": "web_search_tool_result_error",
+     "error_code": "too_many_requests"
+    }
+   },
+   {
+    "type": "text",
+    "text": "done"
+   }
+  ],
+  "usage": {
+   "input_tokens": 900,
+   "output_tokens": 20,
+   "server_tool_use": {
+    "web_search_requests": 0
+   }
+  }
+ }
+}

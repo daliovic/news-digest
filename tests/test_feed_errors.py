@@ -19,7 +19,7 @@ from news_digest.store.prefs import set_pref
 from news_digest.textgen.base import Cancelled
 from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
-from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES, example_config, fixture_steps
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES, example_config, extract_answer, fixture_steps
 from tests.fake_http import FakeTransport, http_error
 from tests.web_data import RUN, make_config, make_data_dir
 
@@ -135,7 +135,7 @@ def cfg(tmp_path):
 
 
 def pipeline_run(cfg, conn, run_id, steps, cancel=None):
-    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
+    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER], "extract": [extract_answer]})
     return run_digest(cfg, run_id, steps, conn, [].append, cancel or threading.Event(), adapter=fake)
 
 
