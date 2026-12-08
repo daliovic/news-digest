@@ -1,5 +1,8 @@
 """Read run folders and the `runs` table for the pages (read only).
 
+`files`, `latest_id` and `digests` give only current digests (`store.runs.is_current`); `digest` gives any readable
+digest.json, so the archive can list an older run and its page can say it was made by an older version.
+
 Pages never write here. Files are read again when their modification time changes, so a new run shows up
 without a restart and an unchanged archive is not parsed on every request.
 """
@@ -13,12 +16,13 @@ from typing import Any
 
 from news_digest.pipeline.refs import RefIndex, build_refs
 from news_digest.store.db import DB_NAME
+from news_digest.store.runs import is_current
 from news_digest.web.security import RUN_ID, check_run_id
 
 
 @dataclass(frozen=True)
 class RunFiles:
-    """The parsed files of one run folder (None when a file is missing or broken)."""
+    """The parsed files of one run folder with a current digest (None when another file is missing or broken)."""
 
     run_id: str
     digest: dict | None
@@ -52,15 +56,19 @@ class RunStore:
         return sorted(ids, reverse=True)
 
     def latest_id(self) -> str | None:
-        """The newest run with a readable digest (a broken newer file does not hide older runs)."""
+        """The newest run with a current digest (a broken or older newer file does not hide older runs)."""
         for run_id in self.run_ids():
-            if self.digest(run_id) is not None:
+            if is_current(self.digest(run_id)):
                 return run_id
         return None
 
     def digest(self, run_id: str) -> dict | None:
         data = self._json(self.run_dir(run_id) / "digest.json")
         return data if isinstance(data, dict) else None
+
+    def episode(self, run_id: str) -> dict | None:
+        """The run's radio/episode.json, or None. An older run keeps its episode, so it stays playable."""
+        return _dict_or_none(self._json(self.run_dir(run_id) / "radio" / "episode.json"))
 
     def raw(self, run_id: str) -> dict | None:
         """The run's raw.json, or None when it is missing or broken."""
@@ -80,24 +88,23 @@ class RunStore:
         return None
 
     def files(self, run_id: str) -> RunFiles | None:
-        """All files a digest page needs, or None when the run has no readable digest.json."""
+        """All files a digest page needs, or None when the run has no current digest.json."""
         folder = self.run_dir(run_id)
         digest = self.digest(run_id)
-        if digest is None:
+        if digest is None or not is_current(digest):
             return None
         raw = _dict_or_none(self._json(folder / "raw.json"))
         articles = _dict_or_none(self._json(folder / "articles.json"))
         stamp = (_stamp(folder / "raw.json"), _stamp(folder / "articles.json"))
         refs = self._cached(("refs", folder), stamp, lambda: build_refs(raw, articles))
-        episode = _dict_or_none(self._json(folder / "radio" / "episode.json"))
-        return RunFiles(run_id, digest, raw, articles, refs, episode)
+        return RunFiles(run_id, digest, raw, articles, refs, self.episode(run_id))
 
     def digests(self) -> list[tuple[str, dict]]:
-        """(run_id, digest) for every run with a readable digest, newest first."""
+        """(run_id, digest) for every run with a current digest, newest first."""
         out = []
         for run_id in self.run_ids():
             data = self.digest(run_id)
-            if data is not None:
+            if data is not None and is_current(data):
                 out.append((run_id, data))
         return out
 

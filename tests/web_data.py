@@ -6,20 +6,21 @@ from pathlib import Path
 from news_digest.config import parse_config
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-V2_RUN = "2026-11-28-0800"
-V2_EARLIER = "2026-11-27-0800"
+RUN = "2026-11-28-0800"  # the current digest (fixtures/digest.json)
+# Runs with a digest of an older app version: the classic flow before 0.2 and two of the imported archive.
+OLD_RUNS = ("2026-11-27-0800", "2026-11-23-0800", "2026-11-22-0800")
+OLD_RUN = OLD_RUNS[0]  # the classic flow before 0.2
 V1_RUNS = ("2026-11-22-0800", "2026-11-23-0800")
 
 
 def make_data_dir(root: Path) -> Path:
-    """<root>/runs/ with the v2 run, its earlier run and the two v1 runs."""
+    """<root>/runs/ with the current run and three runs with an older digest."""
     runs = root / "runs"
-    latest = runs / V2_RUN
+    latest = runs / RUN
     latest.mkdir(parents=True)
-    for name in ("raw.json", "brief.txt", "articles.json"):
+    for name in ("raw.json", "articles.json", "digest.json"):
         shutil.copy(FIXTURES / name, latest / name)
-    shutil.copy(FIXTURES / "digest.v2.json", latest / "digest.json")
-    shutil.copytree(FIXTURES / "runs" / V2_EARLIER, runs / V2_EARLIER)
+    shutil.copytree(FIXTURES / "runs" / OLD_RUNS[0], runs / OLD_RUNS[0])
     for run_id in V1_RUNS:
         shutil.copytree(FIXTURES / "v1" / "archive" / run_id, runs / run_id)
     shutil.copy(FIXTURES / "v1" / "profile.md", root / "profile.md")

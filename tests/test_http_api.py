@@ -102,18 +102,18 @@ def test_per_task_max_output_tokens_is_sent_as_max_tokens(tmp_path):
                 "base_url": "https://api.example.test/v1",
                 "api_key_env": "TEST_API_KEY",
                 "max_output_tokens": 4000,
-                "tasks": {"digest": {"max_output_tokens": 12000}},
+                "tasks": {"rank": {"max_output_tokens": 12000}},
             },
         },
         tmp_path / "config.toml",
     )
     sent = {}
-    for task in ("shortlist", "digest"):
+    for task in ("radio_script", "rank"):
         transport = FakeTransport([recorded("openai_chat_ok.json")])
         adapter = OpenAICompat(transport, {"TEST_API_KEY": FAKE_KEY})
         adapter.complete(adapter_request(cfg.text_for(task), task), lambda e: None, threading.Event())
         sent[task] = transport.sent[0].json()["max_tokens"]
-    assert sent == {"shortlist": 4000, "digest": 12000}
+    assert sent == {"radio_script": 4000, "rank": 12000}
 
 
 # keys never appear in events, exceptions, logs or run files

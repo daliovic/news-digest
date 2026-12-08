@@ -15,10 +15,9 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 
 [digest]
 window = "24h"
-for_you_max = 8
-history_runs = 5
-# flow = "v2"                        # default "classic"; "v2": the app groups and ranks the stories, one rank
-                                     # call writes a headline and a note each ([text.tasks.rank] sets its model)
+history_runs = 5                     # stories shown in the last 5 runs are left out (or marked) in the next one
+per_area = 6                         # the most stories an area shows (a maximum: a quiet area shows fewer)
+read_top = 8                         # articles read for the best stories (the radio script tells them in full)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },
@@ -34,8 +33,8 @@ api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
 #                                    # "Refresh list"); `news-digest doctor` and runs refuse a [text] without a model
-# model = "google/gemini-3.8-flash"  # writes the radio script and the classic digest; [text.tasks.rank] below can
-#                                    # set another model for the v2 rank step (OpenRouter ids of 2026-12-08)
+# model = "google/gemini-3.8-flash"  # writes the radio script; [text.tasks.rank] below can set another model for
+#                                    # the rank step (OpenRouter ids of 2026-12-08)
 # models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
@@ -58,7 +57,7 @@ max_output_tokens = 8000             # required by Anthropic-compatible APIs
 # models = ["haiku", "sonnet", "opus"]
 # max_budget_usd = 1.0               # claude_cli only
 
-# [text.tasks.rank]                  # flow v2: one call that scores the stories, merges repeats and writes the
+# [text.tasks.rank]                  # one call that scores the stories, merges repeats and writes the
 #                                    # headlines and notes. Flash-lite left areas empty and repeated the titles in
 #                                    # the 2026-12-08 test; a cheaper model works but gives a weaker page
 # model = "google/gemini-3.8-flash"

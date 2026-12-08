@@ -4,10 +4,6 @@
 <svg class="icon{{ ' ' ~ cls if cls }}" aria-hidden="true"><use href="#i-{{ name }}"/></svg>
 {%- endmacro %}
 
-{% macro status_pill(status) -%}
-{% if status %}<span class="pill pill-{{ status }} pill-dot">{{ {"act": "Act", "watch": "Watch", "know": "Know"}[status] }}</span>{% endif %}
-{%- endmacro %}
-
 {#- One views.Stat: the text, then the note in brackets; `href` links the note (or the text without a note). The
     inner span keeps the text and the link one flex item in `.stats`. -#}
 {% macro stat(s) -%}
@@ -28,68 +24,16 @@
 </div>
 {%- endmacro %}
 
-{% macro story_card(s, pressed=(), muted=false) -%}
-<article class="card story{{ ' is-done' if 'done' in pressed }}" id="{{ s.anchor }}" data-feedback-item>
-  <div class="story-meta">
-    {{ status_pill(s.status) }}
-    {% if s.developing %}<a class="pill pill-dev" href="/story/{{ s.slug }}">{{ icon("trending-up", "icon-sm") }}Developing{% if s.timeline %} · {{ s.timeline|length }} runs{% endif %}</a>{% endif %}
-    {% if s.feed_text_only %}{{ feed_only_pill() }}{% endif %}
-    <span class="area">{{ icon(s.area.icon, "icon-sm") }}{{ s.area.title }}</span>
-  </div>
-  <h3>{{ s.headline }}</h3>
-  {% if s.summary %}<p class="story-summary">{{ s.summary }}</p>{% endif %}
-  {% if s.impact or s.action %}
-  <dl class="story-block">
-    {% if s.impact %}<div>
-      <dt>Why it matters</dt>
-      <dd>{{ s.impact }}</dd>
-    </div>{% endif %}
-    {% if s.action %}<div class="story-action">
-      <dt>What to do</dt>
-      <dd>{{ s.action }}</dd>
-    </div>{% endif %}
-  </dl>
-  {% endif %}
-  {% if s.timeline %}
-  <details class="history">
-    <summary>{{ icon("clock", "icon-sm") }}Earlier in this story {{ icon("chevron-right", "icon-sm chev") }}</summary>
-    <ol class="timeline">
-      {% for t in s.timeline %}
-      <li{% if t.now %} class="now"{% endif %}><time>{{ t.date }}</time>{% if t.now %}{{ t.text }}{% else %}<a href="/r/{{ t.run_id }}#story-{{ t.slug }}">{{ t.text }}</a>{% endif %}</li>
-      {% endfor %}
-    </ol>
-  </details>
-  {% endif %}
-  {% if s.links %}
-  <div class="links">
-    {% for l in s.links %}
-    <a class="link-chip" href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ icon("message-square" if l.thread else "external-link", "icon-sm") }}<span>{{ l.label }}</span>{% if l.extra %}<span class="muted">{{ l.extra }}</span>{% endif %}</a>
-    {% endfor %}
-  </div>
-  {% endif %}
-  {% if s.basis %}<p class="basis">{{ icon("file-text" if s.feed_text_only else "book-open", "icon-sm") }}{{ s.basis }}</p>{% endif %}
-  <div class="story-foot">
-    {{ feedback(s.run_id, s.feedback_key, pressed=pressed) }}
-    <span class="spacer"></span>
-    {% if muted %}
-    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-pressed="true" aria-label="{{ s.source }} is muted" title="{{ s.source }} is muted (change in Settings)" disabled>{{ icon("volume-x", "icon-sm") }}</button>
-    {% else %}
-    <button class="icon-btn" type="button" data-mute-source="{{ s.source }}" aria-pressed="false" aria-label="Mute this source{{ ': ' ~ s.source if s.source }}" title="Mute {{ s.source or 'this source' }}"{% if not s.source %} disabled{% endif %}>{{ icon("volume-x", "icon-sm") }}</button>
-    {% endif %}
-  </div>
-</article>
-{%- endmacro %}
-
-{% macro item_row(run_id, it, with_feedback, with_dot, hide_source=false, pressed=()) -%}
-<li{% if with_feedback %} data-feedback-item{% if 'done' in pressed %} class="is-done"{% endif %}{% endif %}>
-  {% if with_dot and it.status %}<span class="dot dot-{{ it.status }}" title="{{ {'act': 'Act', 'watch': 'Watch', 'know': 'Know'}[it.status] }}"></span>{% endif %}
+{#- `muted`: the item's source is in the muted list, so its Mute button shows pressed and disabled. Like the
+    feedback buttons, the Mute button needs JS (static/app.js posts to /api/prefs/mute with the write token). -#}
+{% macro item_row(run_id, it, pressed=(), muted=false) -%}
+<li data-feedback-item{% if 'done' in pressed %} class="is-done"{% endif %}>
   <div class="item-main">
     {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</a>{% else %}<span class="item-title"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</span>{% endif %}
     {% if it.note %}<p class="item-note">{{ it.note }}</p>{% endif %}
     <div class="item-meta">
-      {%- if it.source and not hide_source %}<span>{{ it.source }}</span>{% endif %}
+      {%- if it.source %}<span>{{ it.source }}</span>{% endif %}
       {%- if it.also %}<span>Also: {% for l in it.also %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.label }}</a>{{ ", " if not loop.last }}{% endfor %}</span>{% endif %}
-      {%- if it.meta_text %}<span>{{ it.meta_text }}</span>{% endif %}
       {%- if it.score is not none %}<span>{{ icon("arrow-up", "icon-sm") }}{{ it.score }}</span>{% endif %}
       {%- if it.comments is not none %}{% if it.discussion_url %}<a href="{{ it.discussion_url }}" target="_blank" rel="noopener noreferrer"><span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span></a>{% else %}<span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span>{% endif %}
       {%- elif it.discussion_url %}<a href="{{ it.discussion_url }}" target="_blank" rel="noopener noreferrer"><span>{{ icon("message-square", "icon-sm") }}Discussion</span></a>{% endif %}
@@ -98,14 +42,15 @@
       {%- if it.slug %}<a href="/story/{{ it.slug }}"><span>{{ icon("trending-up", "icon-sm") }}Story</span></a>{% endif %}
     </div>
   </div>
-  {% if with_feedback %}
-  <div class="item-side">{{ feedback(run_id, it.feedback_key, compact=true, pressed=pressed) }}</div>
-  {% endif %}
+  <div class="item-side">
+    {{ feedback(run_id, it.feedback_key, compact=true, pressed=pressed) }}
+    {%- if it.source %}
+    {% if muted %}
+    <button class="icon-btn" type="button" data-mute-source="{{ it.source }}" aria-pressed="true" aria-label="{{ it.source }} is muted" title="{{ it.source }} is muted (change in Settings)" disabled>{{ icon("volume-x", "icon-sm") }}</button>
+    {% else %}
+    <button class="icon-btn" type="button" data-mute-source="{{ it.source }}" aria-pressed="false" aria-label="Mute this source: {{ it.source }}" title="Mute {{ it.source }}">{{ icon("volume-x", "icon-sm") }}</button>
+    {% endif %}
+    {%- endif %}
+  </div>
 </li>
-{%- endmacro %}
-
-{#- "2 of 4 done" next to the "For you" heading: For you stories marked Done by feedback. On the digest page,
-    static/app.js counts again when a Done button is pressed. -#}
-{% macro done_count(done, total) -%}
-{% if total %}<span class="pill pill-outline done-count" data-done-count>{{ icon("check", "icon-sm") }}<span data-done-text>{{ done }} of {{ total }} done</span></span>{% endif %}
 {%- endmacro %}

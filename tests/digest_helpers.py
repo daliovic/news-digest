@@ -1,21 +1,22 @@
 """Shared helpers for the text generation and digest pipeline tests."""
 
-import copy
 import dataclasses
+import datetime as dt
 import json
 import shutil
+import threading
 import tomllib
 from pathlib import Path
 
 from news_digest.config import parse_config
-from news_digest.pipeline.digest import DigestSteps, FeedbackSummary, HistoryEntry
-from news_digest.pipeline.validate import load_context
+from news_digest.pipeline.digest import DigestSteps, FeedbackSummary, run_digest
+from news_digest.store import db as store_db
+from news_digest.textgen.fake import FakeText
 
 ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "tests" / "fixtures"
 RUN_ID = "2026-11-28-0800"
 EARLIER_RUN = "2026-11-27-0800"
-CONTENT_KEYS = ("overview", "for_you", "sections")
 
 
 def load(path: Path):
@@ -38,39 +39,66 @@ def example_config(data_dir: Path | None = None):
     return dataclasses.replace(cfg, data_dir=data_dir) if data_dir is not None else cfg
 
 
-def fixture_history() -> list[HistoryEntry]:
-    earlier = load(FIXTURES / "runs" / EARLIER_RUN / "digest.json")
-    return [HistoryEntry(EARLIER_RUN, s["slug"], s["area"], s["status"], s["headline"]) for s in earlier["for_you"]]
-
-
-def fixture_context(run_dir: Path = FIXTURES, run_id: str = RUN_ID):
-    cfg = example_config()
-    pairs = [(h.run, h.slug) for h in fixture_history()]
-    return load_context(run_dir, run_id, [a.id for a in cfg.digest.areas], cfg.digest.for_you_max, pairs)
-
-
-def model_digest() -> dict:
-    """The content part of the v2 fixture, in the shape the model writes (every field present, nulls)."""
-    d = load(FIXTURES / "digest.v2.json")
-    out = {k: copy.deepcopy(d[k]) for k in CONTENT_KEYS}
-    for story in out["for_you"]:
-        for link in story["links"]:
-            link.setdefault("thread", False)
-    for section in out["sections"]:
-        for item in section["items"]:
-            for key in ("status", "note", "slug"):
-                item.setdefault(key, None)
-    return out
-
-
-def model_shortlist() -> dict:
-    return {
-        "for_you": [
-            {"ref": "2", "reason": "A bank card risk for the reader."},
-            {"ref": "4", "reason": "Runtime upgrade removes flags the reader uses."},
-            {"ref": "6", "reason": "A small editor with strong interest."},
-        ]
-    }
+# The rank answer behind `fixtures/digest.json`: what a model could answer for the clusters of `fixtures/raw.json`
+# (c1 to c13, one per item). `tests/test_fixtures.py` checks that a run with it writes exactly that file.
+FIXTURE_RANK_ANSWER = {
+    "keep": [
+        {
+            "id": "c2",
+            "same_as": [],
+            "new": "",
+            "headline": "Examplia bank finds card skimmers on cash machines in Sampleton",
+            "score": 5,
+            "area": "money",
+            "note": "Check your card statements if you used a Sampleton cash machine since 20 November.",
+        },
+        {
+            "id": "c3",
+            "same_as": [],
+            "new": "",
+            "headline": "Router firmware patch fixes a remote login flaw",
+            "score": 4,
+            "area": "security",
+            "note": "Update the firmware of your router this week.",
+        },
+        {
+            "id": "c1",
+            "same_as": [],
+            "new": "",
+            "headline": "Payment app turns on two-step login for every user",
+            "score": 3,
+            "area": "security",
+            "note": "Expect a code by text message the next time you log in.",
+        },
+        {
+            "id": "c12",
+            "same_as": [],
+            "new": "",
+            "headline": "NAS vendor ends updates for older models",
+            "score": 4,
+            "area": "work",
+            "note": "Plan a replacement if your home server is one of the older models.",
+        },
+        {
+            "id": "c4",
+            "same_as": [],
+            "new": "",
+            "headline": "Sample Runtime 9.1 starts twice as fast and drops two flags",
+            "score": 3,
+            "area": "work",
+            "note": "Remove the old flags from your scripts before you upgrade.",
+        },
+        {
+            "id": "c10",
+            "same_as": [],
+            "new": "",
+            "headline": "Sampleton plans three new bus lines",
+            "score": 3,
+            "area": "life",
+            "note": "New routes may shorten your trips across the city.",
+        },
+    ]
+}
 
 
 def fixture_steps(source: Path = FIXTURES, calls: list | None = None) -> DigestSteps:
@@ -79,9 +107,8 @@ def fixture_steps(source: Path = FIXTURES, calls: list | None = None) -> DigestS
 
     def fetch(run_dir, window_hours, cancel):
         log.append(("fetch", window_hours))
-        for name in ("raw.json", "brief.txt"):
-            shutil.copy(source / name, run_dir / name)
-        return ["trimmed 0 lines"]
+        shutil.copy(source / "raw.json", run_dir / "raw.json")
+        return ["a fetch warning"]
 
     def read_articles(run_dir, refs, cancel):
         log.append(("read", list(refs)))
@@ -91,6 +118,25 @@ def fixture_steps(source: Path = FIXTURES, calls: list | None = None) -> DigestS
     return DigestSteps(
         fetch=fetch,
         read_articles=read_articles,
-        history=lambda limit: fixture_history()[:limit] if limit else [],
         feedback=lambda: FeedbackSummary(muted_topics=("celebrity",), more_like=("Router patch",), less_like=()),
     )
+
+
+FIXTURE_NOW = dt.datetime(2026, 11, 28, 7, 3, 12, tzinfo=dt.UTC)
+
+
+def run_fixture_digest(data_dir: Path, run_id: str = RUN_ID) -> dict:
+    """The digest a run over the fixture files writes with FIXTURE_RANK_ANSWER (FakeText, its default usage)."""
+    cfg = example_config(data_dir)
+    data_dir.mkdir(parents=True, exist_ok=True)
+    shutil.copy(FIXTURES / "v1" / "profile.md", data_dir / "profile.md")
+    conn = store_db.connect(data_dir / "app.db")
+    try:
+        fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
+        events: list = []
+        outcome = run_digest(
+            cfg, run_id, fixture_steps(), conn, events.append, threading.Event(), adapter=fake, now=lambda: FIXTURE_NOW
+        )
+    finally:
+        conn.close()
+    return outcome.digest

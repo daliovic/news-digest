@@ -16,21 +16,27 @@ All notable changes to this project are listed here. The format follows
   of 8000 output tokens on reasoning, so the digest was cut). The config check and the Settings save refuse the
   line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
   from `[text]` but uses such a provider does not send it, and `doctor` warns.
-- Flow v2, behind `[digest] flow = "v2"` (Settings > AI providers > Writing, "Digest flow"; the default stays
-  "classic"). The app groups the items of the same story in code (same canonical URL or close titles), drops the
-  stories shown in the last `history_runs` runs, and one small `rank` call (its own model row, "Rank the stories")
-  scores the stories and writes one note each from compact lines: no brief and no article text go to the model.
-  The app builds the area sections (`per_area` stories each, title, note, sources and time) and reads the
-  articles of the best `read_top` stories. No "For you", forums or "Also happening" in v2 runs; the home page
-  lists the top stories. `digest.json` gets `flow`, and v2 runs `top`.
-- Radio for v2 runs: the script gets the area stories with their notes and source names, and the text of the
-  articles read for the top stories (capped). `radio/script.json` keeps the usage and model of its call.
-- `news-digest compare-runs` compares a classic and a v2 run: tokens and cost of every step (shortlist, digest,
-  rank, radio script), totals with and without the radio script, top stories in both runs and section items with
-  the same link.
+- A new digest flow, now the only one. The app groups the items of the same story in code (same canonical URL
+  or close titles), drops the stories shown in the last `history_runs` runs, and one small `rank` call (its own
+  model row, "Rank the stories") scores the stories and writes a headline and a note each from compact lines: no
+  brief and no article text go to the model. The app builds the area sections (at most `per_area` stories each,
+  headline, note, sources and time) and reads the articles of the best `read_top` stories. The home page lists
+  these top stories. On a flash-class model a digest costs about a third of the old flow (about $0.02).
+  `digest.json` is version 3, with `sections` and `top`.
+- Radio: the script gets the area stories with their notes and source names, and the text of the articles read
+  for the top stories (capped). `radio/script.json` keeps the usage and model of its call.
+- `news-digest compare-runs` compares two runs (for example two models or prompts on the same news): tokens and
+  cost of every step (rank, radio script), totals with and without the radio script, top stories in both runs
+  and section items with the same link.
 
 ### Removed
 
+- The first digest flow and the `[digest] flow` switch: the `shortlist` and `digest` steps (tasks, prompts,
+  schema, `[text.tasks.shortlist]` and `[text.tasks.digest]`), `brief.txt`, `for_you_max`, the "For you",
+  forums and "Also happening" parts of the pages, their validation, Settings rows and `doctor` lines. A config
+  that still sets these keys must remove them. Runs made by an older version (and imported archives) stay in
+  the archive, with a short page that says an older version made them; they are not shown, read on the radio or
+  used as history. The "Mute this source" button of the "For you" cards is now on every area item.
 - The two-stage digest (`[digest] pipeline`, the "Understand articles" step, `[text.tasks.understand]` and its
   note cache). The live comparison of 2026-12-08 showed no saving (about 5% more tokens than one digest step).
   Migration 0006 drops the `article_understandings` table. A config that still sets `[digest] pipeline` or
@@ -42,21 +48,39 @@ All notable changes to this project are listed here. The format follows
   headlines before) and a note on why it matters to the reader, which must not repeat the headline. The page
   shows the headline; the source title is the link's tooltip. Items in `digest.json` get `title` and `sources`.
 - The rank step merges repeats: each kept story has a `same_as` list of the other cluster lines of the same
-  story, and the app joins their links and sources. The list is untrusted: unknown ids (no retry), ids past the
-  first 4 and ids whose story shares no title word with the kept one are ignored with a warning, and a story
-  joins at most 5 lines. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
+  story, and the app joins their links and sources. The list is untrusted: unknown ids (no retry) and ids past
+  the first 4 are ignored with a warning, a story joins at most 5 lines, and the merged story takes its link
+  from its line with the most sources, so one item cannot take over the link of a story more outlets carry. The
+  headline and note always belong to that line (its own entry, or its source title with no note when the model
+  did not keep it), so a headline is never shown with another line's link. The prompt asks the model to keep the line
+  with the most sources, so that fallback is rare. No
+  shared title word is needed, so a repeat in another language or other words ("Windows 11 updates" and
+  "Patch Tuesday") is merged and not shown again in the next run. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
   digit number counts as a word ("Nano Banana 3"), a decimal is one number ("5,6" is "5.6") and a final "s" is
-  folded ("claims", "claim").
-- The rank prompt asks for `per_area` stories in every area when there are enough relevant ones, and never an
-  empty area when a clearly relevant story exists. It also says when a score of 5 fits.
+  folded ("claims", "claim"). An English thousands comma is not a decimal ("2,300" is 2300, but "5,700 dinars"
+  is 5.7), and a decimal that looks like a version never matches a whole number ("Python 3" and "Python 3.14" are
+  two stories), while amounts still do ("31" and "31,1 milliards", "$31 billion" and "$31.1 billion").
+- `per_area` is a maximum, not a target: the rank prompt keeps a story only when its title gives a reason it
+  matters to the reader, a quiet area has fewer stories, and an area is never left empty when a clearly
+  relevant story exists. The headline and the note may state only what the title and the line say. The prompt
+  also says when a score of 5 fits.
 - History: the app keeps the source titles of the stories shown in the last runs. A story whose titles all have
   the same words as a shown source title of 5 words or more is left out. A short or recurring title, or a story
   near a shown one (in its source titles, not only in the headline the digest showed), is marked `shown`, so a
   repeat in another language or from another link no longer comes back unless the rank step says it adds
-  something. The prompt tells the model to ignore a `shown` mark that is about a different event.
+  something. The rank answer has a `new` field: for a line marked `shown`, what its title adds to the earlier
+  headline. A story whose lines were all shown and whose entries name nothing new is left out in code, with
+  a warning; a follow-up the model merged into the old line stays. The prompt tells the
+  model to ignore a `shown` mark that is about a different event, and says what is not new (a new source, more
+  outlets, another wording).
 - The area hint of a story comes from the section of its title item only (a Reuters item from a Google News feed
   in the money section made politics stories "money"). The sources count counts each outlet once (spelling
   variants, and Google News feed names from `also_in`, no longer count).
+- Radio length follows `target_minutes`: the app shares the words of the target between the stories (about
+  25 words per item, fewer when the room is short, 60 to 220 per top story, told from its article text) and the
+  prompt gets these numbers and their sum,
+  so items are no longer packed in lists. A digest with little news still gives a shorter script. The estimate
+  before the script exists uses this length when it is larger than the guess from the digest text.
 - The example config uses `google/gemini-3.8-flash` for the rank step (reasoning minimal) instead of flash-lite.
 - `news-digest compare-runs` sizes its columns to the longest cell, so long model ids no longer touch.
 - The job log line of every digest run shows the tokens and cost per model step (it did only for two-stage runs).

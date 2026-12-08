@@ -1,18 +1,17 @@
 """Compare two digest runs: tokens and cost per model step, story counts, and overlap of the chosen stories.
 
-`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It is made to compare a classic run with a v2
-run (`[digest] flow`), made close together. It reads only the run folders (`digest.json`, `raw.json`,
-`articles.json` and `radio/script.json`): no model call, no network.
+`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It is made to compare two runs made close
+together, for example with two rank models, or a run and the next one (repeats). It reads only the run folders
+(`digest.json`, `raw.json`, `articles.json` and `radio/script.json`): no model call, no network. Both runs need a
+current digest (`store.runs.is_current`).
 
-- Steps: `shortlist` and `digest` (classic), `rank` (v2), from `usage_by_stage`, and `radio_script` from the
-  `usage` of `radio/script.json` when the run has a radio script written by this version. "digest job" is the
-  usage of the digest run; "with radio" adds the radio script (the TTS is the same for both flows, so it is left
-  out).
-- Top stories: the "For you" stories of a classic run, the `top` stories of a v2 run (the ones whose articles
-  were read; the radio script tells them in full). Two stories match when they link the same article (the
-  canonical URL of a linked item or article, `pipeline.urls.canonical_url`) or share a slug.
-- Section items: every item of the sections (area lists, and for classic also forums and "Also happening"),
-  matched by URL the same way.
+- Steps: `rank` from `usage_by_stage`, and `radio_script` from the `usage` of `radio/script.json` when the run has
+  a radio script. "digest job" is the usage of the digest run; "with radio" adds the radio script (the TTS is
+  left out).
+- Top stories: the `top` stories (the ones whose articles were read; the radio script tells them in full). Two
+  stories match when they link the same article (the canonical URL of a linked item or article,
+  `pipeline.urls.canonical_url`) or share a slug.
+- Section items: every item of the area sections, matched by URL the same way.
 """
 
 import json
@@ -21,14 +20,14 @@ from pathlib import Path
 from typing import Any
 
 from news_digest.pipeline.history import ref_urls
-from news_digest.store.runs import run_dir
+from news_digest.store.runs import is_current, run_dir
 
-STAGE_ORDER = ("shortlist", "digest", "rank", "radio_script")
+STAGE_ORDER = ("rank", "radio_script")
 USAGE_KEYS = (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost"))
 
 
 class CompareError(Exception):
-    """A run cannot be read (no folder, no digest.json)."""
+    """A run cannot be read (no folder, no current digest.json)."""
 
 
 @dataclass(frozen=True)
@@ -41,7 +40,6 @@ class Story:
 @dataclass
 class RunSummary:
     run_id: str
-    flow: str
     model: str
     usage: dict[str, Any]
     stages: dict[str, dict[str, Any]]
@@ -66,8 +64,9 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
     digest = _read(folder / "digest.json")
     if not isinstance(digest, dict):
         raise CompareError(f"run {run_id}: no readable digest.json in {folder}")
+    if not is_current(digest):
+        raise CompareError(f"run {run_id}: its digest.json was made by an older version of the app")
     urls = ref_urls(_read(folder / "raw.json"), _read(folder / "articles.json"))
-    flow = "v2" if digest.get("flow") == "v2" else "classic"
 
     def story(obj: dict, refs: list[str]) -> Story:
         found = frozenset(u for ref in refs for u in urls.get(ref, ()))
@@ -75,18 +74,11 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
 
     items: list[tuple[dict, list[str]]] = []
     for section in _dicts(digest.get("sections")):
-        for item in _dicts(section.get("items")) + [
-            i for g in _dicts(section.get("groups")) for i in _dicts(g.get("items"))
-        ]:
+        for item in _dicts(section.get("items")):
             refs = [str(r) for r in item.get("refs") or []] or ([str(item["ref"])] if item.get("ref") else [])
             items.append((item, refs))
-    if flow == "v2":
-        by_cluster = {str(i.get("cluster")): (i, refs) for i, refs in items}
-        top = [story(*by_cluster[c]) for c in digest.get("top") or [] if c in by_cluster]
-    else:
-        top = [
-            story(s, [str(link.get("ref")) for link in _dicts(s.get("links"))]) for s in _dicts(digest.get("for_you"))
-        ]
+    by_cluster = {str(i.get("cluster")): (i, refs) for i, refs in items}
+    top = [story(*by_cluster[c]) for c in digest.get("top") or [] if c in by_cluster]
     method = digest.get("method") if isinstance(digest.get("method"), dict) else {}
     stages = dict(digest.get("usage_by_stage")) if isinstance(digest.get("usage_by_stage"), dict) else {}
     script = _read(folder / "radio" / "script.json")
@@ -96,7 +88,6 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
         radio_model = str(script.get("model") or "")
     return RunSummary(
         run_id,
-        flow,
         str(method.get("model") or "?"),
         digest.get("usage") if isinstance(digest.get("usage"), dict) else {},
         stages,
@@ -124,7 +115,7 @@ def matches(a: Story, b: Story) -> bool:
 def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
     """The comparison as text lines."""
     a, b = load_run(data_dir, run_a), load_run(data_dir, run_b)
-    rows = [("", _head(a), _head(b))]
+    rows = [("", a.run_id, b.run_id)]
     rows.append(("model", a.model, b.model))
     if a.radio_model or b.radio_model:
         rows.append(("radio script model", a.radio_model or "-", b.radio_model or "-"))
@@ -166,10 +157,6 @@ def _table(rows: list[tuple[str, str, str]]) -> list[str]:
     longest cell plus two spaces, so long model ids never touch."""
     widths = [max(len(r[n]) for r in rows) + 2 for n in range(3)]
     return [f"{label:<{widths[0]}}{a:>{widths[1]}}{b:>{widths[2]}}" for label, a, b in rows]
-
-
-def _head(run: RunSummary) -> str:
-    return f"{run.run_id} ({run.flow})"
 
 
 def _num(stages: dict[str, dict[str, Any]], stage: str, key: str) -> str:

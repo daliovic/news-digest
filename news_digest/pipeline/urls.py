@@ -10,7 +10,7 @@ import urllib.parse
 
 from news_digest.pipeline.fetch import TRACKING_PARAMS
 
-# Tracking parameters on top of fetch.TRACKING_PARAMS (which the brief dedupe uses, unchanged).
+# Tracking parameters on top of fetch.TRACKING_PARAMS (which the raw.json dedupe uses, unchanged).
 MORE_TRACKING = re.compile(r"^(mc_cid|mc_eid|igshid|_ga|_gl|ocid|smid|sr_share|spm|mkt_tok|cmp|share)$", re.IGNORECASE)
 DEFAULT_PORTS = {"http": 80, "https": 443}
 

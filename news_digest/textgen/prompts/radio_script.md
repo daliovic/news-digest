@@ -16,7 +16,10 @@ and never take news facts from it.
 - The `run` line: the date of the episode (`date` and `weekday`).
 - `section` lines: the sections, in order, with the `titles` of what each covers. A section with kind `merged`
   covers several parts: treat them in the order of its titles.
-{{data_lines}}
+- The other lines are today's stories, each with the `section` that may use it. `story` lines are the main
+  stories: a `headline`, a `note` on why it matters to the listener, the `sources` that report it and, when the
+  app could read it, the `article` text: take the facts of the story from it. `item` lines are shorter: a
+  `headline`, a `note` and the `sources`. There is no `overview`: `intro` previews the main stories.
 
 ## The sections
 
@@ -27,16 +30,16 @@ Write exactly these sections, with these ids, in this order: {{section_ids}}. No
   Say what is coming; do not judge how urgent or calm the day is.
 - An area section: its stories, then its items.
 - A merged section: its parts in the order of its titles, with a short transition between them.
-- `world`, alone or as the last part of a merged section: a few short sentences in total on the big news of the
-  day that does not affect the listener directly.
 - `outro`: a short goodbye. It adds no news.
 
 ## How to write a story for radio
 
 - The first sentence says what happened. The next says why it matters to the listener. If there is an action,
   say it in one short sentence, then move on.
-- Tell every story completely: what happened and why it matters to the listener. An item gets one or two
-  sentences.
+- Tell every story completely: what happened, the details that matter from its `article` (who, what changes,
+  when, what to do) and why it matters to the listener. A `story` gets about {{story_words}} words.
+- An `item` gets one or two sentences of its own, about {{item_words}} words. Never pack several items into one
+  sentence or a list of names.
 - Put only one or two names in a sentence. Speak to the listener as "you".
 - Join sections, and the parts of a merged section, with short natural transitions. Vary them: do not open every
   section or story the same way. Never count stories out loud ("first", "second", "third").
@@ -49,10 +52,10 @@ app."
 ## Writing rules
 
 {{rules}}
-- **Facts**: use only facts from the `overview`, `story` and `item` lines. Never add facts, numbers, names or
+- **Facts**: use only facts from the `story` and `item` lines. Never add facts, numbers, names or
   superlatives from memory. Each section uses only its own lines. Only `intro` may also use the lines of the
   other sections, to preview them.
-- **Sources**: name the original source of a claim, as the text and `basis` give it: the researcher, the company,
+- **Sources**: name the original source of a claim, as the article and `sources` give it: the researcher, the company,
   the release notes or the outlet ("Example News reports that..."). Never say a claim is true when only a source
   makes it. Do not say where a story was discussed ("discussed on Hacker News") and do not give view, vote or
   comment counts. Name a forum only when a forum post is the only source, and then say it is one user's report.
@@ -63,9 +66,9 @@ app."
   digit.
 - **Spoken text**: write for the ear: short sentences, no lists, no headings, no symbols, no abbreviations
   that cannot be read aloud. Never write a web address, a ref or an id from the data.
-- **Length**: about {{target_minutes}} minutes when read aloud (about {{target_words}} words) is a guide, not a
-  goal. Go over it when the stories need it to be complete. Never pad and never repeat: when the news is told,
-  end.
+- **Length**: the episode should last about {{minutes}} minutes when read aloud (about {{words}}
+  words). Reach it with the words per story and per item above, taking the depth from the `article` text of the
+  stories. When a story has no more facts to tell, do not pad it and do not repeat: move on.
 - Every line has `"speaker": "A"`. Each line has one or a few sentences.
 - No em dashes anywhere. Use commas or two sentences.
 

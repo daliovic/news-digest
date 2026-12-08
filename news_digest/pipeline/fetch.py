@@ -12,7 +12,7 @@ wait (a 429, or a 503 with Retry-After, after the retry or with a Retry-After ov
 its task are not sent in this run: each gets the error "<host> asked to wait, not sent". The waits use the `sleep`
 and `clock` given to `fetch_feeds`, so tests never really sleep.
 
-Reddit lives in `reddit.py`; `brief.py` joins both and writes `raw.json` and `brief.txt`.
+Reddit lives in `reddit.py`; `collect.py` joins both and writes `raw.json`.
 """
 
 import html
@@ -483,7 +483,7 @@ def keep_fresh(items: list[dict], since: datetime, limit: int) -> list[dict]:
 
 def error_text(source_name: str, e: BaseException) -> str:
     """ "<source name>: <error>". Only the error part is cleaned: the name stays exact, so the error can be matched
-    to its source again (`brief.source_errors`)."""
+    to its source again (`collect.source_errors`)."""
     return f"{source_name}: " + clean(f"{type(e).__name__}: {str(e)[:120]}")
 
 

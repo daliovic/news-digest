@@ -121,7 +121,7 @@ your provider's page.
 
 | What | Tokens | Cost, about |
 |---|---|---|
-| One digest (shortlist + digest) | 60k input, 2k to 4.5k output | $0.23 with a Sonnet-class model at API prices, a few cents with a flash-class model |
+| One digest (one rank call) | about 16k input, 1k to 2k output | about $0.02 with a flash-class model (Gemini 3.8 Flash on OpenRouter) |
 | Radio script | 5k to 7k input, 8k output | $0.20 with an Opus-class model, much less with a smaller model |
 | Radio voice (Gemini TTS) | about 6 minutes of audio | $0.07 |
 

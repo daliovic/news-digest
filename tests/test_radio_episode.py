@@ -15,8 +15,15 @@ import pytest
 
 from news_digest.jobs import JobError, JobRunner, event_text
 from news_digest.radio import RadioError, mix, retention
-from news_digest.radio.episode import estimate, load_digest, run_radio, section_title
-from news_digest.radio.script import build_plan, expected_script_chars, section_text
+from news_digest.radio.episode import (
+    estimate,
+    load_digest,
+    plan_for_run,
+    run_radio,
+    script_chars_guess,
+    section_title,
+)
+from news_digest.radio.script import WORDS_PER_MINUTE, expected_script_chars, length_budget, section_text
 from news_digest.store import db
 from news_digest.textgen.base import Cancelled, Usage
 from news_digest.textgen.fake import FakeText
@@ -130,7 +137,7 @@ def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(real_
     episode = run_radio(cfg, RUN, conn, events.append, threading.Event(), provider=provider, adapter=fake_text(cfg))
 
     ids = plan_ids(cfg)
-    assert ids == ["intro", "security", "work", "life", "world", "outro"]
+    assert ids == ["intro", "money", "security", "work", "life", "outro"]
     texts = script_texts(cfg)
     assert provider.sent == texts  # one request per section, in order
     folder = radio_dir(cfg)
@@ -154,8 +161,8 @@ def test_end_to_end_with_sine_sections_gives_the_expected_mp3_and_chapters(real_
     assert [float(c["start_time"]) for c in info["chapters"]] == pytest.approx(starts, abs=0.001)
     assert [c["tags"]["title"] for c in info["chapters"]][:3] == [
         "Introduction",
+        "Money & banks",
         "Security & privacy",
-        "Work & tech stack",
     ]
     assert info["format"]["tags"]["comment"] == (
         'Music: "Breaking News - News" by NastelBom (Pixabay Content License), https://pixabay.com/music/main-title-breaking-news-news-629327/'
@@ -334,17 +341,17 @@ def test_dropped_text_is_flagged_and_regenerate_section_sends_one_request(cfg):
     cut = TtsFactory(cut_short={1: 0.5})
     assert run_job(runner_for(cfg, job, cut)).status == "ok"
     ep = episode_json(cfg)
-    assert [d["id"] for d in ep["dropped"]] == ["security"]
+    assert [d["id"] for d in ep["dropped"]] == ["money"]
     assert ep["sections"][1]["dropped"] is True and ep["warnings"]
     assert any(e["type"] == "warning" and "Regenerate section" in e["message"] for e in job.events)
 
     conn = connect(cfg)
-    est = estimate(cfg, RUN, TtsFactory()(cfg, conn), section="security")
+    est = estimate(cfg, RUN, TtsFactory()(cfg, conn), section="money")
     assert (est.requests, est.cached, est.script) == (1, 5, "reuse")
     conn.close()
 
     fixed = TtsFactory()
-    result = run_job(runner_for(cfg, job, fixed), section="security")
+    result = run_job(runner_for(cfg, job, fixed), section="money")
     assert result.status == "ok", result.error
     assert fixed.sent == [script_texts(cfg)[1]]  # one request, the cache is skipped for that section only
     ep = episode_json(cfg)
@@ -370,8 +377,8 @@ def test_bad_radio_options_are_refused_before_the_job_starts(cfg, tmp_path):
         runner.start("radio", "manual", run_id="2026-01-01-0000")
     assert e.value.status == 404
     with pytest.raises(JobError) as e:
-        runner.start("radio", "manual", run_id="2026-11-22-0800")  # a v1 digest
-    assert e.value.status == 400 and "version 1" in str(e.value)
+        runner.start("radio", "manual", run_id="2026-11-22-0800")  # a digest of an older app version
+    assert e.value.status == 400 and "older app version" in str(e.value)
     with pytest.raises(JobError) as e:
         runner.start("radio", "manual", run_id=RUN, rewrite_script=True, section="intro")
     assert e.value.status == 400
@@ -396,10 +403,10 @@ def test_the_script_task_gets_the_reader_profile(cfg):
     assert fake.calls("radio_script")[0].user.startswith(f"<reader_profile>\n{profile}\n</reader_profile>\n")
 
 
-def test_section_titles_of_old_scripts_with_an_act_section(cfg):
-    assert section_title("act", cfg) == "Act now"
+def test_section_titles_of_fixed_areas_and_merged_sections(cfg):
     assert section_title("intro", cfg) == "Introduction"
-    assert section_title("act+world", cfg) == "Act now + Also happening"
+    assert section_title("outro", cfg) == "Closing"
+    assert section_title("money+work", cfg) == "Money & banks + Work & tech stack"
 
 
 def test_a_broken_script_json_asks_for_rewrite(cfg):
@@ -468,8 +475,8 @@ def test_estimate_before_and_after_an_episode(cfg):
     provider = TtsFactory()(cfg, conn)
     first = estimate(cfg, RUN, provider)
     assert (first.script, first.requests, first.sections, first.quota_left) == ("write", 6, 6, 10)
-    plan = build_plan(load_digest(cfg, RUN), cfg.digest.areas, cfg.radio.max_sections)
-    assert first.audio_s == pytest.approx(expected_script_chars(plan) * AUDIO_S_PER_CHAR)
+    plan = plan_for_run(cfg, RUN, load_digest(cfg, RUN))
+    assert first.audio_s == pytest.approx(script_chars_guess(cfg, plan) * AUDIO_S_PER_CHAR)
     assert first.cost_usd is not None
     assert first.fits
     run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=provider, adapter=fake_text(cfg))
@@ -483,13 +490,21 @@ def test_estimate_before_and_after_an_episode(cfg):
         estimate(cfg, RUN, provider, section="nope")
 
 
-def test_estimate_before_the_script_follows_the_digest_not_the_target(cfg):
-    """E2E 2026-12-02: the estimate said 7.0 min (target_minutes) for an episode of 3 min 44 s."""
+def test_estimate_before_the_script_follows_the_length_budget(cfg):
+    """The script now follows `target_minutes` (length_budget), within what the news of the plan can carry: the
+    estimate is the larger of the plan text guess and the budget, and a longer target stops at the story caps."""
     provider = TtsFactory()(cfg, connect(cfg))
+    plan = plan_for_run(cfg, RUN, load_digest(cfg, RUN))
+    wpm = WORDS_PER_MINUTE[cfg.radio.script_rules]
     first = estimate(cfg, RUN, provider)
-    longer_target = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, target_minutes=30))
-    assert estimate(longer_target, RUN, provider).audio_s == first.audio_s
-    assert first.audio_s < cfg.radio.target_minutes * 60
+    budget = length_budget(plan, cfg.radio.target_minutes * wpm)
+    assert first.audio_s == pytest.approx(max(expected_script_chars(plan) * AUDIO_S_PER_CHAR, budget.words / wpm * 60))
+    longer = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, target_minutes=60))
+    capped = length_budget(plan, 60 * wpm).words
+    assert estimate(longer, RUN, provider).audio_s == pytest.approx(
+        max(expected_script_chars(plan) * AUDIO_S_PER_CHAR, capped / wpm * 60)
+    )
+    assert capped < 60 * wpm  # the plan cannot carry an hour: no padding
 
 
 # --- TTS fallback ----------------------------------------------------------------------------------------

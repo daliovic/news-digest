@@ -10,7 +10,7 @@ import threading
 import pytest
 from starlette.testclient import TestClient
 
-from news_digest.pipeline.brief import FeedError, collect, source_errors, source_outcomes
+from news_digest.pipeline.collect import FeedError, collect, source_errors, source_outcomes
 from news_digest.pipeline.digest import run_digest
 from news_digest.pipeline.fetch import Source, Sources
 from news_digest.store import db
@@ -19,9 +19,9 @@ from news_digest.store.prefs import set_pref
 from news_digest.textgen.base import Cancelled
 from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
-from tests.digest_helpers import FIXTURES, example_config, fixture_steps, model_digest, model_shortlist
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES, example_config, fixture_steps
 from tests.fake_http import FakeTransport, http_error
-from tests.web_data import V2_RUN, make_config, make_data_dir
+from tests.web_data import RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 BROKEN = "Example Broken Feed"
@@ -135,7 +135,7 @@ def cfg(tmp_path):
 
 
 def pipeline_run(cfg, conn, run_id, steps, cancel=None):
-    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
     return run_digest(cfg, run_id, steps, conn, [].append, cancel or threading.Event(), adapter=fake)
 
 
@@ -148,7 +148,7 @@ def test_each_run_records_its_sources(cfg, tmp_path):
 
     fixed = tmp_path / "fixed"
     fixed.mkdir()
-    for name in ("raw.json", "brief.txt", "articles.json"):
+    for name in ("raw.json", "articles.json"):
         shutil.copy(FIXTURES / name, fixed / name)
     raw = json.loads((fixed / "raw.json").read_text(encoding="utf-8"))
     raw["errors"] = []
@@ -187,30 +187,30 @@ def test_run_rows_link_the_feed_error_count(data_dir):
     conn = db.connect(data_dir / db.DB_NAME)
     conn.execute(
         "INSERT INTO runs (id, created_at, status, items, feed_errors) VALUES (?, ?, 'ok', 12, 1)",
-        (V2_RUN, "2026-11-28T08:00:00+01:00"),
+        (RUN, "2026-11-28T08:00:00+01:00"),
     )
     conn.close()
     site = site_for(data_dir)
-    link = f'<a class="stat-link" href="/r/{V2_RUN}/feed-errors">1 feed error</a>'
+    link = f'<a class="stat-link" href="/r/{RUN}/feed-errors">1 feed error</a>'
     assert link in site.get("/archive").text
     assert link in site.get("/").text  # Recent runs on Home
 
 
 def test_feed_errors_page_lists_each_failed_source(data_dir):
-    r = site_for(data_dir).get(f"/r/{V2_RUN}/feed-errors")
+    r = site_for(data_dir).get(f"/r/{RUN}/feed-errors")
     assert r.status_code == 200
     text = text_of(r.text)
     assert "Feed errors" in text and "1 source failed" in text
     assert f"{BROKEN} HTTPError: HTTP Error 404: Not Found" in text
-    assert f'href="/r/{V2_RUN}"' in r.text  # back to the digest
+    assert f'href="/r/{RUN}"' in r.text  # back to the digest
 
 
 def test_feed_errors_are_escaped(data_dir):
-    raw_path = data_dir / "runs" / V2_RUN / "raw.json"
+    raw_path = data_dir / "runs" / RUN / "raw.json"
     raw = json.loads(raw_path.read_text(encoding="utf-8"))
     raw["errors"] = [f"{BROKEN}: {HOSTILE}"]
     raw_path.write_text(json.dumps(raw), encoding="utf-8")
-    html = site_for(data_dir).get(f"/r/{V2_RUN}/feed-errors").text
+    html = site_for(data_dir).get(f"/r/{RUN}/feed-errors").text
     assert "<script>" not in html and "<b>bold</b>" not in html
     assert "&lt;script&gt;alert(&#34;x&#34;)&lt;/script&gt; &amp; &lt;b&gt;bold&lt;/b&gt;" in html
 
@@ -238,11 +238,11 @@ def test_feed_errors_page_without_raw_json_or_errors(data_dir):
     v1 = "2026-11-22-0800"
     (data_dir / "runs" / v1 / "raw.json").unlink(missing_ok=True)
     assert "feed errors are not known" in site.get(f"/r/{v1}/feed-errors").text
-    raw_path = data_dir / "runs" / V2_RUN / "raw.json"
+    raw_path = data_dir / "runs" / RUN / "raw.json"
     raw = json.loads(raw_path.read_text(encoding="utf-8"))
     raw["errors"] = []
     raw_path.write_text(json.dumps(raw), encoding="utf-8")
-    assert "read without an error" in site.get(f"/r/{V2_RUN}/feed-errors").text
+    assert "read without an error" in site.get(f"/r/{RUN}/feed-errors").text
 
 
 @pytest.mark.parametrize("run_id", ["2030-01-01-0800", "not-a-run"])
@@ -336,7 +336,7 @@ def test_names_that_clean_would_change_still_match_their_errors():
 def test_names_that_clean_would_change_are_flagged_and_listed(tmp_path):
     raw = collect_odd_names()
     data_dir = make_data_dir(tmp_path / "data")
-    (data_dir / "runs" / V2_RUN / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
+    (data_dir / "runs" / RUN / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
     sources = json.loads((data_dir / "sources.json").read_text(encoding="utf-8"))
     sources["sources"] += [
         {"section": "tech", "name": name, "type": "rss", "limit": 5, "url": f"https://x{n}.example/feed"}
@@ -358,7 +358,7 @@ def test_names_that_clean_would_change_are_flagged_and_listed(tmp_path):
         assert "Failed in the last 3 runs in a row" in row
     assert "<Tech>" not in html
 
-    page = site.get(f"/r/{V2_RUN}/feed-errors").text
+    page = site.get(f"/r/{RUN}/feed-errors").text
     for name in escaped:
         assert f'<div class="row-title">{name}</div>' in page
     assert "Unknown source" not in page and "<Tech>" not in page

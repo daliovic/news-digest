@@ -38,8 +38,7 @@ The ids in backticks are the area ids in `[digest] areas` of config.toml. Keep t
 - **Watch**: likely to affect me in the coming weeks; worth following.
 - **Good to know**: changes my context or field but needs no action.
 - **Not for me**: disasters, crime and politics far away with no effect on Tunisia, my money or my tools;
-  celebrity, sport results, shopping deals, opinion pieces. These go only to "Also happening" if they are very big
-  news, otherwise they are dropped.
+  celebrity, sport results, shopping deals, opinion pieces. These are dropped.
 - **Not for me (tools)**: news about software, libraries, apps, stores, games and services I do not use (not in
   "What I use"), however popular. The exceptions: a big shift for my whole field (a major new model, a price
   change across AI coding tools, a GitHub-wide outage) or a security problem that reaches me anyway (my OS,

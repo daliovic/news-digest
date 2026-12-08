@@ -29,8 +29,8 @@ Non-goals (for now):
  browser  <--->  | web (Starlette + Jinja2)   jobs (one at a time)   scheduler (daily)     |
  (phone via      |        |                        |                                       |
   Tailscale)     |        v                        v                                       |
-                 |   store: SQLite (app.db)   pipeline: fetch -> shortlist -> read ->      |
-                 |   + files per run                     digest -> validate -> save       |
+                 |   store: SQLite (app.db)   pipeline: fetch -> cluster -> rank ->        |
+                 |   + files per run                     sections -> read -> save         |
                  |                            radio:    script -> TTS per section ->      |
                  |                                      join -> mix -> episode.mp3        |
                  +--------------------------------------------------------------------------+
@@ -59,8 +59,9 @@ news_digest/
   importer.py       # `news-digest import` of an old ~/news-digests archive (read only)
   store/            # db.py (SQLite, migrations), runs.py (run folders), prefs.py (prefs table),
                     # feedback.py (feedback events: toggle, undo, recent)
-  pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, brief.py, history.py, feedback.py,
-                    # context.py (history and feedback types), digest.py (orchestrates a run), validate.py, refs.py
+  pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, collect.py (raw.json items, source outcomes,
+                    # input budget), history.py, feedback.py, context.py (history and feedback types), cluster.py,
+                    # urls.py, rank.py, digest.py (orchestrates a run), validate.py, refs.py
   textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
                     # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
   tts/              # base.py (interface, errors), engine.py (shared rules), gemini.py, openai_compat.py,
@@ -99,8 +100,8 @@ tests/
   create `app.db` (they open it read-only when it exists); the first write creates and migrates it.
 - Feedback (`store/feedback.py`): one `feedback` row per press. Pressing an active kind undoes it; `up` and `down`
   replace each other; `done` is separate. Undo sets `undone_at` and never deletes a row. The area, headline and
-  source of a row come from the run's `digest.json`, not from the request. Only "For you" stories and area section
-  items take feedback (forum and "Also happening" items have no buttons and are refused).
+  source of a row come from the run's `digest.json`, not from the request. Only area section items take feedback (an
+  unknown item, or a run made by an older version, is refused).
 - Settings: sources are saved only when they pass `parse_sources` (the rules a run uses), as written (formatting
   kept), by a temp file and rename. The profile must be non-empty; area ids that differ from `[digest] areas` give
   a warning, not an error. There is no model preference: a run uses `[text] model` unless the Run page picks
@@ -221,25 +222,97 @@ The app does all data work in code. The model only judges and writes JSON, with 
    posts are deduped among themselves only, so each keeps its own thread. Muted sources (and Google News outlets)
    are skipped. Feed items get refs `"1"`, `"2"`, ..., Reddit posts
    `"r1"`, `"r2"`, ... Text is cleaned as today (HTML, control and bidi characters stripped, length caps). Output:
-   `raw.json` and `brief.txt` (one line per item, times in `timezone`). The step is
-   `fetch_into(cfg, conn, run_dir, window_hours, cancel, *, brief_tokens)`: it writes into the run folder that the
-   pipeline made (it never makes run folders or run ids) and returns `raw["warnings"]`. A cancel skips the feeds
-   not started yet and stops Reddit; the files are still written and the pipeline stops at its next stage.
-2. **Context**: feedback summary (from SQLite), history of the last 5 runs (slugs and headlines), the profile.
-3. **Shortlist** (model call 1, task `shortlist`): returns 0 to `for_you_max` refs for "For you", with one-line
-   reasons (a quiet day may have 1 or 2; with 0 the digest has an empty "For you" and says so in the overview).
-4. **Read** (`articles.py`, `read_into(run_dir, refs, cancel)`): the app fetches those articles (6 at a time).
-   HTML is stripped (scripts, styles, navigation, header, footer, aside and forms left out; the text of
-   `<article>`, else `<main>`, else the page), each article is capped at 4,000 characters (`ARTICLE_TEXT_CHARS`,
-   which the brief budget reserves room for), and gets an `aN` ref in the order of the shortlist. Status: `ok`;
+   `raw.json` (times in `timezone`). The step is `fetch_into(cfg, conn, run_dir, window_hours, cancel)`: it
+   writes into the run folder that the pipeline made (it never makes run folders or run ids) and returns
+   `raw["warnings"]`. A cancel skips the feeds not started yet and stops Reddit; the files are still written and
+   the pipeline stops at its next stage.
+2. **Context**: the feedback summary (from SQLite), the profile, and the stories shown in the last `history_runs`
+   runs (`history.shown_stories`: every story and item of those runs, with the URLs of their refs, the headline
+   shown and the source titles of their refs). Only runs with a current `digest.json` (`store.runs.is_current`)
+   count.
+3. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
+   (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
+   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
+   point ("5,6" and "5.6" both give "5.6"), an English thousands comma read as such ("2,300" is 2300: a comma
+   followed by exactly 3 digits; but "5,700 dinars" is 5.7, as Tunisian prices have 3 decimals), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on
+   words of 4 letters or more ("claims" and "claim"), at least 3 shared words; a title of at most 4 such words
+   must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two stories), one of 5 or
+   6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers key interest rate to
+   7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5;
+   titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never match (a whole number matches an amount
+   with the same whole part, "31" and "31,1 milliards", "$31 billion" and "$31.1 billion"; a decimal with a point
+   is an amount when a unit follows or a currency sign is before it, else it is often a version ("iOS 18.2") and never matches a whole number: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
+   to an item of the cluster and to its first item, so titles do not chain. This first pass is strict on
+   purpose: outlets word one story very differently (the live test of 2026-12-08 found the Nvidia export story
+   in 5 clusters), so the rank step merges the repeats it sees (step 4).
+   A cluster has an id (`cN`), the title of its first item that is not a Reddit post or a Google News item
+   (`primary`), the titles of all its items, its sources (`source_names`: one per outlet, names that differ only
+   in case, accents or punctuation count once, and the `also_in` of a Google News item, which names other Google
+   News feeds and not outlets, is left out), canonical URLs, the area of the `primary` item's source section when
+   that is a configured area (else none: the rank step gives one; a broad feed such as a Google News search in
+   the money section gave wrong hints when any item's section counted) and the newest time.
+   Then the shown stories of step 2 are used. A cluster is dropped when it shares a URL with one, or when each of
+   its item titles has the same words as a shown source title of at least 5 words (the same article from another
+   link). A short or recurring title ("Coupure d'eau à Tunis") can be a new event, and a cluster with another
+   title can carry a follow-up: those are only marked. A kept cluster whose item titles are near a shown story's
+   source titles or headline (the same words, or at least 3 shared words that are at least half of the shorter
+   title, numbers not different: looser than the clustering rule, since a mark drops nothing) gets
+   `"shown": "<that earlier headline>"` in its rank line, so the rank step can keep a follow-up and leave out a
+   repeat. Matching on source titles finds repeats when the digest showed a headline in another language (an
+   English headline for French sources).
+4. **Rank** (task `rank`, `[text.tasks.rank]`, its own model so a user can pick a cheaper one; the example uses
+   `google/gemini-3.8-flash`, reasoning minimal, because flash-lite left areas empty and repeated the titles in
+   the 2026-12-08 test): input = profile, feedback and one compact line per cluster (`id`, `title`, `area`, main
+   `source`, number of distinct `sources`, and `shown` when set; no URL, no description, no article text). The
+   prompt gets `per_area` as a maximum, not a target: a story is kept only when its title gives a reason it
+   matters to the reader, a quiet area has fewer stories (the 2026-12-08 test filled areas with weak stories
+   when the prompt said "aim for"), and an area is never left empty when a clearly relevant story exists. The
+   headline and the note may state only what the title and the line say (no invented place, cause or number).
+   Output `{"keep": [{"id", "same_as" (ids), "new", "headline", "note", "area", "score" (1 to 5)}]}`: a flat
+   list; stories that are not for the reader are left out. `headline` is written in the configured language (at most 100
+   characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
+   headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
+   the simplest shape for small models. `new` is what a line marked `shown` adds to the earlier headline (`""`
+   otherwise): after the merges, a story whose clusters all have `shown` and whose entries name nothing `new`
+   is left out in code with a warning (`rank.shown_repeat`; the 2026-12-08 test kept "Android 18 Beta 1"
+   although it was marked), so a repeat needs an explicit reason to come back. A story with a cluster that was
+   not shown stays (a follow-up the model listed in the `same_as` of the old line), with that cluster as its
+   main one. Rules (`validate.check_rank`): known kept ids, no kept id twice, a
+   configured area, a headline and a note with the text rules (no URL, no em dash; note cap 200 characters, the
+   prompt asks for 160). On failure, one retry with the error list; then the run fails with a clear message, and
+   the raw model output is kept in the run folder. The input is small, so the retry is cheap.
+   `same_as` is never an error, so it never costs a retry, and it is untrusted (a title can try to pull other
+   stories in, a weak model can join two events). The rule needs no shared words, because outlets word one
+   story differently and in other languages (the 2026-12-08 test: a shared word check refused "Windows 11
+   updates" into "Patch Tuesday", which then came back as a repeat, and a French and an Arabic title of one
+   story): `rank.same_as_links` ignores, with a warning, unknown ids and ids past the first 4 of a list, a
+   story joins at most 5 clusters, and the merged story takes its link, title, primary item and area hint from
+   its cluster with the most sources (on a tie, the entry's own), so a one-source line cannot take over the
+   link of a story that more outlets carry; the other clusters show as "Also" links, so a wrong merge is visible
+   on the page. The headline and the note always belong to that main cluster, so a headline written for one
+   line is never shown with the link and source name of another: they come from the best entry when its own
+   cluster is the main one, else from the main cluster's own entry when the model kept it, else the headline is
+   the main cluster's source title, with no note. A `same_as` id that is also kept, or in two lists, is merged
+   (`rank.ranked_stories`): lists that share an id join, the story takes the area and score of its best entry
+   (highest score, then the first), and the refs, titles, sources and URLs of the other clusters are added
+   (`cluster.merge_clusters`). More stories than `per_area` times the number of areas is not an error: the best
+   are kept with a warning. When the cluster lines do not fit the step's `max_input_tokens` (minus the prompt,
+   profile, feedback and the retry reserve, `collect.input_budget`), the stories with the fewest sources (then
+   the oldest) are left out first, with a warning.
+5. **Sections** (`pipeline/rank.py`, no model): one per area in config order, the best `per_area` stories each
+   (score, then sources, then newest). Each item: the rank headline, the source title (the page shows it as the
+   link's tooltip), the source names, the note, the refs (link and time come from the refs).
+6. **Read** (`articles.py`, `read_into(run_dir, refs, cancel)`): the articles of the best `read_top` stories of
+   all sections (the ref of the title), 6 at a time. `top` in `digest.json` lists those stories. HTML is
+   stripped (scripts, styles, navigation, header, footer, aside and forms left out; the text of `<article>`,
+   else `<main>`, else the page), each article is capped at 4,000 characters (`ARTICLE_TEXT_CHARS`), and gets an
+   `aN` ref in the order asked. Status: `ok`;
    `paywall` (HTTP 402, a page marked `isAccessibleForFree: false`, or a short page that asks to subscribe);
    `failed` (network or HTTP error, blocked by the guard, not HTML or plain text, too large, too slow, or under 80
    characters of text), with one warning each; `feed_only` for Google News items. Only `ok` articles keep text.
    Google News links are opaque IDs that do not redirect to the publisher, so they are not resolved (owner
-   decision): the examples use direct publisher feeds where they exist, and the remaining Google News stories are
-   written from feed text and marked "feed text only". `stats.articles_read` and `stats.for_you_with_text` (the
-   "For you" stories that link an `ok` article or the item it was read from; with the number of stories, the
-   share written from article text) are recorded.
+   decision): the examples use direct publisher feeds where they exist. `stats.articles_read` is recorded. The
+   article text is not sent to the rank step; the radio script uses it.
    SSRF guard (feed URLs are untrusted): only http and https on ports 80 and 443; the host is resolved and
    loopback, private, link-local, CGNAT/tailnet (100.64.0.0/10), multicast and reserved addresses are refused (one
    such address is enough to refuse the host; IPv6 site-local and IPv4-compatible `::/96` addresses are refused,
@@ -253,148 +326,79 @@ The app does all data work in code. The model only judges and writes JSON, with 
    The name lookup has no timeout of its own. The guard is a value (`Guard`, the
    `article_guard` of `default_steps()`): tests pass one that also allows their 127.0.0.1 test server, and the
    production rule (`PUBLIC_WEB`) has no switch to weaken it.
-5. **Digest** (model call 2, task `digest`): returns digest JSON that uses refs only (no URLs, no times).
-6. **Validate** (`validate.py`): JSON schema, then app rules (refs exist, enums, slug format, `previous` points to a
-   real story, no URLs in text, no em dashes, length caps). On failure, one retry with the error list. Then the run
-   fails with a clear message, and the raw model output is kept in the run folder.
-7. **Save**: `digest.json` in the run folder, a run row in SQLite with stats, cost and warnings.
+7. **Save**: `digest.json` (version 3, spec 4.2) in the run folder, a run row in SQLite with stats, cost and
+   warnings, the `done` event.
 
 `pipeline/digest.py` (`run_digest`) runs these steps and sends `stage`, `detail`, `warning`, `error` and `done`
 events. It gets the data steps as functions (`DigestSteps`): `fetch(run_dir, window_hours, cancel)` writes
-`raw.json` and `brief.txt`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `history(limit)` and
-`feedback()` return the context; each data step returns its warnings (feed errors are read from `raw.json`).
+`raw.json`, `read_articles(run_dir, refs, cancel)` writes `articles.json`, `shown(limit)` and `feedback()` return
+the context; each data step returns its warnings (feed errors are read from `raw.json`).
 After a fetch that was not cancelled, `run_digest` counts each source it read in the `source_failures` table
 (`store/source_failures.py`): a source with an error gets one more failed run in a row, a source read without one
-loses its row. The source of an error is the run source whose name starts it (`brief.source_errors`): every feed,
-paced host and subreddit error is written as `<source name>: <error>`, with the name exactly as in
+loses its row. The source of an error is the run source whose name starts it (`collect.source_outcomes`): every
+feed, paced host and subreddit error is written as `<source name>: <error>`, with the name exactly as in
 `sources.json` (only the error part goes through `clean()`).
-`default_steps()` builds the real fetch and read steps. The
-model only sees refs of `brief.txt` lines (an item trimmed from the brief is an unknown ref) and `aN` refs whose
-source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
-their own in `[text.tasks.<task>]`; a task with another method or model keeps its own.
+`default_steps()` builds the real fetch and read steps. A model chosen on the run page applies only to the tasks
+that use the `[text]` method and have no model of their own in `[text.tasks.<task>]`; a task with another method
+or model keeps its own.
 
-#### Flow v2 (`[digest] flow = "v2"`)
+Why this flow (research two-stage-compare-2026-12-08 and v2-compare-2026-12-08): the flow before 0.2 sent a
+brief of every item to two model calls (a shortlist, then the whole digest JSON), about 60k input tokens per run,
+and the large digest JSON often failed validation with small models, each retry repeating about 30k tokens. Now
+the model only scores and annotates and the app does the rest in code: the rank step was about 16k input tokens
+in the live test (about 300 lines of about 40 tokens, the profile and the prompt) plus 1k to 2k output, about a
+third of the old cost. The old flow and its `shortlist` and `digest` tasks were removed in 0.2.
 
-A simpler flow for the public app: the model only scores and annotates; the app does the rest in code. The
-switch is `[digest] flow` ("classic", the default, is the flow above). Measured reason (research
-two-stage-compare-2026-12-08): about 85% of the classic input is the brief, sent to both the shortlist and the
-digest call (about 60k input tokens per run), and the large digest JSON often fails validation with small
-models, each retry repeating about 30k tokens.
-
-1. **Fetch**: as above. The brief is still written (for reading and debugging) but never trimmed: it is not a
-   model input in v2.
-2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
-   (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
-   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
-   point ("5,6" and "5.6" both give "5.6"), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on words of 4 letters or more ("claims" and "claim"), at least 3 shared
-   words; a title of at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS
-   update" stay two stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and
-   "central bank lowers key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in
-   the longer one or a Jaccard index of 0.5; titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never
-   match (a whole number matches a decimal with the same whole part: "31" and "31,1 milliards"). An item
-   joins a cluster by title only when it is close to an item of the cluster and to its first item, so titles do
-   not chain. This first pass is strict on purpose: outlets word one story very differently (the live test of
-   2026-12-08 found the Nvidia export story in 5 clusters), so the rank step merges the repeats it sees (step 3).
-   A cluster has an id (`cN`), the title of its first item that is not a Reddit post or a Google News item
-   (`primary`), the titles of all its items, its sources (`source_names`: one per outlet, names that differ only
-   in case, accents or punctuation count once, and the `also_in` of a Google News item, which names other Google
-   News feeds and not outlets, is left out), canonical URLs, the area of the `primary` item's source section when
-   that is a configured area (else none: the rank step gives one; a broad feed such as a Google News search in
-   the money section gave wrong hints when any item's section counted) and the newest time.
-   Then the stories shown in the last `history_runs` runs (`history.shown_stories`: every story and item of
-   those runs, both flows, with the URLs of their refs, the headline shown and the source titles of their refs)
-   are used. A cluster is dropped when it shares a URL with one, or when each of its item titles has the same
-   words as a shown source title of at least 5 words (the same article from another link). A short or recurring
-   title ("Coupure d'eau à Tunis") can be a new event, and a cluster with another title can carry a follow-up:
-   those are only marked. A kept cluster whose item titles are near
-   a shown story's source titles or headline (the same words, or at least 3 shared words that are at least half of the shorter
-   title, numbers not different: looser than the clustering rule, since a mark drops nothing) gets
-   `"shown": "<that earlier headline>"` in its rank line, so the rank step can keep a follow-up and leave out a
-   repeat. Matching on source titles finds repeats when the digest showed a headline in another language (an
-   English headline for French sources).
-3. **Rank** (task `rank`, `[text.tasks.rank]`, its own model so a user can pick a cheaper one; the example uses
-   `google/gemini-3.8-flash`, reasoning minimal, because flash-lite left areas empty and repeated the titles in
-   the 2026-12-08 test): input = profile, feedback and one compact line per cluster (`id`, `title`, `area`, main
-   `source`, number of distinct `sources`, and `shown` when set; no URL, no description). The prompt gets
-   `per_area` and asks the model to aim for that many stories in every area when there are enough relevant
-   ones, and never to leave an area empty when a clearly relevant story exists. Output
-   `{"keep": [{"id", "same_as" (ids), "headline", "note", "area", "score" (1 to 5)}]}`: a flat list; stories
-   that are not for the reader are left out. `headline` is written in the configured language (at most 100
-   characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
-   headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
-   the simplest shape for small models. Rules (`check_rank`): known kept ids, no kept id twice, a configured
-   area, a headline and a note with the usual text rules (note cap 200 characters, the prompt asks for 160).
-   `same_as` is never an error, so it never costs a retry, and it is untrusted (a title can try to pull other
-   stories in): `flow_v2.same_as_links` ignores, with a warning, unknown ids, ids past the first 4 of a list and
-   ids whose cluster shares no title word or number with the kept one, and a story joins at most 5 clusters. A
-   `same_as` id that is also kept, or in two lists, is merged (`flow_v2.ranked_stories`): lists that share an id join, the story takes the headline, note, area and score of
-   its best entry (highest score, then the first) and its cluster, and the refs, titles, sources and URLs of the
-   other clusters are added (`cluster.merge_clusters`). More stories than `per_area` times the number of areas
-   is not an error: the best are kept with a warning. The input is small, so the one retry with the error list
-   is cheap. When the cluster lines do not fit the step's `max_input_tokens`, the stories with the fewest
-   sources (then the oldest) are left out first, with a warning.
-4. **Sections** (`pipeline/flow_v2.py`, no model): one per area in config order, the best `per_area` stories each
-   (score, then sources, then newest). Each item: the rank headline, the source title (the page shows it as the
-   link's tooltip), the source names, the note, the refs (link and time come from the refs, as for classic
-   items). No "For you", forums or "Also happening".
-5. **Read**: the articles of the best `read_top` stories of all sections (the ref of the title), with the read
-   step and SSRF guard above. `top` in `digest.json` lists them.
-6. **Save**: `digest.json` with `"flow": "v2"` (spec 4.2), the run row, the `done` event.
-
-7. **Radio** (task `radio_script`, `[text.tasks.radio_script]`, the better model): unchanged trigger. The radio
-   stays its own job, started by "Make radio episode" or by the scheduler after the scheduled digest
-   (`radio_auto` and `[radio] enabled`), so its estimate, quota check, "Try again" and "Rewrite script" work as
-   for classic runs. For a v2 run its plan (`radio.episode.plan_for_run`, `radio.script.build_plan_v2`) is intro,
-   one section per area, outro: a `story` line for each top story (headline, note, source names from the digest
-   item, and the article
-   text, capped at 2,500 characters, when it was read) and an `item` line for the others. The prompt gets the v2
-   data part (`tasks.RADIO_DATA_LINES`); the output format is the same, so TTS, join and mix do not change.
-   `radio/script.json` keeps the `usage` and `model` of the call.
-
-Expected tokens per run (estimates, to check in the live comparison): classic about 60k input (two calls with the
-brief) plus 3k output; v2 rank about 16k input in the live test (317 lines of about 40 tokens, the profile and
-the prompt) plus 2k to 3k output (a headline and a note per story), and the radio script about 6k to 10k input (8 articles of at most
-2,500 characters plus the notes) plus its script. The rank retry repeats only the rank input.
+8. **Radio** (task `radio_script`, `[text.tasks.radio_script]`, the better model): its own job, started by "Make
+   radio episode" or by the scheduler after the scheduled digest (`radio_auto` and `[radio] enabled`), with its
+   estimate, quota check, "Try again" and "Rewrite script" (3.6). Its plan (`radio.episode.plan_for_run`,
+   `radio.script.build_plan`) is intro, one section per area, outro: a `story` line for each top story
+   (headline, note, source names from the digest item, and the article text, capped at 2,500 characters, when
+   it was read) and an `item` line for the others. The length follows `target_minutes`: `radio.script.
+   length_budget` shares the words of the target between the lines (about 25 words per item, the rest per
+   story, 60 to 220 words each; when the room is short the items go down to 15 words first) and the prompt
+   gets these numbers and their real sum as the length (so it never gives two totals), so the script tells the top stories in
+   depth from their article text instead of packing items in lists (the 2026-12-08 test gave 4 of 7 minutes).
+   A digest with little news gives a shorter script (the caps stop padding). The estimate before the script
+   exists takes the larger of this length and the guess from the plan text. `radio/script.json` keeps the
+   `usage` and `model` of the call.
 
 Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web
 search results) can join the feed items before clustering; the read step is `DigestSteps.read_articles` and can
 be replaced (for example by a step that extracts facts); the radio plan takes the article text by ref, so it can
 take other text.
 
-The run sends a `flow` event first, so the run page lists the v2 stages (fetch, context, cluster, rank, read,
-save). The digest page shows the area lists (with "Also: <source>" links for the other sources of a story) and no
-"For you"; the home page shows "Top stories" (the `top` list). Settings > AI providers > Writing has the select
-"Digest flow" and a model row "Rank the stories (v2)". The worst case cost of a v2 run counts the rank step only.
-`doctor` names the rank model, and says when a step is set up that the flow does not use.
+The run page lists the stages (fetch, context, cluster, rank, read, save). The digest page shows the area lists
+(with "Also: <source>" links for the other sources of a story); the home page shows "Top stories" (the `top`
+list). Settings > AI providers > Writing has a model row per step ("Rank the stories", "Write the radio
+script"). The worst case cost of a run counts the rank step only. `doctor` names the rank model.
+
+Runs made before 0.2 (the old flow, `digest.json` version 1 or 2, and an imported archive) stay in the archive
+list, but their page only says that an older version of the app made them (`old_digest.html`): showing them
+would need the old templates. They are not used as history, and get no radio episode. Their files stay in the
+run folder.
 
 #### Cost per stage and `compare-runs`
 
-Every run records the tokens and cost of each model stage (`shortlist` and `digest`, or `rank`) in the `done`
-(or `spent`) event, in the job log line, and in `digest.json` as `usage_by_stage`, next to `flow`. `news-digest compare-runs <run A> <run B>`
-prints both runs side by side (tokens and cost per stage, story count, the "For you" stories both chose, matched
-by linked URL (`pipeline.urls.canonical_url`) or slug). For a v2 run the top stories are its `top` stories; the
-`radio_script` step comes from `radio/script.json`, with a "with radio" total; section items of both runs are
-matched by link. It reads only the run folders.
+Every run records the tokens and cost of its model stage (`rank`) in the `done` (or `spent`) event, in the job
+log line, and in `digest.json` as `usage_by_stage`. `news-digest compare-runs <run A> <run B>` prints two runs
+side by side (tokens and cost per step, with the `radio_script` step from `radio/script.json` and a "with radio"
+total, story count, the top stories both runs have, and the section items with the same link, matched by
+canonical URL). It is for comparing models, prompts or settings on two runs of the same news. It reads only the
+run folders.
 
 A two-stage digest (a cached note per article, then the digest from the notes) was tried in 0.1.3 and removed
 after the live comparison of 2026-12-08: it used about 5% more tokens than one digest step, because the brief,
 not the articles, is most of the digest input. Migration 0006 drops its cache table.
 
-Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
-25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
-source group (lowest scores first, never inside a line) and records a warning. The brief's budget is
-`max_input_tokens` minus the estimated size of the other inputs (prompt, profile, history, feedback summary),
-computed by `pipeline.digest.brief_token_budget()` for both the shortlist and the digest task (the digest task
-also keeps room for the largest articles block), the smaller of the two. `default_steps()` builds the fetch step
-with it, just before the fetch, from the profile, history and feedback. Run folders (and `runs/`) are made with
-mode 700.
+Run folders (and `runs/`) are made with mode 700.
 
 ### 3.5 Text generation interface
 
 ```python
 def generate(task: str, inputs: dict, cfg: TextConfig,
              on_event: Callable[[dict], None], cancel: threading.Event) -> TextResult
-# task: "shortlist" | "digest" | "rank" | "radio_script" | "source_finder"
+# task: "rank" | "radio_script" | "source_finder"
 #   each task = prompts/<task>.md + schemas/<task>.json + validate_<task>(data, inputs)
 # TextResult: data (validated dict), usage {input_tokens, output_tokens, cost_usd or None},
 #             attempts, raw_path (raw model output saved in the run folder)
@@ -410,13 +414,12 @@ answer. An unexpected key error also names the keys that object needs. An invali
 the output token limit (`finish_reason` `length`, `stop_reason` `max_tokens`) is not retried, as the same limit
 would cut the retry: `OutputCut` says to raise `max_output_tokens`, and keeps the usage of the call. With
 `structured = "none"`, a required key the answer left out is set to null before the check when its schema allows
-null (a `detail` event lists them). For the digest, an answer accepted on the retry that has no items in a section
-the rejected answer had with items gives a warning (`dropped_sections`), not an error. It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
+null (a `detail` event lists them). It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
 `outputs/<task>-<attempt>.meta.json` (the model asked for, the model the answer named, the usage). The API adapters
 return the `model` field of the answer, so a router's fallback model shows in the job log and the `done` event.
-Prompts live in `prompts/<task>.md` with `{{areas}}`, `{{for_you_max}}` and `{{language}}` filled from config, so
-no area is written in the prompt files; `prompts/safety.md` holds the safety rule both tasks share. The reader
-profile goes in `<reader_profile>`; brief lines, articles, history and feedback go in `<untrusted_data>` as JSON
+Prompts live in `prompts/<task>.md` with `{{areas}}`, `{{per_area}}` and `{{language}}` filled from config, so
+no area is written in the prompt files; `prompts/safety.md` holds the safety rule the tasks share. The reader
+profile goes in `<reader_profile>`; cluster lines, articles and feedback go in `<untrusted_data>` as JSON
 lines with `<`, `>` and `&` escaped, so fetched text cannot close the block. An adapter only turns (system prompt,
 user input, JSON schema) into text plus usage:
 
@@ -636,7 +639,7 @@ All user data lives in two places:
   profile.md                           # the reader profile (editable in the app)
   sources.json                         # feeds (editable in the app)
   runs/<run_id>/                       # run_id = YYYY-MM-DD-HHMM in the configured time zone
-    raw.json  brief.txt  articles.json  inputs/  outputs/  digest.json
+    raw.json  articles.json  inputs/  outputs/  digest.json
     jobs/<job_id>.jsonl                # one event file per job (digest, radio, retries)
     radio/ script.json  sections/*.wav  voice.wav  episode.mp3  episode.json
   cache/tts/<hash>.wav                 # TTS cache, pruned after [radio] cache_days
@@ -884,8 +887,8 @@ data model ready for many users (Option B).
 | Today | Redesign |
 |---|---|
 | `fetch.py` parsers, `clean()`, `safe_url()`, `normalize_url()` | kept, moved to `pipeline/fetch.py` as functions; Reddit OAuth API added (`pipeline/reddit.py`); time zone from config |
-| `brief.txt` format | kept, refs extended (`rN` Reddit, `aN` articles) |
-| `SKILL.md` judging rules (steps 4 and 6, safety rule) | moved into `prompts/shortlist.md` and `prompts/digest.md` |
+| `brief.txt` format | kept in 0.1, dropped in 0.2 (the rank step gets one line per cluster) |
+| `SKILL.md` judging rules (steps 4 and 6, safety rule) | moved into the prompts (now `prompts/rank.md` and `prompts/safety.md`) |
 | `digest.json` format | kept with small changes (version field, refs only, areas from config) |
 | `render.py` | replaced by Jinja2 templates; ref resolution moves to `pipeline/refs.py` |
 | `template.html`, `app.css`, `app.js` | kept as the base of the new templates and static files |

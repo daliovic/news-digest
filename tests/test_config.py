@@ -135,7 +135,7 @@ def test_task_override_merges_with_text(tmp_path):
     radio = cfg.text_for("radio_script")
     assert radio.max_output_tokens == 16000 and radio.model is None  # the [text] model, not set yet
     assert radio.method == "openai_compat" and radio.timeout_s == 600
-    assert cfg.text_for("digest") is cfg.text
+    assert cfg.text_for("rank") is cfg.text
     with pytest.raises(ValueError):
         cfg.text_for("nope")
 
@@ -147,7 +147,7 @@ def test_an_api_method_without_a_model_has_no_model(tmp_path):
     """The defaults are Claude Code aliases: an API method never gets one, and the config still loads."""
     cfg = load_config_file(write(tmp_path, API))
     assert cfg.text.model is None and cfg.text.models == () and cfg.warnings == ()
-    assert cfg.text_for("digest").model is None
+    assert cfg.text_for("rank").model is None
     cfg = load_config_file(write(tmp_path, API + 'model = "a/b"\n'))
     assert cfg.text.model == "a/b" and cfg.text.models == ("a/b",)
 
@@ -165,8 +165,8 @@ def test_a_cli_task_or_finder_under_an_api_text_without_a_model_gets_the_cli_def
     radio = cfg.text_for("radio_script")
     assert (radio.method, radio.model) == ("claude_cli", "haiku")
     assert cfg.source_finder.text.model == "sonnet"  # the finder's own default
-    codex = load_config_file(write(tmp_path, API + '[text.tasks.digest]\nmethod = "codex_cli"\n'))
-    assert codex.text_for("digest").model == "haiku"
+    codex = load_config_file(write(tmp_path, API + '[text.tasks.rank]\nmethod = "codex_cli"\n'))
+    assert codex.text_for("rank").model == "haiku"
 
 
 def test_a_cli_method_keeps_the_default_model(tmp_path):
@@ -180,16 +180,16 @@ def test_a_task_or_the_finder_on_an_api_method_gets_no_claude_model(tmp_path):
     cfg = load_config_file(write(tmp_path, body))
     assert cfg.text.model == "haiku" and cfg.text_for("radio_script").model is None
     assert cfg.source_finder.text.model is None and cfg.source_finder.text.models == ()
-    same = load_config_file(write(tmp_path, API + 'model = "a/b"\n[text.tasks.digest]\ntimeout_s = 60\n'))
-    assert same.text_for("digest").model == "a/b"  # same method: the [text] model is kept
+    same = load_config_file(write(tmp_path, API + 'model = "a/b"\n[text.tasks.rank]\ntimeout_s = 60\n'))
+    assert same.text_for("rank").model == "a/b"  # same method: the [text] model is kept
 
 
 def test_token_param_default_and_task_override(tmp_path):
-    body = '[text]\ntoken_param = "max_completion_tokens"\n[text.tasks.shortlist]\ntoken_param = "max_tokens"\n'
+    body = '[text]\ntoken_param = "max_completion_tokens"\n[text.tasks.radio_script]\ntoken_param = "max_tokens"\n'
     cfg = load_config_file(write(tmp_path, body))
     assert cfg.text.token_param == "max_completion_tokens"
-    assert cfg.text_for("digest").token_param == "max_completion_tokens"
-    assert cfg.text_for("shortlist").token_param == "max_tokens"
+    assert cfg.text_for("rank").token_param == "max_completion_tokens"
+    assert cfg.text_for("radio_script").token_param == "max_tokens"
     assert load_config_file(write(tmp_path, "")).text.token_param == "max_tokens"
 
 
@@ -253,7 +253,7 @@ def test_invalid_toml_names_the_file(tmp_path):
         ("[digest]\nwindows = '24h'\n", "digest.windows"),
         ("[digest]\nareas = [{ id = 'money', title = 'Money', icon = 'x' }]\n", "digest.areas[0].icon"),
         ("[text]\ntemperature = 0.2\n", "text.temperature"),
-        ("[text.tasks.digest]\ntasks = 1\n", "text.tasks.digest.tasks"),
+        ("[text.tasks.rank]\ntasks = 1\n", "text.tasks.rank.tasks"),
         ("[text.tasks.summary]\nmodel = 'opus'\n", "text.tasks.summary"),
         ("[radio]\nvolume = 3\n", "radio.volume"),
         ("[tts]\nspeed = 1.2\n", "tts.speed"),
@@ -308,12 +308,10 @@ def test_all_errors_are_reported_together(tmp_path):
         ("language = 'English'\n", "language", "language code"),
         ("[digest]\nwindow = '24'\n", "digest.window", "24h or 2d"),
         ("[digest]\nwindow = '90d'\n", "digest.window", "at most"),
-        ("[digest]\nfor_you_max = -1\n", "digest.for_you_max", "between"),
+        ("[digest]\nper_area = 0\n", "digest.per_area", "between"),
         ("[digest]\nareas = []\n", "digest.areas", "non-empty list"),
         ("[digest]\nareas = [{ id = 'Money', title = 'M' }]\n", "digest.areas[0].id", "a to z"),
-        ("[digest]\nareas = [{ id = 'forums', title = 'F' }]\n", "digest.areas[0].id", "reserved"),
-        ("[digest]\nareas = [{ id = 'world', title = 'W' }]\n", "digest.areas[0].id", "reserved for a radio section"),
-        ("[digest]\nareas = [{ id = 'world', title = 'A' }]\n", "digest.areas[0].id", "reserved for a radio section"),
+        ("[digest]\nareas = [{ id = 'intro', title = 'W' }]\n", "digest.areas[0].id", "reserved for a radio section"),
         (
             "[digest]\nareas = [{ id = 'm', title = 'A' }, { id = 'm', title = 'B' }]\n",
             "digest.areas[1].id",
@@ -323,7 +321,7 @@ def test_all_errors_are_reported_together(tmp_path):
         ("[text]\nmethod = 'gpt'\n", "text.method", "one of"),
         ("[text]\nstructured = 'xml'\n", "text.structured", "one of"),
         ("[text]\ntoken_param = 'max_output'\n", "text.token_param", "one of"),
-        ("[text.tasks.digest]\ntoken_param = 'tokens'\n", "text.tasks.digest.token_param", "one of"),
+        ("[text.tasks.rank]\ntoken_param = 'tokens'\n", "text.tasks.rank.token_param", "one of"),
         ("[text]\nmodel = 'opus'\nmodels = ['haiku']\n", "text.model", "not in text.models"),
         ("[text]\nmodels = ['a', 'a']\nmodel = 'a'\n", "text.models", "repeat"),
         ("[text]\nmax_budget_usd = 0\n", "text.max_budget_usd", "more than 0"),
@@ -352,7 +350,7 @@ def test_all_errors_are_reported_together(tmp_path):
             "text.tasks.radio_script.max_output_tokens",
             "must be an integer",
         ),
-        ("[text.tasks.digest]\nmethod = 'openai_compat'\n", "text.tasks.digest.base_url", "is required"),
+        ("[text.tasks.rank]\nmethod = 'openai_compat'\n", "text.tasks.rank.base_url", "is required"),
         ("[text]\ntasks = 3\n", "text.tasks", "must be a table"),
         ("server = 3\n", "server", "must be a table"),
         ("[radio]\nscript_rules = 'fancy'\n", "radio.script_rules", "one of"),
@@ -403,14 +401,14 @@ def test_a_task_keeps_text_prices_or_sets_its_own(tmp_path):
     body = (
         API_TEXT
         + "\n[text.prices]\nchecked = '2026-11-28'\ninput = 0.3\noutput = 2.5\n"
-        + "\n[text.tasks.shortlist]\nmodel = 'vendor/model-b'\n"
-        + "\n[text.tasks.digest]\nmodel = 'vendor/model-b'\n"
-        + "[text.tasks.digest.prices]\nchecked = '2026-11-20'\ninput = 1\noutput = 4\n"
+        + "\n[text.tasks.radio_script]\nmodel = 'vendor/model-b'\n"
+        + "\n[text.tasks.rank]\nmodel = 'vendor/model-b'\n"
+        + "[text.tasks.rank.prices]\nchecked = '2026-11-20'\ninput = 1\noutput = 4\n"
     )
     cfg = load_config_file(write(tmp_path, body))
     # Kept, but still for model-a: the shortlist task on model-b gets no cost from it.
-    assert cfg.text_for("shortlist").prices.model == "vendor/model-a"
-    digest = cfg.text_for("digest").prices
+    assert cfg.text_for("radio_script").prices.model == "vendor/model-a"
+    digest = cfg.text_for("rank").prices
     assert (digest.model, digest.input, digest.output) == ("vendor/model-b", 1.0, 4.0)
 
 
@@ -470,7 +468,7 @@ FAKE_KEYS = [
         ("[text]\napikey = 'whatever'\n", "text.apikey"),
         ("[tts]\nkey = 'whatever'\n", "tts.key"),
         ("[server]\ntoken = 'whatever'\n", "server.token"),
-        ("[text.tasks.digest]\nsecret = 'whatever'\n", "text.tasks.digest.secret"),
+        ("[text.tasks.rank]\nsecret = 'whatever'\n", "text.tasks.rank.secret"),
         ("[tts]\ngemini_api_key = 'whatever'\n", "tts.gemini_api_key"),
         ("[tts]\npassword = 'whatever'\n", "tts.password"),
         ("api_token = 12345\n", "api_token"),
@@ -528,8 +526,8 @@ def test_tilde_is_expanded(tmp_path, fake_home):
         data_dir = "~/nd-data"
         [text]
         api_key_file = "~/keys/text"
-        [text.tasks.shortlist]
-        api_key_file = "~/keys/shortlist"
+        [text.tasks.radio_script]
+        api_key_file = "~/keys/radio_script"
         [radio]
         music = "~/music/mine.mp3"
         [tts]
@@ -539,7 +537,7 @@ def test_tilde_is_expanded(tmp_path, fake_home):
     )
     assert cfg.data_dir == fake_home / "nd-data"
     assert cfg.text.api_key_file == fake_home / "keys/text"
-    assert cfg.text_for("shortlist").api_key_file == fake_home / "keys/shortlist"
+    assert cfg.text_for("radio_script").api_key_file == fake_home / "keys/radio_script"
     assert cfg.radio.music == str(fake_home / "music/mine.mp3")
     assert cfg.tts.api_key_file == fake_home / "keys/tts"
 
@@ -660,7 +658,7 @@ def test_ensure_data_dir_every_folder_is_700_under_a_loose_umask(tmp_path):
             "digest.areas[1].id",
             "uniq",
         ),
-        ("[digest]\nareas = [{ id = 'also', title = 'A' }]\n", "digest.areas[0].id", "'also'"),
+        ("[digest]\nareas = [{ id = 'outro', title = 'A' }]\n", "digest.areas[0].id", "'outro'"),
         ("[text]\napi_key_env = 'abc-unique-1234'\n", "text.api_key_env", "unique"),
     ],
 )
@@ -939,23 +937,23 @@ OPENROUTER_TEXT = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrou
 
 def test_reasoning_is_absent_by_default(tmp_path):
     cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT))
-    assert cfg.text.reasoning is None and cfg.text_for("digest").reasoning is None
+    assert cfg.text.reasoning is None and cfg.text_for("rank").reasoning is None
     assert load_config_file(write(tmp_path, "")).text.reasoning is None
 
 
 def test_reasoning_inherits_like_the_other_step_lines(tmp_path):
-    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.digest]\nreasoning = "none"\n[text.tasks.shortlist]\n'
+    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.rank]\nreasoning = "none"\n[text.tasks.radio_script]\n'
     body += "timeout_s = 60\n"
     cfg = load_config_file(write(tmp_path, body))
     assert cfg.text.reasoning == "low"
-    assert cfg.text_for("shortlist").reasoning == "low" and cfg.text_for("radio_script").reasoning == "low"
-    assert cfg.text_for("digest").reasoning == "none"
+    assert cfg.text_for("radio_script").reasoning == "low" and cfg.text_for("radio_script").reasoning == "low"
+    assert cfg.text_for("rank").reasoning == "none"
     assert cfg.warnings == ()
 
 
 def test_a_step_can_set_reasoning_alone(tmp_path):
-    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + '[text.tasks.digest]\nreasoning = "high"\n'))
-    assert cfg.text.reasoning is None and cfg.text_for("digest").reasoning == "high"
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + '[text.tasks.rank]\nreasoning = "high"\n'))
+    assert cfg.text.reasoning is None and cfg.text_for("rank").reasoning == "high"
 
 
 @pytest.mark.parametrize(
@@ -998,8 +996,8 @@ def test_reasoning_is_accepted_for_the_known_servers(tmp_path, base_url):
             "not of llm.example.com",
         ),
         (
-            OPENROUTER_TEXT + '[text.tasks.digest]\nmethod = "claude_cli"\nreasoning = "low"\n',
-            "text.tasks.digest.reasoning",
+            OPENROUTER_TEXT + '[text.tasks.rank]\nmethod = "claude_cli"\nreasoning = "low"\n',
+            "text.tasks.rank.reasoning",
             "claude_cli has no reasoning setting",
         ),
         (
@@ -1018,11 +1016,11 @@ def test_reasoning_is_refused_where_the_app_cannot_send_it(tmp_path, body, key, 
 
 def test_a_step_on_another_provider_does_not_get_the_writing_reasoning(tmp_path):
     """Inherited by a step whose provider has no reasoning field: not sent, and the config warns."""
-    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.digest]\nmethod = "claude_cli"\n'
-    body += '[text.tasks.shortlist]\nbase_url = "http://localhost:20128/v1"\napi_key_env = "NINE_KEY"\n'
+    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.rank]\nmethod = "claude_cli"\n'
+    body += '[text.tasks.radio_script]\nbase_url = "http://localhost:20128/v1"\napi_key_env = "NINE_KEY"\n'
     cfg = load_config_file(write(tmp_path, body))
-    assert cfg.text_for("digest").reasoning is None and cfg.text_for("shortlist").reasoning is None
-    assert cfg.text_for("radio_script").reasoning == "low"
+    assert cfg.text_for("rank").reasoning is None and cfg.text_for("radio_script").reasoning is None
+    assert cfg.text.reasoning == "low"
     assert len(cfg.warnings) == 2
-    assert cfg.warnings[0].startswith("text.tasks.digest: the [text] reasoning is not sent for this step: claude_cli")
+    assert cfg.warnings[0].startswith("text.tasks.rank: the [text] reasoning is not sent for this step: claude_cli")
     assert "not of localhost" in cfg.warnings[1]

@@ -1,7 +1,7 @@
 """Sources that fail run after run, in the `source_failures` table (spec 4.3 and 6, Settings > Sources).
 
 The digest pipeline calls `record()` once per run, after a fetch that was not cancelled, with the outcome of
-each source it read (`pipeline.brief.source_outcomes`). A source with an error gets one more failed run in a
+each source it read (`pipeline.collect.source_outcomes`). A source with an error gets one more failed run in a
 row; a source read without an error loses its row. Sources that were not read (muted, Reddit skipped) keep
 their row as it is. Settings > Sources shows each row's streak in its source list, and counts the sources with at
 least FAILING_RUNS failed runs in a row.

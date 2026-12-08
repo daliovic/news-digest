@@ -1,19 +1,10 @@
-"""Types of the run context that the digest step reads: history entries and the feedback summary.
+"""The feedback summary that the digest run reads.
 
-They live here, not in `digest.py`, so `history.py` and `feedback.py` can build them while `digest.py` uses
-those modules for its default steps. `digest.py` exports them too.
+It lives here, not in `digest.py`, so `feedback.py` can build it while `digest.py` uses that module for its
+default steps. `digest.py` exports it too.
 """
 
 from dataclasses import dataclass
-
-
-@dataclass(frozen=True)
-class HistoryEntry:
-    run: str
-    slug: str
-    area: str
-    status: str
-    headline: str
 
 
 @dataclass(frozen=True)

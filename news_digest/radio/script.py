@@ -1,21 +1,22 @@
 """radio_script: the section plan and the checks on the script (spec section 7, steps 1 to 3).
 
-Section plan (`build_plan`), in this order:
-- `intro`: greeting, date and overview (the digest overview);
-- one section per configured area with content (its "For you" stories, then its section items), in the order of
-  the areas in config. A story with status `act` stays in its area with the other stories (owner decision, 2026-12-01):
-  there is no separate act section;
-- `world`: the "Also happening" headlines, if any;
-- `outro`.
-Forum posts (section `forums`) are not part of the radio: they are discussions, not news to read out.
+Section plan (`build_plan`): `intro`, one section per configured area with stories (in the order of the areas in
+config), then `outro`. The entries of an area section are the stories of its digest section: a `story` for each
+story of `top` (the ones whose article was read), with its `headline`, `note`, `sources` and the `article` text (at
+most RADIO_ARTICLE_CHARS, only when the article was read), and an `item` for the others (`headline`, `note`,
+`sources`).
 
-A v2 run (`"flow": "v2"`, `build_plan_v2`) has no overview, "For you" or "Also happening": `intro`, one section
-per configured area with stories, then `outro`. Its entries are the stories of the area sections: a `story` for
-each story of `top` (the ones whose article was read), with its `headline`, `note`, `sources` and the `article`
-text (at most RADIO_ARTICLE_CHARS, only when the article was read), and an `item` for the others (`headline`,
-`note`, `sources`).
+Length (`length_budget`): the script should last about `target_minutes`. The words of the target (minus
+FRAME_WORDS for the intro, the transitions and the closing) are shared out in code: each `item` gets ITEM_WORDS
+(one or two sentences) and each `story` the rest, up to STORY_MAX_WORDS (its article text, capped at
+RADIO_ARTICLE_CHARS, gives the facts for that depth). When the rest is under STORY_MIN_WORDS per story, the
+items get fewer words first (down to ITEM_MIN_WORDS), then the stories get STORY_MIN_WORDS. Without `story`
+lines the items share the words, up to ITEM_MAX_WORDS each. The budget's `words` is the real sum of these parts:
+a digest with little news gives a shorter script (the caps stop the model from padding), and one with many lines
+a longer one. The prompt gets these numbers and that sum (and its minutes), so it never asks for two different
+totals (the live test of 2026-12-08 gave 4 of 7 minutes, with the small stories packed in lists).
 
-When the plan has more than `max_sections` sections, the two neighbouring content sections (areas and `world`)
+When the plan has more than `max_sections` sections, the two neighbouring area sections
 with the smallest digest text together are merged, again and again, until the count fits. A merged section
 keeps the order of its parts and has the id `<id>+<id>`.
 
@@ -37,14 +38,12 @@ from news_digest.config import Area
 from news_digest.tts.base import TooLong, TtsProvider, TtsRequest
 
 INTRO = "intro"
-WORLD = "world"
 OUTRO = "outro"
-FIXED_IDS = (INTRO, WORLD, OUTRO)  # config.RADIO_SECTION_IDS refuses these as area ids
+FIXED_IDS = (INTRO, OUTRO)  # config.RADIO_SECTION_IDS refuses these as area ids
 MERGE_JOIN = "+"
 MIN_SECTIONS = 3  # intro, one middle section, outro
 
-# The digest fields a section may use (the overview goes to `intro`). Refs, slugs, links and URLs are left out.
-STORY_FIELDS = ("headline", "summary", "impact", "action", "basis")
+# The digest fields a section may use. Refs, slugs, links and URLs are left out.
 ITEM_FIELDS = ("headline", "note")
 
 # Digits the script must not contain: ASCII, Arabic-Indic and Extended Arabic-Indic (Persian).
@@ -64,11 +63,18 @@ WORDS_PER_MINUTE = {"msa-tunisia": 110, "plain": 150}
 # script had 1.54 to 1.66 characters per character of plan text, and the closing about 115 characters.
 SCRIPT_CHARS_PER_PLAN_CHAR = 1.6
 CLOSING_CHARS = 120
-# v2: the article text of a story is capped for the script input, and counts in the size as a fixed amount: the
+# The article text of a story is capped for the script input, and counts in the size as a fixed amount: the
 # script retells a story in a few more sentences, not the whole article. A guess until the live comparison.
 RADIO_ARTICLE_CHARS = 2500
 ARTICLE_PLAN_CHARS = 300
-NOT_SIZED = ("type", "status", "article", "sources")
+# The length budget (module docstring), in spoken words.
+FRAME_WORDS = 80  # intro preview, transitions and closing
+ITEM_WORDS = 25  # one or two sentences
+ITEM_MIN_WORDS = 15  # one short sentence, when the stories need the room
+ITEM_MAX_WORDS = 50  # an item when the plan has no story lines
+STORY_MIN_WORDS = 60
+STORY_MAX_WORDS = 220  # about what a 2,500 character article can tell without repeating itself
+NOT_SIZED = ("type", "article", "sources")
 
 SectionLimit = Callable[[str], None]  # raises tts.base.TooLong when the section is over the provider limit
 
@@ -78,8 +84,8 @@ class PlanSection:
     """One section of the plan: what the script must say there, and the digest text it may use."""
 
     id: str
-    kind: str  # "intro", "area", "world", "outro", or "merged"
-    titles: tuple[str, ...]  # area titles ("introduction", "also happening" and "closing" for the fixed ones)
+    kind: str  # "intro", "area", "outro", or "merged"
+    titles: tuple[str, ...]  # area titles ("introduction" and "closing" for the fixed ones)
     entries: tuple[dict[str, Any], ...] = ()  # digest text: stories and items, without refs or URLs
 
     @property
@@ -89,35 +95,14 @@ class PlanSection:
         return text + ARTICLE_PLAN_CHARS * sum(1 for e in self.entries if e.get("article"))
 
 
-def build_plan(digest: Mapping[str, Any], areas: Sequence[Area], max_sections: int) -> list[PlanSection]:
-    """The section plan of a digest (digest.json v2), with at most `max_sections` sections."""
-    if max_sections < MIN_SECTIONS:
-        raise ValueError(f"max_sections must be at least {MIN_SECTIONS}")
-    for_you = list(digest.get("for_you") or [])
-    items_by_area = {s["id"]: list(s.get("items") or []) for s in digest.get("sections") or []}
-
-    overview = digest.get("overview") or ""
-    plan = [PlanSection(INTRO, INTRO, ("introduction",), ({"type": "overview", "text": overview},) if overview else ())]
-    for area in areas:
-        entries = [_story(s) for s in for_you if s.get("area") == area.id]
-        entries += [_item(i) for i in items_by_area.get(area.id, [])]
-        if entries:
-            plan.append(PlanSection(area.id, "area", (area.title,), tuple(entries)))
-    also = [_item(i) for i in items_by_area.get("also", [])]
-    if also:
-        plan.append(PlanSection(WORLD, WORLD, ("also happening",), tuple(also)))
-    plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
-    return merge_to_fit(plan, max_sections)
-
-
-def build_plan_v2(
+def build_plan(
     digest: Mapping[str, Any],
     areas: Sequence[Area],
     max_sections: int,
     texts: Mapping[str, str],
 ) -> list[PlanSection]:
-    """The section plan of a v2 digest. `texts`: the article text of an item ref (articles read `ok`). The source
-    names come from each item's `sources`."""
+    """The section plan of a digest, with at most `max_sections` sections. `texts`: the article text of an item
+    ref (articles read `ok`). The source names come from each item's `sources`."""
     if max_sections < MIN_SECTIONS:
         raise ValueError(f"max_sections must be at least {MIN_SECTIONS}")
     top = set(digest.get("top") or [])
@@ -139,6 +124,34 @@ def build_plan_v2(
             plan.append(PlanSection(area.id, "area", (area.title,), tuple(entries)))
     plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
     return merge_to_fit(plan, max_sections)
+
+
+@dataclass(frozen=True)
+class LengthBudget:
+    story_words: int  # words for each `story` line
+    item_words: int  # words for each `item` line
+    words: int  # the whole script: the sum of the parts (FRAME_WORDS, the stories and the items)
+
+
+def length_budget(plan: Sequence[PlanSection], target_words: int) -> LengthBudget:
+    """Words per story and per item for a script of about `target_words` (module docstring)."""
+    entries = [e for p in plan for e in p.entries]
+    stories = sum(1 for e in entries if e.get("type") == "story")
+    items = len(entries) - stories
+    room = max(target_words - FRAME_WORDS, 0)
+    item_words = ITEM_WORDS
+    if stories:
+        story_words = (room - items * item_words) // stories
+        if story_words < STORY_MIN_WORDS and items:  # short of room: the items give words first
+            item_words = max((room - stories * STORY_MIN_WORDS) // items, ITEM_MIN_WORDS)
+            story_words = (room - items * item_words) // stories
+        story_words = min(max(story_words, STORY_MIN_WORDS), STORY_MAX_WORDS)
+    else:
+        story_words = STORY_MIN_WORDS
+        if items:
+            item_words = min(max(room // items, ITEM_WORDS), ITEM_MAX_WORDS)
+    words = FRAME_WORDS + stories * story_words + items * item_words
+    return LengthBudget(story_words, item_words, words)
 
 
 def expected_script_chars(plan: Sequence[PlanSection]) -> float:
@@ -233,14 +246,6 @@ def provider_section_limit(
         provider.validate(TtsRequest(sections=[text], language=language, voice=voice, style=style, model=model))
 
     return check
-
-
-def _story(story: Mapping[str, Any]) -> dict[str, Any]:
-    return {"type": "story", "status": story.get("status")} | {k: story[k] for k in STORY_FIELDS if story.get(k)}
-
-
-def _item(item: Mapping[str, Any]) -> dict[str, Any]:
-    return {"type": "item", "status": item.get("status")} | {k: item[k] for k in ITEM_FIELDS if item.get(k)}
 
 
 def _merge(a: PlanSection, b: PlanSection) -> PlanSection:

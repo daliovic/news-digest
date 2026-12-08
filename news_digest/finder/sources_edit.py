@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from news_digest.finder.candidates import url_key
-from news_digest.pipeline.brief import write_atomic
+from news_digest.pipeline.collect import write_atomic
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 
 DEFAULT_LIMIT = 10  # items kept per run from an added feed

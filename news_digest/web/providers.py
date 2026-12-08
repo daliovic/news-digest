@@ -26,7 +26,6 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
-    DIGEST_FLOWS,
     FINDER_METHODS,
     REASONING_LEVELS,
     SECRET_VALUE,
@@ -38,7 +37,6 @@ from news_digest.config import (
     URL,
     Config,
     ConfigError,
-    DigestConfig,
     SourceFinderConfig,
     TextConfig,
     TtsConfig,
@@ -84,8 +82,6 @@ CHOICE_LABELS = {
     "none": "None (the app checks the text)",
     "max_tokens": "max_tokens",
     "max_completion_tokens": "max_completion_tokens (OpenAI reasoning models)",
-    "classic": "Classic: the model picks and writes every section from all the headlines",
-    "v2": "v2: the app groups the stories, one call ranks them and writes a headline and a note each",
 }
 
 
@@ -269,27 +265,9 @@ TTS_FIELDS = (
 )
 
 STEP_NAMES = {
-    "shortlist": "Pick the stories",
-    "digest": "Write the digest",
-    "rank": "Rank the stories (v2)",
+    "rank": "Rank the stories",
     "radio_script": "Write the radio script",
 }
-# `[digest] flow` sits in the Writing card: it decides which steps of that card a run uses.
-FLOW_SECTION = Section(
-    "digest",
-    "How the digest is made",
-    (
-        Field(
-            "flow",
-            "Digest flow",
-            widget="select",
-            choices=DIGEST_FLOWS,
-            help='Classic uses "Pick the stories" and "Write the digest". v2 uses only "Rank the stories": a cheap '
-            "model is enough there; the radio script can keep a better one.",
-        ),
-    ),
-    defaults=lambda cfg: DigestConfig(),
-)
 TEXT_SECTIONS = (
     Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
     Section(
@@ -309,7 +287,6 @@ TEXT_SECTIONS = (
         )
         for task in TEXT_TASKS
     ),
-    FLOW_SECTION,
 )
 TTS_SECTIONS = (
     Section("tts", "Voice", TTS_FIELDS, defaults=lambda cfg: TtsConfig(), test="tts"),

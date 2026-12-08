@@ -1,5 +1,6 @@
-"""The parts of the v2 flow that need no model (architecture 3.4, "Flow v2"): the rank input, the ranked list, the
-area sections and the stories to read. `pipeline.digest` runs the flow; this module only computes.
+"""The parts of a digest run around the rank step that need no model (architecture 3.4): the rank input, the
+ranked list, the area sections and the stories to read. `pipeline.digest` runs the steps; this module only
+computes.
 
 - `rank_lines`: the compact cluster lines of the rank task, within the token budget of the task. When they do not
   fit, the stories with the fewest sources (then the oldest) are left out first, and a warning says how many.
@@ -9,17 +10,32 @@ area sections and the stories to read. `pipeline.digest` runs the flow; this mod
   valid, only longer than asked).
 - Merging: every kept id and the ids of its `same_as` list are one story, and lists that share an id join (a
   `same_as` id that the model also kept on its own, or put in two lists, is not an error). `same_as` is
-  untrusted, so `same_as_links` ignores, with a warning: unknown ids (no retry for them), ids past the first
-  MAX_SAME_AS of a list, and ids whose cluster shares no title word or number with the kept one; a story never
-  joins more than MAX_MERGED clusters. The story takes the
-  headline, note, area and score of its best entry (highest score, then the first in the answer) and its
-  cluster; the refs, titles, sources and URLs of the other clusters are added (`cluster.merge_clusters`).
+  untrusted (a title can ask the model to merge other stories, and a weak model can merge two events), so the
+  merges have limits that need no shared words, because outlets word one story differently and in other
+  languages ("Windows 11 updates" and "Patch Tuesday"; a French and an Arabic title):
+  - `same_as_links` ignores, with a warning, unknown ids (no retry for them) and ids past the first MAX_SAME_AS
+    of a list; a story never joins more than MAX_MERGED clusters;
+  - the story's main cluster (its link, title, primary item and area hint) is the merged cluster with the most
+    sources (on a tie, the best entry's own cluster), not the line the model kept: one item cannot take over the
+    link of a story that more outlets carry. The other clusters show as "Also" links, so a wrong merge is
+    visible;
+  - the headline and the note must belong to that main cluster, so a headline written for one line is never
+    shown with the link and source of another (a one-source line with an injected title, or a weak model that
+    joins two events). They come from the best entry when its own cluster is the main one, else from the main
+    cluster's own entry when the model kept it too, else the headline is the main cluster's source title, with
+    no note.
+  The story takes the area and score of its best entry (highest score, then the first in the answer); the refs,
+  titles, sources and URLs of the other clusters are added (`cluster.merge_clusters`).
+- Repeats of shown stories (`shown_repeat`): a story is left out, with a warning, when every cluster of it has
+  `shown` (an earlier digest had a close story) and no entry of it names something `new`. A story with a cluster
+  that was not shown stays (a follow-up the model listed in the `same_as` of the old line), and when no entry
+  names something new, that cluster is its main one.
 - `build_sections`: one section per configured area with stories, in config order, each with the best `per_area`
   stories of its area. An item has the cluster id, the ref of its title (`ref`), all its refs (`refs`), the
   `headline` the rank step wrote (in the configured language), the source `title` (the page shows it as the
   link's tooltip), the source names (`sources`), a `slug` made from the source title in code (`story_slug`,
-  unique in the run, so the classic history and the "developing" list see v2 stories too), the note and the
-  score. The page takes the link, source and time from the refs.
+  unique in the run, so the "developing" list and the story pages find a story again), the note and the score.
+  The page takes the link, source and time from the refs.
 - `top_stories`: the best `read_top` stories of all sections, whose articles the read step fetches (`read_ref`).
 """
 
@@ -31,7 +47,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from news_digest.config import Area
-from news_digest.pipeline.cluster import Cluster, merge_clusters, title_words
+from news_digest.pipeline.cluster import Cluster, merge_clusters
 
 MAX_SAME_AS = 4  # ids used from one `same_as` list
 MAX_MERGED = 5  # clusters in one merged story
@@ -73,7 +89,7 @@ def ranked_stories(
 ) -> tuple[list[Ranked], list[str]]:
     """(stories best first, warnings). The answer passed `check_rank`, so every kept id is known and not repeated.
     The `same_as` ids are checked here (`same_as_links`): the ones that cannot be used are ignored, with a warning,
-    never a retry."""
+    never a retry. Repeats of shown stories are left out (`shown_repeat`)."""
     links, warnings = same_as_links(answer, clusters)
     parent: dict[str, str] = {}
 
@@ -102,12 +118,28 @@ def ranked_stories(
         group = members.setdefault(find(cid), [])
         if cid not in group:
             group.append(cid)
+    entries = {str(e["id"]): e for e in answer}
     out = []
     for root, (_, e) in sorted(best.items(), key=lambda kv: kv[1][0]):
-        main = str(e["id"])
-        others = sorted((c for c in members[root] if c != main), key=_num)
+        group = members[root]
+        group_entries = [entries[c] for c in group if c in entries]
+        if shown_repeat(group, group_entries, clusters):
+            ids = ", ".join(sorted(group, key=_num))
+            warnings.append(f"rank: {ids} left out: shown before, and the answer names nothing new")
+            continue
+        named_new = any(_new(x) for x in group_entries)
+        entry_id = str(e["id"])
+        main = max(
+            group,
+            key=lambda c: (named_new or not clusters[c].shown, len(clusters[c].sources), c == entry_id, -_num(c)),
+        )
+        others = sorted((c for c in group if c != main), key=_num)
         cluster = merge_clusters(clusters[main], [clusters[c] for c in others]) if others else clusters[main]
-        headline, note = str(e["headline"]).strip(), str(e["note"]).strip()
+        own = e if main == entry_id else entries.get(main)
+        if own is not None:
+            headline, note = str(own["headline"]).strip(), str(own["note"]).strip()
+        else:
+            headline, note = clusters[main].title.strip(), ""
         out.append(Ranked(cluster, int(e["score"]), str(e["area"]), note, headline, tuple(others)))
     out.sort(key=_order)
     if len(out) > keep_max:
@@ -118,13 +150,21 @@ def ranked_stories(
     return out, warnings
 
 
+def shown_repeat(group: Sequence[str], entries: Sequence[Mapping], clusters: Mapping[str, Cluster]) -> bool:
+    """A merged story repeats a shown one: every cluster of it had `shown` and none of its entries wrote what is
+    new (`new`, what the story adds to the earlier headline)."""
+    return all(clusters[c].shown for c in group) and not any(_new(e) for e in entries)
+
+
+def _new(entry: Mapping) -> bool:
+    return bool(str(entry.get("new") or "").strip())
+
+
 def same_as_links(
     answer: Sequence[Mapping], clusters: Mapping[str, Cluster]
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """The (kept id, other id) pairs of the `same_as` lists that may be merged, and a warning for each id that is
-    ignored: an unknown id, the entry's own id, ids past the first MAX_SAME_AS of a list, and an id whose cluster
-    shares no title word or number with the kept one (titles are untrusted: one title, or a weak model, must not
-    pull unrelated stories into one)."""
+    ignored: an unknown id, the entry's own id, and ids past the first MAX_SAME_AS of a list (module docstring)."""
     pairs: list[tuple[str, str]] = []
     warnings: list[str] = []
     for e in answer:
@@ -136,15 +176,9 @@ def same_as_links(
         for other in others:
             if other not in clusters:
                 warnings.append(f"rank: unknown id {other} in the same_as of {main} ignored")
-            elif not _words(clusters[main]) & _words(clusters[other]):
-                warnings.append(f"rank: {other} not merged into {main}: their titles share no word")
             else:
                 pairs.append((main, other))
     return pairs, warnings
-
-
-def _words(cluster: Cluster) -> frozenset[str]:
-    return frozenset().union(*(title_words(t) for t in cluster.titles or [cluster.title]))
 
 
 def build_sections(ranked: Sequence[Ranked], areas: Sequence[Area], per_area: int) -> list[dict]:

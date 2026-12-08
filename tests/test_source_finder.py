@@ -151,9 +151,9 @@ def test_prompt_and_input_escape_known_urls(tmp_path):
 
 def test_only_the_finder_task_may_get_web_search(tmp_path):
     cfg = finder_config(tmp_path)
-    fake = FakeText({"shortlist": [{"for_you": []}]})
+    fake = FakeText({"rank": [{"keep": []}]})
     with pytest.raises(ValueError, match="may not use web search"):
-        generate("shortlist", {}, cfg.text, lambda e: None, threading.Event(), adapter=fake,
+        generate("rank", {}, cfg.text, lambda e: None, threading.Event(), adapter=fake,
                  web_search=WebSearch(1, 1))  # fmt: skip
     assert fake.requests == []
 

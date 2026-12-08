@@ -56,7 +56,7 @@
             <div class="field">
               <label for="radio-run">Radio episode of</label>
               <select class="select" id="radio-run" name="run"{% if not radio_runs %} disabled{% endif %}>
-                {% for r in radio_runs %}<option value="{{ r.run_id }}">{{ r.title }}</option>{% else %}<option>No version 2 digest yet</option>{% endfor %}
+                {% for r in radio_runs %}<option value="{{ r.run_id }}">{{ r.title }}</option>{% else %}<option>No digest yet</option>{% endfor %}
               </select>
               <span class="help">The next page shows the requests, cost and quota left before anything is sent.</span>
             </div>

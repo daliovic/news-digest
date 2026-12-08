@@ -181,7 +181,7 @@ def test_key_file_mode_and_missing_file_warnings(site, config_path, key_file, tm
     html = client.get("/settings/providers").text
     assert "Group or others can access this file (mode 644)" in html and f"chmod 600 {key_file}" in html
     key_file.chmod(0o600)
-    r = save(client, text__tasks__digest__api_key_file=str(tmp_path / "keys" / "none"))
+    r = save(client, text__tasks__rank__api_key_file=str(tmp_path / "keys" / "none"))
     assert r.status_code == 303
     assert "No file at this path yet." in client.get("/settings/providers").text
     assert FAKE_KEY not in client.get("/settings/providers").text
@@ -228,7 +228,7 @@ def test_each_card_has_its_own_form_and_save(site):
         fields = {n for n in names if n in FIELD_JOBS}
         assert fields and {FIELD_JOBS[n] for n in fields} == {job}, (job, fields)
     # the voice card holds the backup voice; the writing card holds the per-step overrides and prices
-    assert "service.tts.fallback" in form_of(html, "tts") and "text.tasks.digest.model" in form_of(html)
+    assert "service.tts.fallback" in form_of(html, "tts") and "text.tasks.rank.model" in form_of(html)
     # closed until "Change" is pressed (a refused save opens its card, see below)
     assert html.count('<details class="job-edit"') == 3 and 'job-edit" data-job-edit="text" open' not in html
 
@@ -324,7 +324,7 @@ def test_new_task_override_and_prices_table(site, config_path):
     client, _ = site
     r = save(
         client,
-        text__tasks__digest__model="google/gemini-3-pro",
+        text__tasks__rank__model="google/gemini-3-pro",
         text__prices__checked="2026-11-30",
         text__prices__input="0.3",
         text__prices__output="2.5",
@@ -332,7 +332,7 @@ def test_new_task_override_and_prices_table(site, config_path):
     )
     assert r.status_code == 303
     cfg = load_config_file(config_path)
-    assert cfg.text_for("digest").model == "google/gemini-3-pro"
+    assert cfg.text_for("rank").model == "google/gemini-3-pro"
     assert cfg.text_for("radio_script").max_output_tokens == 16000
     assert cfg.text.prices.checked == dt.date(2026, 11, 30) and cfg.text.prices.output == 2.5
     assert cfg.text.models == ("google/gemini-3-flash", "google/gemini-3-pro", "other/model")
@@ -389,15 +389,15 @@ def test_a_bad_typed_key_and_a_load_rule_error_show_together(site, config_path):
 
 def test_a_step_server_url_error_opens_its_folds(site, config_path):
     client, _ = site
-    r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
+    r = choose(client, "text", "9router", text__model="m", text__tasks__rank__api_key_env="DIGEST_KEY")
     assert r.status_code == 400
     html = unescape(r.text)
-    assert '<a href="#p-text-tasks-digest-base_url">' in html
-    control = re.search(r'<input [^>]*id="p-text-tasks-digest-base_url"[^>]*>', html)[0]
-    assert 'aria-invalid="true" aria-describedby="p-text-tasks-digest-base_url-error"' in control
+    assert '<a href="#p-text-tasks-rank-base_url">' in html
+    control = re.search(r'<input [^>]*id="p-text-tasks-rank-base_url"[^>]*>', html)[0]
+    assert 'aria-invalid="true" aria-describedby="p-text-tasks-rank-base_url-error"' in control
     assert '<details class="disclosure advanced" data-step-providers open>' in html
     step = html.split('<details class="disclosure step-provider"')[1:]
-    opened = [part.split(">", 1)[0] for part in step if "[text.tasks.digest]" in part.split("</summary>")[0]]
+    opened = [part.split(">", 1)[0] for part in step if "[text.tasks.rank]" in part.split("</summary>")[0]]
     assert opened == [" open"]
 
 
@@ -437,7 +437,7 @@ def test_validation_error_writes_nothing(site, config_path, changes, message):
         assert shown[key.replace("__", ".")] == value
 
 
-@pytest.mark.parametrize("field", ["tts.style", "text.api_key_file", "text.tasks.digest.model"])
+@pytest.mark.parametrize("field", ["tts.style", "text.api_key_file", "text.tasks.rank.model"])
 def test_a_key_value_is_refused_and_never_shown(site, config_path, field, caplog):
     client, _ = site
     before = config_path.read_bytes()
@@ -1178,10 +1178,10 @@ def test_server_url_and_provider_of():
 def test_a_text_provider_change_refuses_overrides_that_mix_servers():
     old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
     # (A) own key, server from [text]: its key would go to the new 9router server
-    a = pv.apply_provider({**old, "text.tasks.digest.api_key_file": "~/.config/other/key", "text.model": "x"},
+    a = pv.apply_provider({**old, "text.tasks.rank.api_key_file": "~/.config/other/key", "text.model": "x"},
                           "text", "9router", old)  # fmt: skip
     assert a.errors == [a.errors[0]] and a.errors[0].startswith(
-        "text.tasks.digest.base_url: this step has its own key source"
+        "text.tasks.rank.base_url: this step has its own key source"
     )
     # (B) own server, key from [text]: the new 9router key would go to that server
     b = pv.apply_provider({**old, "text.tasks.radio_script.base_url": "https://other.example.test/v1",
@@ -1190,11 +1190,11 @@ def test_a_text_provider_change_refuses_overrides_that_mix_servers():
         "text.tasks.radio_script.base_url: this step has its own server URL"
     )
     # both halves set, or neither: the override is independent, or follows [text] fully
-    own = {"text.tasks.digest.base_url": "https://o.example.test/v1", "text.tasks.digest.api_key_env": "OTHER_KEY"}
+    own = {"text.tasks.rank.base_url": "https://o.example.test/v1", "text.tasks.rank.api_key_env": "OTHER_KEY"}
     ok = pv.apply_provider({**old, **own, "text.model": "x"}, "text", "9router", old)
     assert not ok.errors
     # the same server: no key moves, so a mixed override is not a problem
-    same = pv.apply_provider({**old, "text.api_key_file": "~/k", "text.tasks.digest.api_key_file": "~/other"},
+    same = pv.apply_provider({**old, "text.api_key_file": "~/k", "text.tasks.rank.api_key_file": "~/other"},
                              "text", "openrouter", {**old, "text.api_key_file": "~/k"})  # fmt: skip
     assert not same.errors and same.values["text.api_key_file"] == "~/k"
 
@@ -1202,8 +1202,8 @@ def test_a_text_provider_change_refuses_overrides_that_mix_servers():
 def test_mixed_override_refusal_through_the_page(site, config_path):
     client, _ = site
     before = config_path.read_bytes()
-    r = choose(client, "text", "9router", text__model="m", text__tasks__digest__api_key_env="DIGEST_KEY")
-    text = "Write the digest (one step): Server URL: this step has its own key source"
+    r = choose(client, "text", "9router", text__model="m", text__tasks__rank__api_key_env="DIGEST_KEY")
+    text = "Rank the stories (one step): Server URL: this step has its own key source"
     assert r.status_code == 400 and text in unescape(r.text)
     assert config_path.read_bytes() == before
 
@@ -1377,16 +1377,16 @@ def test_different_model_per_step_rows(site, config_path):
     html = client.get("/settings/providers").text
     assert "1 set: Write the radio script" in html
     # "Other model id" of a row wins over its select
-    assert save(client, model_other__text__tasks__digest="c/three").status_code == 303
-    assert load_config_file(config_path).text_for("digest").model == "c/three"
+    assert save(client, model_other__text__tasks__rank="c/three").status_code == 303
+    assert load_config_file(config_path).text_for("rank").model == "c/three"
 
 
 def test_a_step_with_its_own_provider_says_so(site):
     client, _ = site
-    assert save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__model="opus").status_code == 303
+    assert save(client, text__tasks__rank__method="claude_cli", text__tasks__rank__model="opus").status_code == 303
     html = client.get("/settings/providers").text
-    row = html[html.index('data-step="text.tasks.digest"') :][:2500]
-    assert "Uses its own provider or server (below)." in row and 'data-fetch-models="text.tasks.digest"' in row
+    row = html[html.index('data-step="text.tasks.rank"') :][:2500]
+    assert "Uses its own provider or server (below)." in row and 'data-fetch-models="text.tasks.rank"' in row
     assert "Advanced: use another provider for a step" in html
 
 
@@ -1406,20 +1406,21 @@ def test_the_worst_case_is_money_with_prices(site, config_path):
     r = save(client, text__prices__checked="2026-12-01", text__prices__input="0.5", text__prices__output="3")
     assert r.status_code == 303
     html = client.get("/settings/providers").text
-    # 2 tasks x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.296; with the provider retries 4 calls
-    line = "about $0.30 (4 calls, 432,000 tokens); up to $0.59 (8 calls) if the provider fails and the retries run"
+    # 1 task (rank) x 2 attempts x (100,000 in x $0.50 + 8,000 out x $3) / 1M = $0.148; with the provider retries
+    # 4 calls
+    line = "about $0.15 (2 calls, 216,000 tokens); up to $0.30 (4 calls) if the provider fails and the retries run"
     assert f"Worst case per run <b>{line}</b>" in html
     assert f"Worst case per run: {line}." in html
 
 
-RETRIES = "; up to 8 calls if the provider fails and the retries run"
+RETRIES = "; up to 4 calls if the provider fails and the retries run"
 
 
 def test_worst_case_prices_belong_to_their_model(config_path):
     from news_digest.web.settings import worst_case
 
     cfg = load_config_file(config_path)
-    assert worst_case(cfg) == f"4 calls, 432,000 tokens (set prices to see the cost){RETRIES}"
+    assert worst_case(cfg) == f"2 calls, 216,000 tokens (set prices to see the cost){RETRIES}"
     from dataclasses import replace
 
     from news_digest.config import TextPrices
@@ -1427,14 +1428,14 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
     priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
     assert worst_case(priced) == (
-        "about $0.43 (4 calls, 432,000 tokens); up to $0.86 (8 calls) if the provider fails and the retries run"
+        "about $0.22 (2 calls, 216,000 tokens); up to $0.43 (4 calls) if the provider fails and the retries run"
     )
     other = replace(priced, text=replace(priced.text, prices=replace(prices, model="another/model")))
     assert worst_case(other).endswith(f"(set prices to see the cost){RETRIES}")  # prices of another model count as none
     # a step with its own model: the form has no prices for it, the hint names its table in the config file
-    own = replace(priced, text_tasks={"digest": replace(priced.text, model="own/model")})
+    own = replace(priced, text_tasks={"rank": replace(priced.text, model="own/model")})
     assert worst_case(own) == (
-        f"4 calls, 432,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost){RETRIES}"
+        f"2 calls, 216,000 tokens (set [text.tasks.rank.prices] in the config file to see the cost){RETRIES}"
     )
 
 
@@ -1461,7 +1462,7 @@ def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
     assert "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there." in html
     field = html[html.rindex('<div class="field', 0, html.index('name="text.reasoning"')) :]
     assert field.startswith('<div class="field" data-show-for="gemini openai_compat openrouter">')
-    assert "Same as Writing</option>" in _select(html, "text.tasks.digest.reasoning")
+    assert "Same as Writing</option>" in _select(html, "text.tasks.rank.reasoning")
     assert 'name="source_finder.reasoning"' not in html  # the finder has no reasoning line
 
 
@@ -1470,21 +1471,21 @@ def test_reasoning_save_round_trip(site, config_path):
     r = save(client, text__reasoning="low")
     assert r.status_code == 303
     assert tomllib.loads(config_path.read_text())["text"]["reasoning"] == "low"
-    assert handlers.cfg.text.reasoning == "low" and handlers.cfg.text_for("digest").reasoning == "low"
+    assert handlers.cfg.text.reasoning == "low" and handlers.cfg.text_for("rank").reasoning == "low"
     html = client.get("/settings/providers").text
     assert '<option value="low" selected>Low</option>' in _select(html, "text.reasoning")
-    assert "Same as Writing (Low)</option>" in _select(html, "text.tasks.digest.reasoning")
-    r = save(client, text__tasks__digest__reasoning="none")
+    assert "Same as Writing (Low)</option>" in _select(html, "text.tasks.rank.reasoning")
+    r = save(client, text__tasks__rank__reasoning="none")
     assert r.status_code == 303
     data = tomllib.loads(config_path.read_text())
-    assert data["text"]["reasoning"] == "low" and data["text"]["tasks"]["digest"] == {"reasoning": "none"}
-    assert handlers.cfg.text_for("digest").reasoning == "none"
+    assert data["text"]["reasoning"] == "low" and data["text"]["tasks"]["rank"] == {"reasoning": "none"}
+    assert handlers.cfg.text_for("rank").reasoning == "none"
     html = client.get("/settings/providers").text
-    assert '<option value="none" selected>None (no reasoning' in _select(html, "text.tasks.digest.reasoning")
+    assert '<option value="none" selected>None (no reasoning' in _select(html, "text.tasks.rank.reasoning")
     # emptied: the line goes, and the request is as before
-    assert save(client, text__reasoning="", text__tasks__digest__reasoning="").status_code == 303
+    assert save(client, text__reasoning="", text__tasks__rank__reasoning="").status_code == 303
     data = tomllib.loads(config_path.read_text())
-    assert "reasoning" not in data["text"] and "digest" not in data["text"].get("tasks", {})
+    assert "reasoning" not in data["text"] and "rank" not in data["text"].get("tasks", {})
     assert "reasoning =" not in config_path.read_text()
     assert handlers.cfg.text.reasoning is None
 
@@ -1492,7 +1493,7 @@ def test_reasoning_save_round_trip(site, config_path):
 def test_reasoning_is_refused_for_a_step_on_a_cli(site, config_path):
     client, _ = site
     before = config_path.read_bytes()
-    r = save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__reasoning="low")
+    r = save(client, text__tasks__rank__method="claude_cli", text__tasks__rank__reasoning="low")
     assert r.status_code == 400 and config_path.read_bytes() == before
     assert "claude_cli has no reasoning setting in this app" in unescape(r.text)
 
@@ -1503,37 +1504,3 @@ def test_a_provider_without_reasoning_empties_the_field():
     assert pv.apply_provider(values, "text", "gemini", old).values["text.reasoning"] == "low"
     for provider in ("9router", "claude_cli", "anthropic"):
         assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider
-
-
-def test_the_digest_flow_is_a_select_of_the_writing_card(site, config_path):
-    client, _ = site
-    html = client.get("/settings/providers").text
-    assert page_form(client)["digest.flow"] == ""  # not in the file: the default applies
-    assert "Default (Classic: the model picks and writes every section from all the headlines)" in html
-    assert "Rank the stories (v2)" in html  # its own model row
-    r = save(client, digest__flow="v2")
-    assert r.status_code == 303
-    assert tomllib.loads(config_path.read_text())["digest"] == {"flow": "v2"}
-    assert load_config_file(config_path).digest.flow == "v2"
-    assert page_form(client)["digest.flow"] == "v2"
-    r = save(client, digest__flow="")
-    assert r.status_code == 303 and "flow" not in tomllib.loads(config_path.read_text()).get("digest", {})
-    r = save(client, digest__flow="both")
-    assert r.status_code == 400 and "must be one of: classic, v2" in r.text
-
-
-def test_worst_case_of_a_v2_run_counts_the_rank_step_only(config_path):
-    from dataclasses import replace
-
-    from news_digest.config import TextPrices
-    from news_digest.web.settings import worst_case
-
-    cfg = load_config_file(config_path)
-    prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
-    priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
-    v2 = replace(priced, digest=replace(priced.digest, flow="v2"))
-    assert worst_case(v2) == (
-        "about $0.22 (2 calls, 216,000 tokens); up to $0.43 (4 calls) if the provider fails and the retries run"
-    )
-    own = replace(v2, text_tasks={"rank": replace(v2.text, model="cheap/model")})
-    assert "set [text.tasks.rank.prices] in the config file" in worst_case(own)

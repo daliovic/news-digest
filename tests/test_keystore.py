@@ -187,17 +187,17 @@ TEXT = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/
 
 def test_api_key_name_binds_the_store_the_master_and_the_server(tmp_path):
     path = write_config(
-        tmp_path, TEXT + 'api_key_name = "text"\n[text.tasks.digest]\nbase_url = "https://x.example/v1"\n'
+        tmp_path, TEXT + 'api_key_name = "text"\n[text.tasks.rank]\nbase_url = "https://x.example/v1"\n'
     )
     cfg = load_config_file(path)
     saved = cfg.text.api_key_saved
     assert saved == keystore.KeyRef("text", tmp_path / "data" / "keys.json", path.parent / "master.key", OPENROUTER)
     # a task with its own server inherits the name, but for its own server: the key is refused there
-    assert cfg.text_for("digest").api_key_saved.server == "https://x.example:443"
+    assert cfg.text_for("rank").api_key_saved.server == "https://x.example:443"
     keystore.save_key(saved.store, saved.master_default, "text", OPENROUTER, SECRET, NO_ENV)
     assert load_key(cfg.text, NO_ENV) == SECRET
     with pytest.raises(TextConfigError, match=r"is for https://openrouter\.ai:443"):
-        load_key(cfg.text_for("digest"), NO_ENV)
+        load_key(cfg.text_for("rank"), NO_ENV)
     assert load_key(cfg.text, {"MY_KEY": "from-env"}) == SECRET  # no api_key_env set: the variable is not read
     env_path = write_config(tmp_path, TEXT + 'api_key_name = "text"\napi_key_env = "MY_KEY"\n')
     assert load_key(load_config_file(env_path).text, {"MY_KEY": "from-env"}) == "from-env"  # the variable wins
@@ -211,9 +211,9 @@ def test_api_key_name_and_file_in_one_table_are_refused(tmp_path):
         load_config_file(write_config(tmp_path, TEXT + 'api_key_name = "Bad Name"\n'))
     # a task that sets a key file does not keep the [text] saved key
     cfg = load_config_file(
-        write_config(tmp_path, TEXT + 'api_key_name = "text"\n[text.tasks.digest]\napi_key_file = "/k"\n')
+        write_config(tmp_path, TEXT + 'api_key_name = "text"\n[text.tasks.rank]\napi_key_file = "/k"\n')
     )
-    assert cfg.text_for("digest").api_key_saved is None and cfg.text_for("digest").api_key_file == Path("/k")
+    assert cfg.text_for("rank").api_key_saved is None and cfg.text_for("rank").api_key_file == Path("/k")
 
 
 def test_tts_saved_key_uses_the_gemini_server_by_default(tmp_path):

@@ -6,10 +6,10 @@ FakeText never calls a model, and this script is the only way to use it in a run
     uv run python scripts/fake_run.py serve [--port N]
         Serve the fixture copy until Ctrl-C. Open the printed address, go to Run and press "Run now": the stages
         and the log update live. The digest job copies the fixture feeds (no network) and FakeText answers
-        with the fixture shortlist and digest, with pauses so each stage can be seen.
+        with the fixture rank answer, with pauses so each stage can be seen.
 
     uv run --with playwright python scripts/fake_run.py screenshots <output folder>
-        Start one FakeText run and save screenshots of the run page during it (at the "Write the digest" stage)
+        Start one FakeText run and save screenshots of the run page during it (at the "Rank the stories" stage)
         and after it, at desktop (1280 px) and phone (390 px) width, light and dark.
 
     uv run --with playwright python scripts/fake_run.py radio-screenshots <output folder>
@@ -45,12 +45,12 @@ from news_digest.textgen.fake import FakeText  # noqa: E402
 from news_digest.tts.cache import TtsCache  # noqa: E402
 from news_digest.tts.fake import FakeTTS  # noqa: E402
 from news_digest.web.app import serve  # noqa: E402
-from tests.digest_helpers import fixture_steps, model_digest, model_shortlist  # noqa: E402
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, fixture_steps  # noqa: E402
 from tests.radio_helpers import script_answer  # noqa: E402
 from tests.web_data import make_data_dir  # noqa: E402
 
 RESERVED_PORT = 8765  # the live app
-PAUSE_S = {"fetch": 3.0, "shortlist": 3.0, "read": 2.0, "digest": 8.0}
+PAUSE_S = {"fetch": 3.0, "rank": 8.0, "read": 2.0}
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 SCHEMES = ("light", "dark")
 
@@ -82,11 +82,10 @@ def fake_digest_job(cfg, run_id, conn, on_event, cancel, *, window_hours, model)
 
     fake = FakeText(
         {
-            "shortlist": [slow_answer(model_shortlist(), PAUSE_S["shortlist"])],
-            "digest": [slow_answer(model_digest(), PAUSE_S["digest"])],
+            "rank": [slow_answer(FIXTURE_RANK_ANSWER, PAUSE_S["rank"])],
         }
     )
-    slow = DigestSteps(fetch=fetch, read_articles=read_articles, history=steps.history, feedback=steps.feedback)
+    slow = DigestSteps(fetch=fetch, read_articles=read_articles, feedback=steps.feedback)
     run_digest(cfg, run_id, slow, conn, on_event, cancel, window_hours=window_hours, model=model, adapter=fake)
 
 
@@ -220,7 +219,7 @@ def cmd_screenshots(out_dir: Path) -> None:
                 for page, _ in pages.values():
                     if page is not first:
                         page.goto(job_url)
-                live = '.stage.is-current[data-stage="digest"]'
+                live = '.stage.is-current[data-stage="rank"]'
                 for page, _ in pages.values():
                     page.wait_for_selector(live, timeout=30_000)
                 for (width_name, scheme), (page, height) in pages.items():
@@ -242,7 +241,7 @@ def cmd_screenshots(out_dir: Path) -> None:
 def cmd_radio_screenshots(out_dir: Path) -> None:
     from playwright.sync_api import sync_playwright
 
-    from tests.web_data import V2_RUN
+    from tests.web_data import RUN
 
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -264,7 +263,7 @@ def cmd_radio_screenshots(out_dir: Path) -> None:
                     for width_name, (width, height) in WIDTHS.items():
                         ctx = browser.new_context(viewport={"width": width, "height": height}, color_scheme=scheme)
                         pages[(width_name, scheme)] = (ctx.new_page(), height)
-                player = f"{base}/r/{V2_RUN}/radio"
+                player = f"{base}/r/{RUN}/radio"
                 for (width_name, scheme), (page, height) in pages.items():
                     page.goto(player, wait_until="networkidle")
                     shot(page, out_dir / f"radio-before-{width_name}-{scheme}.png", height)

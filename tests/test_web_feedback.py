@@ -9,11 +9,11 @@ from starlette.testclient import TestClient
 from news_digest.store import db, prefs
 from news_digest.store import feedback as fb
 from news_digest.web import app as web_app
-from tests.web_data import V2_RUN, make_config, make_data_dir
+from tests.web_data import RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 WRITE = {"Origin": BASE, "X-ND-Token": "tok"}
-STORY = "examplia-bank-skimming"  # a "For you" story of the v2 fixture
+STORY = "fictional-bank-of-examplia-warns-customers-about-card"  # the money story of fixtures/digest.json
 
 
 @pytest.fixture
@@ -27,7 +27,7 @@ def site(data_dir):
     return TestClient(app, base_url=BASE)
 
 
-def press(site, kind, key=STORY, run_id=V2_RUN):
+def press(site, kind, key=STORY, run_id=RUN):
     return site.post("/api/feedback", json={"run_id": run_id, "item_key": key, "kind": kind}, headers=WRITE)
 
 
@@ -52,8 +52,8 @@ def test_press_saves_one_event_with_text_from_the_digest(site, data_dir):
     assert r.status_code == 200
     assert r.json() == {"state": ["up"]}
     [row] = rows(data_dir)
-    assert row["run_id"] == V2_RUN and row["item_key"] == STORY and row["kind"] == "up"
-    assert row["area"] == "security" and "Examplia" in row["headline"] and row["source"]
+    assert row["run_id"] == RUN and row["item_key"] == STORY and row["kind"] == "up"
+    assert row["area"] == "money" and "Examplia" in row["headline"] and row["source"] == "Example Security Wire"
     assert row["undone_at"] is None and dt.datetime.fromisoformat(row["created_at"]).tzinfo is not None
 
 
@@ -73,37 +73,38 @@ def test_up_and_down_replace_each_other_and_done_is_separate(site, data_dir):
     assert sorted(active) == ["done", "up"]
 
 
-def test_area_items_take_feedback_but_forums_and_also_do_not(site, data_dir):
-    html = site.get(f"/r/{V2_RUN}").text
+def test_every_item_takes_feedback(site, data_dir):
+    html = site.get(f"/r/{RUN}").text
     keys = area_item_keys(html)
-    assert keys
-    assert press(site, "down", key=keys[0]).json() == {"state": ["down"]}
-    assert rows(data_dir)[0]["area"] in {"money", "security", "work", "life"}
-    # "r1" is a forum item in the v2 fixture: it has no feedback buttons, so the key is not found
+    assert len(keys) == 6 and keys[0] == STORY
+    assert press(site, "down", key=keys[-1]).json() == {"state": ["down"]}
+    assert rows(data_dir)[0]["area"] == "life"
+    # "r1" is not in the digest, so the key is not found
     assert press(site, "up", key="r1").status_code == 404
 
 
 def test_pressed_buttons_and_done_fade_are_rendered(site):
     press(site, "up")
     press(site, "done")
-    html = site.get(f"/r/{V2_RUN}").text
-    card = html[html.index(f'id="story-{STORY}"') :]
-    card = card[: card.index("</article>")]
-    assert 'data-kind="up" aria-pressed="true"' in card
-    assert 'data-kind="down" aria-pressed="false"' in card
-    assert 'data-kind="done" aria-pressed="true"' in card
-    assert f'<article class="card story is-done" id="story-{STORY}"' in html
+    html = site.get(f"/r/{RUN}").text
+    row = html[html.index('<li data-feedback-item class="is-done">') :]
+    row = row[: row.index("</li>")]
+    assert f'data-key="{STORY}"' in row
+    assert 'data-kind="up" aria-pressed="true"' in row
+    assert 'data-kind="down" aria-pressed="false"' in row
+    assert 'data-kind="done" aria-pressed="true"' in row
+    assert html.count('class="is-done"') == 1
 
 
 @pytest.mark.parametrize(
     ("body", "status"),
     [
-        ({"run_id": V2_RUN, "item_key": STORY, "kind": "love"}, 400),
+        ({"run_id": RUN, "item_key": STORY, "kind": "love"}, 400),
         ({"run_id": "2026-11-28", "item_key": STORY, "kind": "up"}, 400),
         ({"run_id": "../../etc", "item_key": STORY, "kind": "up"}, 400),
-        ({"run_id": V2_RUN, "item_key": "../x", "kind": "up"}, 400),
-        ({"run_id": V2_RUN, "item_key": 12, "kind": "up"}, 400),
-        ({"run_id": V2_RUN, "item_key": "not-in-this-run", "kind": "up"}, 404),
+        ({"run_id": RUN, "item_key": "../x", "kind": "up"}, 400),
+        ({"run_id": RUN, "item_key": 12, "kind": "up"}, 400),
+        ({"run_id": RUN, "item_key": "not-in-this-run", "kind": "up"}, 404),
         ({"run_id": "2020-01-01-0800", "item_key": STORY, "kind": "up"}, 404),
     ],
 )
@@ -124,7 +125,7 @@ def test_feedback_needs_json(site):
 
 
 def test_writes_pass_the_security_layer(site, data_dir):
-    body = {"run_id": V2_RUN, "item_key": STORY, "kind": "up"}
+    body = {"run_id": RUN, "item_key": STORY, "kind": "up"}
     assert site.post("/api/feedback", json=body, headers={"X-ND-Token": "tok"}).status_code == 403  # no Origin
     assert site.post("/api/feedback", json=body, headers={"Origin": BASE}).status_code == 403  # no token
     evil = {"Origin": "http://evil.example", "X-ND-Token": "tok"}
@@ -135,7 +136,7 @@ def test_writes_pass_the_security_layer(site, data_dir):
 
 
 def test_reading_pages_never_creates_the_database(site, data_dir):
-    for path in ("/", f"/r/{V2_RUN}", "/settings"):
+    for path in ("/", f"/r/{RUN}", "/settings"):
         assert site.get(path).status_code == 200
     assert not (data_dir / db.DB_NAME).exists()
 
@@ -157,9 +158,9 @@ def test_undo_one_event(site, data_dir):
     press(site, "done")
     r = site.post("/api/feedback/1/undo", headers=WRITE)
     assert r.status_code == 200
-    assert r.json() == {"id": 1, "run_id": V2_RUN, "item_key": STORY, "state": ["done"]}
+    assert r.json() == {"id": 1, "run_id": RUN, "item_key": STORY, "state": ["done"]}
     assert re.findall(r'data-undo="(\d+)"', site.get("/settings/feedback").text) == ["2"]
-    html = site.get(f"/r/{V2_RUN}").text
+    html = site.get(f"/r/{RUN}").text
     assert 'data-kind="up" aria-pressed="true"' not in html
     # undoing it again, or an unknown id, is a 404
     assert site.post("/api/feedback/1/undo", headers=WRITE).status_code == 404
@@ -202,14 +203,6 @@ def test_bad_mute_is_refused(site, body):
     assert r.status_code == 400 and "error" in r.json()
 
 
-def test_muted_source_button_is_rendered_pressed(site):
-    html = site.get(f"/r/{V2_RUN}").text
-    source = re.search(r'data-mute-source="([^"]+)" aria-pressed="false"', html)[1]
-    site.post("/api/prefs/mute", json={"kind": "source", "value": source.upper()}, headers=WRITE)
-    html = site.get(f"/r/{V2_RUN}").text
-    assert f'data-mute-source="{source}" aria-pressed="true"' in html
-
-
 # --- store helpers -----------------------------------------------------------------------------------------
 
 
@@ -217,13 +210,13 @@ def test_store_toggle_and_recent(tmp_path):
     conn = db.connect(tmp_path / db.DB_NAME)
     try:
         t0 = dt.datetime(2026, 11, 28, 8, 0, tzinfo=dt.UTC)
-        assert fb.toggle(conn, V2_RUN, "a", "up", now=t0) == ["up"]
-        assert fb.toggle(conn, V2_RUN, "b", "done", now=t0 + dt.timedelta(minutes=1)) == ["done"]
-        assert fb.toggle(conn, V2_RUN, "a", "down", now=t0 + dt.timedelta(minutes=2)) == ["down"]
+        assert fb.toggle(conn, RUN, "a", "up", now=t0) == ["up"]
+        assert fb.toggle(conn, RUN, "b", "done", now=t0 + dt.timedelta(minutes=1)) == ["done"]
+        assert fb.toggle(conn, RUN, "a", "down", now=t0 + dt.timedelta(minutes=2)) == ["down"]
         assert [(e.item_key, e.kind) for e in fb.recent(conn)] == [("a", "down"), ("b", "done")]
-        assert fb.run_state(conn, V2_RUN) == {"a": {"down"}, "b": {"done"}}
+        assert fb.run_state(conn, RUN) == {"a": {"down"}, "b": {"done"}}
         with pytest.raises(ValueError):
-            fb.toggle(conn, V2_RUN, "a", "love")
+            fb.toggle(conn, RUN, "a", "love")
     finally:
         conn.close()
 
@@ -232,8 +225,19 @@ def test_recent_sorts_by_time_across_utc_offsets(tmp_path):
     conn = db.connect(tmp_path / db.DB_NAME)
     try:
         insert = "INSERT INTO feedback (run_id, item_key, kind, created_at) VALUES (?, ?, 'up', ?)"
-        conn.execute(insert, (V2_RUN, "new", "2026-11-28T08:45:00+00:00"))  # 09:45 in Tunis
-        conn.execute(insert, (V2_RUN, "imported", "2026-11-28T09:30:00+01:00"))  # 08:30 UTC, older
+        conn.execute(insert, (RUN, "new", "2026-11-28T08:45:00+00:00"))  # 09:45 in Tunis
+        conn.execute(insert, (RUN, "imported", "2026-11-28T09:30:00+01:00"))  # 08:30 UTC, older
         assert [e.item_key for e in fb.recent(conn)] == ["new", "imported"]
     finally:
         conn.close()
+
+
+def test_area_items_have_a_mute_button_rendered_pressed_once_muted(site):
+    """The "Mute this source" button moved from the old "For you" cards to the area item rows (JS only, like the
+    feedback buttons: it posts to /api/prefs/mute with the write token)."""
+    html = site.get(f"/r/{RUN}").text
+    source = re.search(r'data-mute-source="([^"]+)" aria-pressed="false"', html)[1]
+    site.post("/api/prefs/mute", json={"kind": "source", "value": source.upper()}, headers=WRITE)
+    html = site.get(f"/r/{RUN}").text
+    assert f'data-mute-source="{source}" aria-pressed="true"' in html
+    assert f'data-mute-source="{source}" aria-pressed="false"' not in html

@@ -12,7 +12,7 @@ from news_digest import cli
 from news_digest.importer import ImportFailed, convert_sources, import_archive, item_key
 from news_digest.init import CONFIG_EXAMPLE, EXAMPLE_SETS, init_files
 from news_digest.pipeline.fetch import parse_sources
-from news_digest.pipeline.history import recent_history
+from news_digest.pipeline.history import shown_stories
 from news_digest.resources import examples_dir
 from news_digest.store import db as store_db
 from news_digest.store.prefs import get_pref, set_pref
@@ -364,13 +364,10 @@ def test_convert_sources_refuses_a_bad_reddit_map():
     assert convert_sources({"sections": {}, "sources": []}) == {"sections": {}, "sources": []}
 
 
-def test_history_reads_the_imported_runs(cfg, conn, old):
+def test_imported_runs_are_not_history(cfg, conn, old):
     run_import(cfg, conn, old)
-    entries = recent_history(cfg.data_dir, 5)
-    assert {(e.run, e.slug) for e in entries} >= {
-        ("2026-11-23-0800", "examplia-bank-skimming"),
-        ("2026-11-22-0800", "examplia-bank-skimming"),
-    }
+    assert sorted(p.name for p in (cfg.data_dir / "runs").iterdir()) == list(RUNS)
+    assert shown_stories(cfg.data_dir, 5) == []  # their digests are of an older version
 
 
 def write_config(tmp_path, data_dir):
@@ -438,12 +435,8 @@ def test_the_archive_page_lists_the_imported_runs(tmp_path):
     # W6: each number shows once, from the imported runs row (raw.json: 5 items, 1 feed error); the v1 digest's
     # own stats strings ("5 items", "4 feeds, 1 error") are not added to the row again
     assert text.count("5 items") == 1 and text.count("1 feed error") == 1 and "4 feeds, 1 error" not in text
-    home = " ".join(site.get("/").text.split())
-    recent = home.split('id="runs-h"', 1)[1]
-    assert recent.count("5 items") == 1 and "4 feeds, 1 error" not in recent
-
+    # an imported digest is of an older version: listed, but its page only says so
     page = site.get("/r/2026-11-23-0800")
     assert page.status_code == 200
-    assert "Monday, 23 November 2026" in page.text
-    assert "Fictional Bank of Examplia finds card skimmers on 12 machines" in page.text
-    assert 'href="https://security.example.com/2026/11/router-patch"' in page.text  # int ref from the old raw.json
+    assert "made by an older version of the app" in page.text and "Mon 23 Nov, 08:00" in page.text
+    assert "Fictional Bank of Examplia finds card skimmers on 12 machines" not in page.text

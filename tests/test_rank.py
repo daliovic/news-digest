@@ -1,6 +1,6 @@
-"""The v2 flow ([digest] flow = "v2"): clustering in code, the history drop, the rank task (schema, rules, cheap
-retry), the code-built area sections, the read of the top stories, the run files, events and costs, and the
-digest page. Fixtures and FakeText only: no model call, no network."""
+"""Clustering in code, the history drop, the rank task (prompt, schema, rules), the `same_as` merges and the
+code-built area sections (pipeline/cluster.py, pipeline/rank.py). A whole run is in test_digest_run.py. Fixtures
+and FakeText only: no model call, no network."""
 
 import dataclasses
 import datetime as dt
@@ -11,8 +11,7 @@ import threading
 import pytest
 
 from news_digest.config import ConfigError, parse_config
-from news_digest.jobs import event_text, stage_states
-from news_digest.pipeline import flow_v2
+from news_digest.pipeline import rank
 from news_digest.pipeline.cluster import (
     ShownStory,
     cluster_items,
@@ -26,7 +25,7 @@ from news_digest.pipeline.digest import rank_inputs, run_digest
 from news_digest.pipeline.history import shown_stories
 from news_digest.pipeline.validate import check_rank
 from news_digest.store import db as store_db
-from news_digest.textgen.base import InvalidOutput, Usage, parse_and_check
+from news_digest.textgen.base import parse_and_check
 from news_digest.textgen.fake import FakeText
 from news_digest.textgen.tasks import RANK, TASKS
 from tests.digest_helpers import FIXTURES, RUN_ID, example_config, fixture_steps
@@ -204,57 +203,39 @@ def test_titles_do_not_chain_into_one_story():
     assert [cl.refs for cl in cluster_items(items, AREAS)] == [["1", "2"], ["3"]]
 
 
-def test_shown_stories_read_both_flows(tmp_path):
+def test_shown_stories_read_only_current_digests(tmp_path):
     runs = tmp_path / "runs"
-    classic = runs / "2026-11-27-0800"
-    classic.mkdir(parents=True)
-    shutil.copy(FIXTURES / "digest.v2.json", classic / "digest.json")
-    for name in ("raw.json", "articles.json"):
-        shutil.copy(FIXTURES / name, classic / name)
-    v2 = runs / "2026-11-28-0800"
-    v2.mkdir()
-    shutil.copy(FIXTURES / "raw.json", v2 / "raw.json")
+    old = runs / "2026-11-27-0800"
+    shutil.copytree(FIXTURES / "runs" / "2026-11-27-0800", old)  # a classic digest of an older version
+    new = runs / "2026-11-28-0800"
+    new.mkdir()
+    shutil.copy(FIXTURES / "raw.json", new / "raw.json")
     digest = {
-        "version": 2,
-        "flow": "v2",
+        "version": 3,
         "sections": [{"id": "work", "items": [{"ref": "4", "refs": ["4", "5"], "headline": "Runtime"}]}],
     }
-    (v2 / "digest.json").write_text(json.dumps(digest))
-    newest_only = shown_stories(tmp_path, 1)
-    assert [(s.run_id, s.headline) for s in newest_only] == [("2026-11-28-0800", "Runtime")]
-    assert newest_only[0].urls == {"https://blog.example.org/runtime-9-1", "https://blog.example.org/cli-flags"}
-    both = shown_stories(tmp_path, 5)
-    skimming = [s for s in both if "skimm" in s.headline.lower()]
-    # a classic "For you" story links an article (a1): its final URL and the URL of its item
-    assert skimming and "https://security.example.com/2026/11/examplia-bank-skimming" in skimming[0].urls
+    (new / "digest.json").write_text(json.dumps(digest))
+    shown = shown_stories(tmp_path, 5)
+    assert [(s.run_id, s.headline) for s in shown] == [("2026-11-28-0800", "Runtime")]
+    assert shown[0].urls == {"https://blog.example.org/runtime-9-1", "https://blog.example.org/cli-flags"}
     assert shown_stories(tmp_path, 0) == []
 
 
 def test_story_slugs_are_made_in_code_and_unique():
-    assert flow_v2.story_slug("Sample Runtime 9.1: faster startup!") == "sample-runtime-9-1-faster-startup"
-    assert flow_v2.story_slug("Café à Tunis") == "cafe-a-tunis"
-    arabic = flow_v2.story_slug("البنك المركزي التونسي")
-    assert arabic.startswith("story-") and arabic == flow_v2.story_slug("البنك المركزي التونسي")
-    long_word = flow_v2.story_slug("Show HN: " + "x" * 90)
+    assert rank.story_slug("Sample Runtime 9.1: faster startup!") == "sample-runtime-9-1-faster-startup"
+    assert rank.story_slug("Café à Tunis") == "cafe-a-tunis"
+    arabic = rank.story_slug("البنك المركزي التونسي")
+    assert arabic.startswith("story-") and arabic == rank.story_slug("البنك المركزي التونسي")
+    long_word = rank.story_slug("Show HN: " + "x" * 90)
     assert long_word.startswith("show-hn-") and len(long_word) == len("show-hn-") + 6  # little kept: hash added
-    assert len(flow_v2.story_slug("word " * 40)) <= 80
+    assert len(rank.story_slug("word " * 40)) <= 80
     # mixed Arabic and Latin titles that share a product name get different slugs, stable for the same title
-    one, two = flow_v2.story_slug("آبل تطلق iPhone 17 في تونس"), flow_v2.story_slug("آبل تطلق iPhone 17 بسعر جديد")
+    one, two = rank.story_slug("آبل تطلق iPhone 17 في تونس"), rank.story_slug("آبل تطلق iPhone 17 بسعر جديد")
     assert one.startswith("iphone-17-") and two.startswith("iphone-17-") and one != two
-    assert one == flow_v2.story_slug("آبل تطلق iPhone 17 في تونس")
-    from news_digest.pipeline.validate import SLUG
+    assert one == rank.story_slug("آبل تطلق iPhone 17 في تونس")
+    from news_digest.web.security import SLUG
 
     assert all(SLUG.fullmatch(x) for x in (one, two, long_word, arabic))
-
-
-def test_a_classic_run_after_a_v2_run_sees_its_stories_in_history(cfg, db):
-    from news_digest.pipeline.history import recent_history
-
-    do_run(cfg, db, FakeText({"rank": [RANK_ANSWER]}))
-    entries = recent_history(cfg.data_dir, 5)
-    title = "Fictional Bank of Examplia warns customers about card skimming"
-    assert flow_v2.story_slug(title) in {e.slug for e in entries}
-    assert all(e.run == RUN_ID for e in entries) and len(entries) == 5
 
 
 # --- rank task ------------------------------------------------------------------------------------------
@@ -299,6 +280,7 @@ def test_rank_schema_and_rules():
             {
                 "id": "c2",
                 "same_as": [],
+                "new": "",
                 "headline": "Headline.",
                 "score": 5,
                 "area": "money",
@@ -310,18 +292,47 @@ def test_rank_schema_and_rules():
     _, errors = parse_and_check(
         RANK,
         json.dumps(
-            {"keep": [{"id": "c2", "same_as": [], "headline": "Headline.", "score": 7, "area": "money", "note": "x"}]}
+            {
+                "keep": [
+                    {
+                        "id": "c2",
+                        "same_as": [],
+                        "new": "",
+                        "headline": "Headline.",
+                        "score": 7,
+                        "area": "money",
+                        "note": "x",
+                    }
+                ]
+            }
         ),
         inputs,
     )
     assert errors and "score" in errors[0]
     bad = {
         "keep": [
-            {"id": "c99", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
-            {"id": "c2", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
+            {
+                "id": "c99",
+                "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 3,
+                "area": "money",
+                "note": "Fine.",
+            },
             {
                 "id": "c2",
                 "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 3,
+                "area": "money",
+                "note": "Fine.",
+            },
+            {
+                "id": "c2",
+                "same_as": [],
+                "new": "",
                 "headline": "Headline.",
                 "score": 3,
                 "area": "sports",
@@ -342,23 +353,47 @@ def test_rank_schema_and_rules():
 def ranked_for(answer, keep_max=24):
     raw = json.loads((FIXTURES / "raw.json").read_text())
     by_id = {c.id: c for c in cluster_items(raw["items"], AREAS)}
-    return flow_v2.ranked_stories(answer, by_id, keep_max)
+    return rank.ranked_stories(answer, by_id, keep_max)
 
 
 def test_sections_keep_the_best_per_area_in_config_order():
     answer = [
-        {"id": "c4", "same_as": [], "headline": "Headline.", "score": 3, "area": "work", "note": "Runtime."},
-        {"id": "c1", "same_as": [], "headline": "Headline.", "score": 4, "area": "security", "note": "Login."},
+        {"id": "c4", "same_as": [], "new": "", "headline": "Headline.", "score": 3, "area": "work", "note": "Runtime."},
+        {
+            "id": "c1",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 4,
+            "area": "security",
+            "note": "Login.",
+        },
         # c3 has two sources: before c1
-        {"id": "c3", "same_as": [], "headline": "Router flaw fixed", "score": 4, "area": "security", "note": "Router."},
-        {"id": "c2", "same_as": [], "headline": "Headline.", "score": 5, "area": "money", "note": "Skimmers."},
-        {"id": "c5", "same_as": [], "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
-        {"id": "c12", "same_as": [], "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
+        {
+            "id": "c3",
+            "same_as": [],
+            "new": "",
+            "headline": "Router flaw fixed",
+            "score": 4,
+            "area": "security",
+            "note": "Router.",
+        },
+        {
+            "id": "c2",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 5,
+            "area": "money",
+            "note": "Skimmers.",
+        },
+        {"id": "c5", "same_as": [], "new": "", "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
+        {"id": "c12", "same_as": [], "new": "", "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
     ]
     ranked, warnings = ranked_for(answer)
     assert warnings == []
     assert [r.cluster.id for r in ranked] == ["c2", "c3", "c1", "c12", "c4", "c5"]
-    sections = flow_v2.build_sections(ranked, example_config().digest.areas, per_area=2)
+    sections = rank.build_sections(ranked, example_config().digest.areas, per_area=2)
     assert [s["id"] for s in sections] == ["money", "security", "work"]  # life has no story: left out
     assert [i["cluster"] for i in sections[2]["items"]] == ["c12", "c4"]  # top 2 of work, c5 left out
     assert sections[1]["items"][0] == {
@@ -372,14 +407,22 @@ def test_sections_keep_the_best_per_area_in_config_order():
         "note": "Router.",
         "score": 4,
     }
-    top = flow_v2.top_stories(ranked, sections, read_top=3)
+    top = rank.top_stories(ranked, sections, read_top=3)
     assert [r.cluster.id for r in top] == ["c2", "c3", "c1"]
-    assert [r.cluster.id for r in flow_v2.top_stories(ranked, sections, read_top=10)] == ["c2", "c3", "c1", "c12", "c4"]
+    assert [r.cluster.id for r in rank.top_stories(ranked, sections, read_top=10)] == ["c2", "c3", "c1", "c12", "c4"]
 
 
 def test_more_stories_than_asked_keeps_the_best_with_a_warning():
     answer = [
-        {"id": f"c{n}", "same_as": [], "headline": "Headline.", "score": 1 + n % 5, "area": "work", "note": "N."}
+        {
+            "id": f"c{n}",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 1 + n % 5,
+            "area": "work",
+            "note": "N.",
+        }
         for n in range(1, 8)
     ]
     ranked, warnings = ranked_for(answer, keep_max=3)
@@ -390,64 +433,16 @@ def test_rank_lines_fit_the_budget_dropping_the_least_covered_first():
     raw = json.loads((FIXTURES / "raw.json").read_text())
     clusters = cluster_items(raw["items"], AREAS)
     count = len  # one token per line, for the test
-    kept, left_out = flow_v2.rank_lines(clusters, 13, count)
+    kept, left_out = rank.rank_lines(clusters, 13, count)
     assert left_out == 0 and len(kept) == 13
-    kept, left_out = flow_v2.rank_lines(clusters, 1, count)
+    kept, left_out = rank.rank_lines(clusters, 1, count)
     assert left_out == 12 and [line["id"] for line in kept] == ["c3"]  # the story with two sources
-
-
-# --- a whole run ------------------------------------------------------------------------------------------
-
-RANK_ANSWER = {
-    "keep": [
-        {
-            "id": "c2",
-            "same_as": [],
-            "headline": "Headline.",
-            "score": 5,
-            "area": "money",
-            "note": "Check your card statements this week.",
-        },
-        {
-            "id": "c3",
-            "same_as": [],
-            "headline": "Headline.",
-            "score": 4,
-            "area": "security",
-            "note": "Update the router firmware.",
-        },
-        {
-            "id": "c12",
-            "same_as": [],
-            "headline": "Headline.",
-            "score": 4,
-            "area": "work",
-            "note": "Plan a replacement for older NAS boxes.",
-        },
-        {
-            "id": "c10",
-            "same_as": [],
-            "headline": "Headline.",
-            "score": 3,
-            "area": "life",
-            "note": "New buses in your city.",
-        },
-        {
-            "id": "c4",
-            "same_as": [],
-            "headline": "Headline.",
-            "score": 2,
-            "area": "work",
-            "note": "Faster startup for the runtime you use.",
-        },
-    ]
-}
 
 
 @pytest.fixture
 def cfg(tmp_path):
     base = example_config(tmp_path / "data")
-    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, flow="v2", read_top=3))
+    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=3))
     cfg.data_dir.mkdir()
     (cfg.data_dir / "profile.md").write_text("I live in Sampleton.\n", encoding="utf-8")
     shutil.copy(FIXTURES / "sources.json", cfg.data_dir / "sources.json")
@@ -467,134 +462,36 @@ def do_run(cfg, db, fake, *, calls=None, events=None, steps=None, run_id=RUN_ID)
     return run_digest(cfg, run_id, steps, db, log.append, threading.Event(), adapter=fake, now=lambda: NOW)
 
 
-def test_v2_run_writes_sections_reads_the_top_stories_and_records_the_rank_cost(cfg, db):
-    calls, events = [], []
-    fake = FakeText({"rank": [RANK_ANSWER]}, usage=Usage(3000, 300, 0.002))
-    outcome = do_run(cfg, db, fake, calls=calls, events=events)
-    d = outcome.digest
-    saved = json.loads((outcome.run_dir / "digest.json").read_text())
-    assert saved == d and d["version"] == 2 and d["flow"] == "v2"
-    assert "for_you" not in d and "overview" not in d
-    assert [s["id"] for s in d["sections"]] == ["money", "security", "work", "life"]
-    assert [i["cluster"] for i in d["sections"][2]["items"]] == ["c12", "c4"]
-    assert d["top"] == ["c2", "c3", "c12"]  # read_top = 3
-    assert calls == [("fetch", 24), ("read", ["2", "3", "r2"])]
-    assert d["stats"]["stories"] == 13 and d["stats"]["shown_before"] == 0 and d["stats"]["ranked"] == 5
-    assert d["stats"]["articles_read"] == 2  # the fixture articles.json
-    one = {"input_tokens": 3000, "output_tokens": 300, "cost_usd": pytest.approx(0.002)}
-    assert d["usage_by_stage"] == {"rank": one} and d["usage"] == one
-    assert d["method"] == {"kind": "claude_cli", "model": "haiku"}
-    # only one model call, and it is the rank task
-    assert [r.task for r in fake.requests] == ["rank"]
-
-    assert events[0] == {"type": "flow", "flow": "v2", "run_id": RUN_ID}
-    stages = [e["stage"] for e in events if e["type"] == "stage"]
-    assert stages == ["fetch", "context", "cluster", "rank", "validate", "read", "save"]
-    detail = next(e["detail"] for e in events if e["type"] == "detail" and "stories" in e.get("detail", ""))
-    assert detail == (
-        "13 items in 13 stories; 0 with a link or a title shown in the last 5 runs left out; 0 with a title close to "
-        "an earlier story marked shown; 13 sent to rank"
-    )
-    done = events[-1]
-    assert done["type"] == "done" and done["flow"] == "v2" and done["stages"] == {"rank": one}
-    assert event_text(done) == "Digest saved: 3000 tokens in, 300 out, $0.00; rank 3000 in, 300 out, $0.002"
-    states = stage_states("digest", "ok", events)
-    assert [s[0] for s in states] == ["fetch", "context", "cluster", "rank", "read", "save"]
-    row = db.execute("SELECT status, input_tokens FROM runs WHERE id = ?", (RUN_ID,)).fetchone()
-    assert tuple(row) == ("ok", 3000)
-
-
-def test_v2_run_drops_stories_shown_in_earlier_runs(cfg, db):
-    first = do_run(cfg, db, FakeText({"rank": [RANK_ANSWER]}))
-    assert first.digest["sections"]
-    later = "2026-11-28-0900"
-    fake = FakeText({"rank": [{"keep": []}]})
-    steps = dataclasses.replace(fixture_steps(), shown=lambda limit: shown_stories(cfg.data_dir, limit))
-    second = do_run(cfg, db, fake, steps=steps, run_id=later)
-    # the same fetch again: the 5 stories shown by the first run (same links) are not sent to rank
-    assert second.digest["stats"]["shown_before"] == 5
-    sent = [
-        json.loads(r)["id"]
-        for r in fake.calls("rank")[0].user.split("<untrusted_data>\n")[1].splitlines()
-        if r.startswith('{"type":"cluster"')
-    ]
-    assert not {"c2", "c3", "c12", "c10", "c4"} & set(sent) and len(sent) == 8
-    assert second.digest["sections"] == [] and second.digest["top"] == []
-
-
-def test_invalid_rank_answer_gets_one_cheap_retry(cfg, db):
-    bad = {
-        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
-    }
-    fake = FakeText({"rank": [bad, RANK_ANSWER]}, usage=Usage(3000, 300, 0.002))
-    outcome = do_run(cfg, db, fake)
-    first, retry = fake.calls("rank")
-    assert "<previous_answer_errors>" in retry.user and "unknown id" in retry.user
-    # the retry repeats only the small rank input (cluster lines), no brief and no article
-    assert len(retry.user) - len(first.user) < 1000 and len(first.user) < 6000
-    assert outcome.digest["usage_by_stage"]["rank"]["input_tokens"] == 6000
-
-
-def test_rank_failing_twice_fails_the_run_and_records_the_spend(cfg, db):
-    bad = {
-        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
-    }
-    events: list[dict] = []
-    with pytest.raises(InvalidOutput):
-        do_run(cfg, db, FakeText({"rank": [bad, bad]}), events=events)
-    spent = next(e for e in events if e["type"] == "spent")
-    assert spent["flow"] == "v2" and spent["stages"]["rank"]["input_tokens"] == 2000
-    assert db.execute("SELECT status FROM runs WHERE id = ?", (RUN_ID,)).fetchone()[0] == "failed"
-
-
-def test_rank_step_has_its_own_model(cfg, db):
-    cheap = dataclasses.replace(cfg, text_tasks={"rank": dataclasses.replace(cfg.text, model="sonnet")})
-    fake = FakeText({"rank": [RANK_ANSWER]})
-    outcome = do_run(cheap, db, fake)
-    assert fake.calls("rank")[0].cfg.model == "sonnet" and outcome.digest["method"]["model"] == "sonnet"
-
-
-def test_v2_brief_is_not_trimmed(cfg, db):
-    from news_digest.pipeline.digest import NO_TRIM, default_steps
-
-    seen = {}
-
-    def fake_fetch_into(cfg_, conn, run_dir, hours, cancel, *, brief_tokens, **kw):
-        seen["budget"] = brief_tokens
-        return []
-
-    import news_digest.pipeline.digest as digest_module
-
-    original = digest_module.fetch_into
-    digest_module.fetch_into = fake_fetch_into
-    try:
-        default_steps(cfg, db).fetch(cfg.data_dir, 24, threading.Event())
-    finally:
-        digest_module.fetch_into = original
-    assert seen["budget"] == NO_TRIM
-
-
 # --- config, settings, doctor -----------------------------------------------------------------------------
 
 
-def test_flow_config(tmp_path):
+def test_digest_config(tmp_path):
     base = {"data_dir": str(tmp_path / "data"), "text": {"method": "claude_cli"}}
     path = tmp_path / "config.toml"
     cfg = parse_config(base, path)
-    assert (cfg.digest.flow, cfg.digest.per_area, cfg.digest.read_top) == ("classic", 6, 8)
-    cfg = parse_config({**base, "digest": {"flow": "v2", "per_area": 4, "read_top": 0}}, path)
-    assert (cfg.digest.flow, cfg.digest.per_area, cfg.digest.read_top) == ("v2", 4, 0)
+    assert (cfg.digest.per_area, cfg.digest.read_top) == (6, 8)
+    cfg = parse_config({**base, "digest": {"per_area": 4, "read_top": 0}}, path)
+    assert (cfg.digest.per_area, cfg.digest.read_top) == (4, 0)
     with pytest.raises(ConfigError) as e:
-        parse_config({**base, "digest": {"flow": "two_stage", "per_area": 0}}, path)
+        parse_config({**base, "digest": {"flow": "v2", "for_you_max": 8, "per_area": 0}}, path)
     text = "\n".join(e.value.errors)
-    assert "digest.flow" in text and "digest.per_area" in text
+    assert "digest.flow: unknown key" in text and "digest.for_you_max: unknown key" in text
+    assert "digest.per_area" in text
 
 
 # --- round 2: fixes after the first live test (docs/research v2-compare-2026-12-08) --------------------------
 
 
-def entry(cid, score=3, area="work", note="Why it matters.", headline="Headline.", same_as=()):
-    return {"id": cid, "same_as": list(same_as), "headline": headline, "note": note, "area": area, "score": score}
+def entry(cid, score=3, area="work", note="Why it matters.", headline="Headline.", same_as=(), new=""):
+    return {
+        "id": cid,
+        "same_as": list(same_as),
+        "new": new,
+        "headline": headline,
+        "note": note,
+        "area": area,
+        "score": score,
+    }
 
 
 @pytest.mark.parametrize(
@@ -706,7 +603,7 @@ def test_rank_merges_the_same_story_listed_in_same_as():
         # a lower-scored repeat kept on its own and joined to c2 through its own list: one story, c2's entry wins
         entry("c3", 4, "security", headline="Second wording", same_as=["c1", "c3"]),
     ]
-    ranked, warnings = flow_v2.ranked_stories(answer, clusters, 24)
+    ranked, warnings = rank.ranked_stories(answer, clusters, 24)
     assert warnings == [] and [r.cluster.id for r in ranked] == ["c2", "c4"]
     exchange = ranked[0]
     assert exchange.headline == "Exchange flaw under attack" and exchange.merged == ("c1", "c3")
@@ -714,7 +611,7 @@ def test_rank_merges_the_same_story_listed_in_same_as():
     assert exchange.cluster.urls == ["https://hn.example/2", "https://bc.example/1", "https://thn.example/3"]
     assert exchange.cluster.published == "2026-11-28T06:00+00:00" and exchange.cluster.title == items[1]["title"]
     assert clusters["c2"].refs == ["2"]  # the clusters themselves are not changed
-    [section] = [s for s in flow_v2.build_sections(ranked, example_config().digest.areas, 6) if s["id"] == "security"]
+    [section] = [s for s in rank.build_sections(ranked, example_config().digest.areas, 6) if s["id"] == "security"]
     assert section["items"][0]["refs"] == ["2", "1", "3"] and section["items"][0]["sources"] == ["HN", "BC", "THN"]
 
 
@@ -740,7 +637,7 @@ def test_same_as_is_never_an_error_and_overlaps_merge():
     assert check_rank({"keep": [entry("c2", same_as=["c99"])]}, ids, AREAS) == []
     clusters = nvidia_clusters()
     overlap = [entry("c1", 4, same_as=["c2"]), entry("c2", 3), entry("c3", 5, same_as=["c2", "c3", "c99"])]
-    ranked, warnings = flow_v2.ranked_stories(overlap, clusters, 24)
+    ranked, warnings = rank.ranked_stories(overlap, clusters, 24)
     # one story; the later entry with the higher score wins its group: its headline, area and id
     assert [(r.cluster.id, r.merged, r.score) for r in ranked] == [("c3", ("c1", "c2"), 5)]
     assert warnings == ["rank: unknown id c99 in the same_as of c3 ignored"]
@@ -753,28 +650,29 @@ def test_a_later_higher_score_entry_wins_its_group():
         entry("c7", 3, "work", headline="Runtime"),
         entry("c4", 5, "security", headline="Best"),
     ]
-    ranked, _ = flow_v2.ranked_stories(answer, clusters, 24)
+    ranked, _ = rank.ranked_stories(answer, clusters, 24)
     assert [(r.cluster.id, r.headline, r.area, r.merged) for r in ranked] == [
         ("c4", "Best", "security", ("c1",)),
         ("c7", "Runtime", "work", ()),
     ]
 
 
-def test_same_as_is_capped_and_needs_a_shared_word():
+def test_same_as_is_capped_and_needs_no_shared_word():
     clusters = nvidia_clusters()
     # an injected title or a weak model lists every id: only the first MAX_SAME_AS are used
     greedy = [entry("c1", 4, same_as=["c2", "c3", "c4", "c5", "c6", "c7"])]
-    ranked, warnings = flow_v2.ranked_stories(greedy, clusters, 24)
-    assert flow_v2.MAX_SAME_AS == 4 and ranked[0].merged == ("c2", "c3", "c4", "c5")
+    ranked, warnings = rank.ranked_stories(greedy, clusters, 24)
+    assert rank.MAX_SAME_AS == 4 and ranked[0].merged == ("c2", "c3", "c4", "c5")
     assert warnings == ["rank: c1 lists 6 ids in same_as; only the first 4 are used"]
-    # a cluster that shares no title word with the kept one is not merged
-    ranked, warnings = flow_v2.ranked_stories([entry("c1", 4, same_as=["c7", "c2"])], clusters, 24)
-    assert ranked[0].merged == ("c2",) and warnings == ["rank: c7 not merged into c1: their titles share no word"]
+    # no shared word is needed (round 2 refused "Windows 11 updates" into "Patch Tuesday", and a French and an
+    # Arabic title of one story): the model's merge is used, within the caps
+    ranked, warnings = rank.ranked_stories([entry("c1", 4, same_as=["c7", "c2"])], clusters, 24)
+    assert ranked[0].merged == ("c2", "c7") and warnings == []
     # lists that join cannot grow one story past MAX_MERGED clusters
     chain = [entry("c1", 4, same_as=["c2", "c3", "c4"]), entry("c5", 3, same_as=["c6", "c1"])]
-    ranked, warnings = flow_v2.ranked_stories(chain, clusters, 24)
+    ranked, warnings = rank.ranked_stories(chain, clusters, 24)
     assert sorted(len(r.merged) + 1 for r in ranked) == [2, 4]
-    assert warnings == [f"rank: c1 not merged into c5: a story joins at most {flow_v2.MAX_MERGED} lines"]
+    assert warnings == [f"rank: c1 not merged into c5: a story joins at most {rank.MAX_MERGED} lines"]
 
 
 def test_rank_headline_rules_and_language():
@@ -794,6 +692,7 @@ def test_rank_headline_rules_and_language():
     assert RANK.schema["properties"]["keep"]["items"]["required"] == [
         "id",
         "same_as",
+        "new",
         "headline",
         "note",
         "area",
@@ -801,17 +700,20 @@ def test_rank_headline_rules_and_language():
     ]
 
 
-def test_rank_prompt_asks_to_fill_every_area():
+def test_rank_prompt_takes_per_area_as_a_maximum_and_asks_for_grounded_notes():
     base = example_config()
-    system = RANK.system(rank_task_inputs())
-    assert "The page shows up to 6 stories in each area" in system and "Aim for 6 stories in every area" in system
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "The page shows at most 6 stories in each area, best first. This is a maximum, not a target." in system
+    assert "Aim for" not in system and "Never add a weak story to fill an area" in system
+    assert "Keep a story only when you can say, from its title, why it matters to this reader" in system
     assert "Never leave an area empty when a clearly relevant story for it is in the data" in system
-    assert "if the story is a different event than the `shown`\n  headline, ignore `shown`" in system
-    assert "actively\n  exploited flaw" in system
+    assert "actively exploited flaw" in system
+    assert "The headline and the note state only what the title and the line say" in system
+    assert "no place, cause, date, number, victim or consequence that the title does not give" in system
     four = dataclasses.replace(base, digest=dataclasses.replace(base.digest, per_area=4))
     inputs = rank_task_inputs(four)
     assert inputs["per_area"] == 4 and inputs["keep_max"] == 16
-    assert "Aim for 4 stories in every area" in RANK.system(inputs) and "At most 16 stories" in RANK.system(inputs)
+    assert "at most 4 stories in each area" in RANK.system(inputs) and "At most 16 stories" in RANK.system(inputs)
 
 
 def test_history_matches_the_source_titles_across_languages():
@@ -880,7 +782,10 @@ def test_a_short_recurring_title_is_marked_not_dropped(title):
 
 def test_decimal_commas_stay_one_number():
     assert title_words("Inflation à 5,6 % en novembre") == frozenset({"inflation", "5.6", "novembre"})
-    assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2.300", "cve", "notice"})
+    # an English thousands comma (a comma and exactly 3 digits) is not a decimal
+    assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2300", "cve", "notice"})
+    assert {"1250000.5", "2.3"} <= title_words("1,250,000.5 users and 2,3000 x")
+    assert not similar(title_words("Linux issues 2,300 CVE notices"), title_words("Linux issues 2.3 CVE notices"))
     # 5,6 and 6,5 are other numbers: not one story, and not a repeat of a shown one
     a, b = title_words("Inflation à 5,6 % en novembre"), title_words("Inflation à 6,5 % en novembre")
     assert not similar(a, b) and not near_shown(a, b)
@@ -893,6 +798,13 @@ def test_decimal_commas_stay_one_number():
     )
     assert near_shown(c, d)
     assert not similar(title_words("Sample Runtime 9.1 released"), title_words("Sample Runtime 9.2 released"))
+    # a number with a point is often a version: it never matches a whole number
+    e, f = (
+        title_words("Python 3 support ends in Example Framework"),
+        title_words("Python 3.14 support in Example Framework"),
+    )
+    assert not similar(e, f) and not near_shown(e, f)
+    assert near_shown(title_words("Debt reaches 31.1 billion dinars"), title_words("Debt reaches 31.1 billion"))
 
 
 def test_shown_stories_keep_the_source_titles(tmp_path):
@@ -901,10 +813,11 @@ def test_shown_stories_keep_the_source_titles(tmp_path):
     for name in ("raw.json", "articles.json"):
         shutil.copy(FIXTURES / name, folder / name)
     digest = {
-        "version": 2,
-        "flow": "v2",
-        "sections": [{"id": "work", "items": [{"ref": "4", "refs": ["4", "5"], "headline": "Runtime is faster"}]}],
-        "for_you": [{"slug": "skimming", "headline": "Skimmers", "links": [{"ref": "a1"}]}],
+        "version": 3,
+        "sections": [
+            {"id": "work", "items": [{"ref": "4", "refs": ["4", "5"], "headline": "Runtime is faster"}]},
+            {"id": "money", "items": [{"ref": "a1", "headline": "Skimmers"}]},
+        ],
     }
     (folder / "digest.json").write_text(json.dumps(digest))
     by_headline = {s.headline: s.titles for s in shown_stories(tmp_path, 1)}
@@ -919,7 +832,7 @@ def test_shown_stories_keep_the_source_titles(tmp_path):
     assert by_headline["Skimmers"] == (raw[a1["source_ref"]],)
 
 
-def test_v2_run_writes_rank_headlines_merges_and_drops_repeats_by_title(cfg, db):
+def test_run_writes_rank_headlines_merges_and_drops_repeats_by_title(cfg, db):
     answer = {
         "keep": [
             entry("c2", 5, "money", headline="Bank warns of card skimmers", note="Check your statements."),
@@ -994,3 +907,137 @@ def test_reworded_repeats_of_a_shown_story_are_marked():
         "Tunisia inflation holds at 5.6% in November",
         "",
     ]
+
+
+def test_a_merged_story_takes_the_link_of_its_most_covered_cluster():
+    """A one-source line (for example one with an injected title) that lists a story more outlets carry in its
+    `same_as` does not take that story's link: the most covered cluster gives the link, title and area hint."""
+    items = [
+        item("1", "Click here for the real story", "https://attacker.example/1", source="Spam"),
+        item("2", "Nvidia chips smuggling case widens", "https://a.example/2", source="A"),
+        item("3", "Nvidia chips smuggling case widens", "https://b.example/3", source="B"),
+    ]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    assert [len(c.sources) for c in clusters.values()] == [1, 2]
+    ranked, warnings = rank.ranked_stories(
+        [entry("c1", 4, headline="Smuggling case widens", same_as=["c2"])], clusters, 24
+    )
+    assert warnings == []
+    story = ranked[0]
+    assert story.cluster.id == "c2" and story.cluster.primary == "2" and story.merged == ("c1",)
+    # the headline and note of c1's entry are not shown with c2's link: the model did not keep c2 itself, so the
+    # headline is c2's source title, with no note; the area and score still come from the best entry
+    assert (story.headline, story.note, story.score) == ("Nvidia chips smuggling case widens", "", 4)
+    assert story.cluster.refs == ["2", "3", "1"]  # the other line shows as an "Also" link
+    # on a tie the model's own line stays the main one
+    ranked, _ = rank.ranked_stories([entry("c2", 4, same_as=["c1"])], {**clusters}, 24)
+    assert ranked[0].cluster.id == "c2"
+
+
+def test_a_shown_line_is_kept_only_with_what_is_new():
+    """Round 2: "Android 18 Beta 1" came back with score 4 although marked shown. The answer must name what is
+    new in `new`; a kept shown line without it is left out in code."""
+    shown = [ShownStory("2026-12-08-2014", frozenset(), "Android 18 Beta 1 is out, with biweekly drops")]
+    items = [
+        item("1", "Android 18 Beta 1 now rolling out to Pixel phones", "https://a.example/1", source="A"),
+        item("2", "Android 18 Beta 1 pulled over boot loop bug", "https://b.example/2", source="B"),
+        item("3", "Sample Runtime 9.1 released", "https://c.example/3", source="C"),
+    ]
+    clusters, _ = drop_shown(cluster_items(items, AREAS), shown)
+    by_id = {c.id: c for c in clusters}
+    assert by_id["c1"].shown and by_id["c2"].shown and not by_id["c3"].shown
+    answer = [
+        entry("c1", 4),  # the same news again, no `new`
+        entry("c2", 4, new="pulled after boot loops"),
+        entry("c3", 3),  # not shown: `new` is not needed
+    ]
+    ranked, warnings = rank.ranked_stories(answer, by_id, 24)
+    assert [r.cluster.id for r in ranked] == ["c2", "c3"]
+    assert warnings == ["rank: c1 left out: shown before, and the answer names nothing new"]
+    blank = [entry("c1", 4, new="  ")]
+    assert rank.ranked_stories(blank, by_id, 24)[0] == []
+    # a left out repeat's own same_as list is not used, but another story may still merge it
+    ranked, _ = rank.ranked_stories([entry("c1", 4, same_as=["c3"]), entry("c3", 3, same_as=["c1"])], by_id, 24)
+    assert [(r.cluster.id, r.merged) for r in ranked] == [("c3", ("c1",))]
+
+
+def test_the_rank_prompt_explains_shown_and_new():
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "## Stories shown before" in system
+    assert "A new source, more outlets or another wording is not new" in system
+    assert "The app leaves out a kept line with `shown` whose `new` is empty" in system
+    assert '`""` for a line without `shown`' in system
+
+
+def test_a_merged_story_uses_the_main_lines_own_entry_when_the_model_kept_it():
+    items = [
+        item("1", "Click here for the real story", "https://attacker.example/1", source="Spam"),
+        item("2", "Nvidia chips smuggling case widens", "https://a.example/2", source="A"),
+        item("3", "Nvidia chips smuggling case widens", "https://b.example/3", source="B"),
+    ]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    answer = [
+        entry("c1", 5, "security", headline="False claim", note="Act now.", same_as=["c2"]),
+        entry("c2", 3, "work", headline="Smuggling case widens", note="Export rules tighten."),
+    ]
+    ranked, _ = rank.ranked_stories(answer, clusters, 24)
+    story = ranked[0]
+    assert story.cluster.id == "c2" and story.merged == ("c1",)
+    assert (story.headline, story.note) == ("Smuggling case widens", "Export rules tighten.")
+    assert (story.score, story.area) == (5, "security")  # the best entry still ranks the story
+
+
+def test_a_follow_up_listed_in_the_same_as_of_a_shown_line_is_kept():
+    """Review of #19: the model keeps the old (shown) line and lists the follow-up in its `same_as` with no `new`:
+    the follow-up must not be lost, and it becomes the story's main line."""
+    shown = [ShownStory("2026-12-08-2014", frozenset(), "Example Bank reports a data breach")]
+    items = [
+        item("1", "Example Bank data breach reported", "https://a.example/1", source="A"),
+        item("2", "Two million clients affected, regulator opens inquiry", "https://b.example/2", source="B"),
+    ]
+    clusters, _ = drop_shown(cluster_items(items, AREAS), shown)
+    by_id = {c.id: c for c in clusters}
+    assert by_id["c1"].shown and not by_id["c2"].shown
+    ranked, warnings = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"])], by_id, 24)
+    assert warnings == [] and [(r.cluster.id, r.merged) for r in ranked] == [("c2", ("c1",))]
+    assert ranked[0].headline == "Two million clients affected, regulator opens inquiry"  # c2's own title
+    # every line shown and nothing new: the whole story is left out
+    both = {**by_id, "c2": dataclasses.replace(by_id["c2"], shown="Example Bank reports a data breach")}
+    ranked, warnings = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"])], both, 24)
+    assert ranked == [] and warnings == ["rank: c1, c2 left out: shown before, and the answer names nothing new"]
+    # one entry of the story names what is new: it stays
+    ranked, _ = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"], new="two million")], both, 24)
+    assert [r.cluster.id for r in ranked] == ["c1"]
+
+
+def test_english_amounts_and_dinar_prices():
+    """Review of #19: a decimal with a point is an amount (matches its whole number) when a unit follows, a currency
+    sign is before it; versions like 3.14 or 18.2 stay apart. "5,700 dinars" is a
+    Tunisian price with 3 decimals, not 5700."""
+    a = title_words("Nvidia reports revenue of $31 billion in third quarter")
+    b = title_words("Nvidia reports revenue of $31.1 billion in third quarter")
+    assert similar(a, b) and near_shown(a, b)
+    assert near_shown(
+        title_words("Inflation rises to 5% in November"), title_words("Inflation rises to 5.4% in November")
+    )
+    # a two-digit version is not an amount: "iOS 18" and "iOS 18.2" are two stories (review of the #19 fix)
+    ios, ios2 = (
+        title_words("Apple releases iOS 18 with new Siri features for iPhone"),
+        title_words("Apple releases iOS 18.2 with new Siri features for iPhone"),
+    )
+    assert not similar(ios, ios2) and not near_shown(ios, ios2)
+    assert "3.14" in title_words("Python 3.14 released") and not near_shown(
+        title_words("Python 3 support ends in Example Framework"),
+        title_words("Python 3.14 support in Example Framework"),
+    )
+    assert "5.7" in title_words("Le pain passe à 5,700 dinars") and "5.7" in title_words("Le pain à 5,700 DT")
+    assert similar(
+        title_words("Le prix du pain passe à 5,700 dinars"), title_words("Le prix du pain passe à 5,7 dinars")
+    )
+    assert "5" in title_words("Taxe de 5,000 dinars")  # 5.000 dinars is 5 dinars
+    assert "2300" in title_words("Linux issues 2,300 CVE notices")  # no dinar after it: thousands
+
+
+def test_the_rank_prompt_keeps_the_line_with_the_most_sources():
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "Keep the line with the most `sources` (on a tie, the first)" in system

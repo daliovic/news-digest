@@ -479,7 +479,7 @@ def _retry_warnings(spec: Task, previous: Any, data: Any, inputs: dict) -> list[
 
 
 def schema_errors(schema: dict, data: Any) -> list[str]:
-    """Readable JSON schema errors, like `for_you[0].slug: 'X' is not of type 'string'`.
+    """Readable JSON schema errors, like `keep[0].score: 'X' is not of type 'integer'`.
 
     An "unexpected key" error also names the keys that object needs, so on the retry the model removes the key
     only there and does not drop the same key from other objects that require it."""

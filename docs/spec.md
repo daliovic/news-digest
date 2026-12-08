@@ -36,6 +36,7 @@ Made by the owner (2026-11-28):
 | Model lists (W13) | Model ids come from the provider's free model list, not from memory (the owner: "let's fetch the models for the providers instead of guessing"). Settings has a "Refresh list" button per provider block that offers the listed ids as choices (free text still allowed); a saved model that is not in a fetched list gets a warning, not an error (lists can be incomplete); `news-digest doctor` checks every configured model against its list. `claude_cli` has no list: the form offers the CLI aliases and shows the id the last run resolved. Docs and examples use ids checked against the lists. (owner decision, 2026-11-30; section 3, "Model lists", and [research/model-lists.md](research/model-lists.md)) |
 | Radio script and digest relevance | Radio (owner decision, 2026-12-01): no separate `act` section, each `act` story goes into its area with one short sentence for its action; the script prompt asks for a neutral greeting, an intro that previews without judging urgency, complete stories with the length as a guide (the owner: "I don't mind going longer if needed as long as the stories are complete and not being filled for nothing"), numbers only when they matter, the original source, and gets the reader profile. Digest ("profile + big shifts", owner decision, 2026-12-01): a story about a product, tool, library, app, store, game or service counts only when it names something in the profile's "What I use", is a big shift for the whole field, or is a security problem that reaches the reader anyway (OS, browser, phone, router); otherwise it is dropped. This applies to "For you", the area sections and forums; short or empty area sections are fine. Hacker News and Reddit scores only break ties. Section 7. |
 | Providers in Settings | The provider keys of `config.toml` are edited in Settings with a form (not a wizard): `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[tts]`, `[tts.prices]`, `[tts.fallback]`, `[tts.fallback.prices]`, `[source_finder]` and `[source_finder.prices]` (the list is in section 3). `[server]` and `data_dir` stay file-only and are shown read-only. The page takes key file paths and key variable names, and a key value in a write-only field: it is stored encrypted (never in config.toml) and never shown again (owner decision, 2026-12-01, replacing "never key values"). A save is checked with the same rules as a config load, keeps comments and key order, backs up the old file and reloads the config in the running app without a restart. (owner decision, 2026-11-30) The form is one card per AI job (Writing, Voice with the backup voice, Finding sources), each with a header that shows the saved settings in plain words and its own form and Save, which changes only that job's tables. (owner decision, 2026-12-01, Settings redesign PR 4) Each card starts with a "Provider" choice in plain words that replaces the presets and the method select; only the fields of that provider are shown, the rest is folded under "Advanced"; a provider change clears the model and a save needs a new one. The setup page uses the same block. (owner decision, 2026-12-01, Settings redesign PR 5; section 3, "Providers") |
+| One digest flow | The flow of 0.2 (cluster in code, one rank call, sections in code) is the only flow; the first flow (shortlist and digest calls, "For you", forums, "Also happening") was removed with no backward compatibility, since nobody used the app yet. Runs of that flow stay in the archive with a short "made by an older version" page. (owner decision, 2026-12-08, after the two live comparisons of 2026-12-08) |
 
 Taken by the coordinator from research recommendations (the owner can change them in review):
 
@@ -64,7 +65,8 @@ The two Pixabay attribution links: given by the owner on 2026-11-29 (MUSIC.md).
 1. Install with `uv tool install`; commands `init`, `doctor`, `serve`, `run`, `radio <run_id>`, `import`,
    `install-service`.
 2. Daily digest run (manual or scheduled) with Option A pipeline: feeds (RSS, HN, Lobste.rs, Reddit API),
-   feedback, history, shortlist, article reading, digest, validation.
+   feedback, history, clustering in code, one rank call, article reading, validation (the flow is in
+   architecture 3.4; the first versions had a shortlist and a digest call, removed in 0.2).
 3. Text methods: `claude_cli`, `openai_compat`, `anthropic_compat`, with a free "Test" check each.
 4. Web app: latest digest, archive, story timeline (developing stories), search, feedback (up, down, done, undo),
    settings (profile, sources, preferences, provider status), run page with live log and cancel, about page.
@@ -111,12 +113,9 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 
 [digest]
 window = "24h"
-for_you_max = 8
 history_runs = 5
-flow = "classic"                     # or "v2": the app groups and ranks the stories, one rank call writes a
-                                     # headline and a note per story (architecture 3.4, "Flow v2"); default "classic"
-per_area = 6                         # v2: stories per area section (1 to 20)
-read_top = 8                         # v2: articles read for the best stories of all areas (0 to 20)
+per_area = 6                         # the most stories an area section shows (1 to 20): a maximum, not a target
+read_top = 8                         # articles read for the best stories of all areas (0 to 20)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },
@@ -259,8 +258,7 @@ never changes it:
 |---|---|
 | `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `reasoning`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
-| `[text.tasks.<task>]` (`shortlist`, `digest`, `rank`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
-| `[digest]` | `flow` (the select "Digest flow" of the Writing card) |
+| `[text.tasks.<task>]` (`rank`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
 | `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_name`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
@@ -273,7 +271,7 @@ The tab has one card per AI job, and each card is its own form with its own Save
 
 | Card (`<job>`) | Tables |
 |---|---|
-| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[digest] flow` |
+| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]` |
 | Voice (`tts`) | `[tts]`, `[tts.prices]`, `[tts.fallback]` (the backup voice), `[tts.fallback.prices]` |
 | Finding sources (`source_finder`) | `[source_finder]`, `[source_finder.prices]` |
 
@@ -430,8 +428,8 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
 
 **Steps, backup voice and prices** (Settings redesign PR 7, findings F14 to F16 and F21).
 
-- **Different model per step** (Writing card): one row per step, "Pick the stories" (`shortlist`), "Write the
-  digest" (`digest`) and "Write the radio script" (`radio_script`). Each row is the step's `model`
+- **Different model per step** (Writing card): one row per step, "Rank the stories" (`rank`) and "Write the radio
+  script" (`radio_script`). Each row is the step's `model`
   (`[text.tasks.<task>] model`): "Same as above" (empty: the Writing model) or a model of the Writing list (with
   an "Other model id" field), or a text field when no list is there. The fold's summary says how many steps have
   their own model. Another provider or server for one step stays possible under "Advanced: use another provider
@@ -500,9 +498,8 @@ model, never searches and uses no quota.
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped, brief trimmed; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
-| `brief.txt` | fetch | one line per item: `ref \| source[/outlet][+also_in] \| DD HH:MM \| points/comments \| title \| description`, times in `timezone`; header lines start with `#` (feed errors and warnings included). Lines are left out (whole lines, lowest ranked of the largest sources first) when the brief is over its budget: for each of the `shortlist` and `digest` tasks, its `max_input_tokens` minus the estimated size (4 bytes per token) of everything else it sends (system prompt, schema, profile, history, feedback summary, the largest retry error block, and for `digest` up to `for_you_max` shortlist picks and articles of 4,000 characters), the smaller of the two; the brief is counted as the JSON rows the task input holds; `raw.json` keeps every item |
-| `articles.json` | read step | `aN` refs (in shortlist order): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
+| `articles.json` | read step | `aN` refs (in the order of the top stories): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
 | `outputs/<task>-<attempt>.meta.json` | pipeline | `task`, `attempt`, `method`, `requested_model`, `answered_model` (the `model` field of the API answer, null when the method gives none), `input_tokens`, `output_tokens`, `cost_usd` of that attempt. A router (a 9router combo, OpenRouter) can answer with another model than the one asked for; the "model answered" job log line and the `done` event (`answered_models`) name it too |
@@ -510,89 +507,21 @@ model, never searches and uses no quota.
 | `jobs/<job_id>.jsonl` | jobs | events of one job (digest or radio, retries included) |
 | `radio/` | radio job | see 4.6 |
 
-### 4.2 digest.json (version 2)
+### 4.2 digest.json (version 3)
 
-The model writes the content fields. The app adds the rest.
-
-```json
-{
-  "version": 2,
-  "run_id": "2026-11-28-0800",
-  "generated_at": "2026-11-28T08:03:12+01:00",
-  "window_hours": 24,
-  "method": {"kind": "claude_cli", "model": "sonnet"},
-  "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6, "for_you_with_text": 5},
-  "usage": {"input_tokens": 28100, "output_tokens": 4200, "cost_usd": 0.12},
-  "flow": "classic",
-  "usage_by_stage": {"shortlist": {"input_tokens": 14000, "output_tokens": 600, "cost_usd": 0.05},
-                     "digest": {"input_tokens": 14100, "output_tokens": 3600, "cost_usd": 0.07}},
-  "warnings": ["TAP: feed failed (HTTPError 404)"],
-
-  "overview": "Two or three sentences.",
-  "for_you": [{
-    "slug": "bank-x-card-breach", "area": "security", "status": "act",
-    "headline": "...", "summary": "...", "impact": "...", "action": "... or null",
-    "links": [{"label": "BleepingComputer", "ref": "a1"}, {"label": "HN thread", "ref": "12", "thread": true}],
-    "basis": "Read: BleepingComputer article, covered by 3 outlets",
-    "previous": {"run": "2026-11-22-0800", "slug": "bank-x-card-breach"}
-  }],
-  "sections": [
-    {"id": "money", "items": [{"headline": "...", "ref": "7", "status": "watch", "note": "... or null", "slug": null}]},
-    {"id": "forums", "items": [{"headline": "...", "ref": "r3", "note": null}]},
-    {"id": "also", "items": [{"headline": "...", "ref": "81"}]}
-  ]
-}
-```
-
-Rules (checked by `validate.py`):
-
-- Refs are strings: `"12"` feed item, `"rN"` Reddit post, `"aN"` article. Every ref must exist in this run.
-  Reddit items (`rN`) have score and comments from the API listing; any item may lack score, comments or
-  description, and the app shows only what exists.
-- `area` and section ids come from `[digest] areas`, plus `forums` and `also`. Status is `act`, `watch` or `know`.
-- `for_you` has 0 to `for_you_max` stories (0 on a quiet day, then the overview says so); its refs do not appear in sections (an `aN` ref counts as its `source_ref`, so a story linked as `a1` keeps the feed item `a1` was read from out of the sections too). Up to 8 items per area section,
-  6 per forum source, 8 in `also`.
-- `slug`: `^[a-z0-9-]{1,80}$`. `previous` must name a story in the last `history_runs` runs.
-- No web addresses and no em dashes in text fields, which must not be empty. Web address patterns (owner decision,
-  2026-11-28, the stricter check), matched after NFKC normalization so full-width forms count: `http:`, `https:`,
-  `://`, `www.`, `mailto:`, and a host with a path (`a.example/x`: a dot, a last label that starts with a letter,
-  then `/`). Text like `Node.js`, `9.1`, `9.1/10`, `v4.2.1` or `TCP/IP` is allowed. Length caps
-  per field: overview 600, headline 140, summary 900, impact 400, action 300, basis 200, note 300, link label 60
-  (shortlist reason 200).
-- `stats` (written by the app): `items` = items in `raw.json`; `feeds` = sources that are not Reddit (RSS/Atom,
-  Hacker News, Lobste.rs) and `reddit` = subreddits that were read, both counted over the run's sources (`counts`
-  keys, with or without items) by their `source_types` (owner decision, 2026-11-28, like the old digest); a subreddit in
-  `not_read` is not counted, so a skipped Reddit gives 0 (a subreddit that gave a listing or its own error was
-  read; M8 fix); a `raw.json` without
-  `source_types` counts every source as a feed and `reddit` as 0; `feed_errors` = entries in `errors`;
-  `articles_read` = articles with status `ok`; `for_you_with_text` = "For you" stories with a link to an `ok`
-  article or to the item it was read from (the share of stories written from article text is this over the
-  number of `for_you` stories).
-- Also checked: each section id at most once; slugs unique within `for_you`; a story has at least one link and two
-  stories never share a ref; a `"thread": true` link needs an item with a discussion thread (never an `aN` ref).
-- The model's schema (`textgen/schemas/digest.json`) needs every field, with null when not used: section items
-  always have `status`, `note` and `slug`, and links always have `thread`. Saved digests keep those nulls; the
-  renderer also accepts them missing (fixtures, imported runs).
-- The app adds display data from refs: URL, time, source, points and comments (the model no longer writes `meta`
-  or times). Forum items are grouped by source by the app.
-- Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
-- `flow` and `usage_by_stage` (written by the app): the `[digest] flow` of the run (`classic` or `v2`) and the
-  tokens and cost of each model stage (`shortlist` and `digest`, or `rank`). Older digests have none (they are
-  classic runs). `news-digest compare-runs <run A> <run B>` reads them, and the `usage` and `model` that `radio/script.json` keeps
-of its `radio_script` call.
-
-#### A v2 run (`"flow": "v2"`)
-
-Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2"); still `"version": 2`:
+Written by the app only: the rank step answers a small JSON list (architecture 3.4), and the app builds the
+digest from it in code.
 
 ```json
 {
-  "version": 2, "flow": "v2", "run_id": "2026-12-09-0800", "generated_at": "...", "window_hours": 24,
+  "version": 3, "run_id": "2026-12-09-0800", "generated_at": "2026-12-09T08:01:12+01:00", "window_hours": 24,
   "method": {"kind": "openai_compat", "model": "<the rank model>"},
   "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
             "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "merged": 4,
             "articles_read": 6},
-  "usage": {...}, "usage_by_stage": {"rank": {...}}, "warnings": [],
+  "usage": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017},
+  "usage_by_stage": {"rank": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017}},
+  "warnings": ["TAP: feed failed (HTTPError 404)"],
   "sections": [
     {"id": "security", "items": [
       {"cluster": "c12", "ref": "41", "refs": ["41", "r3", "57"], "headline": "<written by the rank step>",
@@ -603,22 +532,37 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
 }
 ```
 
-- No `overview`, `for_you`, forums or `also` section. `sections` follows the order of `[digest] areas`; an area
-  with no story is left out; each has at most `per_area` items, best first (score, then sources, then newest).
+- Refs are strings: `"12"` feed item, `"rN"` Reddit post. Every ref exists in this run's `raw.json`; the page
+  takes the link, source, time, points and comments from them.
+- `sections` follows the order of `[digest] areas`; an area with no story is left out; each has at most
+  `per_area` items, best first (score, then sources, then newest).
 - `ref` is the item the title comes from; `refs` are all items of the story, with those of the clusters the rank
   step merged into it (`same_as`; the page shows the other sources as "Also: <source>" links). `headline` is
   written by the rank step in the configured language; `title` is the title of `ref` as fetched (the page shows
   it as the link's tooltip); `sources` are the source names of the story, one per outlet (the radio script gets
-  them). `slug` is made from `title` in code (ASCII letters and digits; "story-<hash>" for a title without them, and a 6-character
-  title hash added when the slug keeps under 12 characters or under half of the title's letters; unique in the
-  run),
-  so the classic history and the "developing" list see v2 stories.
+  them). `slug` (`^[a-z0-9-]{1,80}$`) is made from `title` in code (ASCII letters and digits; "story-<hash>" for
+  a title without them, and a 6-character title hash added when the slug keeps under 12 characters or under
+  half of the title's letters; unique in the run), so the history and the "developing" list find a story again.
 - `top`: the cluster ids of the stories whose articles were read (`articles.json`), best first, at most
-  `read_top`. The radio script uses them.
-- `stories`: clusters of the run; `shown_before`: clusters left out because an earlier run showed one of their
-  links, or an item with the same title words; `shown_close`: clusters sent to rank marked `shown` (a title near
-  a source title or headline of an earlier story); `ranked`: stories the rank step kept, after merging;
-  `merged`: clusters merged into another story by `same_as`.
+  `read_top`. The home page shows them as "Top stories" and the radio script tells them in full.
+- No web addresses and no em dashes in the headline and the note, which must not be empty (headline cap 140,
+  note cap 200). Web address patterns (owner decision, 2026-11-28, the stricter check), matched after NFKC
+  normalization so full-width forms count: `http:`, `https:`, `://`, `www.`, `mailto:`, and a host with a path
+  (`a.example/x`: a dot, a last label that starts with a letter, then `/`). Text like `Node.js`, `9.1`,
+  `9.1/10`, `v4.2.1` or `TCP/IP` is allowed.
+- `stats`: `items` = items in `raw.json`; `feeds` = sources that are not Reddit (RSS/Atom, Hacker News,
+  Lobste.rs) and `reddit` = subreddits that were read, both counted over the run's sources (`counts` keys, with
+  or without items) by their `source_types`; a subreddit in `not_read` is not counted, so a skipped Reddit gives
+  0; `feed_errors` = entries in `errors`; `stories`: clusters of the run; `shown_before`: clusters left out
+  because an earlier run showed one of their links, or an item with the same title words; `shown_close`:
+  clusters sent to rank marked `shown` (a title near a source title or headline of an earlier story); `ranked`:
+  stories the rank step kept, after merging; `merged`: clusters merged into another story by `same_as`;
+  `articles_read` = articles with status `ok`.
+- `usage_by_stage`: the tokens and cost of each model stage (`rank`). `news-digest compare-runs <run A> <run B>`
+  reads it, and the `usage` and `model` that `radio/script.json` keeps of its `radio_script` call.
+- A `digest.json` of another version (the flow before 0.2: version 1 or 2, also an imported archive) is listed in
+  the archive with a page that says an older version of the app made it. It is not shown, not read on the radio
+  and not used as history.
 
 ### 4.3 SQLite (`app.db`)
 
@@ -751,33 +695,26 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
   5. "Run now" (a link to the run page) once everything is set up. Home opens it while there is no digest and
   something is missing (the rule is in architecture section 3.2). It uses the forms, token and write rules of
   Settings, works without JS and on a phone.
-- **Home**: heading for the day, overview, quick action tiles, the radio player card for the latest episode, a
-  compact "For you" list (status pill, headline, area, "Developing" or "Feed text only" badge; each row links to
-  the story card in the digest) with the Done count, and the recent runs with an "All runs" link. No full story
-  cards on Home. "Run now" shows once, as a tile that opens the run page.
-  Tiles: "Listen" when the latest run has an episode; without one, "Make radio" (radio on and a version 2 digest)
-  opens the run's radio page, which shows the estimate and asks to confirm, so a tile never starts a job; with
-  no episode that can be made, there is no radio tile (a grey tile that does nothing is not shown). Then "Run
-  now", and on a phone (960 px and less, where the sidebar is a drawer) also Archive, Stories and Settings; with
-  the sidebar visible those three are left out, because they repeat it.
-  Radio card without an episode: a "Make radio episode" button to the same radio page (radio on and a version 2
-  digest), else a short note why there is none. With `[radio] enabled = false` Home has no button that makes
-  radio; an episode made before still has its "Listen" tile and player.
-  **Done count**: "2 of 4 done" next to the "For you" heading on Home and on the digest page: the "For you"
-  stories with an active Done feedback, out of all "For you" stories (hidden when there are none). On the digest
-  page `app.js` counts again when a Done button is pressed.
-- **Digest**: eyebrow, heading, stats, overview, "For you" cards (status pill, developing badge with a link to the
-  story, summary, impact, action, links, basis, and for a developing story its earlier runs as a timeline,
-  collapsed by default), area sections, forums, also happening, warnings, footer. Feedback buttons as in the
-  mockup: a More / Less / Done pill group on "For you" cards, icon-only buttons (up, down, done) on area section
-  items; forum and "Also happening" items have none. A "Listen" button when an episode exists, or "Make radio
-  episode" with the estimate.
-  **Feed text only** badge (one rule for "For you" cards and section items): shown when none of the item's refs
-  has article text (`articles.json` status `ok`) and the read step tried at least one of them (status `paywall`,
-  `failed` or `feed_only`) or could not try it (a Google News item). Items the read step never tried (most
-  section items) get no badge.
-  Version 2 pages link only refs the app fetched; a `url` written in a version 2 digest is ignored (only
-  version 1 digests carry written URLs).
+- **Home**: heading for the day, quick action tiles, the radio player card for the latest episode, a compact
+  "Top stories" list (the `top` stories of the latest digest: headline, area and note; each row links to the
+  story in the digest), and the recent runs with an "All runs" link. No full story cards on Home. "Run now"
+  shows once, as a tile that opens the run page.
+  Tiles: "Listen" when the latest run has an episode; without one, "Make radio" (radio on) opens the run's radio
+  page, which shows the estimate and asks to confirm, so a tile never starts a job. Then "Run now", and on a
+  phone (960 px and less, where the sidebar is a drawer) also Archive, Stories and Settings; with the sidebar
+  visible those three are left out, because they repeat it.
+  Radio card without an episode: a "Make radio episode" button to the same radio page (radio on), else a short
+  note why there is none. With `[radio] enabled = false` Home has no button that makes radio; an episode made
+  before still has its "Listen" tile and player.
+- **Digest**: eyebrow, heading, stats, a "Listen" or "Make radio episode" button, one section per area (each
+  item: the headline linked to the source, with the source title as the tooltip, the note, the source, "Also:
+  <source>" links for the other sources of the story, points and comments, time, a "Story" link, and icon-only
+  feedback buttons: up, down, done, and a Mute button for its source, which posts to `/api/prefs/mute` and
+  then shows pressed), warnings, footer.
+  **Feed text only** badge: shown when none of the item's refs has article text (`articles.json` status `ok`)
+  and the read step tried at least one of them (status `paywall`, `failed` or `feed_only`) or could not try it
+  (a Google News item). Items the read step never tried get no badge.
+  A run made by an older version of the app (4.2) shows only a short page that says so.
 - **Login mode** (`remote_access = "login"`): `/login` (email and password; one error text for every failure,
   so it never says whether an email exists; 5 failures in 15 minutes per IP or per email, then 429 for a while),
   `POST /logout`, and `/account` (change password, which signs out the other sessions; list of sessions; "Sign
@@ -906,21 +843,20 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
   the "Pinned" group), and About at the bottom. A thin top bar over the content holds the page title on the left
   and a rounded search field in the middle ("Search digests..."). On a phone the sidebar becomes a drawer opened
   from a button in the top bar.
-- **Home**: a centered heading for the day (for example "Saturday, 28 November") with the overview under it, a row
+- **Home**: a centered heading for the day (for example "Saturday, 28 November"), a row
   of round-cornered icon tiles for quick actions (Listen or Make radio, Run now, and on a phone Archive, Stories,
   Settings; section 6), the radio player
-  card, a compact "For you" list (one row per story, not full cards; owner decision, 2026-11-28), and the recent runs.
-- **Feedback buttons** (owner decision, 2026-11-28): on "For you" cards, a pill group with icon and label, More / Less /
-  Done; on area section items the same three as icon-only buttons (forum and "Also happening" items have none,
-  as in the mockup). A pressed button is a filled pill (black in light mode); a story marked done fades. A separate icon button mutes the source.
-- **Developing stories** (owner decision, 2026-11-28): the card shows a "Developing" badge linking to the story page and an
-  "Earlier in this story" timeline that is collapsed by default (`<details>`, one click opens it, no JS). The
-  story page follows `previous`, so a story whose slug changed still lists all its runs.
+  card, a compact "Top stories" list (one row per story, not full cards; owner decision, 2026-11-28), and the
+  recent runs.
+- **Feedback buttons** (owner decision, 2026-11-28): icon-only up, down and done buttons on every area section
+  item (the mockup also has a pill group for the "For you" cards of the flow before 0.2). A pressed button is a filled pill (black in light mode); a story marked done fades. A separate icon button mutes the source.
+- **Developing stories** (owner decision, 2026-11-28): an item's "Story" link opens the story page, which lists
+  the runs that showed a story with the same slug.
 - **Style**: white background, near-black text, grey secondary text, light grey 1 px borders, cards with 12 to
   16 px radius and no heavy shadows, plenty of white space. Primary buttons are black pills with white text;
   secondary buttons are white pills with a grey border. Active sidebar link: light grey rounded background.
   One sans-serif font stack (system UI, with an Arabic-capable fallback such as Noto Sans Arabic for RTL text).
-  Status pills (act, watch, know) are the only strong colors, kept soft.
+  Strong colors are kept for state (warnings, errors) and stay soft.
 - **Dark mode**: same layout with a near-black background, following the system setting.
 - **Icons**: a small set of inline SVG icons from Lucide (ISC license), vendored as an SVG sprite in
   `templates/_icons.html` (a Jinja partial included in every page), with the license in
@@ -936,28 +872,27 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
 
 ## 7. Radio pipeline (detail)
 
-1. **Section plan** (app): `intro` (greeting, date, overview), one section per area with content, `world` (also
-   happening, if any), `outro`. Each entry has the digest text it may use. A "For you" story with status `act`
-   stays in its area section with the other stories of that area (same order rules); there is no separate act
-   section, and the script says its action in one short sentence (owner decision, 2026-12-01).
-   If there are more than `max_sections` (default 7), the app merges the smallest neighbouring content sections
-   (areas and `world`) until the count fits. A merged section has the id `<id>+<id>`. Forum posts are not part of
-   the radio. Scripts written before 2026-12-01 can still have an `act` section: "Try again" reuses them as they
-   are, and their chapter is still called "Act now".
+1. **Section plan** (app): `intro` (greeting, date), one section per area with stories, `outro`. Each entry has
+   the digest text it may use: a `story` line for each `top` story (headline, note, source names and the article
+   text read by the run, at most 2,500 characters) and an `item` line for the other stories of the area. The
+   script says an action in one short sentence inside the story (no separate act section, owner decision,
+   2026-12-01). If there are more than `max_sections` (default 7), the app merges the smallest neighbouring area
+   sections until the count fits. A merged section has the id `<id>+<id>`.
 2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + the reader profile
-   (in `<reader_profile>`, so the script knows who the listener is) + rules. For a v2 run the digest text is the
-   area stories (headline, note, source names) and, for its `top` stories, the article text read by the run
-   (at most 2,500 characters each); there is no overview and no `world` section. Rules for `msa-tunisia` (from the
+   (in `<reader_profile>`, so the script knows who the listener is) + rules. Rules for `msa-tunisia` (from the
    approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names (ماي، أفريل), numbers
    written as words, facts only from the digest, attribute claims to sources. `plain` rules: same without the
    Arabic-specific parts. Both share the main prompt (owner decision, 2026-12-01): a calm news broadcast style; a neutral
    greeting (no morning or evening); an intro that previews the main stories without judging urgency (the only
    section that may use the other sections' lines); every story told completely (what happened, why it matters
-   to the listener, the action in one sentence if any), with `target_minutes` as a guide, not a goal (longer when
-   the stories need it, never padded, no code check on length); no numbers the listener does not need (exact
+   to the listener, the action in one sentence if any); the length follows `target_minutes`: the app shares the
+   words of the target between the lines (`length_budget`: about 25 words per item, down to 15 when the room
+   is short, the rest per top story, 60 to 220 words each) and the prompt gives these numbers and their sum, so the top stories are told in depth from their
+   article text and items are not packed in lists; never padded (a digest with little news gives a shorter
+   script; no code check on length) (owner decision, 2026-12-08); no numbers the listener does not need (exact
    versions, ids, counts), only prices, fees, rates, dates and deadlines; the original source named (not "discussed
    on Hacker News", no view counts; a forum only when it is the only source, as one user's report); short, varied
-   transitions; `world` in a few short sentences, also when merged.
+   transitions.
 3. **Checks**: section ids and order match the plan; no digits (`0-9`, `٠-٩`); for Arabic, at least 60% of Arabic
    letters carry a diacritic (threshold `[radio] min_diacritics_ratio`, tuned in M6; checked per section with
    the `msa-tunisia` rules); each section fits the provider limit (Gemini: 8,192 input tokens via countTokens;
@@ -968,9 +903,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (scheduled runs skip the confirm but still respect the cap). With `[tts.fallback]`, each provider has its own
    cap, so on automatic runs (no confirm) the fallback's `daily_request_cap` is the only limit on paid fallback
    requests: set it to the number of sections (about 7).
-   Minutes before the script exists: a guess from the digest text of the section plan (1.6 script characters per
-   plan character, plus the closing, measured on the Arabic episodes of 2026-11-30 to 2026-12-02), not
-   `target_minutes`, which the script often stays under. Once the script exists, the minutes come from its text.
+   Minutes before the script exists: the larger of a guess from the digest text of the section plan (1.6 script
+   characters per plan character, plus the closing, measured on the Arabic episodes of 2026-11-30 to
+   2026-12-02) and the length the prompt asks for (`length_budget`, at most `target_minutes`). Once the script
+   exists, the minutes come from its text.
    The worst-case request count is still one per plan section.
    With `[tts.fallback]`: the estimate names the main provider and the fallback. The fallback line shows its quota
    left and its worst-case cost: the cost if every section that needs a request had to use it (its own
@@ -1046,8 +982,9 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
 - **Unit**
   - fetch parsers (RSS, Atom, HN, Lobste.rs, Reddit API listing and token) on saved synthetic feeds; `clean()` strips control and
     bidi characters; URL normalizing.
-  - brief building, refs, trimming when over `max_input_tokens`.
-  - validators: one test per rule (bad ref, repeated ref, URL in text, em dash, bad slug, bad `previous`, too long).
+  - clustering (same URL, close titles, numbers), history drops and `shown` marks, rank lines within
+    `max_input_tokens`, `same_as` merges and their limits.
+  - validators: one test per rule (unknown id, repeated id, unknown area, URL in text, em dash, too long).
   - section plan: never more than `max_sections`; merging keeps order.
   - SSRF guard: loopback, private, CGNAT and redirect-to-private URLs are refused.
   - model lists (recorded answers): each provider parser, paging, the Gemini method filter, the form button,
@@ -1079,8 +1016,8 @@ Tools: `pytest` (no Jest or Vitest in this project). No test may call a real pro
   session (the start token and another session's token are refused), rate limit per IP and per email, disabled
   user and expired session refused, rolling cookie, provider save needs an admin with a fresh password, and
   `bind` other than loopback only in login mode (`tests/test_web_login.py`, `tests/test_accounts.py`);
-  path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; v1 and v2
-  digests render; RTL page has `dir="rtl"`; feed error counts link to the run's feed errors page, which lists each
+  path parameters with `..` or bad patterns refused; security headers present; Range requests on the MP3; the current
+  digest renders and an older one shows the "older version" page; RTL page has `dir="rtl"`; feed error counts link to the run's feed errors page, which lists each
   failed source with its escaped error; Settings flags a source after 3 failed runs in a row and stops when it
   works again (`tests/test_feed_errors.py`).
 - **Source finder** (FakeText for the task, a local test server for the feeds): candidates checked; refused

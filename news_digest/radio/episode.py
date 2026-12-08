@@ -1,13 +1,13 @@
 """The radio job (spec section 7, architecture 3.6): script, TTS per section, join, mix, save.
 
-`run_radio` makes `runs/<run_id>/radio/episode.mp3` and `episode.json` from the run's `digest.json` (version 2):
+`run_radio` makes `runs/<run_id>/radio/episode.mp3` and `episode.json` from the run's `digest.json` (a
+current one, `store.runs.is_current`):
 
 1. **Script**: `radio/script.json` is reused when it exists, so a new radio job on the same run ("Try again")
    never runs the `radio_script` task again. Only `rewrite_script` runs it again (its estimate warns that every
-   section is then synthesized again, because the cache is keyed by the text). For a v2 run (`"flow": "v2"`) the
-   plan holds its area stories and the text of the articles read for its top stories (`plan_for_run`). A new
-   script.json keeps the usage and the model of its `radio_script` call (`usage`, `model`), which `compare-runs`
-   reads.
+   section is then synthesized again, because the cache is keyed by the text). The plan holds the area stories
+   and the text of the articles read for the top stories (`plan_for_run`). A new script.json keeps the usage and
+   the model of its `radio_script` call (`usage`, `model`), which `compare-runs` reads.
 2. **TTS**: one request per section through the TTS layer (`tts.engine.SectionTts`): sections already in the
    cache cost nothing, the local daily cap is checked for all sections before the first request, and nothing
    is retried. A per-day 429 sets the day's count to the cap (the TTS layer does it). After a failure, the
@@ -46,10 +46,11 @@ from news_digest.radio.script import (
     INTRO,
     MERGE_JOIN,
     OUTRO,
-    WORLD,
+    WORDS_PER_MINUTE,
+    PlanSection,
     build_plan,
-    build_plan_v2,
     expected_script_chars,
+    length_budget,
     provider_section_limit,
     section_text,
 )
@@ -75,9 +76,7 @@ RADIO_STAGES = (
     ("save", "Save the episode"),
 )
 RADIO_OFF = "radio is off in config ([radio] enabled)"
-FIXED_TITLES = {INTRO: "Introduction", WORLD: "Also happening", OUTRO: "Closing"}
-# Scripts written before 2026-12-01 have an `act` section; "Try again" on such a run reuses its script.json.
-OLD_TITLES = {"act": "Act now"}
+FIXED_TITLES = {INTRO: "Introduction", OUTRO: "Closing"}
 
 TtsFactory = Callable[[Config, sqlite3.Connection], SectionTts]
 
@@ -130,7 +129,7 @@ def radio_dir(cfg: Config, run_id: str) -> Path:
 
 
 def load_digest(cfg: Config, run_id: str) -> dict:
-    """The run's digest.json, which must be version 2 (version 1 digests have no radio)."""
+    """The run's digest.json, which must be current (an older digest has no radio)."""
     path = runs.run_dir(cfg.data_dir, run_id) / "digest.json"
     try:
         digest = json.loads(path.read_text(encoding="utf-8"))
@@ -138,21 +137,18 @@ def load_digest(cfg: Config, run_id: str) -> dict:
         raise RadioError(f"run {run_id} has no digest") from None
     except (OSError, ValueError) as e:
         raise RadioError(f"cannot read the digest of run {run_id} ({e.__class__.__name__})") from None
-    if not isinstance(digest, dict) or digest.get("version") != 2:
-        raise RadioError(f"run {run_id} has a version 1 digest; radio episodes need a version 2 digest")
+    if not runs.is_current(digest):
+        raise RadioError(f"run {run_id} has a digest of an older app version; it cannot get a radio episode")
     return digest
 
 
 def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
-    """The section plan of the run: `build_plan` for a classic digest; for a v2 digest `build_plan_v2` with the
-    text of the articles read `ok` (`articles.json`, by the ref of the item they were read from). The source names
-    of each story are in its digest item (`sources`)."""
-    if digest.get("flow") != "v2":
-        return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
+    """The section plan of the run (`build_plan`) with the text of the articles read `ok` (`articles.json`, by the
+    ref of the item they were read from). The source names of each story are in its digest item (`sources`)."""
     folder = runs.run_dir(cfg.data_dir, run_id)
     articles = _read_json(folder / "articles.json").get("articles") or []
     texts = {str(a.get("source_ref")): str(a.get("text") or "") for a in articles if a.get("status") == "ok"}
-    return build_plan_v2(digest, cfg.digest.areas, cfg.radio.max_sections, texts)
+    return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections, texts)
 
 
 def _read_json(path: Path) -> dict:
@@ -187,12 +183,18 @@ def read_script(folder: Path) -> dict | None:
     return data
 
 
+def script_chars_guess(cfg: Config, plan: list[PlanSection]) -> float:
+    """The characters of a script not written yet: the larger of the guess from the plan's digest text and the
+    length the prompt asks for (`length_budget`, in words, read at WORDS_PER_MINUTE), as audio characters."""
+    wpm = WORDS_PER_MINUTE[cfg.radio.script_rules]
+    words = length_budget(plan, cfg.radio.target_minutes * wpm).words
+    return max(expected_script_chars(plan), words / wpm * 60 / AUDIO_S_PER_CHAR)
+
+
 def section_title(section_id: str, cfg: Config) -> str:
     """A title for a section id: the fixed titles, the area titles from config, merged parts joined by " + "."""
     areas = {a.id: a.title for a in cfg.digest.areas}
-    return " + ".join(
-        FIXED_TITLES.get(p) or areas.get(p) or OLD_TITLES.get(p) or p for p in section_id.split(MERGE_JOIN)
-    )
+    return " + ".join(FIXED_TITLES.get(p) or areas.get(p) or p for p in section_id.split(MERGE_JOIN))
 
 
 def tts_request(cfg: Config, script: dict) -> TtsRequest:
@@ -266,9 +268,9 @@ def estimate(
     if section:
         raise RadioError("this run has no radio script yet, so there is no section to regenerate")
     # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache. The
-    # length is a guess from the digest text of the plan; the job log gives the real one once the script exists.
+    # length is a guess; the job log gives the real one once the script exists.
     plan = plan_for_run(cfg, run_id, digest)
-    chars = expected_script_chars(plan)
+    chars = script_chars_guess(cfg, plan)
     audio_s = chars * AUDIO_S_PER_CHAR
     cost = _plan_cost(provider.prices, chars, audio_s)
     if cost is None:
@@ -564,7 +566,6 @@ class _Radio:
             )
         voice, style = self.cfg.tts.voice, self.cfg.tts.style
         inputs = {
-            "flow": "v2" if digest.get("flow") == "v2" else "classic",
             "plan": plan,
             "radio": self.cfg.radio,
             "run_date": _run_date(self.run_id),

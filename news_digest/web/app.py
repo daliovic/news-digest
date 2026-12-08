@@ -64,7 +64,7 @@ from news_digest.jobs import (
     read_events,
     stage_states,
 )
-from news_digest.pipeline.brief import source_errors
+from news_digest.pipeline.collect import source_errors
 from news_digest.pipeline.reddit import SETUP_URL as REDDIT_SETUP_URL
 from news_digest.pipeline.refs import REF
 from news_digest.radio import RadioError
@@ -75,6 +75,7 @@ from news_digest.scheduler import Scheduler
 from news_digest.store import db, source_failures
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
+from news_digest.store.runs import is_current
 from news_digest.tts.base import TtsError
 from news_digest.tts.quota import QuotaCounter
 from news_digest.web import providers as pv
@@ -85,6 +86,7 @@ from news_digest.web.auth import CSRF_SCOPE_KEY, AuthPages, Gate, parse_networks
 from news_digest.web.runs import RunStore
 from news_digest.web.security import (
     MAX_FORM_BODY,
+    RUN_ID,
     SLUG,
     Listener,
     SecurityMiddleware,
@@ -277,11 +279,14 @@ class App:
     def _archive_rows(self) -> list[dict]:
         tz = self.views.tz
         rows: dict[str, dict] = {}
-        for run_id, d in self.store.digests():
-            v2 = d.get("version") == 2
-            stats = d.get("stats") if v2 and isinstance(d.get("stats"), dict) else {}
-            usage = d.get("usage") if v2 and isinstance(d.get("usage"), dict) else {}
-            method = d.get("method") if v2 and isinstance(d.get("method"), dict) else {}
+        for run_id in self.store.run_ids():
+            d = self.store.digest(run_id)
+            if d is None:
+                continue
+            current = is_current(d)  # an older digest is listed (its page says so) but its fields are not read
+            stats = d.get("stats") if current and isinstance(d.get("stats"), dict) else {}
+            usage = d.get("usage") if current and isinstance(d.get("usage"), dict) else {}
+            method = d.get("method") if current and isinstance(d.get("method"), dict) else {}
             rows[run_id] = {
                 "run_id": run_id,
                 "status": "ok",
@@ -319,15 +324,12 @@ class App:
             if not su.setup_state(self.cfg, decrypt=False).done:
                 return RedirectResponse("/setup", status_code=303)
             return self.render(request, "first_run.html", "home", "Home")
-        with self._read_db() as conn:
-            state = _safe(lambda: fb.run_state(conn, digest.run_id), {}) if conn else {}
         return self.render(
             request,
             "home.html",
             "home",
             "Home",
             digest=digest,
-            done=_done_count(digest, state),
             episode=self._episode(digest.run_id),
             runs=self._archive_rows()[:RECENT_RUNS],
         )
@@ -336,7 +338,10 @@ class App:
         run_id = check_run_id(request.path_params["run_id"])
         files = self.store.files(run_id)
         if files is None:
-            raise HTTPException(404, "No digest for this run")
+            if self.store.digest(run_id) is None:
+                raise HTTPException(404, "No digest for this run")
+            title = views.run_title(run_id, self.tz)
+            return self.render(request, "old_digest.html", "archive", "Digest", run_id=run_id, run_title=title)
         digest = self.views.digest(files)
         with self._read_db() as conn:
             state = _safe(lambda: fb.run_state(conn, run_id), {}) if conn else {}
@@ -348,7 +353,6 @@ class App:
             "Digest",
             digest=digest,
             doc_title=digest.title,
-            done=_done_count(digest, state),
             fb_state=state,
             muted_sources=muted,
         )
@@ -670,7 +674,7 @@ class App:
             "icon": {"up": "thumbs-up", "down": "thumbs-down", "done": "check"}[e.kind],
             "headline": e.headline or e.item_key,
             "meta": [x for x in (e.source, views.run_title(e.run_id, self.tz)) if x],
-            "href": f"/r/{e.run_id}" if views.RUN_ID.fullmatch(e.run_id) else None,
+            "href": f"/r/{e.run_id}" if RUN_ID.fullmatch(e.run_id) else None,
         }
 
     def _quota(self, conn: sqlite3.Connection | None, t: TtsConfig) -> dict:
@@ -700,7 +704,7 @@ class App:
         run_id, item_key, kind = body.get("run_id"), body.get("item_key"), body.get("kind")
         if kind not in fb.KINDS:
             raise HTTPException(400, "kind must be up, down or done")
-        if not isinstance(run_id, str) or not views.RUN_ID.fullmatch(run_id):
+        if not isinstance(run_id, str) or not RUN_ID.fullmatch(run_id):
             raise HTTPException(400, "bad run_id")
         if not isinstance(item_key, str) or not (SLUG.fullmatch(item_key) or REF.fullmatch(item_key)):
             raise HTTPException(400, "bad item_key")
@@ -1268,11 +1272,11 @@ class App:
     # --- radio (spec 5, 6 and 7: player, episode audio, estimate)
 
     def _episode(self, run_id: str) -> views.Episode | None:
-        files = self.store.files(run_id)
-        if files is None or files.episode is None:
+        data = self.store.episode(run_id)
+        if data is None:
             return None
         script = _read_json(self.store.run_dir(run_id) / "radio" / "script.json")
-        return views.episode(run_id, files.episode, script if isinstance(script, dict) else None, self.tz)
+        return views.episode(run_id, data, script if isinstance(script, dict) else None, self.tz)
 
     @contextlib.contextmanager
     def _quota_db(self) -> Iterator[sqlite3.Connection]:
@@ -1306,7 +1310,7 @@ class App:
         """`GET /api/radio/estimate?run_id=&rewrite_script=1&section=`: requests, minutes, cost, quota left."""
         q = request.query_params
         run_id = q.get("run_id") or ""
-        if not views.RUN_ID.fullmatch(run_id):
+        if not RUN_ID.fullmatch(run_id):
             raise HTTPException(400, "bad run_id")
         if self.store.digest(run_id) is None:
             raise HTTPException(404, "No digest for this run")
@@ -1328,11 +1332,11 @@ class App:
         if wanted:
             return RedirectResponse(f"/r/{check_run_id(wanted)}/radio", status_code=303)
         episodes, candidates = [], []
-        for run_id, d in self.store.digests():
+        for run_id in self.store.run_ids():  # an older run keeps its episode, but cannot get a new one
             ep = self._episode(run_id)
             if ep is not None:
                 episodes.append(ep)
-            elif d.get("version") == 2:
+            elif is_current(self.store.digest(run_id)):
                 candidates.append({"run_id": run_id, "title": views.run_title(run_id, self.tz)})
         return self.render(
             request, "radio.html", "radio", "Radio", episodes=episodes, candidates=candidates[:RECENT_RUNS]
@@ -1342,16 +1346,15 @@ class App:
         """The radio player of one run (spec 6): the episode, its chapters and script, the music credit, the
         dropped text warning with "Regenerate section", and the estimates the job buttons show first."""
         run_id = check_run_id(request.path_params["run_id"])
-        files = self.store.files(run_id)
-        if files is None:
+        if self.store.digest(run_id) is None:
             raise HTTPException(404, "No digest for this run")
-        digest = self.views.digest(files)
+        current = self.store.files(run_id) is not None  # an older run keeps its episode, but cannot get a new one
         ep = self._episode(run_id)
         script = _read_json(self.store.run_dir(run_id) / "radio" / "script.json")
         has_script = isinstance(script, dict)
         estimates: dict[str, Any] = {}
         error = None
-        if digest.version == 2 and self.cfg.radio.enabled:
+        if current and self.cfg.radio.enabled:
             main, error = await run_in_threadpool(self.radio_estimate_for, run_id)
             estimates["main"] = main
             if has_script:
@@ -1374,7 +1377,9 @@ class App:
             "player.html",
             "radio",
             "Radio",
-            digest=digest,
+            run_id=run_id,
+            heading=views.day_heading(views.run_datetime(run_id, self.tz)),
+            current=current,
             episode=ep,
             has_script=has_script,
             show_retry=show_retry,
@@ -1419,8 +1424,7 @@ class App:
             default_model=self.runner.default_model(),
             radio_runs=[
                 {"run_id": run_id, "title": views.run_title(run_id, self.tz)}
-                for run_id, d in self.store.digests()[:RECENT_JOB_RUNS]
-                if d.get("version") == 2
+                for run_id, _ in self.store.digests()[:RECENT_JOB_RUNS]
             ],
         )
 
@@ -1741,21 +1745,10 @@ def _form_lines(form: dict[str, list[str]], name: str) -> tuple[str, ...]:
     return tuple(x for x in text.splitlines() if x.strip())
 
 
-def _done_count(digest: views.Digest, state: dict) -> int:
-    """How many "For you" stories are marked Done (the "2 of 4 done" next to the heading)."""
-    return sum(1 for story in digest.for_you if "done" in state.get(story.feedback_key, ()))
-
-
 def _find_item(digest: views.Digest, key: str) -> tuple[str, str, str] | None:
-    """(area id, headline, source) of the story or area item with this feedback key. Forum and "Also
-    happening" items have no feedback buttons, so they are not found."""
-    for story in digest.for_you:
-        if story.feedback_key == key:
-            return story.area.id, story.headline, story.source
+    """(area id, headline, source) of the section item with this feedback key."""
     for section in digest.sections:
-        if section.kind != "area":
-            continue
-        for item in (*section.items, *(i for g in section.groups for i in g.items)):
+        for item in section.items:
             if item.feedback_key == key:
                 return section.id, item.headline, item.source
     return None
