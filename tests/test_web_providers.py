@@ -1448,12 +1448,18 @@ def test_worst_case_counts_the_understand_step_of_a_two_stage_digest(config_path
     prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
     priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
     two = replace(priced, digest=replace(priced.digest, pipeline="two_stage"))
-    # 8 articles at most (for_you_max), one understand call per batch of 8: 3 task calls of 108,000 tokens
+    # 8 articles at most (for_you_max): one batch of 8, but public and private articles are batched apart, so up
+    # to 2 understand calls; 4 task calls of 108,000 tokens
     assert worst_case(two) == (
-        "about $0.65 (6 calls, 648,000 tokens); up to $1.30 (12 calls) if the provider fails and the retries run"
+        "about $0.86 (8 calls, 864,000 tokens); up to $1.73 (16 calls) if the provider fails and the retries run"
     )
-    more = replace(two, digest=replace(two.digest, for_you_max=20))  # 3 understand batches
-    assert worst_case(more).startswith("about $1.08 (10 calls, 1,080,000 tokens)")
+    more = replace(two, digest=replace(two.digest, for_you_max=20))  # up to 4 understand calls
+    assert worst_case(more).startswith("about $1.30 (12 calls, 1,296,000 tokens)")
+    # a small understand input limit: no two long articles fit one call, so one call per article
+    small = replace(two.text, max_input_tokens=4000)
+    few = replace(two, text_tasks={"understand": small})
+    # shortlist and digest 108,000 tokens per call, 8 understand calls of 12,000 (4,000 in, 8,000 out), each twice
+    assert worst_case(few).startswith("about $0.62 (20 calls, 624,000 tokens)")
 
 
 def test_the_digest_pipeline_is_a_select_of_the_writing_card(site, config_path):

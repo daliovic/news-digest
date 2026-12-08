@@ -287,7 +287,8 @@ unchanged: same prompts, same inputs.
   (up to 8) and `topics` (up to 5). The task input is only the article title and text: no profile, history or
   feedback. Articles without a cached note go in batches of up to 8 per call (`BATCH_MAX`, and at most the task's
   `max_input_tokens`): a run reads at most `for_you_max` articles, so one call is usual, and the system prompt is
-  paid once instead of once per article. Each note is still cached on its own. The task has its own
+  paid once instead of once per article. Each note is still cached on its own. Articles of private sources are
+  batched apart from the others, so no cached note comes from a call that saw private text. The task has its own
   `[text.tasks.understand]` table, so a cheaper model can do it.
 - **Cache** (table `article_understandings` in `app.db`): key = sha256 of canonical URL (final URL, tracking
   parameters, fragment, user info and trailing slash removed, query sorted), sha256 of the article text, output
@@ -299,19 +300,22 @@ unchanged: same prompts, same inputs.
   deletes them.
 - **Privacy** (plan-public 7.3): nothing written around the profile enters the cache (the task never sees it).
   Articles of private sources are understood but never written to the cache: a source whose feed URL carries user
-  info or a query parameter named like a token or key (`token`, `key`, `auth`, `sig`, `secret`, `session`, ...),
-  an item or article URL that carries one, or a source no longer in `sources.json`. An item counts as private when
-  any source it is also in (`also_in`) is private. Sources have no "private" flag yet. The pool allowlist of models
-  (plan 7.2) is for the hosted service; the single-user cache stores the notes of any model.
+  info, a query parameter named like a token, key or user (`token`, `key`, `auth`, `sig`, `secret`, `session`,
+  `user`, ...), or a path segment or query value with a random looking part (16 or more letters and digits with
+  both kinds, or 20 or more hex digits, between `-`, `_`, `.` and `~`); an item or article URL that carries one;
+  or a source no longer in `sources.json`. False positives only mean a note is not cached. An item counts as
+  private when any source it is also in (`also_in`) is private. Sources have no "private" flag yet. The pool
+  allowlist of models (plan 7.2) is for the hosted service; the single-user cache stores the notes of any model.
 - **Stage B, Digest** (`DIGEST_TWO_STAGE`, named `digest`, so it uses `[text.tasks.digest]` and writes the same run
   files): the same prompt and output as the digest task, but each `article` line holds the note instead of the
   text. Ranking stays in the shortlist (it decides which articles to read, before stage A); stage B picks the
   stories, areas, "why it matters" and "what to do" from the brief and the notes. `digest.json` keeps the same
   format, so pages, radio and archive do not change.
 - **Cost per stage**: every run (both pipelines) records the tokens and cost of each model stage (`shortlist`,
-  `understand`, `digest`) in the `done` (or `spent`) event and the job log line, and in `digest.json` as
+  `understand`, `digest`) in the `done` (or `spent`) event and in `digest.json` as
   `usage_by_stage`, next to `pipeline` and, for a two-stage run, `understand` (articles, notes from the cache, new
-  notes, private ones, calls). `news-digest compare-runs <run A> <run B>` prints both runs side by side (tokens
+  notes, private ones, calls). The job log line shows them only for a two-stage run, so the line of a default
+  run does not change. `news-digest compare-runs <run A> <run B>` prints both runs side by side (tokens
   and cost per stage, story count, the "For you" stories both chose, matched by linked URL or slug). It reads only
   the run folders.
 - The run page shows the "Understand articles" stage only for a two-stage run: the run sends a `pipeline` event
@@ -319,7 +323,8 @@ unchanged: same prompts, same inputs.
 - Settings > AI providers > Writing has the select "Digest steps" (`[digest] pipeline`) and a model row
   "Understand the articles (two stages only)". `doctor` says which model writes the notes, or that
   `[text.tasks.understand]` is set while the pipeline is single. The worst case cost of a run counts the
-  understand calls.
+  understand calls with the same batching rule, for articles of the largest size and the worst split between
+  public and private articles (`understand.worst_case_calls`).
 
 Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per

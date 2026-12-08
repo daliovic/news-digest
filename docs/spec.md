@@ -443,8 +443,8 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
   has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens); up to $0.59 (8 calls) if the provider fails and the retries run";
   else tokens and "(set prices to see the cost)", with the same "up to 8 calls" bound. The form has prices for the Writing model only: when a step
   with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
-  file to see the cost)". A two-stage digest adds the understand calls: one per batch of up to 8 articles, for
-  `for_you_max` articles.
+  file to see the cost)". A two-stage digest adds the understand calls for `for_you_max` articles of the largest size,
+  batched like the step does (up to 8 per call, within its `max_input_tokens`, private ones apart).
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh

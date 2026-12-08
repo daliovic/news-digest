@@ -141,6 +141,15 @@ def test_prompt_version_changes_with_the_prompt(monkeypatch):
         ("https://example.com/feed?auth=abc", True),
         ("https://example.com/feed?X-Amz-Signature=abc", True),
         ("https://me:pw@example.com/feed", True),
+        ("https://www.reddit.com/.rss?feed=abc&user=me", True),  # Reddit private RSS
+        ("https://www.reddit.com/.rss?feed=8f1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c", True),  # random value
+        ("https://example.com/feed/9f8a7b6c5d4e3f2a1b0c9d8e", True),  # hex path token
+        ("https://example.com/private/aB3dE5gH7jK9mN1pQ/rss", True),  # base62 path token
+        ("https://example.com/rss?k2=Zx9_Qw8vRt7uYp6oL5", False),  # name and parts too short: not seen
+        ("https://example.com/?feed=rss2", False),  # WordPress feed
+        ("https://example.com/2026/11/28/examplia-bank-skimming-on-12-machines", False),  # slug
+        ("https://news.example.com/a/a1b2c3d4-e5f6-7890-abcd-ef1234567890", False),  # UUID parts are short
+        ("https://www.youtube.com/watch?v=dQw4w9WgXcQ", False),
         (None, False),
     ],
 )
@@ -235,6 +244,17 @@ def test_private_source_notes_are_used_but_never_cached(db):
     assert rows(db) == []
     u.understand_articles(articles(2), ITEMS, "en", cache, u.PrivacyRule(), call, 100_000)
     assert len(call.inputs) == 2  # nothing was cached, so it is understood again
+
+
+def test_private_articles_never_share_a_call_with_public_ones(db):
+    items = {**ITEMS, "9": {"ref": "9", "source": "Tokened Feed", "url": "https://p.example/x", "title": "P"}}
+    arts = [*articles(1), {**articles(1, "9")[0], "ref": "a2", "url": "https://p.example/2", "text": "Private."}]
+    call = Calls()
+    out = u.understand_articles(arts, items, "en", u.NoteCache(db, lambda: NOW), PUBLIC, call, 100_000)
+    assert [[a["ref"] for a in i["articles"]] for i in call.inputs] == [["a1"], ["a2"]]
+    assert out.stats["calls"] == 2 and out.stats["private"] == 1
+    assert [r["url"] for r in rows(db)] == ["https://security.example.com/1"]  # only the public note
+    assert rows(db)[0]["batch_size"] == 1
 
 
 def test_notes_expire_after_the_lifetime(db):
@@ -438,3 +458,34 @@ def test_compare_runs_cli_errors(cfg, capsys, tmp_path):
     assert main(["--config", str(config), "compare-runs", RUN_ID, "2026-11-28-0900"]) == 1
     assert "no readable digest.json" in capsys.readouterr().err
     assert main(["--config", str(config), "compare-runs", "../x", RUN_ID]) == 1
+
+
+def test_worst_case_calls_follow_the_batching_rule():
+    assert u.worst_case_calls(1, "en", 100_000) == 1
+    assert u.worst_case_calls(8, "en", 100_000) == 2  # 8 fit one call, but private ones are batched apart
+    assert u.worst_case_calls(20, "en", 100_000) == 4  # 8 + 8 + 4, or a split such as 7 + 13 (1 + 2)
+    small = u.worst_case_calls(8, "en", 4000)  # no two long articles fit one call
+    assert small == 8
+    assert u.worst_case_calls(0, "en", 100_000) == 0
+
+
+def test_single_mode_prompts_and_inputs_match_main():
+    """The shortlist and digest prompts and inputs of a default run, byte for byte as rendered by main before the
+    two-stage digest (tests/fixtures/textgen/single_prompts.golden.txt). The digest.md placeholders and
+    `_article_row` must keep them."""
+    from news_digest.pipeline.context import FeedbackSummary
+    from news_digest.pipeline.digest import task_inputs
+    from news_digest.textgen.tasks import SHORTLIST
+
+    cfg = example_config()
+    brief = (FIXTURES / "brief.txt").read_text(encoding="utf-8")
+    feedback = FeedbackSummary(muted_topics=("celebrity",), more_like=("Router patch",), less_like=())
+    inputs = task_inputs(cfg, "I am a developer in Sampleton.\n", brief, fixture_history(), feedback)
+    inputs["shortlist"] = model_shortlist()["for_you"]
+    keys = ("ref", "source_ref", "status", "text")
+    inputs["articles"] = [{k: a.get(k, "") for k in keys} for a in load(FIXTURES / "articles.json")["articles"]]
+    out = ""
+    for name, task in (("shortlist", SHORTLIST), ("digest", DIGEST)):
+        out += f"===== {name} system\n{task.system(inputs)}\n===== {name} user\n{task.user(inputs)}\n"
+    golden = (FIXTURES / "textgen" / "single_prompts.golden.txt").read_text(encoding="utf-8")
+    assert out == golden

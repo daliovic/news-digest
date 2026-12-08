@@ -8,7 +8,8 @@ notes instead of the article text.
 Calls: the articles that have no cached note are sent in batches of at most BATCH_MAX per call (and at most the
 task's `max_input_tokens`). One run usually needs one call: a run reads at most `for_you_max` articles (8 by
 default), and every call repeats the system prompt, so one call per article would pay it up to 8 times. Each
-note is still cached on its own.
+note is still cached on its own. Articles of private sources (see Privacy) are batched apart from the others, so
+no cached note is written by a call that saw private text.
 
 Cache (`article_understandings` in app.db): the key is the hash of
 - the canonical URL of the article (`canonical_url`: final URL, tracking parameters, fragment and trailing slash
@@ -39,8 +40,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS
 from news_digest.pipeline.brief import estimate_tokens
-from news_digest.pipeline.fetch import TRACKING_PARAMS, Sources, SourcesError, load_sources
+from news_digest.pipeline.fetch import TITLE_CHARS, TRACKING_PARAMS, Sources, SourcesError, load_sources
 from news_digest.textgen.base import MAX_ERRORS_SHOWN, TextResult, Usage, retry_input
 from news_digest.textgen.tasks import NOTE_KEYS, UNDERSTAND, data_line, understand_prompt_version
 
@@ -48,8 +50,13 @@ CACHE_DAYS = 30  # owner decision 2026-12-02 (plan 7.5, question 3)
 BATCH_MAX = 8  # articles per call
 # Tracking parameters on top of fetch.TRACKING_PARAMS (which the brief dedupe uses, unchanged).
 MORE_TRACKING = re.compile(r"^(mc_cid|mc_eid|igshid|_ga|_gl|ocid|smid|sr_share|spm|mkt_tok|cmp|share)$", re.IGNORECASE)
-# A query parameter whose name says it carries a secret or a personal access token.
-TOKEN_PARAM = re.compile(r"token|secret|auth|sig|key|pass|session|credential|private", re.IGNORECASE)
+# A query parameter whose name says it carries a secret, a personal access token or a user (Reddit private RSS
+# feeds are `?feed=<token>&user=<name>`). `feed` alone is not in the list: WordPress feeds use `?feed=rss2`; a
+# random `feed` value is caught by RANDOM_PART.
+TOKEN_PARAM = re.compile(r"token|secret|auth|sig|key|pass|session|credential|private|user|^uid$|^hash$", re.IGNORECASE)
+# A part of a path segment or query value (split on "-", "_", "." and "~") that looks random: 16 or more letters
+# and digits with both kinds, or 20 or more hex digits. Slugs are words, so their parts are short.
+RANDOM_PART = re.compile(r"^(?=[A-Za-z0-9]*[0-9])(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{16,}$|^[0-9a-fA-F]{20,}$")
 DEFAULT_PORTS = {"http": 80, "https": 443}
 # The error list of a retry, at its largest (one line of 300 two-byte characters per error shown).
 RETRY_RESERVE = retry_input("", ["\u0628" * 300] * MAX_ERRORS_SHOWN)
@@ -80,7 +87,8 @@ def canonical_url(url: str) -> str:
 
 
 def has_token(url: str | None) -> bool:
-    """True when the URL carries user info (`user:pass@`) or a query parameter named like a token or key."""
+    """True when the URL carries user info (`user:pass@`), a query parameter named like a token, key or user, or
+    a path segment or query value that looks random (`looks_random`)."""
     if not url:
         return False
     try:
@@ -89,7 +97,15 @@ def has_token(url: str | None) -> bool:
         return True  # not a URL we understand: never shared
     if p.username is not None or p.password is not None:
         return True
-    return any(TOKEN_PARAM.search(k) for k, _ in urllib.parse.parse_qsl(p.query, keep_blank_values=True))
+    query = urllib.parse.parse_qsl(p.query, keep_blank_values=True)
+    if any(TOKEN_PARAM.search(k) for k, _ in query):
+        return True
+    return any(looks_random(part) for part in [*p.path.split("/"), *(v for _, v in query)])
+
+
+def looks_random(text: str) -> bool:
+    """True when a part of `text` (split on "-", "_", "." and "~") looks like a token (RANDOM_PART)."""
+    return any(RANDOM_PART.match(part) for part in re.split(r"[-_.~]", text))
 
 
 def content_hash(text: str) -> str:
@@ -265,7 +281,12 @@ def understand_articles(
         title = str((item or {}).get("title") or "")
         todo.append(({"ref": ref, "title": title, "text": text}, key, private))
     calls = 0
-    for batch in _batches(todo, language, max_input_tokens):
+    # Private articles never share a call with public ones: a public note written next to a private text could
+    # carry a fact from it into the cache.
+    public = [t for t in todo if not t[2]]
+    private_todo = [t for t in todo if t[2]]
+    batches = _batches(public, language, max_input_tokens) + _batches(private_todo, language, max_input_tokens)
+    for batch in batches:
         result, method, model = call({"language": language, "articles": [t[0] for t in batch]})
         calls += 1
         out.usage = out.usage + result.usage
@@ -298,20 +319,40 @@ def understand_articles(
 def _batches(
     todo: list[tuple[dict, CacheKey, bool]], language: str, max_input_tokens: int
 ) -> list[list[tuple[dict, CacheKey, bool]]]:
-    """Batches of at most BATCH_MAX articles whose estimated input (system prompt, rows, room for the retry's
-    error list) fits `max_input_tokens`. An article that does not fit alone still gets its own call."""
+    """Batches of at most BATCH_MAX articles whose estimated input fits `max_input_tokens` (see `pack`)."""
+    costs = [estimate_tokens(data_line({"type": "article", **entry[0]})) for entry in todo]
+    out, start = [], 0
+    for size in pack(costs, language, max_input_tokens):
+        out.append(todo[start : start + size])
+        start += size
+    return out
+
+
+def pack(costs: list[int], language: str, max_input_tokens: int) -> list[int]:
+    """The sizes of the batches for articles of these estimated token `costs`, in order: at most BATCH_MAX per
+    batch, and the system prompt, the rows and room for the retry's error list within `max_input_tokens`. An
+    article that does not fit alone still gets its own call. The worst case estimate of Settings uses it too."""
     overhead = estimate_tokens(UNDERSTAND.system({"language": language})) + estimate_tokens(RETRY_RESERVE)
     budget = max(0, max_input_tokens - overhead)
-    out: list[list[tuple[dict, CacheKey, bool]]] = []
-    batch: list[tuple[dict, CacheKey, bool]] = []
-    used = 0
-    for entry in todo:
-        cost = estimate_tokens(data_line({"type": "article", **entry[0]}))
-        if batch and (len(batch) >= BATCH_MAX or used + cost > budget):
-            out.append(batch)
-            batch, used = [], 0
-        batch.append(entry)
+    sizes: list[int] = []
+    size = used = 0
+    for cost in costs:
+        if size and (size >= BATCH_MAX or used + cost > budget):
+            sizes.append(size)
+            size = used = 0
+        size += 1
         used += cost
-    if batch:
-        out.append(batch)
-    return out
+    if size:
+        sizes.append(size)
+    return sizes
+
+
+def worst_case_calls(articles: int, language: str, max_input_tokens: int) -> int:
+    """The most understand calls for `articles` articles of the largest size (ARTICLE_TEXT_CHARS of a two-byte
+    character and a title of TITLE_CHARS), with the batching of `pack`, for the worst split between public and
+    private articles (they are batched apart)."""
+    wide = "\u0628"  # ARABIC LETTER BEH: 2 UTF-8 bytes, the worst case per character
+    row = {"type": "article", "ref": "a99", "title": wide * TITLE_CHARS, "text": wide * ARTICLE_TEXT_CHARS}
+    cost = estimate_tokens(data_line(row))
+    calls = [len(pack([cost] * n, language, max_input_tokens)) for n in range(articles + 1)]
+    return max(calls[n] + calls[articles - n] for n in range(articles + 1))

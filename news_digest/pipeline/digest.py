@@ -160,7 +160,8 @@ def run_digest(
         )
         spent = run.usage
         if spent.input_tokens or spent.output_tokens or spent.cost_usd:
-            event = {"type": "spent", "job": "digest", "run_id": run_id, **spent.as_dict(), "stages": run.stages()}
+            event = {"type": "spent", "job": "digest", "run_id": run_id, **spent.as_dict()}
+            event.update(pipeline=cfg.digest.pipeline, stages=run.stages())
             note = unknown_cost_note(task_cfgs) if spent.cost_usd is None else None
             if note:
                 event["cost_note"] = note

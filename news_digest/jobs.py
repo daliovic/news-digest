@@ -397,9 +397,10 @@ def event_text(event: dict) -> str:
 
 
 def _stage_text(event: dict) -> str:
-    """The usage per model stage of a `done` or `spent` event, like "; shortlist 1200 in, 80 out, $0.01"."""
+    """The usage per model stage of a `done` or `spent` event of a two-stage run, like "; shortlist 1200 in, 80
+    out, $0.01". A single run keeps the line it had before (its stages stay in the event and in digest.json)."""
     stages = event.get("stages")
-    if not isinstance(stages, dict) or not stages:
+    if event.get("pipeline") != "two_stage" or not isinstance(stages, dict) or not stages:
         return ""
     parts = []
     for stage, u in stages.items():

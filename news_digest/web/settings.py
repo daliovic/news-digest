@@ -22,7 +22,7 @@ from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
 from news_digest.pipeline.brief import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
-from news_digest.pipeline.understand import BATCH_MAX
+from news_digest.pipeline.understand import worst_case_calls
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
@@ -384,22 +384,25 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has two text tasks (shortlist and digest), plus the understand task of a two-stage run
-    (`[digest] pipeline`), which makes one call per batch of up to `understand.BATCH_MAX` articles (at most
-    `for_you_max` articles are read). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
-    invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds
-    the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed,
-    but one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
-    bound counts them in full. With prices for the model of each task (prices belong to the model of the table that
-    sets them) the line is money; without, tokens and a hint to set prices. The form has prices for the Writing model
-    only: a step with its own model gets its prices in the config file (`[text.tasks.<task>.prices]`), and the hint
-    names that table.
+    A run has two text tasks (shortlist and digest), plus the understand task of a two-stage run (`[digest]
+    pipeline`), which makes one call per batch of articles (at most `for_you_max` are read), counted with the
+    batching rule of the step for articles of the largest size (`understand.worst_case_calls`). The usual worst case
+    is MAX_ATTEMPTS calls per task call (one retry for invalid output), each up to the task's `max_input_tokens`
+    plus `max_output_tokens`. The bound after it adds the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per
+    task. Those failed calls are usually not billed, but one that fails after the provider did the work (a
+    connection reset while reading the answer) may be, so the bound counts them in full. With prices for the model
+    of each task (prices belong to the model of the table that sets them) the line is money; without, tokens and a
+    hint to set prices. The form has prices for the Writing model only: a step with its own model gets its prices in
+    the config file (`[text.tasks.<task>.prices]`), and the hint names that table.
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
     tasks = {"shortlist": 1, "digest": 1}
     if cfg.digest.pipeline == "two_stage":
-        tasks["understand"] = max(1, -(-cfg.digest.for_you_max // BATCH_MAX))
+        understand = cfg.text_for("understand")
+        tasks["understand"] = max(
+            1, worst_case_calls(cfg.digest.for_you_max, cfg.language, understand.max_input_tokens)
+        )
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)

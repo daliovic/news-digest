@@ -439,8 +439,7 @@ def test_done_event_names_the_models_that_answered(cfg, db):
     done = events[-1]
     assert done["answered_models"] == ["gemini-a", "gemini-b"]
     assert event_text(done) == (
-        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]), answered by models gemini-a, "
-        "gemini-b; shortlist 1000 in, 200 out; digest 1000 in, 200 out"
+        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]), answered by models gemini-a, gemini-b"
     )
 
 
@@ -450,10 +449,7 @@ def test_an_api_run_without_text_prices_says_cost_unknown(cfg, db):
     events = fake_api_run(api_cfg(cfg), db, None)
     done = events[-1]
     assert done["cost_usd"] is None and done["cost_note"] == "cost unknown (no [text.prices])"
-    assert event_text(done) == (
-        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]); shortlist 1000 in, 200 out; "
-        "digest 1000 in, 200 out"
-    )
+    assert event_text(done) == "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices])"
 
 
 def test_text_prices_for_another_model_say_so(cfg, db):
