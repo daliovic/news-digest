@@ -17,6 +17,9 @@ Rules for `digest`:
   checked after NFKC normalization) and no em dashes in text fields, which are not empty and stay
   under their length caps.
 
+A digest answer accepted on the retry that has no items in a section the rejected answer had with items is
+not an error (the prompt allows a missing or empty section), but `dropped_sections` gives a warning for it.
+
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
 
@@ -300,6 +303,40 @@ def _check_sections(sections: list, ctx: RunContext, story_refs: Mapping[str, st
     return errors
 
 
+def dropped_sections(previous: Any, data: Mapping[str, Any]) -> list[str]:
+    """Warnings for the sections that a digest answer accepted on the retry left out (or left empty), while the
+    rejected answer before it had them with items.
+
+    Not a rule: the prompt allows a missing or empty section (a quiet day, nothing very big for `also`), so a
+    digest without a section is valid. But a retry that fixes errors in a section by dropping it would lose
+    content without a word, so the run log and digest.json say it. `previous` may be any parsed JSON (it failed
+    the checks), so it is read with care.
+    """
+    before = _filled_section_ids(previous)
+    after = set(_filled_section_ids(data))
+    missing = [sid for sid in before if sid not in after]
+    if not missing:
+        return []
+    names = ", ".join(_q(sid) for sid in missing)
+    return [
+        f"digest: the answer accepted on the retry has no items in section(s) {names}, which the rejected answer "
+        "had with items; the retry may have dropped them"
+    ]
+
+
+def _filled_section_ids(data: Any) -> list[str]:
+    """The ids of the sections that have at least one item, in order, without repeats."""
+    sections = data.get("sections") if isinstance(data, Mapping) else None
+    ids: list[str] = []
+    for section in sections if isinstance(sections, list) else []:
+        if not isinstance(section, Mapping):
+            continue
+        sid, items = section.get("id"), section.get("items")
+        if isinstance(sid, str) and isinstance(items, list) and items and sid not in ids:
+            ids.append(sid)
+    return ids
+
+
 # --- shared rules ---------------------------------------------------------------------------------------
 
 
@@ -374,6 +411,7 @@ __all__ = [
     "check_digest",
     "check_shortlist",
     "check_understand",
+    "dropped_sections",
     "has_web_address",
     "load_context",
     "text_errors",

@@ -167,7 +167,7 @@ class OpenAICompat:
                 "answered_model": model,
             }
         )
-        return AdapterResponse(text, usage, model)
+        return AdapterResponse(text, usage, model, cut=finish == "length")
 
 
 def _answer_text(data: Any, where: str, redact: Redactor, cfg: TextConfig) -> tuple[str, str | None]:

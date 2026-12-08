@@ -327,6 +327,8 @@ class _Run:
             self._spend(task.name, e.usage)
             raise
         self._spend(task.name, result.usage)
+        # generate() already sent these as warning events: keep them for digest.json without a second event.
+        self.warnings += [w for w in result.warnings if w not in self.warnings]
         self.answered_models += [m for m in result.answered_models if m not in self.answered_models]
         return result
 

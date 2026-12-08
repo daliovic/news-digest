@@ -166,7 +166,7 @@ class AnthropicCompat:
                 "answered_model": model,
             }
         )
-        return AdapterResponse(text, usage, model)
+        return AdapterResponse(text, usage, model, cut=stop == "max_tokens")
 
 
 def _answer_text(data: Any, where: str, max_tokens: int) -> tuple[str, str | None]:

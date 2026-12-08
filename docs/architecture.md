@@ -344,14 +344,20 @@ def generate(task: str, inputs: dict, cfg: TextConfig,
 #   each task = prompts/<task>.md + schemas/<task>.json + validate_<task>(data, inputs)
 # TextResult: data (validated dict), usage {input_tokens, output_tokens, cost_usd or None},
 #             attempts, raw_path (raw model output saved in the run folder)
-# Errors: ConfigError, AuthError, ProviderError(retryable), Timeout, Cancelled, InvalidOutput(errors)
+# Errors: ConfigError, AuthError, ProviderError(retryable), Timeout, Cancelled, InvalidOutput(errors),
+#         OutputCut (an InvalidOutput: the answer was cut at the output token limit)
 ```
 
 `generate()` is shared code: it builds the prompt, calls the adapter, validates, and retries once. An answer that
 is only one Markdown code block (```` ```json ... ``` ````, common with `structured = "none"`) is read without the
 fence; text before or after the block still makes it invalid JSON. The retry sends
 the same input plus a `<previous_answer_errors>` block with the error list (at most 30 errors), not the previous
-answer. It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
+answer. An unexpected key error also names the keys that object needs. An invalid answer that the provider cut at
+the output token limit (`finish_reason` `length`, `stop_reason` `max_tokens`) is not retried, as the same limit
+would cut the retry: `OutputCut` says to raise `max_output_tokens`, and keeps the usage of the call. With
+`structured = "none"`, a required key the answer left out is set to null before the check when its schema allows
+null (a `detail` event lists them). For the digest, an answer accepted on the retry that has no items in a section
+the rejected answer had with items gives a warning (`dropped_sections`), not an error. It writes `inputs/<task>.json` (system prompt and every user input), `outputs/<task>-<attempt>.txt` and
 `outputs/<task>-<attempt>.meta.json` (the model asked for, the model the answer named, the usage). The API adapters
 return the `model` field of the answer, so a router's fallback model shows in the job log and the `done` event.
 Prompts live in `prompts/<task>.md` with `{{areas}}`, `{{for_you_max}}` and `{{language}}` filled from config, so
