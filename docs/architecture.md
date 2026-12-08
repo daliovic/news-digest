@@ -241,8 +241,7 @@ The app does all data work in code. The model only judges and writes JSON, with 
    7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5;
    titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never match (a whole number matches an amount
    with the same whole part, "31" and "31,1 milliards", "$31 billion" and "$31.1 billion"; a decimal with a point
-   is an amount when a unit follows, a currency sign is before it or its whole part has 2 or more digits, else it
-   is often a version and never matches a whole number: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
+   is an amount when a unit follows or a currency sign is before it, else it is often a version ("iOS 18.2") and never matches a whole number: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
    to an item of the cluster and to its first item, so titles do not chain. This first pass is strict on
    purpose: outlets word one story very differently (the live test of 2026-12-08 found the Nvidia export story
    in 5 clusters), so the rank step merges the repeats it sees (step 4).

@@ -52,7 +52,8 @@ All notable changes to this project are listed here. The format follows
   the first 4 are ignored with a warning, a story joins at most 5 lines, and the merged story takes its link
   from its line with the most sources, so one item cannot take over the link of a story more outlets carry. The
   headline and note always belong to that line (its own entry, or its source title with no note when the model
-  did not keep it), so a headline is never shown with another line's link. No
+  did not keep it), so a headline is never shown with another line's link. The prompt asks the model to keep the line
+  with the most sources, so that fallback is rare. No
   shared title word is needed, so a repeat in another language or other words ("Windows 11 updates" and
   "Patch Tuesday") is merged and not shown again in the next run. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
   digit number counts as a word ("Nano Banana 3"), a decimal is one number ("5,6" is "5.6") and a final "s" is

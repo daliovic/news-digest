@@ -1012,7 +1012,7 @@ def test_a_follow_up_listed_in_the_same_as_of_a_shown_line_is_kept():
 
 def test_english_amounts_and_dinar_prices():
     """Review of #19: a decimal with a point is an amount (matches its whole number) when a unit follows, a currency
-    sign is before it, or its whole part has 2 or more digits; versions like 3.14 stay apart. "5,700 dinars" is a
+    sign is before it; versions like 3.14 or 18.2 stay apart. "5,700 dinars" is a
     Tunisian price with 3 decimals, not 5700."""
     a = title_words("Nvidia reports revenue of $31 billion in third quarter")
     b = title_words("Nvidia reports revenue of $31.1 billion in third quarter")
@@ -1020,7 +1020,12 @@ def test_english_amounts_and_dinar_prices():
     assert near_shown(
         title_words("Inflation rises to 5% in November"), title_words("Inflation rises to 5.4% in November")
     )
-    assert near_shown(title_words("Tunisia debt reaches 31 points"), title_words("Tunisia debt reaches 31.1 points"))
+    # a two-digit version is not an amount: "iOS 18" and "iOS 18.2" are two stories (review of the #19 fix)
+    ios, ios2 = (
+        title_words("Apple releases iOS 18 with new Siri features for iPhone"),
+        title_words("Apple releases iOS 18.2 with new Siri features for iPhone"),
+    )
+    assert not similar(ios, ios2) and not near_shown(ios, ios2)
     assert "3.14" in title_words("Python 3.14 released") and not near_shown(
         title_words("Python 3 support ends in Example Framework"),
         title_words("Python 3.14 support in Example Framework"),
@@ -1031,3 +1036,8 @@ def test_english_amounts_and_dinar_prices():
     )
     assert "5" in title_words("Taxe de 5,000 dinars")  # 5.000 dinars is 5 dinars
     assert "2300" in title_words("Linux issues 2,300 CVE notices")  # no dinar after it: thousands
+
+
+def test_the_rank_prompt_keeps_the_line_with_the_most_sources():
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "Keep the line with the most `sources` (on a tie, the first)" in system

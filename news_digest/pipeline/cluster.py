@@ -75,7 +75,7 @@ THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?")
 WORD = re.compile(THOUSANDS.pattern + r"|\d+(?:[.,]\d+)+|\w+(?:[.\-]\w+)*", re.UNICODE)
 DECIMAL = re.compile(r"\d+(?:[.,]\d+)+")
 AMOUNT = re.compile(r"\d+,\d+")  # one decimal comma: a French amount ("31,1 milliards", "5,6 %")
-POINT_DECIMAL = re.compile(r"(\d+)\.\d+")  # one point: an amount or a version ("31.1 billion", "Python 3.14")
+POINT_DECIMAL = re.compile(r"\d+\.\d+")  # one point: an amount or a version ("31.1 billion", "Python 3.14")
 DINAR_PRICE = re.compile(r"\d{1,3},\d{3}")  # "5,700 dinars": Tunisian prices have 3 decimals, not thousands
 NEXT_WORD = re.compile(r"\s*(%|\w+)")
 # The word after a number that makes it an amount. Dinar prices are written with 3 decimals after a comma.
@@ -134,7 +134,7 @@ class Cluster:
 class Amount(str):
     """A decimal that is an amount, which matches its whole part ("31 milliards" and "31,1 milliards", "$31 billion"
     and "$31.1 billion", see `_same_number`). It is equal to the same text, so "5,6" and "5.6" are still one shared
-    word. A decimal that is not an amount ("Python 3.14": one digit before the point and no unit) is often a
+    word. A decimal that is not an amount ("Python 3.14", "iOS 18.2": no unit after it, no currency sign before) is a
     version, and never matches a whole number ("Python 3" and "Python 3.14" are different stories)."""
 
 
@@ -159,8 +159,8 @@ def title_words(title: str) -> frozenset[str]:
 def _number(word: str, unit: str = "", sign: bool = False) -> str:
     """A number as one word. "2,300" is 2300 (thousands commas), but "5,700 dinars" is the amount 5.7 (Tunisian
     prices have 3 decimals). "31,1" is the amount 31.1. A decimal with a point is an amount when a unit follows
-    ("31.1 billion", "5.6%"), a currency sign is before it ("$1.5"), or its whole part has 2 or more digits
-    ("31.1"); else it stays as it is ("9.1", "3.14", "3.14.1": versions)."""
+    ("31.1 billion", "5.6%") or a currency sign is before it ("$1.5"); else it stays as it is ("9.1", "3.14",
+    "18.2", "3.14.1": versions, so "iOS 18" and "iOS 18.2" are two stories)."""
     if DINAR_PRICE.fullmatch(word) and unit in DINAR_UNITS:
         return _amount(word.replace(",", "."))
     if THOUSANDS.fullmatch(word):
@@ -168,7 +168,7 @@ def _number(word: str, unit: str = "", sign: bool = False) -> str:
     if AMOUNT.fullmatch(word):
         return _amount(word.replace(",", "."))
     point = POINT_DECIMAL.fullmatch(word)
-    if point and (unit in AMOUNT_UNITS or sign or len(point[1]) >= 2):
+    if point and (unit in AMOUNT_UNITS or sign):
         return _amount(word)
     return word.replace(",", ".")
 
