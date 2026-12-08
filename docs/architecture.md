@@ -273,10 +273,50 @@ model only sees refs of `brief.txt` lines (an item trimmed from the brief is an 
 source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
 their own in `[text.tasks.<task>]`; a task with another method or model keeps its own.
 
+#### Flow v2 (`[digest] flow = "v2"`)
+
+A simpler flow for the public app: the model only scores and annotates; the app does the rest in code. The
+switch is `[digest] flow` ("classic", the default, is the flow above). Measured reason (research
+two-stage-compare-2026-12-08): about 85% of the classic input is the brief, sent to both the shortlist and the
+digest call (about 60k input tokens per run), and the large digest JSON often fails validation with small
+models, each retry repeating about 30k tokens.
+
+1. **Fetch**: as above. The brief is still written (for reading and debugging) but never trimmed: it is not a
+   model input in v2.
+2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
+   (`urls.canonical_url`), or close titles: lowercase words without stop words, at least 3 shared words and a
+   Jaccard index of 0.5 or more, or 80% of the shorter title in the longer one; titles whose numbers differ
+   ("9.1", "9.2") never match. Single link: an item joins every cluster it matches. A cluster has an id (`cN`),
+   the title of its first item that is not a Reddit post or a Google News item, its sources (with the `also_in`
+   of the fetch dedupe), canonical URLs, the area of its source section when that is a configured area (else
+   none: the rank step gives one), the newest time and its item count. Then the stories shown in the last
+   `history_runs` runs are dropped (`history.shown_stories`: every story and item of those runs, both flows, with
+   the URLs of their refs; a cluster goes when it shares a URL or has a close title).
+3. **Rank** (task `rank`, `[text.tasks.rank]`, meant for a cheap model): input = profile, feedback and one compact
+   line per cluster (`id`, `title`, `area`, main `source`, number of `sources`; no URL, no description). Output
+   `{"keep": [{"id", "score" (1 to 5), "area", "note"}]}`: a flat list; stories that are not for the reader are
+   left out. Rules (`check_rank`): known ids, no repeats, a configured area, a note with the usual text rules
+   (cap 200 characters, the prompt asks for 160). More stories than `per_area` times the number of areas is not
+   an error: the best are kept with a warning. The input is small (a few thousand tokens), so the one retry with
+   the error list is cheap. When the cluster lines do not fit the step's `max_input_tokens`, the stories with
+   the fewest sources (then the oldest) are left out first, with a warning.
+4. **Sections** (`pipeline/flow_v2.py`, no model): one per area in config order, the best `per_area` stories each
+   (score, then sources, then newest). Each item: the title, the note, the refs (link, sources and time come from
+   the refs, as for classic items). No "For you", forums or "Also happening".
+5. **Read**: the articles of the best `read_top` stories of all sections (the ref of the title), with the read
+   step and SSRF guard above. `top` in `digest.json` lists them.
+6. **Save**: `digest.json` with `"flow": "v2"` (spec 4.2), the run row, the `done` event.
+
+The run sends a `flow` event first, so the run page lists the v2 stages (fetch, context, cluster, rank, read,
+save). The digest page shows the area lists (with "Also: <source>" links for the other sources of a story) and no
+"For you"; the home page shows "Top stories" (the `top` list). Settings > AI providers > Writing has the select
+"Digest flow" and a model row "Rank the stories (v2)". The worst case cost of a v2 run counts the rank step only.
+`doctor` names the rank model, and says when a step is set up that the flow does not use.
+
 #### Cost per stage and `compare-runs`
 
-Every run records the tokens and cost of each model stage (`shortlist`, `digest`) in the `done` (or `spent`)
-event, in the job log line, and in `digest.json` as `usage_by_stage`. `news-digest compare-runs <run A> <run B>`
+Every run records the tokens and cost of each model stage (`shortlist` and `digest`, or `rank`) in the `done`
+(or `spent`) event, in the job log line, and in `digest.json` as `usage_by_stage`, next to `flow`. `news-digest compare-runs <run A> <run B>`
 prints both runs side by side (tokens and cost per stage, story count, the "For you" stories both chose, matched
 by linked URL (`pipeline.urls.canonical_url`) or slug). It reads only the run folders.
 
@@ -298,7 +338,7 @@ mode 700.
 ```python
 def generate(task: str, inputs: dict, cfg: TextConfig,
              on_event: Callable[[dict], None], cancel: threading.Event) -> TextResult
-# task: "shortlist" | "digest" | "radio_script" | "source_finder"
+# task: "shortlist" | "digest" | "rank" | "radio_script" | "source_finder"
 #   each task = prompts/<task>.md + schemas/<task>.json + validate_<task>(data, inputs)
 # TextResult: data (validated dict), usage {input_tokens, output_tokens, cost_usd or None},
 #             attempts, raw_path (raw model output saved in the run folder)

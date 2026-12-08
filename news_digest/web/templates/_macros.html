@@ -88,6 +88,7 @@
     {% if it.note %}<p class="item-note">{{ it.note }}</p>{% endif %}
     <div class="item-meta">
       {%- if it.source and not hide_source %}<span>{{ it.source }}</span>{% endif %}
+      {%- if it.also %}<span>Also: {% for l in it.also %}<a href="{{ l.url }}" target="_blank" rel="noopener noreferrer">{{ l.label }}</a>{{ ", " if not loop.last }}{% endfor %}</span>{% endif %}
       {%- if it.meta_text %}<span>{{ it.meta_text }}</span>{% endif %}
       {%- if it.score is not none %}<span>{{ icon("arrow-up", "icon-sm") }}{{ it.score }}</span>{% endif %}
       {%- if it.comments is not none %}{% if it.discussion_url %}<a href="{{ it.discussion_url }}" target="_blank" rel="noopener noreferrer"><span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span></a>{% else %}<span>{{ icon("message-square", "icon-sm") }}{{ it.comments }}</span>{% endif %}

@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from news_digest.pipeline.urls import canonical_url
+from news_digest.pipeline.history import ref_urls
 from news_digest.store.runs import run_dir
 
 STAGE_ORDER = ("shortlist", "digest")
@@ -44,7 +44,7 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
     digest = _read(folder / "digest.json")
     if not isinstance(digest, dict):
         raise CompareError(f"run {run_id}: no readable digest.json in {folder}")
-    urls = _ref_urls(_read(folder / "raw.json"), _read(folder / "articles.json"))
+    urls = ref_urls(_read(folder / "raw.json"), _read(folder / "articles.json"))
     stories = []
     for s in digest.get("for_you") or []:
         refs = [str(link.get("ref")) for link in s.get("links") or [] if isinstance(link, dict)]
@@ -66,24 +66,6 @@ def _read(path: Path) -> Any:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-
-
-def _ref_urls(raw: Any, articles: Any) -> dict[str, set[str]]:
-    """Each ref of the run to the canonical URLs it stands for. An article (`aN`) stands for its final URL and the
-    URL of the item it was read from."""
-    out: dict[str, set[str]] = {}
-    items = raw.get("items", []) if isinstance(raw, dict) else []
-    for item in items:
-        if isinstance(item, dict) and item.get("url"):
-            out.setdefault(str(item.get("ref")), set()).add(canonical_url(str(item["url"])))
-    for a in articles.get("articles", []) if isinstance(articles, dict) else []:
-        if not isinstance(a, dict):
-            continue
-        found = set(out.get(str(a.get("source_ref")), set()))
-        if a.get("url"):
-            found.add(canonical_url(str(a["url"])))
-        out[str(a.get("ref"))] = found
-    return out
 
 
 def matches(a: Story, b: Story) -> bool:

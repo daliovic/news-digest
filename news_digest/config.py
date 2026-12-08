@@ -50,7 +50,8 @@ REASONING_FORMATS = {
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "openai",
 }
-TEXT_TASKS = ("shortlist", "digest", "radio_script")
+TEXT_TASKS = ("shortlist", "digest", "rank", "radio_script")  # shortlist and digest: classic flow; rank: v2 flow
+DIGEST_FLOWS = ("classic", "v2")  # [digest] flow; "classic" is the default
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
 REMOTE_ACCESS_MODES = ("off", "tailscale", "login")
@@ -120,6 +121,12 @@ class DigestConfig:
     for_you_max: int = 8
     history_runs: int = 5
     areas: tuple[Area, ...] = ()
+    # "classic": shortlist, read, then the digest task writes every section. "v2": the app groups the items into
+    # stories, the rank task scores them and writes one note each, and the app builds the area sections
+    # (pipeline/flow_v2.py).
+    flow: str = "classic"
+    per_area: int = 6  # v2: stories per area section
+    read_top: int = 8  # v2: articles read, for the best stories of all areas
 
 
 @dataclass(frozen=True)
@@ -305,7 +312,7 @@ SERVER_KEYS = {
     "secure_cookies",
     "trusted_proxies",
 }
-DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
+DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas", "flow", "per_area", "read_top"}
 AREA_KEYS = {"id", "title"}
 TEXT_KEYS = {
     "method",
@@ -576,7 +583,10 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
     raw_areas = t.get("areas", _MISSING)
     if raw_areas is not _MISSING:
         areas = _parse_areas(c, raw_areas)
-    return DigestConfig(window, hours, for_you_max, history_runs, areas)
+    flow = c.get(t, "flow", p, "str", "classic", check=_enum(DIGEST_FLOWS))
+    per_area = c.get(t, "per_area", p, "int", 6, check=_int_range(1, 20))
+    read_top = c.get(t, "read_top", p, "int", 8, check=_int_range(0, 20))
+    return DigestConfig(window, hours, for_you_max, history_runs, areas, flow, per_area, read_top)
 
 
 def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:

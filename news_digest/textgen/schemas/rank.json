@@ -1,0 +1,22 @@
+{
+  "title": "rank",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["keep"],
+  "properties": {
+    "keep": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "score", "area", "note"],
+        "properties": {
+          "id": {"type": "string"},
+          "score": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
+          "area": {"type": "string"},
+          "note": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -61,9 +61,18 @@ DIGEST_STAGES = (
     ("digest", "Write the digest"),
     ("save", "Save"),
 )
+# The stages of a v2 run ([digest] flow = "v2"), which sends a `flow` event first.
+DIGEST_STAGES_V2 = (
+    ("fetch", "Fetch feeds"),
+    ("context", "Profile, history and feedback"),
+    ("cluster", "Group the stories"),
+    ("rank", "Rank the stories"),
+    ("read", "Read articles"),
+    ("save", "Save"),
+)
 STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES, "source_finder": finder_job.FINDER_STAGES}
 KIND_LABELS = {"digest": "Digest", "radio": "Radio", "source_finder": "Find sources"}
-STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
+STAGE_LABELS = {sid: label for stages in (*STAGES.values(), DIGEST_STAGES_V2) for sid, label in stages}
 
 log = logging.getLogger("news_digest.jobs")
 
@@ -341,6 +350,8 @@ def event_text(event: dict) -> str:
         return f"Warning: {event.get('message', '')}"
     if kind == "error":
         return f"Error: {event.get('message', '')}"
+    if kind == "flow":
+        return "Flow v2: the app groups and ranks the stories, one rank call writes a note per story"
     if kind == "done" and event.get("job") == "source_finder":
         parts = [f"{event.get('proposed') or 0} proposed", f"{event.get('refused') or 0} refused by the check"]
         if event.get("skipped"):
@@ -424,8 +435,11 @@ def _spent_parts(event: dict) -> list[str]:
 
 
 def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, str, str]]:
-    """(stage id, label, state) for the stage list: done, current, failed or pending."""
+    """(stage id, label, state) for the stage list: done, current, failed or pending. A digest whose events say it
+    is a v2 run (a `flow` event) shows the v2 stages."""
     stages = STAGES.get(kind, ())
+    if kind == "digest" and any(e.get("type") == "flow" and e.get("flow") == "v2" for e in events):
+        stages = DIGEST_STAGES_V2
     seen = [e.get("stage") for e in events if e.get("type") == "stage"]
     reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
     out = []

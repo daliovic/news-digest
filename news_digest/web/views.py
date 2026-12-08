@@ -1,8 +1,12 @@
 """Turn digest files (version 1 and 2) into one display shape for the templates.
 
 Version 2 (spec 4.2) names sources only by ref; links, times, sources, points and comments come from
-`pipeline/refs.py`. Version 1 (today's archive) has int refs, its own `title`, `heading`, `stats`, `meta`
-strings and Reddit items with a `url`; those are shown as they are.
+`pipeline/refs.py`. A version 2 digest of the v2 flow (`"flow": "v2"`) has only area sections, built by the app:
+each item is one story with the ref of its title (`ref`), all its refs (`refs`, shown as "Also: <source>" links)
+and the note of the rank step; it has no "For you" stories and no overview.
+
+Version 1 (today's archive) has int refs, its own `title`, `heading`, `stats`, `meta` strings and Reddit items with
+a `url`; those are shown as they are.
 
 Nothing here writes files. Every string stays plain text: the templates escape it.
 """
@@ -112,6 +116,7 @@ class Item:
     feed_text_only: bool
     meta_text: str  # version 1 `meta` string, shown when the ref is unknown
     feedback_key: str
+    also: tuple[Link, ...] = ()  # v2 flow: the other sources of the story (label: the source name)
 
 
 @dataclass(frozen=True)
@@ -142,6 +147,7 @@ class Section:
 class Digest:
     run_id: str
     version: int
+    flow: str  # "classic" (also older runs) or "v2"
     title: str  # browser tab title
     eyebrow: str
     heading: str
@@ -157,6 +163,16 @@ class Digest:
     cost: str  # "$0.12"
     has_radio: bool
     area_counts: dict[str, int] = field(default_factory=dict)
+    top: tuple["TopStory", ...] = ()  # v2 flow: the stories whose articles were read, best first
+
+
+@dataclass(frozen=True)
+class TopStory:
+    """A v2 story in the "Top stories" list of the home page: its item and the section it is in."""
+
+    item: Item
+    area: Area
+    anchor: str
 
 
 @dataclass(frozen=True)
@@ -220,6 +236,8 @@ class Builder:
         hours = d.get("window_hours") if version == 2 else (files.raw or {}).get("window_hours")
         window = window_label(hours)
         method, cost = self._method_and_cost(d) if version == 2 else ("", "")
+        flow = "v2" if version == 2 and d.get("flow") == "v2" else "classic"
+        top = self._top(d, refs, run_date.date()) if flow == "v2" else ()
         if version == 2:
             heading = day_heading(run_date)
             eyebrow = f"Digest · run {files.run_id}" + (f" · {window}" if window else "")
@@ -235,6 +253,7 @@ class Builder:
         return Digest(
             run_id=files.run_id,
             version=version,
+            flow=flow,
             title=title,
             eyebrow=eyebrow,
             heading=heading,
@@ -250,7 +269,19 @@ class Builder:
             cost=cost,
             has_radio=files.episode is not None,
             area_counts=counts,
+            top=top,
         )
+
+    def _top(self, d: dict, refs: RefIndex, today: dt.date) -> tuple[TopStory, ...]:
+        """The section items of the cluster ids in `top`, in that order, with their area."""
+        found: dict[str, TopStory] = {}
+        for sec in _dicts(d.get("sections")):
+            area = self.area(sec.get("id"), sec.get("title"))
+            for i in _dicts(sec.get("items")):
+                cid = _text(i.get("cluster"))
+                if cid and cid not in found:
+                    found[cid] = TopStory(self._item(i, refs, today, None, 2), area, f"area-{area.id}")
+        return tuple(found[c] for c in _texts(d.get("top")) if c in found)
 
     # --- for you
 
@@ -341,6 +372,7 @@ class Builder:
         discussion = (safe_url(i.get("discussion_url")) if written else None) or (r.discussion_url if r else None)
         slug = clean_slug(i.get("slug")) if i.get("slug") else None
         headline = _text(i.get("headline"))
+        also = self._also(i, ref_key, refs) if version == 2 else ()
         return Item(
             headline=headline,
             url=url,
@@ -355,7 +387,21 @@ class Builder:
             feed_text_only=feed_text_only([r] if r else []),
             meta_text="" if r else _text(i.get("meta")),
             feedback_key=slug or ref_key or clean_slug(headline) or "item",
+            also=also,
         )
+
+    def _also(self, i: dict, main_ref: str | None, refs: RefIndex) -> tuple[Link, ...]:
+        """The other sources of a v2 story (`refs` without its main `ref`): one link per source, first ref wins."""
+        out: list[Link] = []
+        seen = {(refs.get(main_ref).source or "") if main_ref and refs.get(main_ref) else ""}
+        for value in i.get("refs") or []:
+            key = normalize_ref(value)
+            r = refs.get(key) if key is not None and key != main_ref else None
+            if r is None or not r.url or (r.source or "") in seen:
+                continue
+            seen.add(r.source or "")
+            out.append(Link(r.source or "Source", r.url))
+        return tuple(out)
 
     # --- header and footer (version 2)
 
@@ -376,6 +422,10 @@ class Builder:
             out.append(Stat(plural(st["feeds"], "feed"), note, feed_errors_href(run_id) if errors else ""))
         if _num(st.get("reddit")):
             out.append(Stat(plural(st["reddit"], "subreddit")))
+        if _num(st.get("stories")) is not None:
+            stories, shown = int(_num(st["stories"]) or 0), int(_num(st.get("shown_before")) or 0)
+            text = f"{stories} {'story' if stories == 1 else 'stories'}"
+            out.append(Stat(text, f"{shown} shown before" if shown else ""))
         if _num(st.get("articles_read")) is not None:
             out.append(Stat(plural(st["articles_read"], "article") + " read"))
         if method:

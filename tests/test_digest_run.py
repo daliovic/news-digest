@@ -103,8 +103,10 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
         "input_tokens": 2000,
         "output_tokens": 400,
         "cost_usd": pytest.approx(0.02),
+        "flow": "classic",
         "stages": {"shortlist": one_call, "digest": one_call},
     }
+    assert saved["flow"] == "classic"
     assert saved["usage_by_stage"] == {"shortlist": one_call, "digest": one_call}
 
     # Files of spec 4.1 and the run row.

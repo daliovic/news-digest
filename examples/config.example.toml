@@ -17,6 +17,8 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 window = "24h"
 for_you_max = 8
 history_runs = 5
+# flow = "v2"                        # default "classic"; "v2": the app groups and ranks the stories, one small
+                                     # rank call writes a note each ([text.tasks.rank] can use a cheaper model)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },

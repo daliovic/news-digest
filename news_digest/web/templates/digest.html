@@ -24,6 +24,7 @@
         </div>
       </section>
 
+      {% if digest.flow != "v2" %}
       <section aria-labelledby="foryou-h">
         <div class="section-head">
           <h2 id="foryou-h">For you</h2>
@@ -40,6 +41,7 @@
         <div class="card"><p class="empty">Nothing today needs your attention. The lists below are for context.</p></div>
         {% endif %}
       </section>
+      {% endif %}
 
       {% for sec in digest.sections %}
       <section id="{{ sec.anchor }}" aria-labelledby="{{ sec.anchor }}-h">

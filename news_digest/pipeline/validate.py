@@ -20,6 +20,9 @@ Rules for `digest`:
 A digest answer accepted on the retry that has no items in a section the rejected answer had with items is
 not an error (the prompt allows a missing or empty section), but `dropped_sections` gives a warning for it.
 
+Rules for `rank` (the v2 flow): known cluster ids, no repeats, a configured area and a one-line note with the
+same text rules (`check_rank`).
+
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
 """
@@ -59,7 +62,9 @@ TEXT_LIMITS = {
     "note": 300,
     "label": 60,
     "reason": 200,
+    "rank_note": 200,  # the prompt asks for RANK_NOTE_CHARS; the cap leaves room, so a slightly long note passes
 }
+RANK_NOTE_CHARS = 160
 
 
 @dataclass(frozen=True)
@@ -292,6 +297,29 @@ def _filled_section_ids(data: Any) -> list[str]:
 # --- shared rules ---------------------------------------------------------------------------------------
 
 
+# --- rank (v2 flow) ----------------------------------------------------------------------------------------
+
+
+def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: Iterable[str]) -> list[str]:
+    """App rules for the `rank` answer: known cluster ids, no repeats, a configured area and a note with the text
+    rules. The score range is in the schema. More entries than asked are not an error: the flow keeps the best."""
+    errors: list[str] = []
+    known, areas = set(cluster_ids), list(area_ids)
+    seen: set[str] = set()
+    for i, entry in enumerate(data.get("keep", [])):
+        p = f"keep[{i}]"
+        cid = entry["id"]
+        if cid not in known:
+            errors.append(f"{p}.id: unknown id {_q(cid)} (use only the ids of the cluster lines)")
+        elif cid in seen:
+            errors.append(f"{p}.id: id {_q(cid)} is repeated")
+        seen.add(cid)
+        if entry["area"] not in areas:
+            errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
+        errors += text_errors(f"{p}.note", "rank_note", entry["note"])
+    return errors
+
+
 def text_errors(path: str, kind: str, value: Any) -> list[str]:
     """A text field: a non-empty string, under its cap, with no URL and no em dash."""
     if not isinstance(value, str):
@@ -361,6 +389,7 @@ __all__ = [
     "RunContext",
     "brief_refs",
     "check_digest",
+    "check_rank",
     "check_shortlist",
     "dropped_sections",
     "has_web_address",

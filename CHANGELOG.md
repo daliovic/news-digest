@@ -16,6 +16,13 @@ All notable changes to this project are listed here. The format follows
   of 8000 output tokens on reasoning, so the digest was cut). The config check and the Settings save refuse the
   line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
   from `[text]` but uses such a provider does not send it, and `doctor` warns.
+- Flow v2, behind `[digest] flow = "v2"` (Settings > AI providers > Writing, "Digest flow"; the default stays
+  "classic"). The app groups the items of the same story in code (same canonical URL or close titles), drops the
+  stories shown in the last `history_runs` runs, and one small `rank` call (its own model row, "Rank the stories")
+  scores the stories and writes one note each from compact lines: no brief and no article text go to the model.
+  The app builds the area sections (`per_area` stories each, title, note, sources and time) and reads the
+  articles of the best `read_top` stories. No "For you", forums or "Also happening" in v2 runs; the home page
+  lists the top stories. `digest.json` gets `flow`, and v2 runs `top`.
 
 ### Removed
 

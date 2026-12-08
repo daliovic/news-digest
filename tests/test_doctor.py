@@ -524,3 +524,23 @@ def test_reasoning_on_an_unknown_server_fails_the_config_check(tmp_path):
     [fail] = by_name(checks, "config")
     assert fail.status == FAIL and "text.reasoning: is not supported here" in fail.detail
     assert "not of api.example.test" in fail.detail
+
+
+def test_digest_flow_lines(tmp_path):
+    calls = Calls()
+    checks = run_doctor(str(write_config(tmp_path, "")), probes(calls))
+    assert not [c for c in checks if c.name == "digest flow"]  # the default says nothing
+    (tmp_path / "data").rename(tmp_path / "data-1")
+    body = API_TEXT.format(key=key_file(tmp_path, "text")) + '[digest]\nflow = "v2"\n'
+    body += '[text.tasks.rank]\nmodel = "cheap"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
+    [line] = by_name(checks, "digest flow")
+    assert line.status == INFO
+    assert line.detail == "v2: rank by cheap (openai_compat), 6 stories per area, 8 articles read"
+    assert not doctor.failed(checks), output(checks)
+    (tmp_path / "data").rename(tmp_path / "data-2")
+    body = '[text.tasks.rank]\nmodel = "sonnet"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
+    assert by_name(checks, "digest flow")[0].detail == (
+        "[text.tasks.rank] is set, but [digest] flow classic does not use it"
+    )
