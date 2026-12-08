@@ -314,6 +314,25 @@ models, each retry repeating about 30k tokens.
    step and SSRF guard above. `top` in `digest.json` lists them.
 6. **Save**: `digest.json` with `"flow": "v2"` (spec 4.2), the run row, the `done` event.
 
+7. **Radio** (task `radio_script`, `[text.tasks.radio_script]`, the better model): unchanged trigger. The radio
+   stays its own job, started by "Make radio episode" or by the scheduler after the scheduled digest
+   (`radio_auto` and `[radio] enabled`), so its estimate, quota check, "Try again" and "Rewrite script" work as
+   for classic runs. For a v2 run its plan (`radio.episode.plan_for_run`, `radio.script.build_plan_v2`) is intro,
+   one section per area, outro: a `story` line for each top story (headline, note, source names and the article
+   text, capped at 2,500 characters, when it was read) and an `item` line for the others. The prompt gets the v2
+   data part (`tasks.RADIO_DATA_LINES`); the output format is the same, so TTS, join and mix do not change.
+   `radio/script.json` keeps the `usage` and `model` of the call.
+
+Expected tokens per run (estimates, to check in the live comparison): classic about 60k input (two calls with the
+brief) plus 3k output; v2 rank about 4k to 8k input (one line of about 20 tokens per story, a few hundred stories
+after the history drop) plus 1k to 2k output, and the radio script about 6k to 10k input (8 articles of at most
+2,500 characters plus the notes) plus its script. The rank retry repeats only the rank input.
+
+Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web
+search results) can join the feed items before clustering; the read step is `DigestSteps.read_articles` and can
+be replaced (for example by a step that extracts facts); the radio plan takes the article text by ref, so it can
+take other text.
+
 The run sends a `flow` event first, so the run page lists the v2 stages (fetch, context, cluster, rank, read,
 save). The digest page shows the area lists (with "Also: <source>" links for the other sources of a story) and no
 "For you"; the home page shows "Top stories" (the `top` list). Settings > AI providers > Writing has the select
@@ -325,7 +344,9 @@ save). The digest page shows the area lists (with "Also: <source>" links for the
 Every run records the tokens and cost of each model stage (`shortlist` and `digest`, or `rank`) in the `done`
 (or `spent`) event, in the job log line, and in `digest.json` as `usage_by_stage`, next to `flow`. `news-digest compare-runs <run A> <run B>`
 prints both runs side by side (tokens and cost per stage, story count, the "For you" stories both chose, matched
-by linked URL (`pipeline.urls.canonical_url`) or slug). It reads only the run folders.
+by linked URL (`pipeline.urls.canonical_url`) or slug). For a v2 run the top stories are its `top` stories; the
+`radio_script` step comes from `radio/script.json`, with a "with radio" total; section items of both runs are
+matched by link. It reads only the run folders.
 
 A two-stage digest (a cached note per article, then the digest from the notes) was tried in 0.1.3 and removed
 after the live comparison of 2026-12-08: it used about 5% more tokens than one digest step, because the brief,

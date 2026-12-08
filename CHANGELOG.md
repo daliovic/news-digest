@@ -23,6 +23,13 @@ All notable changes to this project are listed here. The format follows
   The app builds the area sections (`per_area` stories each, title, note, sources and time) and reads the
   articles of the best `read_top` stories. No "For you", forums or "Also happening" in v2 runs; the home page
   lists the top stories. `digest.json` gets `flow`, and v2 runs `top`.
+- Radio for v2 runs: the script gets the area stories with their notes and source names, and the text of the
+  articles read for the top stories (capped). `radio/script.json` keeps the usage and model of its call.
+- `news-digest compare-runs` compares a classic and a v2 run: tokens and cost of every step (shortlist, digest,
+  rank, radio script), totals with and without the radio script, top stories in both runs and section items with
+  the same link.
+- The example config shows one OpenRouter key with two models: `google/gemini-3.8-flash` for writing and
+  `google/gemini-3.5-flash-lite` for the rank step (ids and prices from the OpenRouter model list, 2026-12-08).
 
 ### Removed
 

@@ -9,6 +9,12 @@ Section plan (`build_plan`), in this order:
 - `outro`.
 Forum posts (section `forums`) are not part of the radio: they are discussions, not news to read out.
 
+A v2 run (`"flow": "v2"`, `build_plan_v2`) has no overview, "For you" or "Also happening": `intro`, one section
+per configured area with stories, then `outro`. Its entries are the stories of the area sections: a `story` for
+each story of `top` (the ones whose article was read), with its `headline`, `note`, `sources` and the `article`
+text (at most RADIO_ARTICLE_CHARS, only when the article was read), and an `item` for the others (`headline`,
+`note`, `sources`).
+
 When the plan has more than `max_sections` sections, the two neighbouring content sections (areas and `world`)
 with the smallest digest text together are merged, again and again, until the count fits. A merged section
 keeps the order of its parts and has the id `<id>+<id>`.
@@ -58,6 +64,11 @@ WORDS_PER_MINUTE = {"msa-tunisia": 110, "plain": 150}
 # script had 1.54 to 1.66 characters per character of plan text, and the closing about 115 characters.
 SCRIPT_CHARS_PER_PLAN_CHAR = 1.6
 CLOSING_CHARS = 120
+# v2: the article text of a story is capped for the script input, and counts in the size as a fixed amount: the
+# script retells a story in a few more sentences, not the whole article. A guess until the live comparison.
+RADIO_ARTICLE_CHARS = 2500
+ARTICLE_PLAN_CHARS = 300
+NOT_SIZED = ("type", "status", "article", "sources")
 
 SectionLimit = Callable[[str], None]  # raises tts.base.TooLong when the section is over the provider limit
 
@@ -73,8 +84,9 @@ class PlanSection:
 
     @property
     def size(self) -> int:
-        """Characters of digest text, used to pick the sections to merge."""
-        return sum(len(v) for e in self.entries for k, v in e.items() if k not in ("type", "status") and v)
+        """Characters of digest text, used to pick the sections to merge (an article counts ARTICLE_PLAN_CHARS)."""
+        text = sum(len(v) for e in self.entries for k, v in e.items() if k not in NOT_SIZED and v)
+        return text + ARTICLE_PLAN_CHARS * sum(1 for e in self.entries if e.get("article"))
 
 
 def build_plan(digest: Mapping[str, Any], areas: Sequence[Area], max_sections: int) -> list[PlanSection]:
@@ -94,6 +106,38 @@ def build_plan(digest: Mapping[str, Any], areas: Sequence[Area], max_sections: i
     also = [_item(i) for i in items_by_area.get("also", [])]
     if also:
         plan.append(PlanSection(WORLD, WORLD, ("also happening",), tuple(also)))
+    plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
+    return merge_to_fit(plan, max_sections)
+
+
+def build_plan_v2(
+    digest: Mapping[str, Any],
+    areas: Sequence[Area],
+    max_sections: int,
+    texts: Mapping[str, str],
+    sources: Mapping[str, Sequence[str]],
+) -> list[PlanSection]:
+    """The section plan of a v2 digest. `texts`: the article text of an item ref (articles read `ok`);
+    `sources`: the source names of a cluster id."""
+    if max_sections < MIN_SECTIONS:
+        raise ValueError(f"max_sections must be at least {MIN_SECTIONS}")
+    top = set(digest.get("top") or [])
+    items_by_area = {s["id"]: list(s.get("items") or []) for s in digest.get("sections") or []}
+    plan = [PlanSection(INTRO, INTRO, ("introduction",))]
+    for area in areas:
+        entries = []
+        for item in items_by_area.get(area.id, []):
+            cid = item.get("cluster")
+            entry: dict[str, Any] = {"type": "story" if cid in top else "item"}
+            entry |= {k: item[k] for k in ITEM_FIELDS if item.get(k)}
+            if sources.get(cid):
+                entry["sources"] = list(sources[cid])
+            text = texts.get(str(item.get("ref"))) if cid in top else None
+            if text:
+                entry["article"] = text[:RADIO_ARTICLE_CHARS]
+            entries.append(entry)
+        if entries:
+            plan.append(PlanSection(area.id, "area", (area.title,), tuple(entries)))
     plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
     return merge_to_fit(plan, max_sections)
 

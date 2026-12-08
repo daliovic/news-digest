@@ -64,14 +64,50 @@ def test_compare_runs_prints_stages_counts_and_overlap(cfg, db):
     fake = FakeText({"shortlist": [model_shortlist()], "digest": [other]}, usage=Usage(1000, 200, 0.01))
     do_run(cfg, db, fake, run_id=later, now=NOW + dt.timedelta(hours=1))
     text = compare_runs(cfg.data_dir, RUN_ID, later)
-    assert text.splitlines()[0].split() == [RUN_ID, later]
+    assert text.splitlines()[0].split() == [RUN_ID, "(classic)", later, "(classic)"]
     lines = {line.split("  ")[0]: line.split() for line in text.splitlines() if line.strip()}
     assert lines["shortlist in"][-2:] == ["1,000", "1,000"]
-    assert lines["total cost"][-2:] == ["$0.0020", "$0.0200"]  # FakeText default usage, then 0.01 per call
+    assert lines["digest job cost"][-2:] == ["$0.0020", "$0.0200"]  # FakeText default usage, then 0.01 per call
     stories = len(model_digest()["for_you"])
-    assert lines["for you stories"][-2:] == [str(stories), "1"]
-    assert f"Stories in both runs: 1 of {stories} ({RUN_ID}) and 1 ({later})" in text
+    assert lines["top stories"][-2:] == [str(stories), "1"]
+    assert "rank in" not in lines and "with radio in" not in lines
+    assert f"Top stories in both runs: 1 of {stories} ({RUN_ID}) and 1 ({later})" in text
     assert text.count(f"only {RUN_ID}:") == stories - 1
+
+
+def test_compare_a_classic_run_with_a_v2_run_and_its_radio_script(cfg, db):
+    import dataclasses
+    import json
+
+    do_run(cfg, db, FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]}))
+    v2_cfg = dataclasses.replace(cfg, digest=dataclasses.replace(cfg.digest, flow="v2", read_top=2))
+    answer = {
+        "keep": [
+            {"id": "c2", "score": 5, "area": "money", "note": "Check your card statements."},
+            {"id": "c4", "score": 4, "area": "work", "note": "Faster startup."},
+        ]
+    }
+    later = "2026-11-28-0900"
+    do_run(v2_cfg, db, FakeText({"rank": [answer]}, usage=Usage(3000, 300, 0.002)), run_id=later)
+    script = {
+        "language": "en",
+        "sections": [],
+        "usage": {"input_tokens": 9000, "output_tokens": 2000, "cost_usd": 0.03},
+        "model": "better/model",
+    }
+    (cfg.data_dir / "runs" / later / "radio").mkdir()
+    (cfg.data_dir / "runs" / later / "radio" / "script.json").write_text(json.dumps(script))
+    text = compare_runs(cfg.data_dir, RUN_ID, later)
+    lines = {line.split("  ")[0]: line.split() for line in text.splitlines() if line.strip()}
+    assert text.splitlines()[0].split() == [RUN_ID, "(classic)", later, "(v2)"]
+    assert lines["shortlist in"][-2:] == ["1,000", "-"] and lines["rank in"][-2:] == ["-", "3,000"]
+    assert lines["radio_script in"][-2:] == ["-", "9,000"] and lines["radio script model"][-2:] == ["-", "better/model"]
+    assert lines["digest job in"][-2:] == ["2,000", "3,000"]
+    assert lines["with radio in"][-2:] == ["2,000", "12,000"] and lines["with radio cost"][-1] == "$0.0320"
+    # the fixture "For you" stories link the skimming and runtime items: both are v2 top stories too
+    assert lines["top stories"][-2:] == [str(len(model_digest()["for_you"])), "2"]
+    assert "Top stories in both runs: 2 of" in text
+    assert "Section items in both runs (same link):" in text
 
 
 def test_compare_runs_cli_errors(cfg, capsys, tmp_path):

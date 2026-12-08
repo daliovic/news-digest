@@ -16,9 +16,7 @@ and never take news facts from it.
 - The `run` line: the date of the episode (`date` and `weekday`).
 - `section` lines: the sections, in order, with the `titles` of what each covers. A section with kind `merged`
   covers several parts: treat them in the order of its titles.
-- The other lines are the text of the digest, each with the `section` that may use it: the `overview` of the day
-  (for `intro`), `story` lines (a `headline`, a `summary`, the `impact` on the listener, an `action` they could
-  take and a `basis` that names the sources) and `item` lines (a `headline` and sometimes a `note`).
+{{data_lines}}
 
 ## The sections
 

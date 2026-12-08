@@ -1,11 +1,18 @@
-"""Compare two digest runs: tokens and cost per model stage, story count, and overlap of the chosen stories.
+"""Compare two digest runs: tokens and cost per model step, story counts, and overlap of the chosen stories.
 
-`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It reads only the run folders (`digest.json`,
-`raw.json`, `articles.json`): no model call, no network.
+`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It is made to compare a classic run with a v2
+run (`[digest] flow`), made close together. It reads only the run folders (`digest.json`, `raw.json`,
+`articles.json` and `radio/script.json`): no model call, no network.
 
-Two "For you" stories match when they link the same article (the canonical URL of a linked item or article, as
-in `pipeline.urls.canonical_url`) or share a slug. Runs made at different times fetch different news, so
-compare runs made close together.
+- Steps: `shortlist` and `digest` (classic), `rank` (v2), from `usage_by_stage`, and `radio_script` from the
+  `usage` of `radio/script.json` when the run has a radio script written by this version. "digest job" is the
+  usage of the digest run; "with radio" adds the radio script (the TTS is the same for both flows, so it is left
+  out).
+- Top stories: the "For you" stories of a classic run, the `top` stories of a v2 run (the ones whose articles
+  were read; the radio script tells them in full). Two stories match when they link the same article (the
+  canonical URL of a linked item or article, `pipeline.urls.canonical_url`) or share a slug.
+- Section items: every item of the sections (area lists, and for classic also forums and "Also happening"),
+  matched by URL the same way.
 """
 
 import json
@@ -16,7 +23,8 @@ from typing import Any
 from news_digest.pipeline.history import ref_urls
 from news_digest.store.runs import run_dir
 
-STAGE_ORDER = ("shortlist", "digest")
+STAGE_ORDER = ("shortlist", "digest", "rank", "radio_script")
+USAGE_KEYS = (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost"))
 
 
 class CompareError(Exception):
@@ -33,10 +41,24 @@ class Story:
 @dataclass
 class RunSummary:
     run_id: str
+    flow: str
     model: str
     usage: dict[str, Any]
     stages: dict[str, dict[str, Any]]
-    stories: list[Story] = field(default_factory=list)
+    radio_model: str = ""
+    top: list[Story] = field(default_factory=list)
+    items: list[Story] = field(default_factory=list)
+
+    def with_radio(self) -> dict[str, Any]:
+        """The usage of the digest run plus the radio script, when the run has one."""
+        radio = self.stages.get("radio_script")
+        if not isinstance(radio, dict):
+            return self.usage
+        out: dict[str, Any] = {}
+        for key, _ in USAGE_KEYS:
+            a, b = self.usage.get(key), radio.get(key)
+            out[key] = a + b if isinstance(a, int | float) and isinstance(b, int | float) else None
+        return out
 
 
 def load_run(data_dir: Path, run_id: str) -> RunSummary:
@@ -45,19 +67,42 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
     if not isinstance(digest, dict):
         raise CompareError(f"run {run_id}: no readable digest.json in {folder}")
     urls = ref_urls(_read(folder / "raw.json"), _read(folder / "articles.json"))
-    stories = []
-    for s in digest.get("for_you") or []:
-        refs = [str(link.get("ref")) for link in s.get("links") or [] if isinstance(link, dict)]
+    flow = "v2" if digest.get("flow") == "v2" else "classic"
+
+    def story(obj: dict, refs: list[str]) -> Story:
         found = frozenset(u for ref in refs for u in urls.get(ref, ()))
-        stories.append(Story(str(s.get("slug") or ""), str(s.get("headline") or ""), found))
+        return Story(str(obj.get("slug") or ""), str(obj.get("headline") or ""), found)
+
+    items: list[tuple[dict, list[str]]] = []
+    for section in _dicts(digest.get("sections")):
+        for item in _dicts(section.get("items")) + [
+            i for g in _dicts(section.get("groups")) for i in _dicts(g.get("items"))
+        ]:
+            refs = [str(r) for r in item.get("refs") or []] or ([str(item["ref"])] if item.get("ref") else [])
+            items.append((item, refs))
+    if flow == "v2":
+        by_cluster = {str(i.get("cluster")): (i, refs) for i, refs in items}
+        top = [story(*by_cluster[c]) for c in digest.get("top") or [] if c in by_cluster]
+    else:
+        top = [
+            story(s, [str(link.get("ref")) for link in _dicts(s.get("links"))]) for s in _dicts(digest.get("for_you"))
+        ]
     method = digest.get("method") if isinstance(digest.get("method"), dict) else {}
-    stages = digest.get("usage_by_stage") if isinstance(digest.get("usage_by_stage"), dict) else {}
+    stages = dict(digest.get("usage_by_stage")) if isinstance(digest.get("usage_by_stage"), dict) else {}
+    script = _read(folder / "radio" / "script.json")
+    radio_model = ""
+    if isinstance(script, dict) and isinstance(script.get("usage"), dict):
+        stages["radio_script"] = script["usage"]
+        radio_model = str(script.get("model") or "")
     return RunSummary(
         run_id,
+        flow,
         str(method.get("model") or "?"),
         digest.get("usage") if isinstance(digest.get("usage"), dict) else {},
         stages,
-        stories,
+        radio_model,
+        top,
+        [story(i, refs) for i, refs in items],
     )
 
 
@@ -68,6 +113,10 @@ def _read(path: Path) -> Any:
         return None
 
 
+def _dicts(value: Any) -> list[dict]:
+    return [v for v in value if isinstance(v, dict)] if isinstance(value, list) else []
+
+
 def matches(a: Story, b: Story) -> bool:
     return bool(a.urls & b.urls) or (bool(a.slug) and a.slug == b.slug)
 
@@ -75,32 +124,47 @@ def matches(a: Story, b: Story) -> bool:
 def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
     """The comparison as text lines."""
     a, b = load_run(data_dir, run_a), load_run(data_dir, run_b)
-    lines = [f"{'':<22}{_head(a):>28}{_head(b):>28}"]
-    lines.append(f"{'model':<22}{a.model:>28}{b.model:>28}")
+    lines = [_row("", _head(a), _head(b))]
+    lines.append(_row("model", a.model, b.model))
+    if a.radio_model or b.radio_model:
+        lines.append(_row("radio script model", a.radio_model or "-", b.radio_model or "-"))
     for stage in [s for s in STAGE_ORDER if s in a.stages or s in b.stages]:
-        for key, label in (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost")):
-            lines.append(f"{stage + ' ' + label:<22}{_num(a.stages, stage, key):>28}{_num(b.stages, stage, key):>28}")
-    for key, label in (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost")):
-        lines.append(f"{'total ' + label:<22}{_value(a.usage.get(key), key):>28}{_value(b.usage.get(key), key):>28}")
-    lines.append(f"{'for you stories':<22}{len(a.stories):>28}{len(b.stories):>28}")
-    in_both = [s for s in a.stories if any(matches(s, t) for t in b.stories)]
+        for key, label in USAGE_KEYS:
+            lines.append(_row(f"{stage} {label}", _num(a.stages, stage, key), _num(b.stages, stage, key)))
+    for key, label in USAGE_KEYS:
+        lines.append(_row(f"digest job {label}", _value(a.usage.get(key), key), _value(b.usage.get(key), key)))
+    if "radio_script" in a.stages or "radio_script" in b.stages:
+        ra, rb = a.with_radio(), b.with_radio()
+        for key, label in USAGE_KEYS:
+            lines.append(_row(f"with radio {label}", _value(ra.get(key), key), _value(rb.get(key), key)))
+    lines.append(_row("top stories", str(len(a.top)), str(len(b.top))))
+    lines.append(_row("section items", str(len(a.items)), str(len(b.items))))
+
+    in_both = [s for s in a.top if any(matches(s, t) for t in b.top)]
     lines.append("")
-    lines.append(
-        f"Stories in both runs: {len(in_both)} of {len(a.stories)} ({a.run_id}) and {len(b.stories)} ({b.run_id})"
-    )
+    lines.append(f"Top stories in both runs: {len(in_both)} of {len(a.top)} ({a.run_id}) and {len(b.top)} ({b.run_id})")
     for s in in_both:
         lines.append(f"  = {s.headline}")
-    for s in a.stories:
+    for s in a.top:
         if s not in in_both:
             lines.append(f"  only {a.run_id}: {s.headline}")
-    for t in b.stories:
-        if not any(matches(s, t) for s in a.stories):
+    for t in b.top:
+        if not any(matches(s, t) for s in a.top):
             lines.append(f"  only {b.run_id}: {t.headline}")
+    shared = sum(1 for s in a.items if any(s.urls & t.urls for t in b.items))
+    lines.append(
+        f"Section items in both runs (same link): {shared} of {len(a.items)} ({a.run_id}) and "
+        f"{len(b.items)} ({b.run_id})"
+    )
     return "\n".join(lines)
 
 
+def _row(label: str, a: str, b: str) -> str:
+    return f"{label:<22}{a:>28}{b:>28}"
+
+
 def _head(run: RunSummary) -> str:
-    return run.run_id
+    return f"{run.run_id} ({run.flow})"
 
 
 def _num(stages: dict[str, dict[str, Any]], stage: str, key: str) -> str:

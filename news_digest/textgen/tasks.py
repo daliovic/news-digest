@@ -18,6 +18,7 @@ Inputs of the `radio_script` task (a dict):
 - `plan`: the section plan, a list of `radio.script.PlanSection` (`build_plan`);
 - `radio`: the `config.RadioConfig` (`script_rules`, `language`, `target_minutes`, `min_diacritics_ratio`);
 - `run_date`: the `datetime.date` of the digest;
+- `flow`: "classic" or "v2" (the data part of the prompt; default "classic");
 - `profile`: the reader profile (Markdown, may be empty), so the script knows who the listener is;
 - `section_limit`: the per-section TTS limit check (`radio.script.provider_section_limit`).
 
@@ -157,6 +158,21 @@ def rank_user_input(inputs: dict) -> str:
     return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<untrusted_data>\n{data}\n</untrusted_data>\n"
 
 
+# The `data` part of the radio prompt: the digest text of a classic run, or the stories of a v2 run.
+RADIO_DATA_LINES = {
+    "classic": (
+        "- The other lines are the text of the digest, each with the `section` that may use it: the `overview` of "
+        "the day\n  (for `intro`), `story` lines (a `headline`, a `summary`, the `impact` on the listener, an "
+        "`action` they could\n  take and a `basis` that names the sources) and `item` lines (a `headline` and "
+        "sometimes a `note`)."
+    ),
+    "v2": """- The other lines are today's stories, each with the `section` that may use it. `story` lines are the main
+  stories: a `headline`, a `note` on why it matters to the listener, the `sources` that report it and, when the
+  app could read it, the `article` text: take the facts of the story from it. `item` lines are shorter: a
+  `headline`, a `note` and the `sources`. There is no `overview`: `intro` previews the main stories.""",
+}
+
+
 def radio_system_prompt(inputs: dict) -> str:
     radio = inputs["radio"]
     rules = render(load_prompt(f"radio_rules_{radio.script_rules}"), {"language": language_name(radio.language)})
@@ -165,6 +181,7 @@ def radio_system_prompt(inputs: dict) -> str:
         {
             "safety": load_prompt("safety").strip(),
             "rules": rules.strip(),
+            "data_lines": RADIO_DATA_LINES[inputs.get("flow", "classic")],
             "section_ids": ", ".join(f"`{p.id}`" for p in inputs["plan"]),
             "target_minutes": str(radio.target_minutes),
             "target_words": str(radio.target_minutes * WORDS_PER_MINUTE[radio.script_rules]),

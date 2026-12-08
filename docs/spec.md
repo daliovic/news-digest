@@ -578,7 +578,8 @@ Rules (checked by `validate.py`):
 - Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
 - `flow` and `usage_by_stage` (written by the app): the `[digest] flow` of the run (`classic` or `v2`) and the
   tokens and cost of each model stage (`shortlist` and `digest`, or `rank`). Older digests have none (they are
-  classic runs). `news-digest compare-runs <run A> <run B>` reads them.
+  classic runs). `news-digest compare-runs <run A> <run B>` reads them, and the `usage` and `model` that `radio/script.json` keeps
+of its `radio_script` call.
 
 #### A v2 run (`"flow": "v2"`)
 
@@ -939,7 +940,9 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    the radio. Scripts written before 2026-12-01 can still have an `act` section: "Try again" reuses them as they
    are, and their chapter is still called "Act now".
 2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + the reader profile
-   (in `<reader_profile>`, so the script knows who the listener is) + rules. Rules for `msa-tunisia` (from the
+   (in `<reader_profile>`, so the script knows who the listener is) + rules. For a v2 run the digest text is the
+   area stories (headline, note, source names) and, for its `top` stories, the article text read by the run
+   (at most 2,500 characters each); there is no overview and no `world` section. Rules for `msa-tunisia` (from the
    approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names (ماي، أفريل), numbers
    written as words, facts only from the digest, attribute claims to sources. `plain` rules: same without the
    Arabic-specific parts. Both share the main prompt (owner decision, 2026-12-01): a calm news broadcast style; a neutral
