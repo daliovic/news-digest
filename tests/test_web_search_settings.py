@@ -58,7 +58,7 @@ def test_saving_exa_with_a_typed_key_saves_it_for_exa_only(site, config_path):
     store = keystore.store_path(load_config_file(config_path).data_dir)
     assert [(k.name, k.server) for k in keystore.list_keys(store)] == [("search", "https://api.exa.ai:443")]
     html = client.get("/settings/providers").text
-    assert EXA_KEY not in html and "Up to <b>6</b> searches per run" in html
+    assert EXA_KEY not in html and "Up to <b>6</b> searches per run, at most <b>$0.042</b>" in html
 
 
 def test_anthropic_needs_a_model_and_a_new_key(site, config_path):
@@ -70,6 +70,8 @@ def test_anthropic_needs_a_model_and_a_new_key(site, config_path):
     assert r.status_code == 303, r.text
     # another server: the Exa key is never sent to Anthropic, it is removed
     assert search_table(config_path) == {"backend": "anthropic", "model": "claude-haiku-5-5"}
+    # no [search.prices]: the model tokens are not counted, so there is no upper limit to show
+    assert "searches per run, cost unknown" in client.get("/settings/providers").text
     store = keystore.store_path(load_config_file(config_path).data_dir)
     assert keystore.list_keys(store) == []
 
