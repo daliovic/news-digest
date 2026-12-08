@@ -886,8 +886,8 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    greeting (no morning or evening); an intro that previews the main stories without judging urgency (the only
    section that may use the other sections' lines); every story told completely (what happened, why it matters
    to the listener, the action in one sentence if any); the length follows `target_minutes`: the app shares the
-   words of the target between the lines (`length_budget`: about 25 words per item, the rest per top story, 60
-   to 220 words each) and the prompt gives these numbers, so the top stories are told in depth from their
+   words of the target between the lines (`length_budget`: about 25 words per item, down to 15 when the room
+   is short, the rest per top story, 60 to 220 words each) and the prompt gives these numbers and their sum, so the top stories are told in depth from their
    article text and items are not packed in lists; never padded (a digest with little news gives a shorter
    script; no code check on length) (owner decision, 2026-12-08); no numbers the listener does not need (exact
    versions, ids, counts), only prices, fees, rates, dates and deadlines; the original source named (not "discussed

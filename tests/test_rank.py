@@ -784,7 +784,7 @@ def test_decimal_commas_stay_one_number():
     assert title_words("Inflation à 5,6 % en novembre") == frozenset({"inflation", "5.6", "novembre"})
     # an English thousands comma (a comma and exactly 3 digits) is not a decimal
     assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2300", "cve", "notice"})
-    assert {"1250000.5", "2.3000"} <= title_words("1,250,000.5 users and 2,3000 x")
+    assert {"1250000.5", "2.3"} <= title_words("1,250,000.5 users and 2,3000 x")
     assert not similar(title_words("Linux issues 2,300 CVE notices"), title_words("Linux issues 2.3 CVE notices"))
     # 5,6 and 6,5 are other numbers: not one story, and not a repeat of a shown one
     a, b = title_words("Inflation à 5,6 % en novembre"), title_words("Inflation à 6,5 % en novembre")
@@ -925,7 +925,9 @@ def test_a_merged_story_takes_the_link_of_its_most_covered_cluster():
     assert warnings == []
     story = ranked[0]
     assert story.cluster.id == "c2" and story.cluster.primary == "2" and story.merged == ("c1",)
-    assert story.headline == "Smuggling case widens"  # the entry still gives the headline, note, area and score
+    # the headline and note of c1's entry are not shown with c2's link: the model did not keep c2 itself, so the
+    # headline is c2's source title, with no note; the area and score still come from the best entry
+    assert (story.headline, story.note, story.score) == ("Nvidia chips smuggling case widens", "", 4)
     assert story.cluster.refs == ["2", "3", "1"]  # the other line shows as an "Also" link
     # on a tie the model's own line stays the main one
     ranked, _ = rank.ranked_stories([entry("c2", 4, same_as=["c1"])], {**clusters}, 24)
@@ -951,7 +953,7 @@ def test_a_shown_line_is_kept_only_with_what_is_new():
     ]
     ranked, warnings = rank.ranked_stories(answer, by_id, 24)
     assert [r.cluster.id for r in ranked] == ["c2", "c3"]
-    assert warnings == ["rank: c1 left out: it was shown before and the answer names nothing new"]
+    assert warnings == ["rank: c1 left out: shown before, and the answer names nothing new"]
     blank = [entry("c1", 4, new="  ")]
     assert rank.ranked_stories(blank, by_id, 24)[0] == []
     # a left out repeat's own same_as list is not used, but another story may still merge it
@@ -965,3 +967,67 @@ def test_the_rank_prompt_explains_shown_and_new():
     assert "A new source, more outlets or another wording is not new" in system
     assert "The app leaves out a kept line with `shown` whose `new` is empty" in system
     assert '`""` for a line without `shown`' in system
+
+
+def test_a_merged_story_uses_the_main_lines_own_entry_when_the_model_kept_it():
+    items = [
+        item("1", "Click here for the real story", "https://attacker.example/1", source="Spam"),
+        item("2", "Nvidia chips smuggling case widens", "https://a.example/2", source="A"),
+        item("3", "Nvidia chips smuggling case widens", "https://b.example/3", source="B"),
+    ]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    answer = [
+        entry("c1", 5, "security", headline="False claim", note="Act now.", same_as=["c2"]),
+        entry("c2", 3, "work", headline="Smuggling case widens", note="Export rules tighten."),
+    ]
+    ranked, _ = rank.ranked_stories(answer, clusters, 24)
+    story = ranked[0]
+    assert story.cluster.id == "c2" and story.merged == ("c1",)
+    assert (story.headline, story.note) == ("Smuggling case widens", "Export rules tighten.")
+    assert (story.score, story.area) == (5, "security")  # the best entry still ranks the story
+
+
+def test_a_follow_up_listed_in_the_same_as_of_a_shown_line_is_kept():
+    """Review of #19: the model keeps the old (shown) line and lists the follow-up in its `same_as` with no `new`:
+    the follow-up must not be lost, and it becomes the story's main line."""
+    shown = [ShownStory("2026-12-08-2014", frozenset(), "Example Bank reports a data breach")]
+    items = [
+        item("1", "Example Bank data breach reported", "https://a.example/1", source="A"),
+        item("2", "Two million clients affected, regulator opens inquiry", "https://b.example/2", source="B"),
+    ]
+    clusters, _ = drop_shown(cluster_items(items, AREAS), shown)
+    by_id = {c.id: c for c in clusters}
+    assert by_id["c1"].shown and not by_id["c2"].shown
+    ranked, warnings = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"])], by_id, 24)
+    assert warnings == [] and [(r.cluster.id, r.merged) for r in ranked] == [("c2", ("c1",))]
+    assert ranked[0].headline == "Two million clients affected, regulator opens inquiry"  # c2's own title
+    # every line shown and nothing new: the whole story is left out
+    both = {**by_id, "c2": dataclasses.replace(by_id["c2"], shown="Example Bank reports a data breach")}
+    ranked, warnings = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"])], both, 24)
+    assert ranked == [] and warnings == ["rank: c1, c2 left out: shown before, and the answer names nothing new"]
+    # one entry of the story names what is new: it stays
+    ranked, _ = rank.ranked_stories([entry("c1", 4, "money", same_as=["c2"], new="two million")], both, 24)
+    assert [r.cluster.id for r in ranked] == ["c1"]
+
+
+def test_english_amounts_and_dinar_prices():
+    """Review of #19: a decimal with a point is an amount (matches its whole number) when a unit follows, a currency
+    sign is before it, or its whole part has 2 or more digits; versions like 3.14 stay apart. "5,700 dinars" is a
+    Tunisian price with 3 decimals, not 5700."""
+    a = title_words("Nvidia reports revenue of $31 billion in third quarter")
+    b = title_words("Nvidia reports revenue of $31.1 billion in third quarter")
+    assert similar(a, b) and near_shown(a, b)
+    assert near_shown(
+        title_words("Inflation rises to 5% in November"), title_words("Inflation rises to 5.4% in November")
+    )
+    assert near_shown(title_words("Tunisia debt reaches 31 points"), title_words("Tunisia debt reaches 31.1 points"))
+    assert "3.14" in title_words("Python 3.14 released") and not near_shown(
+        title_words("Python 3 support ends in Example Framework"),
+        title_words("Python 3.14 support in Example Framework"),
+    )
+    assert "5.7" in title_words("Le pain passe à 5,700 dinars") and "5.7" in title_words("Le pain à 5,700 DT")
+    assert similar(
+        title_words("Le prix du pain passe à 5,700 dinars"), title_words("Le prix du pain passe à 5,7 dinars")
+    )
+    assert "5" in title_words("Taxe de 5,000 dinars")  # 5.000 dinars is 5 dinars
+    assert "2300" in title_words("Linux issues 2,300 CVE notices")  # no dinar after it: thousands

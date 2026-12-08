@@ -8,11 +8,13 @@ most RADIO_ARTICLE_CHARS, only when the article was read), and an `item` for the
 
 Length (`length_budget`): the script should last about `target_minutes`. The words of the target (minus
 FRAME_WORDS for the intro, the transitions and the closing) are shared out in code: each `item` gets ITEM_WORDS
-(one or two sentences) and each `story` the rest, from STORY_MIN_WORDS up to STORY_MAX_WORDS (its article text,
-capped at RADIO_ARTICLE_CHARS, gives the facts for that depth). Without `story` lines the items share the words,
-up to ITEM_MAX_WORDS each. The prompt gets these numbers, so the model knows how much to say about each story
-(the live test of 2026-12-08 gave 4 of 7 minutes, with the small stories packed in lists). A digest with little
-news gives a shorter script: the caps stop the model from padding.
+(one or two sentences) and each `story` the rest, up to STORY_MAX_WORDS (its article text, capped at
+RADIO_ARTICLE_CHARS, gives the facts for that depth). When the rest is under STORY_MIN_WORDS per story, the
+items get fewer words first (down to ITEM_MIN_WORDS), then the stories get STORY_MIN_WORDS. Without `story`
+lines the items share the words, up to ITEM_MAX_WORDS each. The budget's `words` is the real sum of these parts:
+a digest with little news gives a shorter script (the caps stop the model from padding), and one with many lines
+a longer one. The prompt gets these numbers and that sum (and its minutes), so it never asks for two different
+totals (the live test of 2026-12-08 gave 4 of 7 minutes, with the small stories packed in lists).
 
 When the plan has more than `max_sections` sections, the two neighbouring area sections
 with the smallest digest text together are merged, again and again, until the count fits. A merged section
@@ -68,6 +70,7 @@ ARTICLE_PLAN_CHARS = 300
 # The length budget (module docstring), in spoken words.
 FRAME_WORDS = 80  # intro preview, transitions and closing
 ITEM_WORDS = 25  # one or two sentences
+ITEM_MIN_WORDS = 15  # one short sentence, when the stories need the room
 ITEM_MAX_WORDS = 50  # an item when the plan has no story lines
 STORY_MIN_WORDS = 60
 STORY_MAX_WORDS = 220  # about what a 2,500 character article can tell without repeating itself
@@ -127,7 +130,7 @@ def build_plan(
 class LengthBudget:
     story_words: int  # words for each `story` line
     item_words: int  # words for each `item` line
-    words: int  # the whole script: at most the target, less when the plan has little news
+    words: int  # the whole script: the sum of the parts (FRAME_WORDS, the stories and the items)
 
 
 def length_budget(plan: Sequence[PlanSection], target_words: int) -> LengthBudget:
@@ -136,14 +139,19 @@ def length_budget(plan: Sequence[PlanSection], target_words: int) -> LengthBudge
     stories = sum(1 for e in entries if e.get("type") == "story")
     items = len(entries) - stories
     room = max(target_words - FRAME_WORDS, 0)
+    item_words = ITEM_WORDS
     if stories:
-        item_words = ITEM_WORDS
-        story_words = min(max((room - items * item_words) // stories, STORY_MIN_WORDS), STORY_MAX_WORDS)
+        story_words = (room - items * item_words) // stories
+        if story_words < STORY_MIN_WORDS and items:  # short of room: the items give words first
+            item_words = max((room - stories * STORY_MIN_WORDS) // items, ITEM_MIN_WORDS)
+            story_words = (room - items * item_words) // stories
+        story_words = min(max(story_words, STORY_MIN_WORDS), STORY_MAX_WORDS)
     else:
-        item_words = min(max(room // items, ITEM_WORDS), ITEM_MAX_WORDS) if items else ITEM_WORDS
         story_words = STORY_MIN_WORDS
+        if items:
+            item_words = min(max(room // items, ITEM_WORDS), ITEM_MAX_WORDS)
     words = FRAME_WORDS + stories * story_words + items * item_words
-    return LengthBudget(story_words, item_words, min(words, max(target_words, FRAME_WORDS)))
+    return LengthBudget(story_words, item_words, words)
 
 
 def expected_script_chars(plan: Sequence[PlanSection]) -> float:

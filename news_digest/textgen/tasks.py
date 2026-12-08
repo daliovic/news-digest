@@ -110,8 +110,9 @@ def radio_system_prompt(inputs: dict) -> str:
             "safety": load_prompt("safety").strip(),
             "rules": rules.strip(),
             "section_ids": ", ".join(f"`{p.id}`" for p in inputs["plan"]),
-            "target_minutes": str(radio.target_minutes),
-            "target_words": str(target_words),
+            # the length the budget asks for (the sum of its parts), so the prompt never gives two totals
+            "minutes": str(max(1, round(budget.words / WORDS_PER_MINUTE[radio.script_rules]))),
+            "words": str(budget.words),
             "story_words": str(budget.story_words),
             "item_words": str(budget.item_words),
         },

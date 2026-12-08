@@ -8,8 +8,6 @@ computes.
   merged (`same_as`, see below), best first: score, then number of sources, then the newest time, then the
   cluster order. Over `keep_max` stories, the best `keep_max` are kept (a warning, not a retry: the answer is
   valid, only longer than asked).
-- Repeats of shown stories: a kept entry whose cluster line has `shown` (an earlier digest had a close story) and
-  whose `new` is empty (the model named nothing new) is left out, with a warning. Its `same_as` list is not used.
 - Merging: every kept id and the ids of its `same_as` list are one story, and lists that share an id join (a
   `same_as` id that the model also kept on its own, or put in two lists, is not an error). `same_as` is
   untrusted (a title can ask the model to merge other stories, and a weak model can merge two events), so the
@@ -17,11 +15,21 @@ computes.
   languages ("Windows 11 updates" and "Patch Tuesday"; a French and an Arabic title):
   - `same_as_links` ignores, with a warning, unknown ids (no retry for them) and ids past the first MAX_SAME_AS
     of a list; a story never joins more than MAX_MERGED clusters;
-  - the story's link, title, primary item and area hint come from the merged cluster with the most sources (on a
-    tie, the entry's own cluster), not from the line the model kept: one item cannot take over the link of a
-    story that more outlets carry. The other clusters show as "Also" links, so a wrong merge is visible.
-  The story takes the headline, note, area and score of its best entry (highest score, then the first in the
-  answer); the refs, titles, sources and URLs of the other clusters are added (`cluster.merge_clusters`).
+  - the story's main cluster (its link, title, primary item and area hint) is the merged cluster with the most
+    sources (on a tie, the best entry's own cluster), not the line the model kept: one item cannot take over the
+    link of a story that more outlets carry. The other clusters show as "Also" links, so a wrong merge is
+    visible;
+  - the headline and the note must belong to that main cluster, so a headline written for one line is never
+    shown with the link and source of another (a one-source line with an injected title, or a weak model that
+    joins two events). They come from the best entry when its own cluster is the main one, else from the main
+    cluster's own entry when the model kept it too, else the headline is the main cluster's source title, with
+    no note.
+  The story takes the area and score of its best entry (highest score, then the first in the answer); the refs,
+  titles, sources and URLs of the other clusters are added (`cluster.merge_clusters`).
+- Repeats of shown stories (`shown_repeat`): a story is left out, with a warning, when every cluster of it has
+  `shown` (an earlier digest had a close story) and no entry of it names something `new`. A story with a cluster
+  that was not shown stays (a follow-up the model listed in the `same_as` of the old line), and when no entry
+  names something new, that cluster is its main one.
 - `build_sections`: one section per configured area with stories, in config order, each with the best `per_area`
   stories of its area. An item has the cluster id, the ref of its title (`ref`), all its refs (`refs`), the
   `headline` the rank step wrote (in the configured language), the source `title` (the page shows it as the
@@ -80,11 +88,9 @@ def ranked_stories(
     answer: Sequence[Mapping], clusters: Mapping[str, Cluster], keep_max: int
 ) -> tuple[list[Ranked], list[str]]:
     """(stories best first, warnings). The answer passed `check_rank`, so every kept id is known and not repeated.
-    Repeats of shown stories are left out and the `same_as` ids are checked here (`shown_repeats`,
-    `same_as_links`): the ones that cannot be used are ignored, with a warning, never a retry."""
-    answer, warnings = shown_repeats(answer, clusters)
-    links, link_warnings = same_as_links(answer, clusters)
-    warnings += link_warnings
+    The `same_as` ids are checked here (`same_as_links`): the ones that cannot be used are ignored, with a warning,
+    never a retry. Repeats of shown stories are left out (`shown_repeat`)."""
+    links, warnings = same_as_links(answer, clusters)
     parent: dict[str, str] = {}
 
     def find(cid: str) -> str:
@@ -112,13 +118,28 @@ def ranked_stories(
         group = members.setdefault(find(cid), [])
         if cid not in group:
             group.append(cid)
+    entries = {str(e["id"]): e for e in answer}
     out = []
     for root, (_, e) in sorted(best.items(), key=lambda kv: kv[1][0]):
+        group = members[root]
+        group_entries = [entries[c] for c in group if c in entries]
+        if shown_repeat(group, group_entries, clusters):
+            ids = ", ".join(sorted(group, key=_num))
+            warnings.append(f"rank: {ids} left out: shown before, and the answer names nothing new")
+            continue
+        named_new = any(_new(x) for x in group_entries)
         entry_id = str(e["id"])
-        main = max(members[root], key=lambda c: (len(clusters[c].sources), c == entry_id, -_num(c)))
-        others = sorted((c for c in members[root] if c != main), key=_num)
+        main = max(
+            group,
+            key=lambda c: (named_new or not clusters[c].shown, len(clusters[c].sources), c == entry_id, -_num(c)),
+        )
+        others = sorted((c for c in group if c != main), key=_num)
         cluster = merge_clusters(clusters[main], [clusters[c] for c in others]) if others else clusters[main]
-        headline, note = str(e["headline"]).strip(), str(e["note"]).strip()
+        own = e if main == entry_id else entries.get(main)
+        if own is not None:
+            headline, note = str(own["headline"]).strip(), str(own["note"]).strip()
+        else:
+            headline, note = clusters[main].title.strip(), ""
         out.append(Ranked(cluster, int(e["score"]), str(e["area"]), note, headline, tuple(others)))
     out.sort(key=_order)
     if len(out) > keep_max:
@@ -129,18 +150,14 @@ def ranked_stories(
     return out, warnings
 
 
-def shown_repeats(answer: Sequence[Mapping], clusters: Mapping[str, Cluster]) -> tuple[list[Mapping], list[str]]:
-    """The answer without the entries that repeat a shown story: the entry's cluster line had `shown` and the
-    model wrote nothing in `new` (what the story adds to the earlier headline). A warning names each one."""
-    kept: list[Mapping] = []
-    warnings: list[str] = []
-    for e in answer:
-        cluster = clusters[str(e["id"])]
-        if cluster.shown and not str(e.get("new") or "").strip():
-            warnings.append(f"rank: {cluster.id} left out: it was shown before and the answer names nothing new")
-        else:
-            kept.append(e)
-    return kept, warnings
+def shown_repeat(group: Sequence[str], entries: Sequence[Mapping], clusters: Mapping[str, Cluster]) -> bool:
+    """A merged story repeats a shown one: every cluster of it had `shown` and none of its entries wrote what is
+    new (`new`, what the story adds to the earlier headline)."""
+    return all(clusters[c].shown for c in group) and not any(_new(e) for e in entries)
+
+
+def _new(entry: Mapping) -> bool:
+    return bool(str(entry.get("new") or "").strip())
 
 
 def same_as_links(

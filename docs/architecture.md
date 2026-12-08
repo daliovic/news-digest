@@ -234,14 +234,15 @@ The app does all data work in code. The model only judges and writes JSON, with 
    (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
    stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
    point ("5,6" and "5.6" both give "5.6"), an English thousands comma read as such ("2,300" is 2300: a comma
-   followed by exactly 3 digits), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on
+   followed by exactly 3 digits; but "5,700 dinars" is 5.7, as Tunisian prices have 3 decimals), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on
    words of 4 letters or more ("claims" and "claim"), at least 3 shared words; a title of at most 4 such words
    must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two stories), one of 5 or
    6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers key interest rate to
    7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5;
    titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never match (a whole number matches an amount
-   with a decimal comma and the same whole part, "31" and "31,1 milliards", but not a number with a point, which
-   is often a version: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
+   with the same whole part, "31" and "31,1 milliards", "$31 billion" and "$31.1 billion"; a decimal with a point
+   is an amount when a unit follows, a currency sign is before it or its whole part has 2 or more digits, else it
+   is often a version and never matches a whole number: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
    to an item of the cluster and to its first item, so titles do not chain. This first pass is strict on
    purpose: outlets word one story very differently (the live test of 2026-12-08 found the Nvidia export story
    in 5 clusters), so the rank step merges the repeats it sees (step 4).
@@ -273,9 +274,11 @@ The app does all data work in code. The model only judges and writes JSON, with 
    characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
    headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
    the simplest shape for small models. `new` is what a line marked `shown` adds to the earlier headline (`""`
-   otherwise): a kept line with `shown` and an empty `new` is left out in code with a warning
-   (`rank.shown_repeats`; the 2026-12-08 test kept "Android 18 Beta 1" although it was marked), so a repeat
-   needs an explicit reason to come back. Rules (`validate.check_rank`): known kept ids, no kept id twice, a
+   otherwise): after the merges, a story whose clusters all have `shown` and whose entries name nothing `new`
+   is left out in code with a warning (`rank.shown_repeat`; the 2026-12-08 test kept "Android 18 Beta 1"
+   although it was marked), so a repeat needs an explicit reason to come back. A story with a cluster that was
+   not shown stays (a follow-up the model listed in the `same_as` of the old line), with that cluster as its
+   main one. Rules (`validate.check_rank`): known kept ids, no kept id twice, a
    configured area, a headline and a note with the text rules (no URL, no em dash; note cap 200 characters, the
    prompt asks for 160). On failure, one retry with the error list; then the run fails with a clear message, and
    the raw model output is kept in the run folder. The input is small, so the retry is cheap.
@@ -287,9 +290,12 @@ The app does all data work in code. The model only judges and writes JSON, with 
    story joins at most 5 clusters, and the merged story takes its link, title, primary item and area hint from
    its cluster with the most sources (on a tie, the entry's own), so a one-source line cannot take over the
    link of a story that more outlets carry; the other clusters show as "Also" links, so a wrong merge is visible
-   on the page. A `same_as` id that is also kept, or in two lists, is merged (`rank.ranked_stories`): lists
-   that share an id join, the story takes the headline, note, area and score of its best entry (highest score,
-   then the first), and the refs, titles, sources and URLs of the other clusters are added
+   on the page. The headline and the note always belong to that main cluster, so a headline written for one
+   line is never shown with the link and source name of another: they come from the best entry when its own
+   cluster is the main one, else from the main cluster's own entry when the model kept it, else the headline is
+   the main cluster's source title, with no note. A `same_as` id that is also kept, or in two lists, is merged
+   (`rank.ranked_stories`): lists that share an id join, the story takes the area and score of its best entry
+   (highest score, then the first), and the refs, titles, sources and URLs of the other clusters are added
    (`cluster.merge_clusters`). More stories than `per_area` times the number of areas is not an error: the best
    are kept with a warning. When the cluster lines do not fit the step's `max_input_tokens` (minus the prompt,
    profile, feedback and the retry reserve, `collect.input_budget`), the stories with the fewest sources (then
@@ -351,7 +357,8 @@ third of the old cost. The old flow and its `shortlist` and `digest` tasks were 
    (headline, note, source names from the digest item, and the article text, capped at 2,500 characters, when
    it was read) and an `item` line for the others. The length follows `target_minutes`: `radio.script.
    length_budget` shares the words of the target between the lines (about 25 words per item, the rest per
-   story, 60 to 220 words each) and the prompt gets these numbers, so the script tells the top stories in
+   story, 60 to 220 words each; when the room is short the items go down to 15 words first) and the prompt
+   gets these numbers and their real sum as the length (so it never gives two totals), so the script tells the top stories in
    depth from their article text instead of packing items in lists (the 2026-12-08 test gave 4 of 7 minutes).
    A digest with little news gives a shorter script (the caps stop padding). The estimate before the script
    exists takes the larger of this length and the guess from the plan text. `radio/script.json` keeps the

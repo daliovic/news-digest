@@ -66,7 +66,7 @@ app."
   digit.
 - **Spoken text**: write for the ear: short sentences, no lists, no headings, no symbols, no abbreviations
   that cannot be read aloud. Never write a web address, a ref or an id from the data.
-- **Length**: the episode should last about {{target_minutes}} minutes when read aloud (about {{target_words}}
+- **Length**: the episode should last about {{minutes}} minutes when read aloud (about {{words}}
   words). Reach it with the words per story and per item above, taking the depth from the `article` text of the
   stories. When a story has no more facts to tell, do not pad it and do not repeat: move on.
 - Every line has `"speaker": "A"`. Each line has one or a few sentences.

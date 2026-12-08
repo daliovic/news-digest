@@ -8,7 +8,7 @@ No model and no embeddings: two items are the same story when
 2. their titles are close (`similar`): after `title_words` (lowercase words, punctuation and a small list of
    English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1", "5,6" (made
    "5.6", so a French decimal comma never gives two one digit words), "2,300" (an English thousands comma: made
-   "2300") or "CVE-2026-1234" is one word, and a one
+   "2300", but "5,700 dinars" is 5.7: Tunisian prices have 3 decimals) or "CVE-2026-1234" is one word, and a one
    digit number such as the "3" of "Nano Banana 3" is kept; a word of at least PLURAL_MIN letters that ends in a
    Latin "s" (not "ss") loses it, so "claims" and "claim" or "réserves" and "réserve" match), they share at
    least MIN_SHARED words, and
@@ -19,9 +19,9 @@ No model and no embeddings: two items are the same story when
      decision, such as "raises" and "keeps" the rate, are one event too);
    - else at least OVERLAP of the shorter title is in the longer one, or the Jaccard index is at least JACCARD.
    When both titles have numbers and none match ("version 9.1" and "version 9.2", "5,6 %" and "6,5 %"), they are
-   different stories. A whole number matches an amount written with a decimal comma with the same whole part
-   ("31 milliards" and "31,1 milliards"), but not a number with a point, which is often a version ("Python 3"
-   and "Python 3.14" are two stories).
+   different stories. A whole number matches an amount with the same whole part ("31 milliards" and "31,1
+   milliards", "$31 billion" and "$31.1 billion"), but not a decimal that is not an amount, which is often a
+   version ("Python 3" and "Python 3.14" are two stories; `_number` says which decimals are amounts).
 
 An item joins a cluster by URL, or by title when its title is close both to an item of the cluster and to the
 cluster's first item, so a chain of titles that each look like the next one does not become one story.
@@ -75,6 +75,16 @@ THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?")
 WORD = re.compile(THOUSANDS.pattern + r"|\d+(?:[.,]\d+)+|\w+(?:[.\-]\w+)*", re.UNICODE)
 DECIMAL = re.compile(r"\d+(?:[.,]\d+)+")
 AMOUNT = re.compile(r"\d+,\d+")  # one decimal comma: a French amount ("31,1 milliards", "5,6 %")
+POINT_DECIMAL = re.compile(r"(\d+)\.\d+")  # one point: an amount or a version ("31.1 billion", "Python 3.14")
+DINAR_PRICE = re.compile(r"\d{1,3},\d{3}")  # "5,700 dinars": Tunisian prices have 3 decimals, not thousands
+NEXT_WORD = re.compile(r"\s*(%|\w+)")
+# The word after a number that makes it an amount. Dinar prices are written with 3 decimals after a comma.
+DINAR_UNITS = frozenset({"dinar", "dinars", "dt", "tnd", "millime", "millimes", "دينار", "دنانير", "مليم"})
+AMOUNT_UNITS = DINAR_UNITS | frozenset(
+    {"%", "percent", "pct", "billion", "billions", "bn", "million", "millions", "mn", "trillion", "milliard"}
+    | {"milliards", "mrd", "thousand", "mille", "dollar", "dollars", "usd", "euro", "euros", "eur"}
+)
+CURRENCY_SIGNS = "$€£"
 DROP_MIN_WORDS = 5  # a title repeat drops a story only when the title has at least this many words (else: mark)
 NOT_NAME = re.compile(r"[^a-z0-9]+")
 # Words that say nothing about the story: English, French and Arabic (the languages of the example sources), and
@@ -122,30 +132,52 @@ class Cluster:
 
 
 class Amount(str):
-    """A decimal written with a comma ("31,1" becomes "31.1"): an amount, which matches its whole part ("31
-    milliards" and "31,1 milliards", see `_same_number`). It is equal to the same text, so "5,6" and "5.6" are still
-    one shared word. A number with a point ("3.14") is not an amount: it is often a version, and "Python 3" and
-    "Python 3.14" are different stories."""
+    """A decimal that is an amount, which matches its whole part ("31 milliards" and "31,1 milliards", "$31 billion"
+    and "$31.1 billion", see `_same_number`). It is equal to the same text, so "5,6" and "5.6" are still one shared
+    word. A decimal that is not an amount ("Python 3.14": one digit before the point and no unit) is often a
+    version, and never matches a whole number ("Python 3" and "Python 3.14" are different stories)."""
 
 
 def title_words(title: str) -> frozenset[str]:
     """The words of a title that can tell two stories apart: lowercase (NFKC), no stop words, no one letter word
     (a one digit number stays), a final "s" off a long Latin word, numbers as one word (`_number`)."""
     text = unicodedata.normalize("NFKC", title).casefold()
-    return frozenset(
-        _number(w) if DECIMAL.fullmatch(w) else _singular(w)
-        for w in WORD.findall(text)
-        if (len(w) > 1 or w.isdigit()) and w not in STOP_WORDS
-    )
+    words = set()
+    for m in WORD.finditer(text):
+        w = m[0]
+        if (len(w) == 1 and not w.isdigit()) or w in STOP_WORDS:
+            continue
+        if DECIMAL.fullmatch(w):
+            unit = NEXT_WORD.match(text, m.end())
+            sign = m.start() > 0 and text[m.start() - 1] in CURRENCY_SIGNS
+            words.add(_number(w, unit[1] if unit else "", sign))
+        else:
+            words.add(_singular(w))
+    return frozenset(words)
 
 
-def _number(word: str) -> str:
-    """ "2,300" is 2300 (thousands commas), "31,1" is the amount 31.1, "9.1" and "3.14.1" stay as they are."""
+def _number(word: str, unit: str = "", sign: bool = False) -> str:
+    """A number as one word. "2,300" is 2300 (thousands commas), but "5,700 dinars" is the amount 5.7 (Tunisian
+    prices have 3 decimals). "31,1" is the amount 31.1. A decimal with a point is an amount when a unit follows
+    ("31.1 billion", "5.6%"), a currency sign is before it ("$1.5"), or its whole part has 2 or more digits
+    ("31.1"); else it stays as it is ("9.1", "3.14", "3.14.1": versions)."""
+    if DINAR_PRICE.fullmatch(word) and unit in DINAR_UNITS:
+        return _amount(word.replace(",", "."))
     if THOUSANDS.fullmatch(word):
         return word.replace(",", "")
     if AMOUNT.fullmatch(word):
-        return Amount(word.replace(",", "."))
+        return _amount(word.replace(",", "."))
+    point = POINT_DECIMAL.fullmatch(word)
+    if point and (unit in AMOUNT_UNITS or sign or len(point[1]) >= 2):
+        return _amount(word)
     return word.replace(",", ".")
+
+
+def _amount(number: str) -> str:
+    """An `Amount` without trailing zeros ("5.700" is 5.7); a whole number when nothing is left ("5.000" is 5)."""
+    whole, fraction = number.split(".")
+    fraction = fraction.rstrip("0")
+    return Amount(f"{whole}.{fraction}") if fraction else whole
 
 
 def _singular(word: str) -> str:

@@ -50,13 +50,15 @@ All notable changes to this project are listed here. The format follows
 - The rank step merges repeats: each kept story has a `same_as` list of the other cluster lines of the same
   story, and the app joins their links and sources. The list is untrusted: unknown ids (no retry) and ids past
   the first 4 are ignored with a warning, a story joins at most 5 lines, and the merged story takes its link
-  from its line with the most sources, so one item cannot take over the link of a story more outlets carry. No
+  from its line with the most sources, so one item cannot take over the link of a story more outlets carry. The
+  headline and note always belong to that line (its own entry, or its source title with no note when the model
+  did not keep it), so a headline is never shown with another line's link. No
   shared title word is needed, so a repeat in another language or other words ("Windows 11 updates" and
   "Patch Tuesday") is merged and not shown again in the next run. The run log names the merges. The code clustering stays the first pass, a bit looser: a one
   digit number counts as a word ("Nano Banana 3"), a decimal is one number ("5,6" is "5.6") and a final "s" is
-  folded ("claims", "claim"). An English thousands comma is not a decimal ("2,300" is 2300), and a number with
-  a point never matches a whole number ("Python 3" and "Python 3.14" are two stories; "31" still matches the
-  French amount "31,1 milliards").
+  folded ("claims", "claim"). An English thousands comma is not a decimal ("2,300" is 2300, but "5,700 dinars"
+  is 5.7), and a decimal that looks like a version never matches a whole number ("Python 3" and "Python 3.14" are
+  two stories), while amounts still do ("31" and "31,1 milliards", "$31 billion" and "$31.1 billion").
 - `per_area` is a maximum, not a target: the rank prompt keeps a story only when its title gives a reason it
   matters to the reader, a quiet area has fewer stories, and an area is never left empty when a clearly
   relevant story exists. The headline and the note may state only what the title and the line say. The prompt
@@ -66,14 +68,16 @@ All notable changes to this project are listed here. The format follows
   near a shown one (in its source titles, not only in the headline the digest showed), is marked `shown`, so a
   repeat in another language or from another link no longer comes back unless the rank step says it adds
   something. The rank answer has a `new` field: for a line marked `shown`, what its title adds to the earlier
-  headline. A kept `shown` line with an empty `new` is left out in code, with a warning. The prompt tells the
+  headline. A story whose lines were all shown and whose entries name nothing new is left out in code, with
+  a warning; a follow-up the model merged into the old line stays. The prompt tells the
   model to ignore a `shown` mark that is about a different event, and says what is not new (a new source, more
   outlets, another wording).
 - The area hint of a story comes from the section of its title item only (a Reuters item from a Google News feed
   in the money section made politics stories "money"). The sources count counts each outlet once (spelling
   variants, and Google News feed names from `also_in`, no longer count).
 - Radio length follows `target_minutes`: the app shares the words of the target between the stories (about
-  25 words per item, 60 to 220 per top story, told from its article text) and the prompt gets these numbers,
+  25 words per item, fewer when the room is short, 60 to 220 per top story, told from its article text) and the
+  prompt gets these numbers and their sum,
   so items are no longer packed in lists. A digest with little news still gives a shorter script. The estimate
   before the script exists uses this length when it is larger than the guess from the digest text.
 - The example config uses `google/gemini-3.8-flash` for the rank step (reasoning minimal) instead of flash-lite.

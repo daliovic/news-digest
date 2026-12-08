@@ -332,9 +332,9 @@ def test_system_prompt_msa_tunisia():
     assert "`intro`, `money`, `security`, `work`, `life`, `outro`" in text
     assert "Modern Standard Arabic" in text and "full diacritics" in text
     assert "مَاي" in text and "أَفْرِيل" in text  # Tunisian month names
-    assert "about 7 minutes when read aloud" in text
-    assert f"about {7 * script.WORDS_PER_MINUTE['msa-tunisia']} words)" in text
     budget = script.length_budget(plan, 7 * script.WORDS_PER_MINUTE["msa-tunisia"])
+    minutes = round(budget.words / script.WORDS_PER_MINUTE["msa-tunisia"])
+    assert f"about {minutes} minutes when read aloud (about {budget.words} words)" in text
     assert f"A `story` gets about {budget.story_words} words" in text
     assert f"about {budget.item_words} words. Never pack several items into one sentence" in text
     assert "Never write a digit" in text and "name the original source" in text
@@ -364,7 +364,8 @@ def test_system_prompt_plain_has_no_arabic_rules():
     text = " ".join(RADIO_SCRIPT.system(inputs(plan, replace(PLAIN, language="fr", target_minutes=5))).split())
     assert "simple French" in text
     assert "Arabic" not in text and "diacritic" not in text
-    assert "about 5 minutes when read aloud" in text and "about 750 words" in text
+    # the prompt gives the length of the budget: a plan with no story is only the frame (intro and closing)
+    assert f"about 1 minutes when read aloud (about {script.FRAME_WORDS} words)" in text
 
 
 @pytest.mark.parametrize("name", ["radio_script", "radio_rules_msa-tunisia", "radio_rules_plain"])
@@ -485,18 +486,29 @@ def test_length_budget_shares_the_target_between_stories_and_items():
             PlanSection("outro", "outro", ("closing",)),
         ]
 
-    # the round 2 live test: 8 stories and 13 items for 7 Arabic minutes (770 words)
+    def total(b, stories, items):
+        return script.FRAME_WORDS + stories * b.story_words + items * b.item_words
+
+    # `words` is always the real sum of the parts, so the prompt never gives two totals
+    for stories, items in [(8, 13), (8, 20), (4, 2), (1, 0), (0, 30), (0, 3), (0, 0), (10, 0)]:
+        b = script.length_budget(plan(stories, items), 770)
+        assert b.words == total(b, stories, items), (stories, items)
+    # the round 2 live test: 8 stories and 13 items for 7 Arabic minutes (770 words): the items give words first,
+    # so the stories keep their floor and the sum stays near the target
     b = script.length_budget(plan(8, 13), 770)
-    assert (b.item_words, b.story_words) == (script.ITEM_WORDS, script.STORY_MIN_WORDS) and b.words == 770
+    assert b.story_words == script.STORY_MIN_WORDS and b.item_words == (690 - 8 * script.STORY_MIN_WORDS) // 13
+    assert 760 <= b.words <= 770
+    # too many lines: items at their floor, stories at theirs, and the sum is over the target (no line dropped)
+    b = script.length_budget(plan(8, 20), 770)
+    assert (b.item_words, b.story_words) == (script.ITEM_MIN_WORDS, script.STORY_MIN_WORDS) and b.words > 770
     # fewer items leave more words for each story, up to the cap
     b = script.length_budget(plan(4, 2), 770)
-    assert b.story_words == (770 - script.FRAME_WORDS - 2 * script.ITEM_WORDS) // 4 and b.words == 770
+    assert b.item_words == script.ITEM_WORDS
+    assert b.story_words == (770 - script.FRAME_WORDS - 2 * script.ITEM_WORDS) // 4
     b = script.length_budget(plan(1, 0), 770)
     assert b.story_words == script.STORY_MAX_WORDS  # a thin digest gives a shorter script, never padding
     assert b.words == script.FRAME_WORDS + script.STORY_MAX_WORDS
     # items only: they share the words, up to their own cap
-    b = script.length_budget(plan(0, 30), 770)
-    assert b.item_words == script.ITEM_WORDS
-    b = script.length_budget(plan(0, 3), 770)
-    assert b.item_words == script.ITEM_MAX_WORDS and b.words == script.FRAME_WORDS + 3 * script.ITEM_MAX_WORDS
+    assert script.length_budget(plan(0, 30), 770).item_words == script.ITEM_WORDS
+    assert script.length_budget(plan(0, 3), 770).item_words == script.ITEM_MAX_WORDS
     assert script.length_budget(plan(0, 0), 770).words == script.FRAME_WORDS
