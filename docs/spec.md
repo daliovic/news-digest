@@ -113,8 +113,6 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 window = "24h"
 for_you_max = 8
 history_runs = 5
-pipeline = "single"                  # or "two_stage": a short cached note per article, then the digest from the
-                                     # notes (architecture 3.4, "Two-stage digest"); default "single"
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },
@@ -257,7 +255,7 @@ never changes it:
 |---|---|
 | `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `reasoning`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
-| `[text.tasks.<task>]` (`shortlist`, `understand`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
+| `[text.tasks.<task>]` (`shortlist`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
 | `[digest]` | `pipeline` (the select "Digest steps" of the Writing card) |
 | `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_name`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
@@ -271,7 +269,7 @@ The tab has one card per AI job, and each card is its own form with its own Save
 
 | Card (`<job>`) | Tables |
 |---|---|
-| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[digest] pipeline` |
+| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]` |
 | Voice (`tts`) | `[tts]`, `[tts.prices]`, `[tts.fallback]` (the backup voice), `[tts.fallback.prices]` |
 | Finding sources (`source_finder`) | `[source_finder]`, `[source_finder.prices]` |
 
@@ -447,8 +445,7 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
   has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens); up to $0.59 (8 calls) if the provider fails and the retries run";
   else tokens and "(set prices to see the cost)", with the same "up to 8 calls" bound. The form has prices for the Writing model only: when a step
   with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
-  file to see the cost)". A two-stage digest adds the understand calls for `for_you_max` articles of the largest size,
-  batched like the step does (up to 8 per call, within its `max_input_tokens`, private ones apart).
+  file to see the cost)".
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
@@ -575,10 +572,8 @@ Rules (checked by `validate.py`):
 - The app adds display data from refs: URL, time, source, points and comments (the model no longer writes `meta`
   or times). Forum items are grouped by source by the app.
 - Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
-- `pipeline` and `usage_by_stage` (written by the app): the `[digest] pipeline` of the run and the tokens and cost
-  of each model stage (`shortlist`, `understand`, `digest`). A two-stage run also has `understand`: `articles`
-  (`ok` articles), `cached` (notes from the cache), `new`, `private` (new notes not cached) and `calls`. Older
-  digests have none of these. `news-digest compare-runs <run A> <run B>` reads them.
+- `usage_by_stage` (written by the app): the tokens and cost of each model stage (`shortlist`, `digest`). Older
+  digests have none. `news-digest compare-runs <run A> <run B>` reads it.
 
 ### 4.3 SQLite (`app.db`)
 
@@ -606,12 +601,6 @@ source_proposals (id INTEGER PK, url TEXT UNIQUE,            -- the candidate UR
           items INT, recent_items INT,
           status TEXT,                                       -- proposed | accepted | rejected | failed (check refused it)
           job_id INT, created_at, decided_at)
-article_understandings (cache_key TEXT PK,                  -- sha256 of url, content_hash, language, prompt_version
-          url TEXT, content_hash TEXT, language TEXT, prompt_version TEXT,
-          note TEXT,                                         -- JSON: language, summary, key_facts, entities, topics
-          method TEXT, model TEXT, answered_model TEXT, created_at,  -- UTC; unused and deleted after 30 days
-          input_tokens INT, output_tokens INT, cost_usd REAL, -- of the call that wrote it
-          batch_size INT)                                    -- notes written by that call; never a profile or user id
 schema_version (version INT)
 ```
 

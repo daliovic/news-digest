@@ -26,7 +26,6 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
-    DIGEST_PIPELINES,
     FINDER_METHODS,
     REASONING_LEVELS,
     SECRET_VALUE,
@@ -38,7 +37,6 @@ from news_digest.config import (
     URL,
     Config,
     ConfigError,
-    DigestConfig,
     SourceFinderConfig,
     TextConfig,
     TtsConfig,
@@ -84,8 +82,6 @@ CHOICE_LABELS = {
     "none": "None (the app checks the text)",
     "max_tokens": "max_tokens",
     "max_completion_tokens": "max_completion_tokens (OpenAI reasoning models)",
-    "single": "One step: the digest reads the articles",
-    "two_stage": "Two stages: a short note per article (kept 30 days), then the digest from the notes",
 }
 
 
@@ -270,28 +266,9 @@ TTS_FIELDS = (
 
 STEP_NAMES = {
     "shortlist": "Pick the stories",
-    "understand": "Understand the articles (two stages only)",
     "digest": "Write the digest",
     "radio_script": "Write the radio script",
 }
-# `[digest] pipeline` sits in the Writing card: it decides which steps of that card a run uses.
-PIPELINE_SECTION = Section(
-    "digest",
-    "How the digest is written",
-    (
-        Field(
-            "pipeline",
-            "Digest steps",
-            widget="select",
-            choices=DIGEST_PIPELINES,
-            help="Two stages send short notes to the digest step instead of the article text, and keep the notes "
-            'for 30 days so a later run can reuse them. The step "Understand the articles" can use a cheaper '
-            "model.",
-        ),
-    ),
-    defaults=lambda cfg: DigestConfig(),
-)
-
 TEXT_SECTIONS = (
     Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
     Section(
@@ -311,7 +288,6 @@ TEXT_SECTIONS = (
         )
         for task in TEXT_TASKS
     ),
-    PIPELINE_SECTION,
 )
 TTS_SECTIONS = (
     Section("tts", "Voice", TTS_FIELDS, defaults=lambda cfg: TtsConfig(), test="tts"),

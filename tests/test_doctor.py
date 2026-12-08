@@ -509,26 +509,6 @@ def test_outside_the_image_nothing_changes(tmp_path):
     assert by_name(checks, "text (claude_cli)")[0].status == OK
 
 
-def test_digest_pipeline_lines(tmp_path):
-    calls = Calls()
-    checks = run_doctor(str(write_config(tmp_path, "")), probes(calls))
-    assert not [c for c in checks if c.name == "digest pipeline"]  # the default says nothing
-    (tmp_path / "data").rename(tmp_path / "data-1")
-    body = API_TEXT.format(key=key_file(tmp_path, "text")) + '[digest]\npipeline = "two_stage"\n'
-    body += '[text.tasks.understand]\nmodel = "cheap"\n'
-    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
-    [line] = by_name(checks, "digest pipeline")
-    assert line.status == INFO and line.detail == "two stages: notes per article by cheap (openai_compat), kept 30 days"
-    assert not doctor.failed(checks), output(checks)
-    (tmp_path / "data").rename(tmp_path / "data-2")
-    body = '[text.tasks.understand]\nmodel = "sonnet"\n'
-    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
-    assert (
-        by_name(checks, "digest pipeline")[0].detail
-        == "[text.tasks.understand] is set, but [digest] pipeline is single"
-    )
-
-
 def test_a_step_that_cannot_send_the_writing_reasoning_is_a_warning(tmp_path):
     calls = Calls()
     body = API_TEXT.format(key=key_file(tmp_path, "text")).replace("api.example.test", "openrouter.ai")

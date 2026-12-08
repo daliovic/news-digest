@@ -1,11 +1,10 @@
 """Compare two digest runs: tokens and cost per model stage, story count, and overlap of the chosen stories.
 
-`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It is made to compare one run of each
-`[digest] pipeline` ("single" and "two_stage"). It reads only the run folders (`digest.json`, `raw.json`,
-`articles.json`): no model call, no network.
+`news-digest compare-runs <run A> <run B>` prints `compare_runs()`. It reads only the run folders (`digest.json`,
+`raw.json`, `articles.json`): no model call, no network.
 
 Two "For you" stories match when they link the same article (the canonical URL of a linked item or article, as
-in `pipeline.understand.canonical_url`) or share a slug. Runs made at different times fetch different news, so
+in `pipeline.urls.canonical_url`) or share a slug. Runs made at different times fetch different news, so
 compare runs made close together.
 """
 
@@ -14,10 +13,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from news_digest.pipeline.understand import canonical_url
+from news_digest.pipeline.urls import canonical_url
 from news_digest.store.runs import run_dir
 
-STAGE_ORDER = ("shortlist", "understand", "digest")
+STAGE_ORDER = ("shortlist", "digest")
 
 
 class CompareError(Exception):
@@ -34,11 +33,9 @@ class Story:
 @dataclass
 class RunSummary:
     run_id: str
-    pipeline: str
     model: str
     usage: dict[str, Any]
     stages: dict[str, dict[str, Any]]
-    understand: dict[str, int] | None
     stories: list[Story] = field(default_factory=list)
 
 
@@ -55,14 +52,11 @@ def load_run(data_dir: Path, run_id: str) -> RunSummary:
         stories.append(Story(str(s.get("slug") or ""), str(s.get("headline") or ""), found))
     method = digest.get("method") if isinstance(digest.get("method"), dict) else {}
     stages = digest.get("usage_by_stage") if isinstance(digest.get("usage_by_stage"), dict) else {}
-    understand = digest.get("understand") if isinstance(digest.get("understand"), dict) else None
     return RunSummary(
         run_id,
-        str(digest.get("pipeline") or "older run"),
         str(method.get("model") or "?"),
         digest.get("usage") if isinstance(digest.get("usage"), dict) else {},
         stages,
-        understand,
         stories,
     )
 
@@ -106,9 +100,6 @@ def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
             lines.append(f"{stage + ' ' + label:<22}{_num(a.stages, stage, key):>28}{_num(b.stages, stage, key):>28}")
     for key, label in (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost")):
         lines.append(f"{'total ' + label:<22}{_value(a.usage.get(key), key):>28}{_value(b.usage.get(key), key):>28}")
-    if a.understand or b.understand:
-        for key in ("articles", "cached", "new", "private", "calls"):
-            lines.append(f"{'understand ' + key:<22}{_count(a.understand, key):>28}{_count(b.understand, key):>28}")
     lines.append(f"{'for you stories':<22}{len(a.stories):>28}{len(b.stories):>28}")
     in_both = [s for s in a.stories if any(matches(s, t) for t in b.stories)]
     lines.append("")
@@ -127,7 +118,7 @@ def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
 
 
 def _head(run: RunSummary) -> str:
-    return f"{run.run_id} ({run.pipeline})"
+    return run.run_id
 
 
 def _num(stages: dict[str, dict[str, Any]], stage: str, key: str) -> str:
@@ -141,7 +132,3 @@ def _value(value: Any, key: str) -> str:
     if key == "cost_usd":
         return f"${value:.4f}" if isinstance(value, int | float) else "unknown"
     return f"{value:,}" if isinstance(value, int) else "-"
-
-
-def _count(stats: dict[str, int] | None, key: str) -> str:
-    return str(stats.get(key, "-")) if stats else "-"

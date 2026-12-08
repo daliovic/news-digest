@@ -356,24 +356,10 @@ def _check_sources(cfg: Config, path: Path) -> list[Check]:
 # --- providers ---------------------------------------------------------------------------------------------
 
 
-def _check_pipeline(cfg: Config) -> list[Check]:
-    """`[digest] pipeline`: which model does the understand step of a two-stage digest use, and a note when an
-    understand step is set up but not used."""
-    from news_digest.pipeline.understand import CACHE_DAYS
-
-    if cfg.digest.pipeline == "two_stage":
-        tc = cfg.text_for("understand")
-        detail = f"two stages: notes per article by {tc.model or 'no model'} ({tc.method}), kept {CACHE_DAYS} days"
-        return [Check(INFO, "digest pipeline", detail)]
-    if "understand" in cfg.text_tasks:
-        return [Check(INFO, "digest pipeline", "[text.tasks.understand] is set, but [digest] pipeline is single")]
-    return []
-
-
 def _check_text(cfg: Config, p: Probes) -> list[Check]:
     from news_digest.textgen.base import TextGenError
 
-    out = _check_pipeline(cfg)
+    out = []
     claude_done = False
     container = in_container(p)
     for where, tc in _text_configs(cfg):

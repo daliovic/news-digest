@@ -17,6 +17,17 @@ All notable changes to this project are listed here. The format follows
   line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
   from `[text]` but uses such a provider does not send it, and `doctor` warns.
 
+### Removed
+
+- The two-stage digest (`[digest] pipeline`, the "Understand articles" step, `[text.tasks.understand]` and its
+  note cache). The live comparison of 2026-12-08 showed no saving (about 5% more tokens than one digest step).
+  Migration 0006 drops the `article_understandings` table. A config that still sets `[digest] pipeline` or
+  `[text.tasks.understand]` must remove it.
+
+### Changed
+
+- The job log line of every digest run shows the tokens and cost per model step (it did only for two-stage runs).
+
 ## [0.1.3] - 2026-12-08
 
 ### Added

@@ -33,7 +33,7 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta"
 GEMINI_METHODS = ("generateContent", "countTokens")
 GEMINI_TTS_NOTE = "this list does not tell TTS models from text models"
 # The provider form blocks that have a model field, in page order.
-SECTIONS = ("text", "text.tasks.shortlist", "text.tasks.understand", "text.tasks.digest", "text.tasks.radio_script",
+SECTIONS = ("text", "text.tasks.shortlist", "text.tasks.digest", "text.tasks.radio_script",
             "tts", "tts.fallback", "source_finder")  # fmt: skip
 
 
