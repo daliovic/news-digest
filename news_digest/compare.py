@@ -22,7 +22,7 @@ from typing import Any
 from news_digest.pipeline.history import ref_urls
 from news_digest.store.runs import is_current, run_dir
 
-STAGE_ORDER = ("rank", "radio_script")
+STAGE_ORDER = ("search_plan", "web_search", "rank", "extract", "radio_script")
 USAGE_KEYS = (("input_tokens", "in"), ("output_tokens", "out"), ("cost_usd", "cost"))
 
 

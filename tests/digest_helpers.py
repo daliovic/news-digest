@@ -101,6 +101,12 @@ FIXTURE_RANK_ANSWER = {
 }
 
 
+def extract_answer(request) -> dict:
+    """An `extract` answer for every page of the request: the same story, and its first words as one fact."""
+    pages = [json.loads(line) for line in request.user.split("\n") if line.startswith('{"type":"page"')]
+    return {"pages": [{"id": p["id"], "same_story": True, "facts": [p["text"][:80]]} for p in pages]}
+
+
 def fixture_steps(source: Path = FIXTURES, calls: list | None = None) -> DigestSteps:
     """Steps that copy the fixture files into the run folder instead of fetching anything."""
     log = calls if calls is not None else []
@@ -126,13 +132,14 @@ FIXTURE_NOW = dt.datetime(2026, 11, 28, 7, 3, 12, tzinfo=dt.UTC)
 
 
 def run_fixture_digest(data_dir: Path, run_id: str = RUN_ID) -> dict:
-    """The digest a run over the fixture files writes with FIXTURE_RANK_ANSWER (FakeText, its default usage)."""
+    """The digest a run over the fixture files writes with FIXTURE_RANK_ANSWER and `extract_answer` (FakeText, its
+    default usage)."""
     cfg = example_config(data_dir)
     data_dir.mkdir(parents=True, exist_ok=True)
     shutil.copy(FIXTURES / "v1" / "profile.md", data_dir / "profile.md")
     conn = store_db.connect(data_dir / "app.db")
     try:
-        fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
+        fake = FakeText({"rank": [FIXTURE_RANK_ANSWER], "extract": [extract_answer]})
         events: list = []
         outcome = run_digest(
             cfg, run_id, fixture_steps(), conn, events.append, threading.Event(), adapter=fake, now=lambda: FIXTURE_NOW

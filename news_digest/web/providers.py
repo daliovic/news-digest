@@ -265,7 +265,9 @@ TTS_FIELDS = (
 )
 
 STEP_NAMES = {
+    "search_plan": "Plan the web searches",
     "rank": "Rank the stories",
+    "extract": "Pick the key facts of the articles",
     "radio_script": "Write the radio script",
 }
 TEXT_SECTIONS = (

@@ -52,6 +52,7 @@ def test_tables_have_the_columns_of_spec_4_3(tmp_path):
         "cost_usd",
         "error",
         "has_radio",
+        "web_searches",
     ]
     assert columns(conn, "jobs") == ["id", "kind", "run_id", "status", "trigger", "started_at", "ended_at", "error"]
     assert columns(conn, "feedback") == [

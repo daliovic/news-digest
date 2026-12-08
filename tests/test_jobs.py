@@ -32,7 +32,7 @@ from news_digest.store.prefs import muted_sources
 from news_digest.textgen import base as textgen_base
 from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
-from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES, extract_answer
 from tests.job_helpers import START, WAIT_S, Clock, FakeDigest, job_config
 
 STAGES = ["fetch", "context", "cluster", "rank", "read", "save"]
@@ -405,10 +405,16 @@ def test_event_log_counts_warnings(tmp_path):
 def test_stage_states():
     events = [{"type": "stage", "stage": "fetch"}, {"type": "stage", "stage": "context"}]
     states = [s for _, _, s in stage_states("digest", "running", events)]
-    assert states == ["done", "current", "pending", "pending", "pending", "pending"]
+    assert states == ["done", "current", "pending", "pending", "pending", "pending", "pending"]  # search may come
     assert [s for _, _, s in stage_states("digest", "failed", events)][:3] == ["done", "failed", "pending"]
     assert {s for _, _, s in stage_states("digest", "ok", events)} == {"done"}
     assert {s for _, _, s in stage_states("digest", "running", [])} == {"pending"}
+    # Web search is listed only when the run makes it, or may still make it.
+    past = [*events, {"type": "stage", "stage": "cluster"}]
+    assert "search" not in [sid for sid, _, _ in stage_states("digest", "running", past)]
+    assert "search" not in [sid for sid, _, _ in stage_states("digest", "ok", events)]
+    searched = [*events, {"type": "stage", "stage": "search"}]
+    assert ("search", "Search the web", "current") in stage_states("digest", "running", searched)
 
 
 # --- wiring ----------------------------------------------------------------------------------------------
@@ -496,7 +502,7 @@ def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, 
         shutil.copy(FIXTURES / "articles.json", run_dir / "articles.json")
         return []
 
-    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
+    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER], "extract": [extract_answer]})
     monkeypatch.setattr(jobs.digest_pipeline, "fetch_into", fake_fetch_into)
     monkeypatch.setattr(jobs.digest_pipeline.article_step, "read_into", fake_read)
     monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake)  # never a real model
@@ -505,7 +511,7 @@ def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, 
     assert done.status == "ok", done.error
     assert seen == {"window_hours": 48, "muted": {"example feed"}}
     assert cfg.text.model != "opus" and {r.cfg.model for r in fake.requests} == {cfg.text.model}
-    assert all("celebrity gossip" in r.user for r in fake.requests)
+    assert all("celebrity gossip" in r.user for r in fake.calls("rank"))
     # a model chosen on the run page wins for that run only
     clock.advance(minutes=1)
     fake2 = FakeText({"rank": [{"keep": []}]})  # the stories of the first run are left out of the second

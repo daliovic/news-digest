@@ -50,7 +50,7 @@ REASONING_FORMATS = {
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "openai",
 }
-TEXT_TASKS = ("rank", "radio_script")
+TEXT_TASKS = ("search_plan", "rank", "extract", "radio_script")
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
 REMOTE_ACCESS_MODES = ("off", "tailscale", "login")
@@ -64,6 +64,18 @@ PRICES_MAX_AGE_DAYS = 60  # [tts.prices] and [text.prices] older than this give 
 # [fetch] host_min_interval_s defaults: hosts that need spacing between requests. A host in the config wins.
 DEFAULT_HOST_MIN_INTERVAL_S = {gnews.HOST: gnews.MIN_INTERVAL_S}
 MAX_FETCH_INTERVAL_S = 60.0
+# [search] backends (spec section 11): "off", an Exa key, OpenRouter's openrouter:web_search server tool, or
+# Anthropic's web_search server tool. A Gemini key alone has no search backend (Google's grounding terms forbid
+# storing, mixing and crawling the results).
+SEARCH_BACKENDS = ("off", "exa", "openrouter", "anthropic")
+SEARCH_URLS = {
+    "exa": "https://api.exa.ai",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "anthropic": "https://api.anthropic.com",
+}
+MODEL_SEARCH_BACKENDS = ("openrouter", "anthropic")  # a model runs the search tool: `model` is required
+COUNTRY = re.compile(r"^[A-Z]{2}$")
+DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[^\s?#]*)?$")
 RADIO_SECTION_IDS = ("intro", "outro")  # fixed sections of the radio plan (radio/script.py)
 
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
@@ -120,6 +132,7 @@ class DigestConfig:
     areas: tuple[Area, ...] = ()
     per_area: int = 6  # the most stories an area section shows
     read_top: int = 8  # articles read, for the best stories of all areas
+    extract_facts: bool = True  # the `extract` task turns the pages read into key facts (spec section 11)
 
 
 @dataclass(frozen=True)
@@ -252,6 +265,43 @@ class SourceFinderConfig:
 
 
 @dataclass(frozen=True)
+class SearchConfig:
+    """[search]: the web search backend of a digest run and its budget (spec section 11).
+
+    `backend` "off" (the default) makes no search. "exa" calls Exa's /search with its own key; "openrouter" and
+    "anthropic" give `model` the provider's web search server tool for one search per call (no other tool). The
+    key fields work like the [text] ones. `max_searches` caps the whole run; `news_searches`, `fallback_searches`
+    and `context_searches` cap each use inside it."""
+
+    backend: str = "off"
+    model: str | None = None
+    base_url: str | None = None  # None: SEARCH_URLS of the backend
+    api_key_file: Path | None = None
+    api_key_env: str | None = None
+    api_key_name: str | None = None
+    api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
+    api_key_typed: str | None = field(default=None, repr=False, compare=False)  # Settings "Test" only
+    timeout_s: int = 60
+    max_searches: int = 10
+    news_searches: int = 4
+    fallback_searches: int = 3
+    context_searches: int = 3
+    results_per_search: int = 5
+    price_usd: float | None = None  # USD per search; None: the backend's known price (search.estimate)
+    country: str | None = None  # ISO 3166-1 alpha-2, to localize results where the backend supports it
+    blocked_domains: tuple[str, ...] = ()
+    prices: TextPrices | None = None  # token prices of `model` (anthropic; OpenRouter reports its cost)
+
+    @property
+    def enabled(self) -> bool:
+        return self.backend != "off"
+
+    @property
+    def url(self) -> str:
+        return self.base_url or SEARCH_URLS.get(self.backend, "")
+
+
+@dataclass(frozen=True)
 class Config:
     path: Path
     data_dir: Path
@@ -266,6 +316,7 @@ class Config:
     fetch: FetchConfig = field(default_factory=FetchConfig)
     text_tasks: Mapping[str, TextConfig] = field(default_factory=dict)
     source_finder: SourceFinderConfig = field(default_factory=SourceFinderConfig)
+    search: SearchConfig = field(default_factory=SearchConfig)
     warnings: tuple[str, ...] = ()
 
     def text_for(self, task: str) -> TextConfig:
@@ -294,6 +345,7 @@ TOP_KEYS = {
     "reddit",
     "fetch",
     "source_finder",
+    "search",
 }
 SERVER_KEYS = {
     "port",
@@ -305,7 +357,7 @@ SERVER_KEYS = {
     "secure_cookies",
     "trusted_proxies",
 }
-DIGEST_KEYS = {"window", "history_runs", "areas", "per_area", "read_top"}
+DIGEST_KEYS = {"window", "history_runs", "areas", "per_area", "read_top", "extract_facts"}
 AREA_KEYS = {"id", "title"}
 TEXT_KEYS = {
     "method",
@@ -358,6 +410,24 @@ TTS_FALLBACK_KEYS = TTS_KEYS - {"fallback"}
 PRICE_KEYS = {"checked", "input", "output"}
 REDDIT_KEYS = {"client_id", "client_secret_file", "client_secret_env", "user_agent_user"}
 FETCH_KEYS = {"min_interval_s", "host_min_interval_s"}
+SEARCH_KEYS = {
+    "backend",
+    "model",
+    "base_url",
+    "api_key_file",
+    "api_key_env",
+    "api_key_name",
+    "timeout_s",
+    "max_searches",
+    "news_searches",
+    "fallback_searches",
+    "context_searches",
+    "results_per_search",
+    "price_usd",
+    "country",
+    "blocked_domains",
+    "prices",
+}
 FINDER_KEYS = {"max_candidates", "min_recent_items", "search_max_uses", "search_max_results", "search_price_usd"}
 
 _MISSING = object()
@@ -436,6 +506,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         reddit = _parse_reddit(c, reddit_table) if isinstance(data["reddit"], dict) else None
     fetch = _parse_fetch(c, c.table(data, "fetch", ""))
     finder = _parse_source_finder(c, c.table(data, "source_finder", ""))
+    search = _parse_search(c, c.table(data, "search", ""))
 
     if c.errors:
         raise ConfigError(c.errors)
@@ -444,11 +515,13 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
     tasks = {task: keys.text(tc) for task, tc in tasks.items()}
     tts = keys.tts(tts)
     finder = dataclasses.replace(finder, text=keys.text(finder.text))
+    search = keys.search(search)
     key_files = [("text.api_key_file", text.api_key_file), ("tts.api_key_file", tts.api_key_file)]
     if tts.fallback is not None:
         key_files.append(("tts.fallback.api_key_file", tts.fallback.api_key_file))
     key_files += [(f"text.tasks.{t}.api_key_file", tc.api_key_file) for t, tc in tasks.items()]
     key_files.append(("source_finder.api_key_file", finder.text.api_key_file))
+    key_files.append(("search.api_key_file", search.api_key_file))
     if reddit is not None:
         key_files.append(("reddit.client_secret_file", reddit.client_secret_file))
     warnings = _key_file_warnings(path, key_files)
@@ -472,6 +545,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         fetch=fetch,
         text_tasks=tasks,
         source_finder=finder,
+        search=search,
         warnings=tuple(warnings),
     )
 
@@ -577,7 +651,8 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
         areas = _parse_areas(c, raw_areas)
     per_area = c.get(t, "per_area", p, "int", 6, check=_int_range(1, 20))
     read_top = c.get(t, "read_top", p, "int", 8, check=_int_range(0, 20))
-    return DigestConfig(window, hours, history_runs, areas, per_area, read_top)
+    extract = c.get(t, "extract_facts", p, "bool", True)
+    return DigestConfig(window, hours, history_runs, areas, per_area, read_top, extract)
 
 
 def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:
@@ -718,6 +793,9 @@ class _KeyBinder:
 
     def text(self, tc: TextConfig) -> TextConfig:
         return dataclasses.replace(tc, api_key_saved=self._ref(tc.api_key_name, tc.base_url))
+
+    def search(self, s: "SearchConfig") -> "SearchConfig":
+        return dataclasses.replace(s, api_key_saved=self._ref(s.api_key_name, s.url or None))
 
     def tts(self, t: TtsConfig) -> TtsConfig:
         url = t.base_url or (GEMINI_TTS_URL if t.provider == "gemini" else None)
@@ -894,6 +972,66 @@ def _parse_source_finder(c: "_Checker", t: dict) -> SourceFinderConfig:
         search_max_results=c.get(t, "search_max_results", p, "int", d.search_max_results, check=_int_range(1, 25)),
         search_price_usd=float(price) if price is not None else None,
     )
+
+
+def _parse_search(c: "_Checker", t: dict) -> SearchConfig:
+    """[search] (spec section 11): the backend, its model and key, and the run's search budget."""
+    p = "search."
+    d = SearchConfig()
+    c.unknown_keys(t, SEARCH_KEYS, p)
+    backend = c.get(t, "backend", p, "str", d.backend, check=_enum(SEARCH_BACKENDS))
+    model = c.get(t, "model", p, "str", None, check=_check_non_empty)
+    if backend in MODEL_SEARCH_BACKENDS and model is None:
+        c.error(p + "model", f"is required when backend is {backend!r} (the model that runs the search tool)")
+    if backend in ("off", "exa") and model is not None:
+        c.error(p + "model", f"is not used when backend is {backend!r}: remove the line")
+    base_url = c.get(t, "base_url", p, "str", None, check=_check_url)
+    if base_url is not None:
+        base_url = base_url.rstrip("/")
+        if backend == "openrouter" and _url_host(base_url) != OPENROUTER_HOST:
+            c.error(p + "base_url", "must be an OpenRouter URL (https://openrouter.ai/api/v1) for backend openrouter")
+        if backend == "anthropic" and base_url.endswith("/v1"):
+            c.error(p + "base_url", "must not end with /v1 (the app adds /v1/messages)")
+    key_file, key_name = _key_source(c, t, p, None, None)
+    key_env = c.get(t, "api_key_env", p, "str", None, check=_check_env_name)
+    timeout_s = c.get(t, "timeout_s", p, "int", d.timeout_s, check=_int_range(5, 600))
+    total = c.get(t, "max_searches", p, "int", d.max_searches, check=_int_range(0, 50))
+    news = c.get(t, "news_searches", p, "int", d.news_searches, check=_int_range(0, 20))
+    fallback = c.get(t, "fallback_searches", p, "int", d.fallback_searches, check=_int_range(0, 20))
+    context = c.get(t, "context_searches", p, "int", d.context_searches, check=_int_range(0, 20))
+    results = c.get(t, "results_per_search", p, "int", d.results_per_search, check=_int_range(1, 10))
+    price = c.get(t, "price_usd", p, "float", None, check=_float_range(0.0, 10.0))
+    country = c.get(t, "country", p, "str", None, check=_check_country)
+    domains = c.get(t, "blocked_domains", p, "list[str]", [])
+    for i, domain in enumerate(domains):
+        if not DOMAIN.match(domain):
+            c.error(f"{p}blocked_domains[{i}]", "must be a bare domain like example.com (no scheme)")
+    prices = None
+    if "prices" in t:
+        found = _parse_prices(c, t, p)
+        prices = TextPrices(*found, model=model) if found and isinstance(model, str) else None
+    return SearchConfig(
+        backend=backend,
+        model=model,
+        base_url=base_url,
+        api_key_file=key_file,
+        api_key_env=key_env,
+        api_key_name=key_name,
+        timeout_s=timeout_s,
+        max_searches=total,
+        news_searches=news,
+        fallback_searches=fallback,
+        context_searches=context,
+        results_per_search=results,
+        price_usd=float(price) if price is not None else None,
+        country=country,
+        blocked_domains=tuple(domains),
+        prices=prices,
+    )
+
+
+def _check_country(value: str) -> str | None:
+    return None if COUNTRY.match(value) else "must be a two-letter country code in capitals, like FR"
 
 
 def _url_host(url: str) -> str:
@@ -1233,6 +1371,7 @@ __all__ = [
     "FetchConfig",
     "RadioConfig",
     "RedditConfig",
+    "SearchConfig",
     "ServerConfig",
     "SourceFinderConfig",
     "TextConfig",

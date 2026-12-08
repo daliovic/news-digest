@@ -442,7 +442,8 @@ def test_rank_lines_fit_the_budget_dropping_the_least_covered_first():
 @pytest.fixture
 def cfg(tmp_path):
     base = example_config(tmp_path / "data")
-    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=3))
+    # No extract step: these runs are about rank (test_web_search_run.py has it).
+    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=3, extract_facts=False))
     cfg.data_dir.mkdir()
     (cfg.data_dir / "profile.md").write_text("I live in Sampleton.\n", encoding="utf-8")
     shutil.copy(FIXTURES / "sources.json", cfg.data_dir / "sources.json")

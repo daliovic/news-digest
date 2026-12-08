@@ -1,0 +1,134 @@
+{
+ "note": "live answer of 2026-12-08 (claude-haiku-5-5, web_search_20250305, max_uses 1), encrypted_content shortened",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "model": "claude-haiku-5-5",
+  "id": "msg_recorded",
+  "type": "message",
+  "role": "assistant",
+  "content": [
+   {
+    "type": "server_tool_use",
+    "id": "srvtoolu_01V74SUqL4iRrGev8K8TWPVy",
+    "name": "web_search",
+    "input": {
+     "query": "Tunisia central bank interest rate news"
+    },
+    "caller": {
+     "type": "direct"
+    }
+   },
+   {
+    "type": "web_search_tool_result",
+    "tool_use_id": "srvtoolu_01V74SUqL4iRrGev8K8TWPVy",
+    "content": [
+     {
+      "type": "web_search_result",
+      "title": "BCT cuts key interest rate by 50 basis points to 7% effective Jan. 7, 2026 [update 1]",
+      "url": "https://www.tap.info.tn/en/Portal-Top-News-EN/19647172-bct-cuts-key",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "343 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia: BCT keeps key rate at 7% despite rising inflation - African Manager",
+      "url": "https://en.africanmanager.com/tunisia-bct-keeps-key-rate-at-7-despite-rising-inflation/",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "60 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "BCT keeps key interest rate unchanged at 7% for fifth time this year - African Manager",
+      "url": "https://en.africanmanager.com/bct-keeps-key-interest-rate-unchanged-at-7-for-fifth-time-this-year/",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "11 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia holds rate at 7% as deficit widens to 3.5% of GDP",
+      "url": "https://www.newsminimalist.com/articles/tunisia-holds-rate-at-7percent-as-deficit-widens-to-35percent-of-gdp-fcd59bf7",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "12 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia: Central Bank keeps its key interest rate unchanged at 7% - News Tunisia",
+      "url": "https://news-tunisia.tunisienumerique.com/tunisia-central-bank-keeps-its-key-interest-rate-unchanged-at-7/",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "12 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia: Central Bank keeps key policy rate at 7.00% despite inflation easing",
+      "url": "https://www.capmad.com/post/tunisia-central-bank-keeps-key-policy-rate-at-700-despite-inflation-easing",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "127 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Central Bank Leaves Key Rate Unchanged Amidst Mixed Economic Signals",
+      "url": "https://dispatchrisk.com/central-bank-leaves-key-rate-unchanged-amidst-mixed-economic-signals/",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "297 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia’s Central Bank Holds Policy Rate at 7% While Third-Quarter Growth Slows to 1.9% - The Edge",
+      "url": "https://edgeconsultancykw.com/tunisia-central-bank-holds-rate-at-7-as-q3-growth-slows-to-1-9/",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "12 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "Tunisia Central Bank Keeps Rate at 7%",
+      "url": "https://adalytica.com/news/tunisia-central-bank-rate-7-percent-b5e9e246",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": "3 days ago"
+     },
+     {
+      "type": "web_search_result",
+      "title": "interest rate",
+      "url": "https://tradingeconomics.com/tunisia/interest-rate",
+      "encrypted_content": "EqgfCioIARgB-recorded-and-shortened",
+      "page_age": null
+     }
+    ],
+    "caller": {
+     "type": "direct"
+    }
+   },
+   {
+    "type": "text",
+    "text": "done."
+   }
+  ],
+  "container": null,
+  "stop_reason": "end_turn",
+  "stop_sequence": null,
+  "stop_details": null,
+  "usage": {
+   "input_tokens": 14236,
+   "cache_creation_input_tokens": 0,
+   "cache_read_input_tokens": 0,
+   "cache_creation": {
+    "ephemeral_5m_input_tokens": 0,
+    "ephemeral_1h_input_tokens": 0
+   },
+   "output_tokens": 63,
+   "output_tokens_details": {
+    "thinking_tokens": 0
+   },
+   "service_tier": "standard",
+   "inference_geo": "global",
+   "speed": "standard",
+   "server_tool_use": {
+    "web_search_requests": 1,
+    "web_fetch_requests": 0
+   }
+  },
+  "diagnostics": null
+ }
+}

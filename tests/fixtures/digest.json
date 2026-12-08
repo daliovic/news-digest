@@ -17,15 +17,23 @@
     "shown_close": 0,
     "ranked": 6,
     "merged": 0,
-    "articles_read": 2
+    "articles_read": 2,
+    "search_items": 0,
+    "web_searches": 0,
+    "pages_added": 0
   },
   "usage": {
-    "input_tokens": 1000,
-    "output_tokens": 200,
-    "cost_usd": 0.001
+    "input_tokens": 2000,
+    "output_tokens": 400,
+    "cost_usd": 0.002
   },
   "usage_by_stage": {
     "rank": {
+      "input_tokens": 1000,
+      "output_tokens": 200,
+      "cost_usd": 0.001
+    },
+    "extract": {
       "input_tokens": 1000,
       "output_tokens": 200,
       "cost_usd": 0.001

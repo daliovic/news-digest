@@ -14,7 +14,8 @@ Goals:
 - The owner and a few friends. Each friend runs their own copy on their own machine, with their own agent or API keys.
 - Simple and boring: Python, server-rendered HTML, files plus SQLite, one install command.
 - The same pipeline for every text method: Claude Code, Codex, OpenAI-compatible APIs, Anthropic-compatible APIs.
-- Fetched content is untrusted. No model ever gets tools, except web search for the source finder (3.8).
+- Fetched content is untrusted. No model ever gets tools, except web search for the source finder (3.8) and the
+  search tool of the `openrouter` and `anthropic` web search backends (3.9).
 
 Non-goals (for now):
 
@@ -61,13 +62,16 @@ news_digest/
                     # feedback.py (feedback events: toggle, undo, recent)
   pipeline/         # fetch.py, reddit.py, articles.py, gnews.py, collect.py (raw.json items, source outcomes,
                     # input budget), history.py, feedback.py, context.py (history and feedback types), cluster.py,
-                    # urls.py, rank.py, digest.py (orchestrates a run), validate.py, refs.py
+                    # urls.py, rank.py, web.py (search items, fallback and context pages, extract
+                    # inputs), digest.py (orchestrates a run), validate.py, refs.py
   textgen/          # base.py (interface, errors), claude_cli.py, openai_compat.py, anthropic_compat.py,
                     # codex_cli.py (after MVP), fake.py (tests), prompts/*.md, schemas/*.json
   tts/              # base.py (interface, errors), engine.py (shared rules), gemini.py, openai_compat.py,
                     # quota.py, cache.py, check.py (dropped text), audio.py (WAV), http.py, fake.py,
                     # connection.py (the no-quota "Test" check)
   radio/            # script.py (radio_script task + checks), assemble.py (join sections), mix.py (music)
+  search/           # web search of a digest run (3.9): base.py (interface, budget, cleaning, dates), exa.py,
+                    # openrouter.py, anthropic.py, fake.py (tests), estimate.py (worst case)
   finder/           # source finder (3.8): check.py (feed checks), proposals.py (table), job.py (the job),
                     # sources_edit.py (accept: add a feed to sources.json), estimate.py (worst case)
   jobs.py           # job runner, cancel, events
@@ -363,15 +367,15 @@ third of the old cost. The old flow and its `shortlist` and `digest` tasks were 
    exists takes the larger of this length and the guess from the plan text. `radio/script.json` keeps the
    `usage` and `model` of the call.
 
-Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web
-search results) can join the feed items before clustering; the read step is `DigestSteps.read_articles` and can
-be replaced (for example by a step that extracts facts); the radio plan takes the article text by ref, so it can
-take other text.
+Web search (3.9) uses these seams: search items join the feed items before clustering (`cluster_items` takes
+plain item dicts), the read stage adds fallback and context pages and the `extract` step after
+`DigestSteps.read_articles`, and the radio plan takes the facts by ref (`radio.episode.article_brief`).
 
-The run page lists the stages (fetch, context, cluster, rank, read, save). The digest page shows the area lists
+The run page lists the stages (fetch, context, search, cluster, rank, read, save; search only with a backend). The digest page shows the area lists
 (with "Also: <source>" links for the other sources of a story); the home page shows "Top stories" (the `top`
 list). Settings > AI providers > Writing has a model row per step ("Rank the stories", "Write the radio
-script"). The worst case cost of a run counts the rank step only. `doctor` names the rank model.
+script", and "Plan the web searches" and "Pick the key facts of the articles" for the two steps of 3.9). The run
+page shows the worst case of the web searches (3.9). `doctor` names the rank model and the search backend.
 
 Runs made before 0.2 (the old flow, `digest.json` version 1 or 2, and an imported archive) stay in the archive
 list, but their page only says that an older version of the app made them (`old_digest.html`): showing them
@@ -380,7 +384,8 @@ run folder.
 
 #### Cost per stage and `compare-runs`
 
-Every run records the tokens and cost of its model stage (`rank`) in the `done` (or `spent`) event, in the job
+Every run records the tokens and cost of its model stages (`search_plan`, `rank`, `extract`) and of its web
+searches (`web_search`, with the count) in the `done` (or `spent`) event, in the job
 log line, and in `digest.json` as `usage_by_stage`. `news-digest compare-runs <run A> <run B>` prints two runs
 side by side (tokens and cost per step, with the `radio_script` step from `radio/script.json` and a "with radio"
 total, story count, the top stories both runs have, and the section items with the same link, matched by
@@ -624,6 +629,45 @@ The pages: Settings > Sources lists the pending proposals; Accept (`finder/sourc
 `sources.json` after `parse_sources` passes and writes it with a temp file and rename; Reject marks the row.
 "Find sources" opens a confirm page with the worst case (`finder/estimate.py`, no network call), and the job API
 refuses a source finder job without `confirm: true`.
+
+### 3.9 Web search in a digest run (phase 2)
+
+Spec section 11 has the rules; decision D12 and the backend research are in the notes repo. The parts:
+
+- `search/base.py`: `Backend.search(query, since=, max_results=, cancel=)` returns a `SearchResult` (hits: URL,
+  title, publish time or None, snippet; `Usage` with the searches billed and the cost). `SearchBudget` wraps a
+  backend for one run: per-use caps (`news`, `fallback`, `context`) inside `max_searches`, counted before each
+  call; a `SearchError` is a warning and no hits, so search never fails a run; the log of queries goes to
+  `digest.json`. `clean_hits` treats results like feed items (`fetch.clean`, `safe_url`, caps, repeats dropped).
+  `parse_age` reads "11 days ago", "April 30, 2025" or ISO times.
+- Backends: `exa.ExaSearch` (`POST /search`, `category: news`, `startPublishedDate`, `x-api-key`; no `contents`:
+  the app reads pages itself), `openrouter.OpenRouterSearch` (Chat Completions with only `openrouter:web_search`,
+  engine `exa`, `max_uses` 1, hits from the `url_citation` annotations), `anthropic.AnthropicSearch` (Messages with
+  only `web_search_20250305`, `max_uses` 1, hits from the `web_search_result` blocks, `page_age` as the time). The
+  model's text is never used; the query goes to it as one escaped JSON line. All share the `textgen.http_api`
+  transport, key loading (`load_key` reads the `[search]` key fields) and redaction. `search.backend_for(cfg)`
+  picks one (None when off). `fake.FakeSearch` for tests.
+- `search/estimate.py`: the worst case of a run (searches and cost), shown on the run page, at
+  `GET /api/search/estimate` and by `doctor`.
+- `pipeline/web.py`: `plan_queries` (one query per area from the `search_plan` answer), `news_items` (hits to
+  `sN` items, dated by the backend or by the page: `articles.read_page` and `articles.published_time`, through the
+  SSRF guard), `fallback_pages` and `context_pages` (pages of other outlets added to an article as `more`),
+  `extract_inputs` and `apply_facts` (the `extract` step's facts on the articles; added pages that are not the same
+  story are dropped).
+- `pipeline/digest.py`: `DigestSteps` has `search` (the backend), `read_page` (one guarded page) and `muted` (the
+  muted sources); `default_steps` builds them from the config. The `search` stage runs after `context` (it needs
+  the profile and the muted topics); the read stage runs fallback, context and `extract` after `read_articles`.
+  The usage of the searches is added to the run's usage, cost and `usage_by_stage` (`web_search`).
+- Tasks: `search_plan` (profile, areas, date, muted topics to at most one query per area; `validate.
+  check_search_plan`) and `extract` (stories and pages as untrusted data lines, no profile, to facts per page and
+  `same_story`; `validate.check_extract`). Both are `TEXT_TASKS`, so `[text.tasks.search_plan]` and
+  `[text.tasks.extract]` can give them a small model.
+
+Why not the model's own browsing: the app keeps every fetch behind its SSRF guard and every result in its own
+cleaning, and the backends with a date filter (Exa) or dates (Anthropic `page_age`) are checked in code. Claude
+Code's WebFetch works the same way (fetch locally, then a small model reads the page), so does the extract step.
+The source finder keeps its own model-driven search (3.8) for now: it lets the model search several times in one
+call, which the one-search-per-call interface here does not need.
 
 ## 4. Storage
 

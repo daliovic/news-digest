@@ -534,3 +534,20 @@ def test_digest_line_names_the_rank_model(tmp_path):
     assert line.status == INFO
     assert line.detail == "rank by cheap (openai_compat), up to 6 stories per area, 8 articles read"
     assert not doctor.failed(checks), output(checks)
+
+
+def test_web_search_off_is_one_info_line(tmp_path):
+    checks = run_doctor(str(write_config(tmp_path, "")), probes(Calls()))
+    (line,) = by_name(checks, "web search")
+    assert line.status == INFO and line.detail.startswith("off")
+
+
+def test_web_search_shows_the_worst_case_and_checks_the_key(tmp_path):
+    key = key_file(tmp_path, "exa")
+    body = f'[search]\nbackend = "exa"\napi_key_file = "{key}"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls()))
+    assert "exa: up to 10 searches per run, at most 0.070 USD" in by_name(checks, "web search")[0].detail
+    assert by_name(checks, "search key")[0].status == OK and SECRET not in output(checks)
+    (tmp_path / "b").mkdir()
+    checks = run_doctor(str(write_config(tmp_path / "b", '[search]\nbackend = "exa"\n')), probes(Calls()))
+    assert by_name(checks, "search key")[0].status == FAIL

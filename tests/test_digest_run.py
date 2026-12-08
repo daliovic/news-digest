@@ -34,7 +34,8 @@ ANSWER = FIXTURE_RANK_ANSWER
 @pytest.fixture
 def cfg(tmp_path):
     base = example_config(tmp_path / "data")
-    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=3))
+    # The extract step has its own tests (test_web_search_run.py): these runs are about rank.
+    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=3, extract_facts=False))
     cfg.data_dir.mkdir()
     (cfg.data_dir / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
     return cfg

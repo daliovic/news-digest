@@ -124,6 +124,8 @@ your provider's page.
 | One digest (one rank call) | about 16k input, 1k to 2k output | about $0.02 with a flash-class model (Gemini 3.8 Flash on OpenRouter) |
 | Radio script | 5k to 7k input, 8k output | $0.20 with an Opus-class model, much less with a smaller model |
 | Radio voice (Gemini TTS) | about 6 minutes of audio | $0.07 |
+| Key facts of the top articles (`extract`, on by default) | about 8k to 15k input, 1k output | under $0.01 with a flash-class model |
+| Web search (optional, up to 10 searches) | Exa $0.007 each; Anthropic $0.01 each plus about 14k input tokens | up to $0.07 with Exa (free $10 credit a month), about $0.12 with Anthropic Haiku |
 
 The app shows the cost of each run when it knows it: OpenRouter and Claude Code report a cost, and for other API
 providers you add their prices in `[text.prices]` (and `[tts.prices]` for the voice). Without prices, a run shows
@@ -187,6 +189,26 @@ your profile, and the app (not the model) checks each one before you see it. You
 It costs money or plan usage, so it runs only when you start it, after it shows the worst case. Setup:
 [docs/source-finder.md](docs/source-finder.md).
 
+## Web search in the digest
+
+Optional and off by default. With `[search]` set, a run searches the web like Claude Code does, with up to about
+10 searches: today's news for your areas (the results join the feed items and are ranked with them), another
+outlet for a top story behind a paywall or a Google News link, and other outlets on the top stories for the radio.
+The run page shows the worst case first, and the job log and the run record the searches and their cost.
+
+```toml
+[search]
+backend = "exa"             # preferred: its own free key at https://exa.ai ($10 credit a month)
+api_key_file = "~/.config/exa/api-key"
+# backend = "openrouter"    # with your OpenRouter key; or "anthropic" with an Anthropic key
+# model = "claude-haiku-5-5"   # openrouter and anthropic: the model that runs the search tool
+```
+
+A Gemini key alone has no search backend (Google's terms forbid this use). The search queries are written from
+your profile without private details, and go to the search provider. Every page is read by the app through the
+same guard as the articles, and the `extract` step turns the pages into key facts for the radio. Details: spec
+section 11 ([docs/spec.md](docs/spec.md)).
+
 ## Remote access
 
 The app listens only on 127.0.0.1. To open it from another device:
@@ -234,7 +256,9 @@ what each call needs: the text model gets the fetched news and your profile, the
 one section, and feeds, Reddit and the sites of the top stories get plain read requests. Keys go only in request
 headers. The model has no tools and gets no file paths, settings or keys. The one exception is "Find sources",
 which gives its model the provider's web search (and nothing else); it sends your profile, your decision areas
-and the URLs of your sources.
+and the URLs of your sources. With `[search]` on, the search provider gets the queries (written from your profile,
+without private details) and the titles of the top stories; with `openrouter` or `anthropic`, the search model
+gets only the query.
 
 ## Credits
 

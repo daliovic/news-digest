@@ -72,6 +72,7 @@ from news_digest.radio import episode as radio
 from news_digest.radio import music as music_lib
 from news_digest.resources import examples_dir
 from news_digest.scheduler import Scheduler
+from news_digest.search import estimate as search_estimate
 from news_digest.store import db, source_failures
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
@@ -1231,6 +1232,10 @@ class App:
             running=self.runner.running(),
         )
 
+    async def search_estimate(self, request: Request) -> Response:
+        """`GET /api/search/estimate`: the worst case of the web searches of one digest run (local, no network)."""
+        return JSONResponse(search_estimate.estimate(self.cfg.search).as_dict())
+
     async def sources_estimate(self, request: Request) -> Response:
         """`GET /api/sources/estimate`: the worst case of one source finder job (local, no network call)."""
         return JSONResponse(finder_estimate.estimate(self.cfg.source_finder).as_dict())
@@ -1422,6 +1427,7 @@ class App:
             jobs=[self._job_row(j) for j in jobs],
             models=self.cfg.text.models,
             default_model=self.runner.default_model(),
+            search_estimate=search_estimate.estimate(self.cfg.search),
             radio_runs=[
                 {"run_id": run_id, "title": views.run_title(run_id, self.tz)}
                 for run_id, _ in self.store.digests()[:RECENT_JOB_RUNS]
@@ -1842,6 +1848,7 @@ def create_app(cfg: Config, token: str, runner: JobRunner | None = None, gate: G
         Route("/settings/sources/proposals/{proposal_id}/accept", handlers.accept_proposal, methods=["POST"]),
         Route("/settings/sources/proposals/{proposal_id}/reject", handlers.reject_proposal, methods=["POST"]),
         Route("/api/sources/estimate", handlers.sources_estimate),
+        Route("/api/search/estimate", handlers.search_estimate),
         Route("/api/feedback", handlers.feedback, methods=["POST"]),
         Route("/api/feedback/{event_id}/undo", handlers.feedback_undo, methods=["POST"]),
         Route("/api/prefs/mute", handlers.mute, methods=["POST"]),

@@ -6,7 +6,7 @@ import threading
 
 from news_digest.pipeline.digest import run_digest
 from news_digest.textgen.fake import FakeText
-from tests.digest_helpers import FIXTURE_RANK_ANSWER, example_config, fixture_steps
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, example_config, extract_answer, fixture_steps
 
 WAIT_S = 10.0
 
@@ -50,7 +50,7 @@ class FakeDigest:
 
     def __call__(self, cfg, run_id, conn, on_event, cancel, *, window_hours, model):
         self.calls.append((run_id, window_hours, model))
-        answers = self.answers or {"rank": [FIXTURE_RANK_ANSWER]}
+        answers = {"extract": [extract_answer], **(self.answers or {"rank": [FIXTURE_RANK_ANSWER]})}
         fake = FakeText({k: list(v) for k, v in answers.items()})
         steps = fixture_steps()
         if self.gate is not None:

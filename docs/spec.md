@@ -216,6 +216,29 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
 
+# [search]                           # optional: web search in a digest run (section 11); off by default
+# backend = "exa"                    # off | exa (its own key, preferred) | openrouter | anthropic. A Gemini key
+#                                    # alone has no backend: Google's grounding terms forbid this use
+# model = "claude-haiku-5-5"         # openrouter and anthropic only (required there): the model that runs the
+#                                    # provider's search tool, once per search; a small one is enough
+# api_key_name / api_key_file / api_key_env   # the backend's key, as in [text]
+# base_url = "https://api.exa.ai"    # default per backend (Exa, OpenRouter, Anthropic)
+# max_searches = 10                  # the whole run (0 to 50)
+# news_searches = 4                  # find news: at most one query per area, written by the search_plan step
+# fallback_searches = 3              # a top story behind a paywall or a Google News link: another outlet
+# context_searches = 3               # the top stories the radio uses: other outlets on the same story
+# results_per_search = 5             # 1 to 10
+# price_usd = 0.007                  # USD per search; default: Exa 0.007, Anthropic 0.01, OpenRouter Exa 0.007
+# country = "FR"                     # optional, ISO code to localize results (Exa, Anthropic; Anthropic refuses
+#                                    # some codes, TN for example)
+# blocked_domains = ["example.com"]  # never use results from these sites
+# [search.prices]                    # token prices of the search model (anthropic; OpenRouter reports its cost)
+# checked = "2026-12-08"
+# input = 0.10
+# output = 0.50
+# The digest's [digest] extract_facts = true (the default) turns the pages read into key facts with the
+# "extract" step; fallback and context searches need it.
+
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
@@ -498,8 +521,8 @@ model, never searches and uses no quota.
 
 | File | Written by | Content |
 |---|---|---|
-| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out) |
-| `articles.json` | read step | `aN` refs (in the order of the top stories): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched) |
+| `raw.json` | fetch | `"version": 2`, `generated_at`, `timezone`, `window_hours`, `since`, `sections`, `counts` (items kept per source), `source_types` (source name to `rss`, `hn`, `lobsters` or `reddit`, for every active source, also those with 0 items), `not_read` (subreddits not read at all because Reddit was skipped or stopped before them), `errors` (one per failed source, Reddit subreddits included), `warnings` (run level: Reddit set up without a secret, Reddit stopped; none when Reddit is simply not set up), and `items`: every item with ref, section, source, outlet, title, URL, time, description, score, comments, discussion URL, `also_in`, `via_google_news`, `subreddit` (empty fields left out). Web search items (section 11) come last, with refs `sN`, `source` "Web search", `outlet` the site and `via_search` true |
+| `articles.json` | read step | `aN` refs (in the order of the top stories): source ref, final URL (after redirects), text (capped at 4,000 characters, empty unless `ok`), status (`ok`, `paywall`, `failed`, `feed_only` for Google News items that are not fetched). With the extract step (section 11): `facts` (key facts of the page, empty when the page is about another story) and `same_story`, and `more`: pages of other outlets found by web search, each with `use` (`fallback` or `context`), `url`, `outlet`, `title`, `text` and `facts` |
 | `inputs/<task>.json` | pipeline | exact input sent to the model (for debugging, no secrets) |
 | `outputs/<task>-<attempt>.txt` | pipeline | raw model output |
 | `outputs/<task>-<attempt>.meta.json` | pipeline | `task`, `attempt`, `method`, `requested_model`, `answered_model` (the `model` field of the API answer, null when the method gives none), `input_tokens`, `output_tokens`, `cost_usd` of that attempt. A router (a 9router combo, OpenRouter) can answer with another model than the one asked for; the "model answered" job log line and the `done` event (`answered_models`) name it too |
@@ -518,9 +541,15 @@ digest from it in code.
   "method": {"kind": "openai_compat", "model": "<the rank model>"},
   "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
             "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "merged": 4,
-            "articles_read": 6},
-  "usage": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017},
-  "usage_by_stage": {"rank": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017}},
+            "articles_read": 6, "search_items": 3, "web_searches": 7, "pages_added": 4},
+  "usage": {"input_tokens": 26000, "output_tokens": 2500, "cost_usd": 0.071},
+  "usage_by_stage": {"search_plan": {"input_tokens": 1500, "output_tokens": 200, "cost_usd": 0.001},
+                     "web_search": {"input_tokens": 0, "output_tokens": 0, "cost_usd": 0.049, "web_searches": 7},
+                     "rank": {"input_tokens": 16000, "output_tokens": 1500, "cost_usd": 0.017},
+                     "extract": {"input_tokens": 8500, "output_tokens": 800, "cost_usd": 0.004}},
+  "search": {"backend": "exa", "searches": 7, "by_use": {"news": 4, "fallback": 1, "context": 2},
+             "cost_usd": 0.049, "input_tokens": 0, "output_tokens": 0,
+             "queries": [{"use": "news", "query": "Tunisia central bank key rate", "results": 5}]},
   "warnings": ["TAP: feed failed (HTTPError 404)"],
   "sections": [
     {"id": "security", "items": [
@@ -532,7 +561,7 @@ digest from it in code.
 }
 ```
 
-- Refs are strings: `"12"` feed item, `"rN"` Reddit post. Every ref exists in this run's `raw.json`; the page
+- Refs are strings: `"12"` feed item, `"rN"` Reddit post, `"sN"` web search item. Every ref exists in this run's `raw.json`; the page
   takes the link, source, time, points and comments from them.
 - `sections` follows the order of `[digest] areas`; an area with no story is left out; each has at most
   `per_area` items, best first (score, then sources, then newest).
@@ -557,8 +586,13 @@ digest from it in code.
   because an earlier run showed one of their links, or an item with the same title words; `shown_close`:
   clusters sent to rank marked `shown` (a title near a source title or headline of an earlier story); `ranked`:
   stories the rank step kept, after merging; `merged`: clusters merged into another story by `same_as`;
-  `articles_read` = articles with status `ok`.
-- `usage_by_stage`: the tokens and cost of each model stage (`rank`). `news-digest compare-runs <run A> <run B>`
+  `articles_read` = articles with status `ok`; `search_items`: web search items added to `raw.json`;
+  `web_searches`: searches of the run; `pages_added`: fallback and context pages kept by the extract step.
+- `search` (only with a `[search]` backend, section 11): the backend, the searches (in total and per use), their
+  cost and tokens, and each query with its use, the number of results kept after cleaning, and an error when it
+  failed.
+- `usage_by_stage`: the tokens and cost of each model stage (`search_plan`, `rank`, `extract`) and of the web
+  searches (`web_search`, with `web_searches`). `usage` is the whole run, searches included. `news-digest compare-runs <run A> <run B>`
   reads it, and the `usage` and `model` that `radio/script.json` keeps of its `radio_script` call.
 - A `digest.json` of another version (the flow before 0.2: version 1 or 2, also an imported archive) is listed in
   the archive with a page that says an older version of the app made it. It is not shown, not read on the radio
@@ -569,7 +603,8 @@ digest from it in code.
 ```sql
 runs     (id TEXT PK, created_at, status TEXT,              -- running | ok | failed | cancelled
           method TEXT, model TEXT, window_hours INT, items INT, feed_errors INT,
-          input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT)
+          input_tokens INT, output_tokens INT, cost_usd REAL, error TEXT, has_radio INT,
+          web_searches INT)                                  -- searches of the run (section 11); cost_usd has them
 jobs     (id INTEGER PK, kind TEXT,                          -- digest | radio | source_finder
           run_id TEXT, status TEXT,                          -- queued | running | ok | failed | cancelled
           trigger TEXT,                                      -- manual | schedule | cli
@@ -1137,3 +1172,56 @@ exists must be chosen again); the name is the feed's title (else the site name),
 The new file must pass `parse_sources` and is written atomically (temp file and rename). It is written as JSON
 with each source on one line (the `_comment` key and the sections are kept); other formatting by hand (blank
 lines) is not kept. Reject marks the proposal `rejected`. Both are plain forms with the token, like the other settings forms.
+
+## 11. Web search in the digest (phase 2)
+
+Decision D12 (notes repo, 2026-12-08, research in `research/web-search-backends-2026-12-08.md`): search the web
+"more or less like Claude Code does", with up to about 10 searches per run. Off by default (`[search] backend =
+"off"`), so a run without it is the same as before (plus the extract step, below).
+
+**Backends** (`news_digest/search/`, one interface: one query in, hits with URL, title, publish time when known
+and a snippet out, plus the searches billed and their cost):
+
+| Backend | Key | Recency | Dates | Cost per search |
+|---|---|---|---|---|
+| `exa` (preferred) | its own Exa key ($10 free credit per month) | `category: news`, `startPublishedDate` | `publishedDate` | `costDollars.total`, else $0.007 |
+| `openrouter` | the OpenRouter key | none | none: read from the page | what OpenRouter reports (Exa engine $0.007 + model tokens) |
+| `anthropic` | an Anthropic key | none | `page_age` ("11 days ago"), else the page | $0.01 + model tokens (`[search.prices]`) |
+
+`openrouter` and `anthropic` call `[search] model` with the provider's server tool only (`openrouter:web_search`
+engine exa, `web_search_20250305`), one search per call, and take the hits from the tool results (annotations,
+result blocks), never from the model's text. With a Gemini key only, search stays off: Google's grounding terms
+forbid storing, mixing and crawling the results.
+
+**Budget**: `max_searches` for the run, and `news_searches`, `fallback_searches`, `context_searches` for each
+use. Each call counts before it is made (a provider that reports more counts them all), so a run never makes more
+calls than the budget. The run page shows the worst case (searches and cost, `GET /api/search/estimate`), and
+`doctor` too. A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
+`web_search`), the `runs` table (`web_searches`, and `cost_usd` with them) and the `done` event.
+
+**Where search enters the flow:**
+
+1. Find news (stage `search`, after the context stage): the `search_plan` step (its own model row "Plan the web
+   searches") writes at most one query per area for the profile (no private details: the query goes to the search
+   provider), each runs once over the run window. A hit becomes a `raw.json` item (`sN`) only when its publish time
+   is inside the window: the backend's, else the one the page declares (meta tags, JSON-LD `datePublished`, `<time
+   datetime>`, read through the SSRF guard). Hits without a time, already in the feeds, from a muted outlet, or
+   Google News links are dropped. Muting the source "Web search" drops them all. The items join the same
+   clustering and rank step as feed items.
+2. Better reading (stage `read`): the step `extract` ("Pick the key facts of the articles", `[digest]
+   extract_facts`, default on) reads every page read for the top stories and writes up to 6 key facts per page and
+   whether the page reports the story. The radio script gets these facts instead of the capped article text. When
+   an article is a paywall, a Google News link or failed, a `fallback` search with the story's title finds another
+   outlet's page.
+3. More context for the radio: for the top stories (the ones the radio tells in full), best first, a `context`
+   search finds up to 2 pages of outlets the story does not have yet. The radio script gets their facts as one line
+   per outlet.
+
+Fallback and context pages are kept only when the extract step says they report the same story, so they run only
+with `extract_facts` on. A failed `search_plan` or `extract` step, or a failed search, is a warning: the run goes
+on with the feeds and the article text.
+
+**Security**: search results and pages are untrusted data like feed items: the same cleaning (HTML, control and
+bidi characters, length caps, http(s) URLs only), every page through the SSRF guard, and the prompt injection rules
+in the prompts (`<untrusted_data>` JSON lines). No model gets a tool, except the search tool itself in the
+`openrouter` and `anthropic` backends.

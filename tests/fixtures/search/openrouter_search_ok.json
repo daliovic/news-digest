@@ -1,0 +1,130 @@
+{
+ "note": "live answer of 2026-12-08 (google/gemini-3.5-flash-lite, openrouter:web_search engine exa, max_uses 1), page text cut to 600 characters",
+ "status": 200,
+ "headers": {
+  "content-type": "application/json"
+ },
+ "body": {
+  "id": "gen-recorded",
+  "object": "chat.completion",
+  "created": 1796768927,
+  "model": "google/gemini-3.5-flash-lite",
+  "provider": "Google",
+  "system_fingerprint": null,
+  "service_tier": null,
+  "choices": [
+   {
+    "index": 0,
+    "logprobs": null,
+    "finish_reason": "stop",
+    "native_finish_reason": "stop",
+    "message": {
+     "role": "assistant",
+     "content": "https://en.africanmanager.com/bct-keeps-key-interest-rate-unchanged-at-7-for-fifth-time-this-year/ | BCT keeps key interest rate unchanged at 7% for fifth time this year | 27/11/2026\nhttps://www.bloomberg.com/news/articles/2025-12-31/tunisia-central-bank-cuts-key-rate-in-bid-to-boost-growth | Tunisia Central Bank Cuts Key Rate in Bid to Boost Growth | December 31, 2025\nhttps://www.tradingview.com/news/reuters.com,2026:newsml_L1N45T0T8:0-tunisia-central-bank-keeps-key-rate-unchanged-at-7-bank-says/ | Tunisia central bank keeps key rate unchanged at 7%, bank says - TradingView News | \nhttps://www.zawya.com/en/economy/north-africa/tunisia-bct-cuts-key-interest-rate-by-50-basis-points-to-7-effective-jan-7-2026-o4ho41ug | Tunisia: BCT cuts key interest rate by 50 basis points to 7% effective Jan. 7, 2026 | December 31, 2025\nhttps://www.bct.gov.tn/bct/siteprod/tableau_statistique_a.jsp?la=an&params=PL203260 | Statistique - Key rate of the BCT |",
+     "refusal": null,
+     "reasoning": null,
+     "reasoning_details": [
+      {
+       "type": "reasoning.encrypted",
+       "data": "AY89a1891BFX0rbW2x+aJatAda/v3aC8KEA3CuFaiGAzB5ocC5jsIYCt/p4sy8LRwwz40Ac1L9x6bK1JtPd0JeG7Tjl9W/xn9/8KCLb8XCRqVMvrxfHDm/cbZIZ+y81ctkhAUsYPkD7xu5jU23O6OgOoh9qQKCpyzZdRIRMF/4QoSsPveKET9NKyRpI=.eyJlbmRwb2ludF9zbHVnIjoiZ29vZ2xlL2dlbWluaS0zLjUtZmxhc2gtbGl0ZS0yMDI2MDcyMXxnb29nbGUtdmVydGV4L2dsb2JhbCJ9",
+       "format": "google-gemini-v1",
+       "id": "call_8312525058321235820",
+       "index": 0
+      },
+      {
+       "type": "reasoning.encrypted",
+       "data": "AY89a1+HBOroVd56GBIRLpaL/Xw7h8uTExw2+Hcz+J083Fld/DLuX/n3W+QDQ6qKkBL1bc2+7GV0zhL346+5Ez6cDyKOGz1eCrAo64V5knv3PjzWdhywgLIavJjy0Yt9VuVZ6ex5BmjcfCM69fr8fI/q4Z4ndY9BjmEWrJR/kiNjq83+aDony8mzsKw=.eyJlbmRwb2ludF9zbHVnIjoiZ29vZ2xlL2dlbWluaS0zLjUtZmxhc2gtbGl0ZS0yMDI2MDcyMXxnb29nbGUtdmVydGV4L2dsb2JhbCJ9",
+       "format": "google-gemini-v1",
+       "id": "rs_tmp_kop6bkrm97p",
+       "index": 1
+      }
+     ],
+     "annotations": [
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://en.africanmanager.com/bct-keeps-key-interest-rate-unchanged-at-7-for-fifth-time-this-year/",
+        "title": "BCT keeps key interest rate unchanged at 7% for fifth time this year - African Manager",
+        "start_index": 0,
+        "end_index": 0,
+        "content": "# BCT keeps key interest rate unchanged at 7% for fifth time this year\n\nBy AfricanManager\n\n27/11/2026\n\nThe Central Bank of Tunisia (BCT) has maintained its key interest rate at 7%, opting to keep monetary policy unchanged for the fifth time this year amid persistent inflationary pressures and widening external imbalances.\n\nAt its fifth meeting of the year, held on Wednesday, November 25, the BCT Executive Board decided to maintain the benchmark rate following a review of recent domestic and international economic, monetary and financial developments, as well as inflation trends.\n\nInflationary ",
+        "uncited": true
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.bloomberg.com/news/articles/2025-12-31/tunisia-central-bank-cuts-key-rate-in-bid-to-boost-growth",
+        "title": "Tunisia Central Bank Cuts Key Rate in Bid to Boost Growth - Bloomberg",
+        "start_index": 0,
+        "end_index": 0,
+        "content": "# Tunisia Central Bank Cuts Key Rate in Bid to Boost Growth\n\nBy Souhail Karam and Tarek El-Tablawy\n\nDecember 31, 2025 at 7:33 PM GMT+9\n\nUpdated on \n\nDecember 31, 2025 at 10:12 PM GMT+9\n\n## Takeaways by Bloomberg AI\n\nTunisia cut its benchmark interest rate for the second time this year as the North African nation attempts to boost weak economic growth rates. \n\nThe board of directors of Banque Centrale de Tunisie decided late on Tuesday to cut the key interest rate by 50 basis points, to 7%. The overnight lending and deposit rates were also reduced to 8% and 6%, respectively. The rate changes ta",
+        "uncited": true
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.tradingview.com/news/reuters.com,2026:newsml_L1N45T0T8:0-tunisia-central-bank-keeps-key-rate-unchanged-at-7-bank-says/",
+        "title": "Tunisia central bank keeps key rate unchanged at 7%, bank says - TradingView News",
+        "start_index": 0,
+        "end_index": 0,
+        "content": "Tunisia central bank keeps key rate unchanged at 7%, bank says - TradingView News\n\n# Tunisia central bank keeps key rate unchanged at 7%, bank says",
+        "uncited": true
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.zawya.com/en/economy/north-africa/tunisia-bct-cuts-key-interest-rate-by-50-basis-points-to-7-effective-jan-7-2026-o4ho41ug",
+        "title": "Tunisia: BCT cuts key interest rate by 50 basis points to 7% effective Jan. 7, 2026",
+        "start_index": 0,
+        "end_index": 0,
+        "content": "# Tunisia: BCT cuts key interest rate by 50 basis points to 7% effective Jan. 7, 2026\n\nAs for consumer prices, the disinflation process continued in recent months, albeit at a relatively slow pace\n\nStaff Writer, Agency Tunis Afrique Press\n\nDecember 31, 2025\n\n> PHOTO \n\nTunis - The Executive Board of the Central Bank of Tunisia (BCT) decided at its meeting on Tuesday to cut the key interest rate by 50 basis points, bringing it down to 7%, effective January 7, 2026.\n\nThe rates on the 24-hour lending and deposit facilities will be adjusted accordingly to 8% and 6% respectively, in order to ensure ",
+        "uncited": true
+       }
+      },
+      {
+       "type": "url_citation",
+       "url_citation": {
+        "url": "https://www.bct.gov.tn/bct/siteprod/tableau_statistique_a.jsp?la=an&params=PL203260",
+        "title": "Statistique - Key rate of the BCT",
+        "start_index": 0,
+        "end_index": 0,
+        "content": "Statistique - Key rate of the BCT\n\n## Statistiques Monétaires, Économiques et Financières\n\n### Key rate of the BCT\n\n| Indicators | 2021 | 2022 | 2023 | 2024 | 2025 | 2026 |\n| --- | --- | --- | --- | --- | --- | --- |\n\n| January | 6.25000 | 6.25000 | 8.00000 | 8.00000 | 8.00000 | 7.00000 |\n| --- | --- | --- | --- | --- | --- | --- |\n| February | 6.25000 | 6.25000 | 8.00000 | 8.00000 | 8.00000 | 7.00000 |\n| March | 6.25000 | 6.25000 | 8.00000 | 8.00000 | 7.50000 | 7.00000 |\n| April | 6.25000 | 6.25000 | 8.00000 | 8.00000 | 7.50000 | 7.00000 |\n| May | 6.25000 | 7.00000 | 8.00000 | 8.00000 | 7.500",
+        "uncited": true
+       }
+      }
+     ]
+    }
+   }
+  ],
+  "usage": {
+   "prompt_tokens": 3720,
+   "completion_tokens": 406,
+   "total_tokens": 4126,
+   "cost": 0.009131,
+   "prompt_tokens_details": {
+    "cached_tokens": 0,
+    "cache_write_tokens": 0,
+    "audio_tokens": 0,
+    "video_tokens": 0
+   },
+   "completion_tokens_details": {
+    "reasoning_tokens": 0,
+    "image_tokens": 0,
+    "audio_tokens": 0
+   },
+   "cost_details": {
+    "upstream_inference_cost": 0.002131,
+    "upstream_inference_prompt_cost": 0.001116,
+    "upstream_inference_completions_cost": 0.001015
+   },
+   "server_tool_use_details": {
+    "web_search_requests": 1,
+    "tool_calls_requested": 1,
+    "tool_calls_executed": 1
+   }
+  }
+ }
+}

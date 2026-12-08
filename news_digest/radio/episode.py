@@ -143,12 +143,30 @@ def load_digest(cfg: Config, run_id: str) -> dict:
 
 
 def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
-    """The section plan of the run (`build_plan`) with the text of the articles read `ok` (`articles.json`, by the
-    ref of the item they were read from). The source names of each story are in its digest item (`sources`)."""
+    """The section plan of the run (`build_plan`) with the article text of each story (`article_brief`, by the
+    ref of the item it was read from). The source names of each story are in its digest item (`sources`)."""
     folder = runs.run_dir(cfg.data_dir, run_id)
     articles = _read_json(folder / "articles.json").get("articles") or []
-    texts = {str(a.get("source_ref")): str(a.get("text") or "") for a in articles if a.get("status") == "ok"}
-    return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections, texts)
+    texts = {str(a.get("source_ref")): article_brief(a) for a in articles if isinstance(a, dict)}
+    return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections, {k: v for k, v in texts.items() if v})
+
+
+def article_brief(article: dict) -> str:
+    """What the radio script gets for one story (spec section 11): the key facts of its article and of the pages
+    other outlets give (`more`: a fallback page for an article not read, context pages), one line per outlet; or
+    the article text when the run has no facts (`[digest] extract_facts` off, the extract step failed, or an older
+    run). Empty when there is nothing to tell."""
+    lines = []
+    facts = article.get("facts")
+    if isinstance(facts, list):
+        if facts:
+            lines.append(" ".join(str(f) for f in facts))
+    elif article.get("status") == "ok":
+        return str(article.get("text") or "")
+    for page in article.get("more") or []:
+        if isinstance(page, dict) and isinstance(page.get("facts"), list) and page["facts"]:
+            lines.append(f"{page.get('outlet') or 'another outlet'}: " + " ".join(str(f) for f in page["facts"]))
+    return "\n".join(lines)
 
 
 def _read_json(path: Path) -> dict:

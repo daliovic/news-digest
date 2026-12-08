@@ -1,0 +1,21 @@
+{
+  "title": "extract",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["pages"],
+  "properties": {
+    "pages": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "same_story", "facts"],
+        "properties": {
+          "id": {"type": "string"},
+          "same_story": {"type": "boolean"},
+          "facts": {"type": "array", "items": {"type": "string"}}
+        }
+      }
+    }
+  }
+}

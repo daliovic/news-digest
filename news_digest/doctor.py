@@ -137,6 +137,7 @@ def run_doctor(config_arg: str | None, probes: Probes | None = None) -> list[Che
     checks += _check_data(cfg)
     checks += _check_text(cfg, p)
     checks += _check_tts(cfg, p)
+    checks += _check_search(cfg, p)
     lists: dict[Any, Any] = {}
     checks += _check_models(cfg, p, lists)
     checks += _check_9router(cfg, lists)
@@ -417,6 +418,26 @@ def _check_text(cfg: Config, p: Probes) -> list[Check]:
                 "Find sources will not work: " + IN_IMAGE.format(method=finder.method),
             )
         )
+    return out
+
+
+def _check_search(cfg: Config, p: Probes) -> list[Check]:
+    """[search] (spec section 11): off, or the backend, its key and the worst case of a run. No network call."""
+    from news_digest.search.estimate import estimate
+
+    s = cfg.search
+    if not s.enabled:
+        return [Check(INFO, "web search", "off ([search] backend); the digest uses the feeds only")]
+    est = estimate(s)
+    cost = f"{est.cost_usd:.3f} USD" if est.cost_usd is not None else "cost unknown"
+    model = f" with {s.model}" if s.model else ""
+    out = [Check(INFO, "web search", f"{s.backend}{model}: up to {est.searches} searches per run, at most {cost}")]
+    if s.api_key_file is None and s.api_key_env is None and s.api_key_saved is None:
+        out.append(Check(FAIL, "search key", f"no key set in [search] (backend {s.backend} needs one)"))
+    else:
+        out.append(_key_check("search key", s.api_key_file, s.api_key_env, "api_key", p, s.api_key_saved))
+    if not cfg.digest.extract_facts and (s.fallback_searches or s.context_searches):
+        out.append(Check(INFO, "web search", "fallback and context searches need [digest] extract_facts, which is off"))
     return out
 
 

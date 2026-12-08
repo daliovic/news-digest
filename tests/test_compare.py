@@ -23,7 +23,7 @@ NOW = dt.datetime(2026, 11, 28, 7, 3, 12, tzinfo=dt.UTC)
 @pytest.fixture
 def cfg(tmp_path):
     base = example_config(tmp_path / "data")
-    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=2))
+    cfg = dataclasses.replace(base, digest=dataclasses.replace(base.digest, read_top=2, extract_facts=False))
     cfg.data_dir.mkdir()
     (cfg.data_dir / "profile.md").write_text("I am a developer in Sampleton.\n", encoding="utf-8")
     shutil.copy(FIXTURES / "sources.json", cfg.data_dir / "sources.json")

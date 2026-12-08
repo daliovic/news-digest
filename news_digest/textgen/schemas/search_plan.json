@@ -1,0 +1,20 @@
+{
+  "title": "search_plan",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["queries"],
+  "properties": {
+    "queries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["area", "query"],
+        "properties": {
+          "area": {"type": "string"},
+          "query": {"type": "string"}
+        }
+      }
+    }
+  }
+}

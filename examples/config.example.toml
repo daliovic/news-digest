@@ -131,6 +131,18 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # base_url, structured, token_param, timeout_s, max_input_tokens, max_output_tokens, max_budget_usd,
 # api_key_file, api_key_env and [source_finder.prices] work as in [text].
 
+# [search]                           # optional: web search in a digest run (spec section 11); off by default
+# backend = "exa"                    # off | exa (its own key, preferred: $10 free credit a month) | openrouter |
+#                                    # anthropic. A Gemini key alone has no backend (Google's terms forbid it)
+# api_key_file = "~/.config/exa/api-key"
+# model = "claude-haiku-5-5"         # openrouter and anthropic only (required there): runs the search tool
+# max_searches = 10                  # the whole run; per use: news_searches = 4, fallback_searches = 3,
+#                                    # context_searches = 3; results_per_search = 5
+# [search.prices]                    # anthropic: token prices of the search model (the results are input tokens)
+# checked = "2026-12-08"
+# input = 0.10
+# output = 0.50
+
 # [reddit]                           # optional; without it, reddit sources are skipped (Settings and doctor say so)
 # client_id = "your-app-client-id"   # from https://www.reddit.com/prefs/apps (see docs/reddit-setup.md)
 # client_secret_file = "~/.config/reddit/client-secret"  # the default; mode 600
