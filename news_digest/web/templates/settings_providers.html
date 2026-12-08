@@ -44,7 +44,7 @@
           <h2 id="providers-h">AI providers</h2>
           <span class="count mono">config.toml</span>
         </div>
-        <p class="lede-sm">The digest uses AI for three jobs, and each job can use a different service.</p>
+        <p class="lede-sm">The digest uses AI for three jobs, and each job can use a different service. Web search is optional.</p>
         {% if providers.locked == "tailscale" %}
         <div class="banner" data-providers-read-only>
           {{ icon("circle-alert") }}
@@ -153,6 +153,28 @@
             {{ test_result("source_finder", "The test calls no model and makes no search.") }}
           </div>
           {{ card_form(provider_jobs[2]) }}
+        </article>
+
+        {% set ws = cfg.search %}
+        <article class="card ai-job" id="job-search" data-provider-block="search">
+          <div class="provider">
+            <span class="icon-tile">{{ icon("search") }}</span>
+            <div>
+              <div class="row-title">Web search</div>
+              <div class="job-sub">Optional. A digest run searches the web for news, for stories behind a paywall and for radio context.</div>
+              <div class="kv">
+                <span><b>{{ provider_label("search") }}</b></span>
+                {% if ws.enabled %}
+                {% if ws.model %}<span>Model <b>{{ ws.model }}</b></span>{% endif %}
+                <span>Up to <b>{{ search_estimate.searches }}</b> searches per run{% if search_estimate.cost_usd is not none %}, at most <b>${{ "%.3f"|format(search_estimate.cost_usd) }}</b>{% endif %}</span>
+                {{ key_state(ws) }}
+                {% endif %}
+              </div>
+            </div>
+            <button class="btn btn-secondary btn-sm" type="button" data-provider-test="search">Test</button>
+            {{ test_result("search", "The test makes no search and calls no model.") }}
+          </div>
+          {{ card_form(provider_jobs[3]) }}
         </article>
       </section>
 {% endblock %}

@@ -28,6 +28,8 @@ from news_digest import config_edit as ce
 from news_digest.config import (
     FINDER_METHODS,
     REASONING_LEVELS,
+    SEARCH_BACKENDS,
+    SEARCH_URLS,
     SECRET_VALUE,
     STRUCTURED_MODES,
     TEXT_METHODS,
@@ -37,6 +39,7 @@ from news_digest.config import (
     URL,
     Config,
     ConfigError,
+    SearchConfig,
     SourceFinderConfig,
     TextConfig,
     TtsConfig,
@@ -395,7 +398,99 @@ FINDER_SECTIONS = (
         note="API providers only. They belong to the Finding sources model. Leave all three empty to remove them.",
     ),
 )
-SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTIONS
+# [search] (spec section 11): the Provider choice is the backend; "off" shows no other field.
+SEARCH_ON = frozenset({"exa", "openrouter", "anthropic"})
+SEARCH_MODEL = frozenset({"openrouter", "anthropic"})
+SEARCH_FIELDS = (
+    Field("backend", "Backend", widget="hidden", choices=SEARCH_BACKENDS),
+    Field(
+        "model",
+        "Search model",
+        help="The model that runs the provider's search tool, once per search (a small one is enough, like "
+        "claude-haiku-5-5). It gets only the search tool.",
+        show=SEARCH_MODEL,
+    ),
+    *_key_fields("EXA_API_KEY", "~/.config/exa/api-key", SEARCH_ON),
+    Field("max_searches", "Searches per run at most", kind="int", widget="number", help="0 to 50.", show=SEARCH_ON),
+    Field(
+        "news_searches",
+        "Searches for news",
+        kind="int",
+        widget="number",
+        help="At most one per area, from your profile.",
+        show=SEARCH_ON,
+    ),
+    Field(
+        "fallback_searches",
+        "Searches for a paywalled story",
+        kind="int",
+        widget="number",
+        help="Another outlet for a top story behind a paywall or a Google News link.",
+        show=SEARCH_ON,
+    ),
+    Field(
+        "context_searches",
+        "Searches for radio context",
+        kind="int",
+        widget="number",
+        help="Other outlets on the top stories the radio tells.",
+        show=SEARCH_ON,
+    ),
+    Field(
+        "results_per_search",
+        "Results per search",
+        kind="int",
+        widget="number",
+        help="1 to 10.",
+        show=SEARCH_ON,
+        advanced=True,
+    ),
+    Field(
+        "price_usd",
+        "Price per search (USD)",
+        kind="float",
+        widget="number",
+        help="Empty: Exa 0.007, Anthropic 0.01, OpenRouter (Exa engine) 0.007.",
+        show=SEARCH_ON,
+        advanced=True,
+    ),
+    Field(
+        "country",
+        "Country",
+        help="Optional two-letter code to localize results (Exa, Anthropic; Anthropic refuses some, like TN).",
+        show=frozenset({"exa", "anthropic"}),
+        advanced=True,
+    ),
+    Field(
+        "blocked_domains",
+        "Blocked sites",
+        kind="lines",
+        widget="textarea",
+        help="One site per line, like example.com: never used.",
+        show=SEARCH_ON,
+        advanced=True,
+    ),
+    Field("base_url", "Server URL", help="Empty: the backend's own address.", show=SEARCH_ON, advanced=True),
+    Field("timeout_s", "Timeout, seconds", kind="int", widget="number", show=SEARCH_ON, advanced=True),
+)
+SEARCH_SECTIONS = (
+    Section(
+        "search",
+        "Web search",
+        SEARCH_FIELDS,
+        defaults=lambda cfg: SearchConfig(),
+        test="search",
+        note="Optional. A digest run searches the web for news, for paywalled stories and for radio context.",
+    ),
+    Section(
+        "search.prices",
+        "Prices for cost estimates",
+        PRICE_FIELDS,
+        note="Anthropic: the token prices of the search model (the results are input tokens). Leave all three empty "
+        "to remove them.",
+    ),
+)
+SECTIONS = TEXT_SECTIONS + TTS_SECTIONS + TTS_FALLBACK_SECTIONS + FINDER_SECTIONS + SEARCH_SECTIONS
 
 
 def all_fields() -> list[tuple[Section, Field]]:
@@ -419,6 +514,7 @@ JOBS = (
     Job("text", "Writing", TEXT_SECTIONS),
     Job("tts", "Voice", TTS_SECTIONS + TTS_FALLBACK_SECTIONS),
     Job("source_finder", "Finding sources", FINDER_SECTIONS),
+    Job("search", "Web search", SEARCH_SECTIONS),
 )
 JOB_IDS = {j.id: j for j in JOBS}
 
@@ -444,7 +540,7 @@ def job_values(
     return out
 
 
-PROVIDER_SECTIONS = ("text", "tts", "tts.fallback", "source_finder")  # the blocks with a Provider choice
+PROVIDER_SECTIONS = ("text", "tts", "tts.fallback", "source_finder", "search")  # the blocks with a Provider choice
 
 
 def card_values(
@@ -583,11 +679,19 @@ TTS_PROVIDER_LIST = (
         "openai_compat", "Other OpenAI-compatible server", {"provider": "openai_compat", "base_url": ""}, url="typed"
     ),
 )
+# [search]: the backend sets `backend`; every backend has its own fixed address (an empty base_url means it).
+SEARCH_PROVIDERS = (
+    Provider("off", "Off (no web search)", {"backend": "off", "base_url": ""}, key="no"),
+    Provider("exa", "Exa (its own key, recommended)", {"backend": "exa", "base_url": ""}),
+    Provider("openrouter", "OpenRouter (web search tool)", {"backend": "openrouter", "base_url": ""}),
+    Provider("anthropic", "Anthropic API (web search tool)", {"backend": "anthropic", "base_url": ""}),
+)
 PROVIDERS: dict[str, tuple[Provider, ...]] = {
     "text": TEXT_PROVIDERS,
     "source_finder": tuple(p for p in TEXT_PROVIDERS if p.id in FINDER_PROVIDER_IDS),
     "tts": TTS_PROVIDER_LIST,
     "tts.fallback": (Provider(NO_BACKUP, "No backup voice", {}, key="no"), *TTS_PROVIDER_LIST),
+    "search": SEARCH_PROVIDERS,
 }
 SHORT_LABELS = {  # the name a card header shows
     "claude_cli": "Claude Code",
@@ -596,6 +700,8 @@ SHORT_LABELS = {  # the name a card header shows
     "anthropic": "Anthropic",
     "openai_compat": "OpenAI-compatible server",
     "anthropic_compat": "Anthropic-compatible server",
+    "exa": "Exa",
+    "off": "Off",
 }
 
 
@@ -604,6 +710,8 @@ def find_provider(section: str, provider_id: str) -> Provider | None:
 
 
 def _kind_key(section: str) -> str:
+    if section == "search":
+        return "backend"
     return "provider" if section.startswith("tts") else "method"
 
 
@@ -614,6 +722,8 @@ def provider_of(section: str, values: Mapping[str, str]) -> str:
     if section == "tts.fallback" and not any(values.get(f"tts.fallback.{f.key}", "").strip() for f in TTS_FIELDS):
         return NO_BACKUP
     kind = values.get(f"{section}.{_kind_key(section)}", "").strip()
+    if section == "search":
+        return kind if kind in SEARCH_BACKENDS else "off"
     url = values.get(f"{section}.base_url", "").strip()
     if section.startswith("tts"):
         if kind in ("", "gemini"):
@@ -657,6 +767,8 @@ def provider_label(section: str, values: Mapping[str, str]) -> str:
 
 def config_values(cfg: Config, section: str) -> dict[str, str]:
     """The provider keys of a running block as form values (for `provider_of` and `provider_label`)."""
+    if section == "search":
+        return {"search.backend": cfg.search.backend, "search.base_url": cfg.search.base_url or ""}
     if section == "source_finder":
         block: Any = cfg.source_finder.text
     elif section == "tts.fallback":
@@ -776,7 +888,8 @@ def apply_provider(
         errors += _mixed_overrides(out)
     if section == "text" and changed and check and require_model:
         errors += _old_task_models(out, old, provider)
-    if check and require_model and not out.get(f"{section}.model", "").strip():
+    needs_model = section != "search" or provider.id in SEARCH_MODEL
+    if check and require_model and needs_model and not out.get(f"{section}.model", "").strip():
         if changed:
             errors.append(f"{section}.model: choose a model of {provider.label}")
         elif section == "text" and provider.id not in CLI:
@@ -872,7 +985,8 @@ def price_summary(job: "Job", values: Mapping[str, str]) -> str:
 # same steps as a save (`card_values`, `plan_keys`, `build` and the config load rules), so nothing a save would
 # refuse is ever called; then the block's free check runs on that config, in memory. A typed key is put only in
 # the block's `api_key_typed` for that one check: it is never written, logged or sent back.
-TEST_KINDS = {"text": "text", "tts": "tts", "tts.fallback": "tts_fallback", "source_finder": "source_finder"}
+TEST_KINDS = {"text": "text", "tts": "tts", "tts.fallback": "tts_fallback", "source_finder": "source_finder",
+              "search": "search"}  # fmt: skip
 
 
 def test_config(doc: Any, values: Mapping[str, str], config_path: Path) -> tuple[Config | None, list[str]]:
@@ -894,6 +1008,8 @@ def with_typed_key(cfg: Config, section: str, key: str | None) -> Config:
         return replace(cfg, source_finder=replace(finder, text=replace(finder.text, api_key_typed=key)))
     if section == "tts":
         return replace(cfg, tts=replace(cfg.tts, api_key_typed=key))
+    if section == "search":
+        return replace(cfg, search=replace(cfg.search, api_key_typed=key))
     fallback = cfg.tts.fallback
     if fallback is None:
         return cfg
@@ -921,6 +1037,8 @@ def effective_url(values: Mapping[str, str], section: str) -> str:
         url = values.get("text.base_url", "").strip()
     if not url and section.startswith("tts") and values.get(f"{section}.provider", "").strip() in ("", "gemini"):
         url = GEMINI_TTS_URL
+    if not url and section == "search":
+        url = SEARCH_URLS.get(values.get("search.backend", "").strip(), "")
     return url
 
 

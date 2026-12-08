@@ -15,7 +15,8 @@ All notable changes to this project are listed here. The format follows
   (results dated inside the run window join the feed items before clustering and ranking), another outlet for a
   top story behind a paywall or a Google News link, and other outlets on the top stories for the radio. The run page
   and `doctor` show the worst case; `digest.json` (`search`, `usage_by_stage.web_search`), the job log and the
-  `runs` table (new `web_searches` column, migration 0007) record the searches and their cost.
+  `runs` table (new `web_searches` column, migration 0007) record the searches and their cost. Settings > AI
+  providers has a Web search card (backend, model, key, budget) with a free Test.
 - Key facts of the top articles: a new `extract` step (`[digest] extract_facts`, on by default when `[search]` has
   a backend) reads the pages of the top stories, like Claude Code's WebFetch, and writes up to 6 key facts per page
   and whether the page reports the story. The radio script keeps the article text of a page read and gets the facts

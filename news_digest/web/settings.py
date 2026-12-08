@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from news_digest.config import API_TEXT_METHODS, Config
+from news_digest.config import API_TEXT_METHODS, Config, TextConfig
 from news_digest.pipeline import reddit
 from news_digest.pipeline.collect import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
@@ -332,8 +332,42 @@ class ProviderChecks:
             "tts": self.tts,
             "tts_fallback": self.tts_fallback,
             "source_finder": lambda: self.text_check(self.cfg.source_finder.text),
+            "search": self.search,
         }
         return checks[kind]()
+
+    def search(self) -> ProviderResult:
+        """The free check of `[search]` (spec section 11): no search, no model call. OpenRouter checks the key with
+        `GET /key`, Anthropic with `GET /v1/models` (the text checks); Exa has no free check, so only the key is
+        read."""
+        from news_digest.textgen.base import TextGenError
+        from news_digest.textgen.http_api import load_key
+
+        s = self.cfg.search
+        if not s.enabled:
+            return ProviderResult(True, "Web search is off")
+        if s.backend == "exa":
+            try:
+                key = load_key(s, self.environ)
+            except TextGenError as e:
+                return ProviderResult(False, str(e) or type(e).__name__)
+            if not key:
+                return ProviderResult(False, "Exa needs an API key")
+            return ProviderResult(True, "Exa key found (not checked: Exa has no free check; the first run shows it)")
+        method = "openai_compat" if s.backend == "openrouter" else "anthropic_compat"
+        text = TextConfig(
+            method=method,
+            model=s.model,
+            models=(s.model,) if s.model else (),
+            base_url=s.url,
+            api_key_file=s.api_key_file,
+            api_key_env=s.api_key_env,
+            api_key_name=s.api_key_name,
+            api_key_saved=s.api_key_saved,
+            api_key_typed=s.api_key_typed,
+            timeout_s=s.timeout_s,
+        )
+        return self.text_check(text)
 
     def text(self) -> ProviderResult:
         return self.text_check(self.cfg.text)

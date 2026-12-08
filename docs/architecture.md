@@ -121,7 +121,7 @@ tests/
   `config.toml.bak-<UTC time>` (last 5 kept, mode 600), temp file in the same folder, `fsync`, rename, `fsync` of
   the folder. A form hash (`config_sha`, SHA-256 of the file shown) refuses a save over a file that changed on
   disk. The "Test" buttons check the running (saved) config. The sections are grouped into jobs (`providers.JOBS`:
-  Writing, Voice, Finding sources), one card and one form per job: a save (`POST /settings/providers/<job>`,
+  Writing, Voice, Finding sources, Web search), one card and one form per job: a save (`POST /settings/providers/<job>`,
   `providers.job_values`) takes that job's fields from the form and every other field from the file as written,
   so a card never changes another card's tables. `providers.provider_label` names the provider of a block in the
   card header (a known server by host, else the kind of server and its host).
@@ -648,7 +648,13 @@ Spec section 11 has the rules; decision D12 and the backend research are in the 
   transport, key loading (`load_key` reads the `[search]` key fields) and redaction. `search.backend_for(cfg)`
   picks one (None when off). `fake.FakeSearch` for tests.
 - `search/estimate.py`: the worst case of a run (searches and cost), shown on the run page, at
-  `GET /api/search/estimate` and by `doctor`.
+  `GET /api/search/estimate`, in the Web search card and by `doctor`.
+- Settings > AI providers > Web search (`providers.SEARCH_SECTIONS`, job `search`): the Provider choice is the
+  backend (Off, Exa, OpenRouter, Anthropic; `[search] backend`, each with its own fixed address, so a backend
+  change drops the saved key as any server change does), then the model (OpenRouter and Anthropic), the key and
+  the budget; results per search, price, country, blocked sites, server URL and timeout are under Advanced, and
+  `[search.prices]` in the prices fold. Its free Test (`settings.ProviderChecks.search`) makes no search: OpenRouter
+  `GET /key`, Anthropic `GET /v1/models`, Exa only reads the key (Exa has no free check).
 - `pipeline/web.py`: `plan_queries` (one query per area from the `search_plan` answer), `news_items` (hits to
   `sN` items, dated by the backend or by the page: `articles.read_page` and `articles.published_time`, through the
   SSRF guard), `fallback_pages` and `context_pages` (pages of other outlets added to an article as `more`),
