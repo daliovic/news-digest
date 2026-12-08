@@ -1,15 +1,13 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, status_pill, feed_only_pill, done_count, stat %}
+{% from "_macros.html" import icon, stat %}
 {% from "_runs.html" import run_rows %}
 {% from "_player.html" import player_card %}
 {% block content %}
       <section class="page-head" aria-labelledby="day">
         <div class="eyebrow">Latest digest · {{ digest.time }}{% if digest.window %} · {{ digest.window }}{% endif %}</div>
         <h1 class="page-title" id="day">{{ digest.heading }}</h1>
-        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         <div class="stats">
-          {% if digest.flow == "v2" %}<span>{{ icon("sparkles", "icon-sm") }}{{ digest.top|length }} top {{ "story" if digest.top|length == 1 else "stories" }}</span>
-          {% else %}<span>{{ icon("sparkles", "icon-sm") }}{{ digest.for_you|length }} for you</span>{% endif %}
+          <span>{{ icon("sparkles", "icon-sm") }}{{ digest.top|length }} top {{ "story" if digest.top|length == 1 else "stories" }}</span>
           {% for s in digest.stats[:2] %}<span>{{ stat(s) }}</span>{% endfor %}
           {% if digest.method %}<span>{{ digest.method }}</span>{% endif %}
           {% if digest.cost %}<span>{{ digest.cost }}</span>{% endif %}
@@ -19,7 +17,7 @@
       {#- Quick actions. Archive, Stories and Settings repeat the sidebar, so they show only on a phone, where the
           sidebar is a drawer (tile-nav, see app.css). Without an episode, the radio tile opens the radio page of this
           run, which shows the estimate and asks to confirm; it is left out when no episode can be made. -#}
-      {% set can_make_radio = radio_enabled and digest.version == 2 %}
+      {% set can_make_radio = radio_enabled %}
       <nav class="tiles" aria-label="Quick actions">
         {% if episode %}
         <a class="tile is-primary" href="/r/{{ digest.run_id }}/radio" data-tile="listen"><span class="icon-tile">{{ icon("headphones", "icon-lg") }}</span>Listen</a>
@@ -39,7 +37,7 @@
         <span class="icon-tile">{{ icon("radio", "icon-lg") }}</span>
         <div class="player-info">
           <div class="player-title">No radio episode yet</div>
-          <div class="player-sub">{% if not radio_enabled %}Radio is off in config ([radio] enabled).{% elif digest.version == 2 %}It is read with one request per section. The next page shows the requests, cost and quota left before anything is sent.{% else %}Radio episodes need a version 2 digest.{% endif %}</div>
+          <div class="player-sub">{% if not radio_enabled %}Radio is off in config ([radio] enabled).{% else %}It is read with one request per section. The next page shows the requests, cost and quota left before anything is sent.{% endif %}</div>
         </div>
         {% if can_make_radio %}
         <a class="btn btn-primary player-action" href="/r/{{ digest.run_id }}/radio" data-make-radio>{{ icon("radio", "icon-sm") }}Make radio episode</a>
@@ -47,7 +45,6 @@
       </section>
       {% endif %}
 
-      {% if digest.flow == "v2" %}
       <section aria-labelledby="top-h">
         <div class="section-head">
           <h2 id="top-h">Top stories</h2>
@@ -72,34 +69,6 @@
           {% endif %}
         </div>
       </section>
-      {% else %}
-      <section aria-labelledby="foryou-h">
-        <div class="section-head">
-          <h2 id="foryou-h">For you</h2>
-          <span class="count">{{ digest.for_you|length }} {{ "story" if digest.for_you|length == 1 else "stories" }}</span>
-          {{ done_count(done, digest.for_you|length) }}
-          <span class="spacer"></span>
-          <a class="btn btn-secondary btn-sm" href="/r/{{ digest.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>
-        </div>
-        <div class="card">
-          {% if digest.for_you %}
-          <ul class="list">
-            {% for s in digest.for_you %}
-            <li>
-              {{ status_pill(s.status) }}
-              <div class="row-main">
-                <a class="row-title" href="/r/{{ digest.run_id }}#{{ s.anchor }}">{{ s.headline }}</a>
-                <div class="row-meta"><span>{{ s.area.title }}</span>{% if s.developing %}<span class="pill pill-dev">{{ icon("trending-up", "icon-sm") }}Developing</span>{% endif %}{% if s.feed_text_only %}{{ feed_only_pill() }}{% endif %}</div>
-              </div>
-            </li>
-            {% endfor %}
-          </ul>
-          {% else %}
-          <p class="empty">Nothing today needs your attention. The digest has the full lists.</p>
-          {% endif %}
-        </div>
-      </section>
-      {% endif %}
 
       <section aria-labelledby="runs-h" id="run">
         <div class="section-head">

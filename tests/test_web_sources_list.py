@@ -15,7 +15,7 @@ from news_digest.web import settings as st
 from news_digest.web.runs import RunStore
 from tests.auth_helpers import PUBLIC, USER, log_in, login_site, page_token
 from tests.digest_helpers import FIXTURES
-from tests.web_data import V2_RUN, make_config, make_data_dir
+from tests.web_data import RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 FORM = {"Origin": BASE}
@@ -75,7 +75,7 @@ def test_the_list_groups_sources_by_section_with_type_and_last_run_status(site):
     broken = row(html, BROKEN)
     assert 'data-state="failed"' in broken and "is-failing" not in broken
     assert "Failed in the last run: HTTPError: HTTP Error 404: Not Found" in text_of(broken)
-    assert f'href="/r/{V2_RUN}/feed-errors"' in broken
+    assert f'href="/r/{RUN}/feed-errors"' in broken
     assert 'action="/settings/sources/mute"' in broken and 'name="token" value="tok"' in broken
 
 
@@ -243,7 +243,7 @@ def test_login_mode_user_can_mute_and_sees_no_server_paths(tmp_path):
 
 def test_latest_raw_is_the_newest_readable_raw_json(data_dir):
     store = RunStore(data_dir)
-    assert store.latest_raw()[0] == V2_RUN
+    assert store.latest_raw()[0] == RUN
     write_raw(data_dir, "2026-12-01-0800", {"counts": {"A": 1}, "errors": []})
     assert store.latest_raw() == ("2026-12-01-0800", {"counts": {"A": 1}, "errors": []})
     (data_dir / "runs" / "2026-12-02-0800").mkdir()

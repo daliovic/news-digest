@@ -16,9 +16,8 @@ from news_digest.tts.cache import TtsCache
 from news_digest.tts.engine import Fallback
 from news_digest.tts.fake import FakeTTS
 from tests.digest_helpers import example_config
-from tests.web_data import FIXTURES, V2_RUN, make_data_dir
+from tests.web_data import FIXTURES, RUN, make_data_dir
 
-RUN = V2_RUN
 # Short English lines (no digits), a different length per section so the chapter times differ.
 LINES = (
     "Good morning, here is the news of the day.",
@@ -45,7 +44,7 @@ def digest(cfg, run_id: str = RUN) -> dict:
 
 
 def plan_ids(cfg, run_id: str = RUN) -> list[str]:
-    return [p.id for p in build_plan(digest(cfg, run_id), cfg.digest.areas, cfg.radio.max_sections)]
+    return [p.id for p in build_plan(digest(cfg, run_id), cfg.digest.areas, cfg.radio.max_sections, {})]
 
 
 def script_answer(cfg, run_id: str = RUN, lines: tuple[str, ...] = LINES) -> dict:

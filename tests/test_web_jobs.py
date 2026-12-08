@@ -249,11 +249,11 @@ def test_run_page_shows_a_running_job_with_cancel(data_dir, clock):
 
 
 def test_a_failed_job_shows_its_error(data_dir, clock):
-    site = Site(data_dir, clock, FakeDigest(answers={"shortlist": ["bad", "bad"]}))
+    site = Site(data_dir, clock, FakeDigest(answers={"rank": ["bad", "bad"]}))
     job = site.start().json()
     site.wait(job["id"])
     html = site.client.get(f"/run?job={job['id']}").text
-    assert 'class="stage is-failed" data-stage="shortlist"' in html
+    assert 'class="stage is-failed" data-stage="rank"' in html
     assert "Job failed" in html and f'class="pill pill-act pill-dot" data-job-pill="{job["id"]}">Failed' in html
 
 

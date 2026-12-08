@@ -1,4 +1,4 @@
-"""Group the items of a run into stories, in code (the v2 flow, architecture 3.4 "Flow v2").
+"""Group the items of a run into stories, in code (architecture 3.4, the cluster step).
 
 No model and no embeddings: two items are the same story when
 

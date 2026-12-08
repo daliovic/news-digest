@@ -17,7 +17,7 @@ from news_digest.tts import create_provider
 from news_digest.web import app as web_app
 from tests.job_helpers import WAIT_S, Clock
 from tests.radio_helpers import RUN, TtsFactory, fake_text, has_ffmpeg, with_fallback
-from tests.web_data import V1_RUNS, V2_EARLIER, make_config, make_data_dir
+from tests.web_data import OLD_RUN, V1_RUNS, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 TOKEN = "tok"
@@ -68,9 +68,9 @@ class Site:
         self.client = TestClient(app, base_url=BASE)
 
 
-def write_episode(data_dir, *, language="en", dropped=False, fallback_from=None):
+def write_episode(data_dir, run_id=RUN, *, language="en", dropped=False, fallback_from=None):
     """A hand-written episode (no ffmpeg needed): episode.json, script.json and a small file as the MP3."""
-    folder = data_dir / "runs" / RUN / "radio"
+    folder = data_dir / "runs" / run_id / "radio"
     folder.mkdir(parents=True, exist_ok=True)
     text = "مَرْحَبًا بِكُمْ" if language == "ar" else "Good morning."
     script = {
@@ -177,9 +177,17 @@ def test_arabic_script_is_rtl(data_dir):
     assert "Arabic · 7 min 12 s" in html
 
 
-def test_player_of_a_v1_digest_says_radio_needs_v2(data_dir):
+def test_player_of_an_older_digest_says_it_cannot_get_an_episode(data_dir):
     html = Site(data_dir).client.get(f"/r/{V1_RUNS[0]}/radio").text
-    assert "Radio episodes need a version 2 digest" in html and 'name="kind" value="radio"' not in html
+    assert "made by an older version of the app" in html and 'name="kind" value="radio"' not in html
+
+
+def test_an_older_run_keeps_its_episode_playable(data_dir):
+    write_episode(data_dir, OLD_RUN)
+    client = Site(data_dir).client
+    assert f'href="/r/{OLD_RUN}/radio"' in client.get("/radio").text
+    html = client.get(f"/r/{OLD_RUN}/radio").text
+    assert f'src="/media/{OLD_RUN}/episode.mp3"' in html and "made by an older version" in html
 
 
 def test_without_a_tts_key_the_page_explains_and_the_button_is_off(data_dir):
@@ -237,11 +245,9 @@ def test_home_with_radio_off_has_no_radio_buttons(data_dir):
     assert 'data-tile="listen"' in home and "data-make-radio" not in home
 
 
-def test_home_of_a_v1_digest_has_no_make_radio(data_dir):
-    shutil.rmtree(data_dir / "runs" / RUN)
-    shutil.rmtree(data_dir / "runs" / V2_EARLIER)
+def test_home_without_a_current_digest_has_no_radio(data_dir):
+    shutil.rmtree(data_dir / "runs" / RUN)  # only older digests are left: Home shows the first run page
     home = Site(data_dir).client.get("/").text
-    assert "Radio episodes need a version 2 digest." in home
     assert "data-make-radio" not in home and 'data-tile="make-radio"' not in home and 'data-tile="listen"' not in home
 
 
@@ -285,7 +291,7 @@ def test_estimate_api(data_dir):
     assert client.get("/api/radio/estimate?run_id=x").status_code == 400
     assert client.get("/api/radio/estimate?run_id=2026-01-01-0000").status_code == 404
     v1 = client.get(f"/api/radio/estimate?run_id={V1_RUNS[0]}")
-    assert v1.status_code == 400 and "version 1" in v1.json()["error"]
+    assert v1.status_code == 400 and "older app version" in v1.json()["error"]
     assert client.get(f"/api/radio/estimate?run_id={RUN}&section=../x").status_code == 400
     write_episode(data_dir)
     one = client.get(f"/api/radio/estimate?run_id={RUN}&section=outro").json()

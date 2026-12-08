@@ -197,7 +197,7 @@ model = "google/gemini-3-flash"
 models = ["google/gemini-3-flash", "google/gemini-3.8-flash"]
 api_key_env = "TEST_API_KEY"
 
-[text.tasks.digest]
+[text.tasks.rank]
 method = "claude_cli"
 model = "haiku"
 
@@ -249,7 +249,7 @@ def test_without_a_fetched_list_the_model_is_a_select_with_the_saved_value(site)
     assert f'<option value="{saved}" selected>{saved}</option>' in field and "data-listed" not in field
     assert 'name="model_other.text"' in html
     # the steps without their own provider are filled by the Writing list, the others by their own
-    for step in ("shortlist", "digest", "radio_script"):
+    for step in ("rank", "radio_script"):
         row = html[html.index(f'data-step="text.tasks.{step}"') :].split("</select>")[0]
         own = f"text.tasks.{step}" if f'data-fetch-models="text.tasks.{step}"' in html else "text"
         assert f'data-model-list="{own}"' in row
@@ -262,10 +262,10 @@ def test_a_step_with_its_own_provider_is_filled_by_its_own_list(site):
     from tests.test_web_providers import save
 
     client, _, _, _ = site
-    assert save(client, text__tasks__digest__method="claude_cli", text__tasks__digest__model="opus").status_code == 303
+    assert save(client, text__tasks__rank__method="claude_cli", text__tasks__rank__model="opus").status_code == 303
     html = client.get("/settings/providers").text
-    row = html[html.index('data-step="text.tasks.digest"') :][:1500]
-    assert 'data-model-list="text.tasks.digest"' in row and 'data-fetch-models="text.tasks.digest"' in row
+    row = html[html.index('data-step="text.tasks.rank"') :][:1500]
+    assert 'data-model-list="text.tasks.rank"' in row and 'data-fetch-models="text.tasks.rank"' in row
 
 
 def test_fetch_models_answers_the_list_and_warns_on_the_page(site):
@@ -321,7 +321,7 @@ def test_fetch_models_for_claude_cli_shows_aliases_and_the_last_resolved_id(site
     path.parent.mkdir(parents=True, exist_ok=True)
     init = {"type": "system", "subtype": "init", "model": "claude-haiku-5-5"}
     path.write_text(json.dumps(_detail("digest", init, "haiku")) + "\n")
-    data = client.post("/api/providers/models", json={"section": "text.tasks.digest"}, headers=WRITE).json()
+    data = client.post("/api/providers/models", json={"section": "text.tasks.rank"}, headers=WRITE).json()
     assert data["ok"] and not data["listed"] and data["models"] == list(ml.CLAUDE_ALIASES)
     assert data["resolved"] == {"haiku": "claude-haiku-5-5"} and transport.sent == []
 
@@ -331,7 +331,7 @@ def test_fetch_models_errors(site):
     r = client.post("/api/providers/models", json={"section": "server"}, headers=WRITE)
     assert r.status_code == 400
     transport.responses.append(recorded("openrouter_text.json"))
-    r = client.post("/api/providers/models", json={"section": "text.tasks.shortlist"}, headers=WRITE)
+    r = client.post("/api/providers/models", json={"section": "text.tasks.radio_script"}, headers=WRITE)
     assert r.json()["ok"] and r.json()["unknown"] == []  # no own table: the [text] provider, no model named
     assert transport.sent[-1].url == f"{OPENROUTER}/models"
     r = client.post("/api/providers/models", json={"section": "tts.fallback"}, headers=WRITE)
@@ -377,7 +377,7 @@ base_url = "https://openrouter.ai/api/v1"
 model = "google/gemini-3.8-flash"
 models = ["google/gemini-3.8-flash", "google/gemini-3-flash"]
 api_key_file = "{key}"
-[text.tasks.digest]
+[text.tasks.rank]
 model = "google/gemini-3.8-flash"
 [text.tasks.radio_script]
 method = "anthropic_compat"
@@ -405,7 +405,7 @@ api_key_file = "{key}"
     checks = doctor.run_doctor(str(write_config(tmp_path, body)), probes(Calls(), model_list=lists))
     text = by_name(checks, "text model")[0]
     assert text.status == WARN and "google/gemini-3-flash not in the list of openrouter.ai" in text.detail
-    assert by_name(checks, "text.tasks.digest model")[0].status == OK
+    assert by_name(checks, "text.tasks.rank model")[0].status == OK
     assert by_name(checks, "text.tasks.radio_script model")[0].status == WARN
     assert "could not fetch" in by_name(checks, "text.tasks.radio_script model")[0].detail
     assert by_name(checks, "tts model")[0].status == OK

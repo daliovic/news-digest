@@ -50,8 +50,7 @@ REASONING_FORMATS = {
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "openai",
 }
-TEXT_TASKS = ("shortlist", "digest", "rank", "radio_script")  # shortlist and digest: classic flow; rank: v2 flow
-DIGEST_FLOWS = ("classic", "v2")  # [digest] flow; "classic" is the default
+TEXT_TASKS = ("rank", "radio_script")
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
 REMOTE_ACCESS_MODES = ("off", "tailscale", "login")
@@ -65,8 +64,7 @@ PRICES_MAX_AGE_DAYS = 60  # [tts.prices] and [text.prices] older than this give 
 # [fetch] host_min_interval_s defaults: hosts that need spacing between requests. A host in the config wins.
 DEFAULT_HOST_MIN_INTERVAL_S = {gnews.HOST: gnews.MIN_INTERVAL_S}
 MAX_FETCH_INTERVAL_S = 60.0
-RESERVED_SECTION_IDS = ("forums", "also")
-RADIO_SECTION_IDS = ("intro", "world", "outro")  # fixed sections of the radio plan (radio/script.py)
+RADIO_SECTION_IDS = ("intro", "outro")  # fixed sections of the radio plan (radio/script.py)
 
 # A key whose name says it holds a secret. `api_key_file` and `api_key_env` do not match: they end in
 # `_file` and `_env`.
@@ -118,15 +116,10 @@ class ServerConfig:
 class DigestConfig:
     window: str = "24h"
     window_hours: int = 24
-    for_you_max: int = 8
     history_runs: int = 5
     areas: tuple[Area, ...] = ()
-    # "classic": shortlist, read, then the digest task writes every section. "v2": the app groups the items into
-    # stories, the rank task scores them, merges repeats and writes a headline and a note each, and the app builds
-    # the area sections (pipeline/flow_v2.py).
-    flow: str = "classic"
-    per_area: int = 6  # v2: stories per area section
-    read_top: int = 8  # v2: articles read, for the best stories of all areas
+    per_area: int = 6  # the most stories an area section shows
+    read_top: int = 8  # articles read, for the best stories of all areas
 
 
 @dataclass(frozen=True)
@@ -312,7 +305,7 @@ SERVER_KEYS = {
     "secure_cookies",
     "trusted_proxies",
 }
-DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas", "flow", "per_area", "read_top"}
+DIGEST_KEYS = {"window", "history_runs", "areas", "per_area", "read_top"}
 AREA_KEYS = {"id", "title"}
 TEXT_KEYS = {
     "method",
@@ -577,16 +570,14 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
     c.unknown_keys(t, DIGEST_KEYS, p)
     window = c.get(t, "window", p, "str", "24h", check=check_window)
     hours = window_hours(window) if check_window(window) is None else 24
-    for_you_max = c.get(t, "for_you_max", p, "int", 8, check=_int_range(0, 20))
     history_runs = c.get(t, "history_runs", p, "int", 5, check=_int_range(0, 100))
     areas = DEFAULT_AREAS
     raw_areas = t.get("areas", _MISSING)
     if raw_areas is not _MISSING:
         areas = _parse_areas(c, raw_areas)
-    flow = c.get(t, "flow", p, "str", "classic", check=_enum(DIGEST_FLOWS))
     per_area = c.get(t, "per_area", p, "int", 6, check=_int_range(1, 20))
     read_top = c.get(t, "read_top", p, "int", 8, check=_int_range(0, 20))
-    return DigestConfig(window, hours, for_you_max, history_runs, areas, flow, per_area, read_top)
+    return DigestConfig(window, hours, history_runs, areas, per_area, read_top)
 
 
 def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:
@@ -1179,8 +1170,6 @@ def window_hours(value: str) -> int:
 def _check_area_id(value: str) -> str | None:
     if not AREA_ID.match(value):
         return "must use only a to z and -, like daily-life"
-    if value in RESERVED_SECTION_IDS:
-        return "is reserved for a fixed digest section (forums, also)"
     if value in RADIO_SECTION_IDS:
         return f"is reserved for a radio section ({', '.join(RADIO_SECTION_IDS)})"
     return None

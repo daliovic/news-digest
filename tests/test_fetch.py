@@ -15,7 +15,8 @@ from datetime import UTC, datetime
 import pytest
 
 from news_digest.config import RedditConfig, load_config_file
-from news_digest.pipeline import brief, fetch, reddit
+from news_digest.pipeline import collect as collect_step
+from news_digest.pipeline import fetch, reddit
 from news_digest.pipeline.fetch import Request, Response, Source, clean, normalize_url, parse_date, safe_url
 from news_digest.store import db
 from news_digest.store.prefs import set_pref
@@ -44,7 +45,7 @@ def secret_file(tmp_path):
 
 
 def collect(fixtures, transport, secret_file, muted=frozenset(), max_tokens=100_000):
-    return brief.collect(
+    return collect_step.collect(
         fetch.load_sources(fixtures / "sources.json"),
         now=NOW,
         window_hours=24,
@@ -257,12 +258,10 @@ def test_sources_file_errors(tmp_path):
 # --- the whole fetch step on the fixtures ------------------------------------------------------------------
 
 
-def test_fetch_writes_the_fixture_raw_and_brief(fixtures, secret_file, tmp_path):
+def test_fetch_writes_the_fixture_raw(fixtures, secret_file, tmp_path):
     raw = collect(fixtures, FakeTransport(), secret_file)
-    written, text = brief.write_run_files(tmp_path, raw, 100_000)
-    assert load(tmp_path / "raw.json") == load(fixtures / "raw.json") == written
-    assert (tmp_path / "brief.txt").read_text(encoding="utf-8") == (fixtures / "brief.txt").read_text(encoding="utf-8")
-    assert text == (fixtures / "brief.txt").read_text(encoding="utf-8")
+    collect_step.write_raw(tmp_path, raw)
+    assert load(tmp_path / "raw.json") == load(fixtures / "raw.json") == raw
 
 
 def test_refs_are_strings_feed_then_reddit(fixtures, secret_file):
@@ -302,12 +301,10 @@ def test_muted_sources_and_outlets_are_skipped(fixtures, secret_file):
     assert "also_in" not in next(i for i in raw["items"] if "router" in i["title"])
 
 
-def test_times_follow_the_configured_time_zone(fixtures, secret_file):
+def test_times_are_kept_in_utc_with_the_configured_time_zone(fixtures, secret_file):
     raw = collect(fixtures, FakeTransport(), secret_file)
-    raw = {**raw, "timezone": "Asia/Tokyo"}
-    text, _ = brief.build_brief(raw, 100_000)
-    assert "times are Asia/Tokyo 'DD HH:MM'" in text
-    assert "1 | Example Security Wire | 28 14:10 |" in text  # 05:10 UTC is 14:10 in Tokyo
+    item = next(i for i in raw["items"] if i["ref"] == "1")
+    assert raw["timezone"] == "Africa/Tunis" and item["published"] == "2026-11-28T05:10+00:00"
 
 
 # --- fetch_into: config, prefs, the given run folder, budget and cancel ----------------------------------
@@ -343,8 +340,8 @@ def test_fetch_into_writes_into_the_given_folder(tmp_path, fixtures, secret_file
     set_pref(conn, "muted_sources", ["Lobste.rs"])
     run_dir = tmp_path / "some-run"
     run_dir.mkdir()
-    warnings = brief.fetch_into(cfg, conn, run_dir, 24, Cancel(), transport=FakeTransport(), now=NOW)
-    assert sorted(p.name for p in run_dir.iterdir()) == ["brief.txt", "raw.json"]
+    warnings = collect_step.fetch_into(cfg, conn, run_dir, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    assert sorted(p.name for p in run_dir.iterdir()) == ["raw.json"]
     assert not (cfg.data_dir / "runs").exists()  # fetch never makes run folders
     raw = load(run_dir / "raw.json")
     assert warnings == raw["warnings"] == []
@@ -357,7 +354,7 @@ def test_fetch_into_needs_an_existing_folder(tmp_path, fixtures, secret_file):
     cfg = make_config(tmp_path, fixtures, secret_file)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     with pytest.raises(FileNotFoundError):
-        brief.fetch_into(cfg, conn, tmp_path / "missing", 24, Cancel(), transport=FakeTransport(), now=NOW)
+        collect_step.fetch_into(cfg, conn, tmp_path / "missing", 24, Cancel(), transport=FakeTransport(), now=NOW)
     conn.close()
 
 
@@ -365,7 +362,7 @@ def test_fetch_into_returns_warnings_not_feed_errors(tmp_path, fixtures, secret_
     cfg = make_config(tmp_path, fixtures, secret_file)
     cfg = dataclasses.replace(cfg, reddit=None)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
-    warnings = brief.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    warnings = collect_step.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
     assert warnings == []  # Reddit not set up: no warning in the digest (W2)
     assert load(tmp_path / "raw.json")["errors"] == ["Example Broken Feed: HTTPError: HTTP Error 404: Not Found"]
     conn.close()
@@ -379,32 +376,17 @@ def test_fetch_into_paces_with_the_fetch_config(tmp_path, fixtures, secret_file,
         seen.update(kw)
         return [(s, [], None) for s in sources]
 
-    monkeypatch.setattr(brief, "fetch_feeds", fake_fetch_feeds)
+    monkeypatch.setattr(collect_step, "fetch_feeds", fake_fetch_feeds)
     conn = db.connect(cfg.data_dir / db.DB_NAME)
-    brief.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
+    collect_step.fetch_into(cfg, conn, tmp_path, 24, Cancel(), transport=FakeTransport(), now=NOW)
     conn.close()
     assert seen == {"pacing": cfg.fetch} and cfg.fetch.min_interval_s == 1.5
 
 
-def test_fetch_into_trims_to_the_brief_budget(tmp_path, fixtures, secret_file):
-    cfg = make_config(tmp_path, fixtures, secret_file, "[text]\nmax_input_tokens = 1000\n")
-    conn = db.connect(cfg.data_dir / db.DB_NAME)
-    run = tmp_path / "run"
-    run.mkdir()
-    # No budget given: the whole max_input_tokens of the shortlist task.
-    brief.fetch_into(cfg, conn, run, 24, Cancel(), transport=FakeTransport(), now=NOW)
-    assert brief.estimate_tokens((run / "brief.txt").read_text(encoding="utf-8")) <= 1000
-    budget = brief.brief_budget(1000, "x" * 2400)  # other inputs of about 600 tokens
-    assert budget == 400
-    warnings = brief.fetch_into(cfg, conn, run, 24, Cancel(), brief_tokens=budget, transport=FakeTransport(), now=NOW)
-    assert brief.estimate_tokens((run / "brief.txt").read_text(encoding="utf-8")) <= 400
-    assert any(w.startswith("brief trimmed to fit its budget of 400 tokens (estimated)") for w in warnings)
-    conn.close()
-
-
-def test_brief_budget_never_goes_below_zero():
-    assert brief.brief_budget(100, "x" * 4000) == 0
-    assert brief.brief_budget(100) == 100
+def test_input_budget_never_goes_below_zero():
+    assert collect_step.input_budget(1000, "x" * 2400) == 400  # other inputs of about 600 tokens
+    assert collect_step.input_budget(100, "x" * 4000) == 0
+    assert collect_step.input_budget(100) == 100
 
 
 def test_source_types_name_every_active_source(fixtures, secret_file):
@@ -421,7 +403,7 @@ def test_source_types_name_every_active_source(fixtures, secret_file):
 
 
 def test_not_read_lists_the_subreddits_of_a_skipped_reddit(fixtures):
-    raw = brief.collect(
+    raw = collect_step.collect(
         fetch.load_sources(fixtures / "sources.json"),
         now=NOW,
         window_hours=24,
@@ -438,9 +420,7 @@ def test_zero_score_and_comments_are_kept(fixtures, secret_file):
     raw = collect(fixtures, FakeTransport(), secret_file)
     r3 = next(i for i in raw["items"] if i["ref"] == "r3")
     assert (r3["score"], r3["comments"]) == (0, 0)
-    text, _ = brief.build_brief(raw, 100_000)
-    assert "r3 | r/examplehomelab | 28 00:00 | 0p/0c |" in text
-    assert brief._tidy({"ref": "1", "source": "S", "score": 0, "x": False, "y": None, "z": "", "w": []}) == {
+    assert collect_step._tidy({"ref": "1", "source": "S", "score": 0, "x": False, "y": None, "z": "", "w": []}) == {
         "ref": "1",
         "source": "S",
         "score": 0,
@@ -453,7 +433,7 @@ def test_cancel_skips_feeds_and_reddit_but_writes_the_files(tmp_path, fixtures, 
     cancel = Cancel()
     cancel.set()
     transport = FakeTransport()
-    warnings = brief.fetch_into(cfg, conn, tmp_path, 24, cancel, transport=transport, now=NOW)
+    warnings = collect_step.fetch_into(cfg, conn, tmp_path, 24, cancel, transport=transport, now=NOW)
     assert transport.requests == []
     assert load(tmp_path / "raw.json")["items"] == []
     assert warnings == ["Reddit stopped: cancelled; 1 subreddit(s) not read"]
@@ -526,3 +506,8 @@ def test_requests_with_credentials_never_follow_a_redirect(fake_https):
         fetch.urllib_transport(req)
     assert exc.value.code == 302
     assert [url for url, _ in handler.seen] == ["https://api.example.com/start"]  # nothing sent to the target
+
+
+def test_estimate_tokens_counts_bytes():
+    assert collect_step.estimate_tokens("abcd" * 10) == 10
+    assert collect_step.estimate_tokens("ب" * 10) == 5  # 2 bytes each

@@ -10,8 +10,8 @@ into ~/.cache/ms-playwright, not system wide). The script copies the fixtures to
 starts `news-digest serve` on a free port (never 8765), takes full-page screenshots of Home, a digest and the
 archive (or the pages named in --pages) at desktop (1280 px) and phone (390 px) width in light and dark mode,
 and stops the app. --press-feedback first clicks feedback buttons in the browser (through static/app.js, so the
-writes pass the real token and Origin checks): More and Done on "For you" stories, Less on an area item, and
-"Mute this source" on one story. The digest page then shows pressed buttons and the settings page lists them.
+writes pass the real token and Origin checks): More, Done and Less on area items. The digest page then shows
+pressed buttons and the settings page lists them.
 """
 
 import argparse
@@ -28,9 +28,9 @@ sys.path.insert(0, str(ROOT))
 
 from playwright.sync_api import sync_playwright  # noqa: E402
 
-from tests.web_data import V2_RUN, make_data_dir  # noqa: E402
+from tests.web_data import RUN, make_data_dir  # noqa: E402
 
-PAGES = {"home": "/", "digest": f"/r/{V2_RUN}", "archive": "/archive", "settings": "/settings"}
+PAGES = {"home": "/", "digest": f"/r/{RUN}", "archive": "/archive", "settings": "/settings"}
 DEFAULT_PAGES = ("home", "digest", "archive")
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 SCHEMES = ("light", "dark")
@@ -60,15 +60,11 @@ def wait_until_up(url: str, timeout_s: float = 30) -> None:
 def press_feedback(browser, base: str) -> None:
     """Click feedback buttons like a reader would, and wait for each answer of the app."""
     page = browser.new_page()
-    page.goto(base + f"/r/{V2_RUN}", wait_until="networkidle")
-    stories = page.locator("article.story")
+    page.goto(base + f"/r/{RUN}", wait_until="networkidle")
     clicks = [
-        stories.nth(0).locator('button[data-kind="up"]'),
-        stories.nth(1).locator('button[data-kind="done"]'),
-        stories.nth(2).locator('button[data-kind="down"]'),
-        page.locator('.fb.compact button[data-kind="down"]').first,
-        page.locator('.fb.compact button[data-kind="up"]').nth(2),
-        stories.nth(2).locator("button[data-mute-source]"),
+        page.locator('.fb.compact button[data-kind="up"]').nth(0),
+        page.locator('.fb.compact button[data-kind="done"]').nth(1),
+        page.locator('.fb.compact button[data-kind="down"]').nth(2),
     ]
     for button in clicks:
         with page.expect_response(lambda r: r.request.method == "POST") as answer:

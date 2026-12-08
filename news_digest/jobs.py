@@ -56,15 +56,6 @@ SHUTDOWN_WAIT_S = 20.0  # a CLI adapter gets SIGINT, then SIGTERM after 10 s, th
 DIGEST_STAGES = (
     ("fetch", "Fetch feeds"),
     ("context", "Profile, history and feedback"),
-    ("shortlist", "Shortlist stories"),
-    ("read", "Read articles"),
-    ("digest", "Write the digest"),
-    ("save", "Save"),
-)
-# The stages of a v2 run ([digest] flow = "v2"), which sends a `flow` event first.
-DIGEST_STAGES_V2 = (
-    ("fetch", "Fetch feeds"),
-    ("context", "Profile, history and feedback"),
     ("cluster", "Group the stories"),
     ("rank", "Rank the stories"),
     ("read", "Read articles"),
@@ -72,7 +63,7 @@ DIGEST_STAGES_V2 = (
 )
 STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES, "source_finder": finder_job.FINDER_STAGES}
 KIND_LABELS = {"digest": "Digest", "radio": "Radio", "source_finder": "Find sources"}
-STAGE_LABELS = {sid: label for stages in (*STAGES.values(), DIGEST_STAGES_V2) for sid, label in stages}
+STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
 
 log = logging.getLogger("news_digest.jobs")
 
@@ -201,7 +192,7 @@ def run_digest_job(
     model: str | None,
 ) -> None:
     """A real digest run: the configured text method and the data steps of `default_steps`."""
-    steps = digest_pipeline.default_steps(cfg, conn, model=model)
+    steps = digest_pipeline.default_steps(cfg, conn)
     digest_pipeline.run_digest(cfg, run_id, steps, conn, on_event, cancel, window_hours=window_hours, model=model)
 
 
@@ -350,8 +341,6 @@ def event_text(event: dict) -> str:
         return f"Warning: {event.get('message', '')}"
     if kind == "error":
         return f"Error: {event.get('message', '')}"
-    if kind == "flow":
-        return "Flow v2: the app groups and ranks the stories, one rank call writes a note per story"
     if kind == "done" and event.get("job") == "source_finder":
         parts = [f"{event.get('proposed') or 0} proposed", f"{event.get('refused') or 0} refused by the check"]
         if event.get("skipped"):
@@ -404,7 +393,7 @@ def event_text(event: dict) -> str:
 
 
 def _stage_text(event: dict) -> str:
-    """The usage per model stage of a `done` or `spent` event, like "; shortlist 1200 in, 80 out, $0.010"."""
+    """The usage per model stage of a `done` or `spent` event, like "; rank 1200 in, 80 out, $0.010"."""
     stages = event.get("stages")
     if not isinstance(stages, dict) or not stages:
         return ""
@@ -435,11 +424,8 @@ def _spent_parts(event: dict) -> list[str]:
 
 
 def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, str, str]]:
-    """(stage id, label, state) for the stage list: done, current, failed or pending. A digest whose events say it
-    is a v2 run (a `flow` event) shows the v2 stages."""
+    """(stage id, label, state) for the stage list: done, current, failed or pending."""
     stages = STAGES.get(kind, ())
-    if kind == "digest" and any(e.get("type") == "flow" and e.get("flow") == "v2" for e in events):
-        stages = DIGEST_STAGES_V2
     seen = [e.get("stage") for e in events if e.get("type") == "stage"]
     reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
     out = []

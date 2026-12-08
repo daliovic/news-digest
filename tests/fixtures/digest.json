@@ -1,0 +1,159 @@
+{
+  "version": 3,
+  "run_id": "2026-11-28-0800",
+  "generated_at": "2026-11-28T08:03:12+01:00",
+  "window_hours": 24,
+  "method": {
+    "kind": "claude_cli",
+    "model": "haiku"
+  },
+  "stats": {
+    "items": 13,
+    "feeds": 6,
+    "reddit": 1,
+    "feed_errors": 1,
+    "stories": 13,
+    "shown_before": 0,
+    "shown_close": 0,
+    "ranked": 6,
+    "merged": 0,
+    "articles_read": 2
+  },
+  "usage": {
+    "input_tokens": 1000,
+    "output_tokens": 200,
+    "cost_usd": 0.001
+  },
+  "usage_by_stage": {
+    "rank": {
+      "input_tokens": 1000,
+      "output_tokens": 200,
+      "cost_usd": 0.001
+    }
+  },
+  "warnings": [
+    "Example Broken Feed: HTTPError: HTTP Error 404: Not Found",
+    "a fetch warning"
+  ],
+  "sections": [
+    {
+      "id": "money",
+      "items": [
+        {
+          "cluster": "c2",
+          "ref": "2",
+          "refs": [
+            "2"
+          ],
+          "headline": "Examplia bank finds card skimmers on cash machines in Sampleton",
+          "title": "Fictional Bank of Examplia warns customers about card skimming",
+          "sources": [
+            "Example Security Wire"
+          ],
+          "slug": "fictional-bank-of-examplia-warns-customers-about-card",
+          "note": "Check your card statements if you used a Sampleton cash machine since 20 November.",
+          "score": 5
+        }
+      ]
+    },
+    {
+      "id": "security",
+      "items": [
+        {
+          "cluster": "c3",
+          "ref": "3",
+          "refs": [
+            "3"
+          ],
+          "headline": "Router firmware patch fixes a remote login flaw",
+          "title": "Made-up router firmware patch fixes a remote login flaw",
+          "sources": [
+            "Example Security Wire",
+            "Hacker News"
+          ],
+          "slug": "made-up-router-firmware-patch-fixes-a-remote-login-flaw",
+          "note": "Update the firmware of your router this week.",
+          "score": 4
+        },
+        {
+          "cluster": "c1",
+          "ref": "1",
+          "refs": [
+            "1"
+          ],
+          "headline": "Payment app turns on two-step login for every user",
+          "title": "Example payment app adds two-step login for all users",
+          "sources": [
+            "Example Security Wire"
+          ],
+          "slug": "example-payment-app-adds-two-step-login-for-all-users",
+          "note": "Expect a code by text message the next time you log in.",
+          "score": 3
+        }
+      ]
+    },
+    {
+      "id": "work",
+      "items": [
+        {
+          "cluster": "c12",
+          "ref": "r2",
+          "refs": [
+            "r2"
+          ],
+          "headline": "NAS vendor ends updates for older models",
+          "title": "Sample NAS vendor ends updates for older models",
+          "sources": [
+            "r/examplehomelab"
+          ],
+          "slug": "sample-nas-vendor-ends-updates-for-older-models",
+          "note": "Plan a replacement if your home server is one of the older models.",
+          "score": 4
+        },
+        {
+          "cluster": "c4",
+          "ref": "4",
+          "refs": [
+            "4"
+          ],
+          "headline": "Sample Runtime 9.1 starts twice as fast and drops two flags",
+          "title": "Sample Runtime 9.1 released with faster startup",
+          "sources": [
+            "Sample Dev Blog"
+          ],
+          "slug": "sample-runtime-9-1-released-with-faster-startup",
+          "note": "Remove the old flags from your scripts before you upgrade.",
+          "score": 3
+        }
+      ]
+    },
+    {
+      "id": "life",
+      "items": [
+        {
+          "cluster": "c10",
+          "ref": "10",
+          "refs": [
+            "10"
+          ],
+          "headline": "Sampleton plans three new bus lines",
+          "title": "Sampleton city plans three new bus lines",
+          "sources": [
+            "Sampleton Times"
+          ],
+          "slug": "sampleton-city-plans-three-new-bus-lines",
+          "note": "New routes may shorten your trips across the city.",
+          "score": 3
+        }
+      ]
+    }
+  ],
+  "top": [
+    "c2",
+    "c3",
+    "c12",
+    "c1",
+    "c10",
+    "c4"
+  ]
+}

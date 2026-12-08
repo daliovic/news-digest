@@ -1,5 +1,6 @@
-"""The parts of the v2 flow that need no model (architecture 3.4, "Flow v2"): the rank input, the ranked list, the
-area sections and the stories to read. `pipeline.digest` runs the flow; this module only computes.
+"""The parts of a digest run around the rank step that need no model (architecture 3.4): the rank input, the
+ranked list, the area sections and the stories to read. `pipeline.digest` runs the steps; this module only
+computes.
 
 - `rank_lines`: the compact cluster lines of the rank task, within the token budget of the task. When they do not
   fit, the stories with the fewest sources (then the oldest) are left out first, and a warning says how many.
@@ -18,8 +19,8 @@ area sections and the stories to read. `pipeline.digest` runs the flow; this mod
   stories of its area. An item has the cluster id, the ref of its title (`ref`), all its refs (`refs`), the
   `headline` the rank step wrote (in the configured language), the source `title` (the page shows it as the
   link's tooltip), the source names (`sources`), a `slug` made from the source title in code (`story_slug`,
-  unique in the run, so the classic history and the "developing" list see v2 stories too), the note and the
-  score. The page takes the link, source and time from the refs.
+  unique in the run, so the "developing" list and the story pages find a story again), the note and the score.
+  The page takes the link, source and time from the refs.
 - `top_stories`: the best `read_top` stories of all sections, whose articles the read step fetches (`read_ref`).
 """
 

@@ -1,1 +1,1 @@
-"""Digest pipeline: fetch, shortlist, read, digest, validate, save."""
+"""Digest pipeline: fetch, context, cluster, rank, read, save."""

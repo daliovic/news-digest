@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from news_digest.pipeline import articles, digest
+from news_digest.pipeline import articles
 from news_digest.pipeline.articles import (
     ARTICLE_TEXT_CHARS,
     MAX_REDIRECTS,
@@ -526,10 +526,6 @@ def test_a_cancel_leaves_unstarted_articles_out(tmp_path):
     assert read_into(tmp_path, ["1", "2"], cancel, guard=REFUSE_ALL) == []  # no request, no warning
     saved = json.loads((tmp_path / "articles.json").read_text(encoding="utf-8"))["articles"]
     assert [(a["ref"], a["status"]) for a in saved] == [("a2", "feed_only")]
-
-
-def test_the_brief_budget_reserves_the_article_cap():
-    assert digest.ARTICLE_TEXT_CHARS is ARTICLE_TEXT_CHARS
 
 
 def test_tunisia_example_sources_use_direct_feeds():

@@ -1,13 +1,9 @@
-"""Turn digest files (version 1 and 2) into one display shape for the templates.
+"""Turn a digest.json into one display shape for the templates.
 
-Version 2 (spec 4.2) names sources only by ref; links, times, sources, points and comments come from
-`pipeline/refs.py`. A version 2 digest of the v2 flow (`"flow": "v2"`) has only area sections, built by the app:
-each item is one story with the ref of its title (`ref`), all its refs (`refs`, shown as "Also: <source>" links)
-and the headline and note of the rank step (the source `title` is the link's tooltip); it has no "For you" stories
-and no overview.
-
-Version 1 (today's archive) has int refs, its own `title`, `heading`, `stats`, `meta` strings and Reddit items with
-a `url`; those are shown as they are.
+The digest (spec 4.2, `store.runs.is_current`) has only area sections, built by the app: each item is one story
+with the ref of its title (`ref`), all its refs (`refs`, shown as "Also: <source>" links) and the headline and
+note of the rank step (the source `title` is the link's tooltip). Links, times, sources, points and comments come
+from `pipeline/refs.py`. An older digest is not shown here (the app shows a short page for it).
 
 Nothing here writes files. Every string stays plain text: the templates escape it.
 """
@@ -22,20 +18,15 @@ from zoneinfo import ZoneInfo
 from news_digest.config import Config
 from news_digest.pipeline.refs import Ref, RefIndex, format_time, normalize_ref, parse_time, safe_url
 from news_digest.web.runs import RunFiles, RunStore
-from news_digest.web.security import RUN_ID, SLUG
+from news_digest.web.security import SLUG
 
-STATUSES = {"act": "Act", "watch": "Watch", "know": "Know"}
-FIXED_SECTIONS = {"forums": "Forums", "also": "Also happening"}
 AREA_ICONS = {
     "money": "landmark",
     "security": "shield",
     "work": "briefcase",
     "life": "map-pin",
-    "forums": "users",
-    "also": "globe",
 }
 DEFAULT_AREA_ICON = "file-text"
-MAX_TIMELINE = 20
 NON_SLUG = re.compile(r"[^a-z0-9-]+")
 
 
@@ -65,48 +56,14 @@ class Area:
 class Link:
     label: str
     url: str
-    thread: bool = False
-    extra: str = ""  # "412 · 168 comments" for a discussion link
-
-
-@dataclass(frozen=True)
-class TimelineEntry:
-    run_id: str
-    slug: str  # the story's slug in that run (a story may change its slug over time)
-    date: str  # "22 Nov"
-    text: str
-    now: bool = False
-
-
-@dataclass(frozen=True)
-class Story:
-    """A "For you" story card."""
-
-    run_id: str
-    slug: str
-    anchor: str
-    area: Area
-    status: str | None
-    headline: str
-    summary: str
-    impact: str
-    action: str
-    basis: str
-    links: tuple[Link, ...]
-    feed_text_only: bool
-    developing: bool
-    timeline: tuple[TimelineEntry, ...]  # earlier runs then this one (empty when not developing)
-    feedback_key: str
-    source: str  # source name for "Mute this source"
 
 
 @dataclass(frozen=True)
 class Item:
-    """One line in an area section, the forums or "Also happening"."""
+    """One story in an area section."""
 
     headline: str
     url: str | None
-    status: str | None
     note: str
     slug: str | None
     source: str
@@ -115,16 +72,9 @@ class Item:
     comments: int | None
     discussion_url: str | None
     feed_text_only: bool
-    meta_text: str  # version 1 `meta` string, shown when the ref is unknown
     feedback_key: str
-    also: tuple[Link, ...] = ()  # v2 flow: the other sources of the story (label: the source name)
-    source_title: str = ""  # v2 flow: the title of the source when the rank step wrote another headline (tooltip)
-
-
-@dataclass(frozen=True)
-class Group:
-    title: str
-    items: tuple[Item, ...]
+    also: tuple[Link, ...] = ()  # the other sources of the story (label: the source name)
+    source_title: str = ""  # the title of the source when the rank step wrote another headline (tooltip)
 
 
 @dataclass(frozen=True)
@@ -134,30 +84,21 @@ class Section:
     title: str
     icon: str
     items: tuple[Item, ...] = ()
-    groups: tuple[Group, ...] = ()
 
     @property
     def count(self) -> int:
-        return len(self.items) + sum(len(g.items) for g in self.groups)
-
-    @property
-    def kind(self) -> str:
-        return self.id if self.id in FIXED_SECTIONS else "area"
+        return len(self.items)
 
 
 @dataclass(frozen=True)
 class Digest:
     run_id: str
-    version: int
-    flow: str  # "classic" (also older runs) or "v2"
     title: str  # browser tab title
     eyebrow: str
     heading: str
     time: str  # "08:03"
     window: str  # "last 24 hours"
     stats: tuple[Stat, ...]
-    overview: str
-    for_you: tuple[Story, ...]
     sections: tuple[Section, ...]
     warnings: tuple[str, ...]
     footer: tuple[str, ...]
@@ -165,12 +106,12 @@ class Digest:
     cost: str  # "$0.12"
     has_radio: bool
     area_counts: dict[str, int] = field(default_factory=dict)
-    top: tuple["TopStory", ...] = ()  # v2 flow: the stories whose articles were read, best first
+    top: tuple["TopStory", ...] = ()  # the stories whose articles were read, best first
 
 
 @dataclass(frozen=True)
 class TopStory:
-    """A v2 story in the "Top stories" list of the home page: its item and the section it is in."""
+    """A story in the "Top stories" list of the home page: its item and the section it is in."""
 
     item: Item
     area: Area
@@ -183,9 +124,7 @@ class Mention:
 
     run_id: str
     date: str  # "Sat 28 Nov"
-    for_you: bool
     area: Area
-    status: str | None
     headline: str
     text: tuple[str, ...]
     href: str
@@ -204,182 +143,73 @@ class Builder:
         self.tz = ZoneInfo(cfg.timezone)
         self.areas = {a.id: Area(a.id, a.title, AREA_ICONS.get(a.id, DEFAULT_AREA_ICON)) for a in cfg.digest.areas}
 
-    def area(self, area_id: Any, fallback_title: Any = None) -> Area:
+    def area(self, area_id: Any) -> Area:
         key = area_id if isinstance(area_id, str) else ""
         if key in self.areas:
             return self.areas[key]
-        if key in FIXED_SECTIONS:
-            return Area(key, _text(fallback_title) or FIXED_SECTIONS[key], AREA_ICONS[key])
-        title = _text(fallback_title) or (key.replace("-", " ").capitalize() if key else "Other")
+        title = key.replace("-", " ").capitalize() if key else "Other"
         return Area(key or "other", title, AREA_ICONS.get(key, DEFAULT_AREA_ICON))
 
     def digest(self, files: RunFiles) -> Digest:
         d = files.digest or {}
-        version = 2 if d.get("version") == 2 else 1
         run_date = run_datetime(files.run_id, self.tz)
         refs = files.refs
-        section_titles = {
-            s.get("id"): s.get("title") for s in _dicts(d.get("sections")) if isinstance(s.get("id"), str)
-        }
-        stories = tuple(self._story(files.run_id, s, refs, version, section_titles) for s in _dicts(d.get("for_you")))
         sections = tuple(
-            sec
-            for sec in (self._section(s, refs, run_date.date(), version) for s in _dicts(d.get("sections")))
-            if sec.count
+            sec for sec in (self._section(s, refs, run_date.date()) for s in _dicts(d.get("sections"))) if sec.count
         )
-        counts: dict[str, int] = {}
-        for story in stories:
-            counts[story.area.id] = counts.get(story.area.id, 0) + 1
-        for sec in sections:
-            counts[sec.id] = counts.get(sec.id, 0) + sec.count
-
-        generated = parse_time(d.get("generated_at")) if version == 2 else None
+        generated = parse_time(d.get("generated_at"))
         time = (generated.astimezone(self.tz) if generated else run_date).strftime("%H:%M")
-        hours = d.get("window_hours") if version == 2 else (files.raw or {}).get("window_hours")
-        window = window_label(hours)
-        method, cost = self._method_and_cost(d) if version == 2 else ("", "")
-        flow = "v2" if version == 2 and d.get("flow") == "v2" else "classic"
-        top = self._top(d, refs, run_date.date()) if flow == "v2" else ()
-        if version == 2:
-            heading = day_heading(run_date)
-            eyebrow = f"Digest · run {files.run_id}" + (f" · {window}" if window else "")
-            stats = self._stats_v2(files.run_id, d, method, cost)
-            footer = self._footer_v2(time, method, d, window)
-            title = f"{heading} · News Digest"
-        else:
-            heading = _text(d.get("heading")) or day_heading(run_date)
-            eyebrow = _text(d.get("eyebrow")) or f"Digest · run {files.run_id}"
-            stats = tuple(Stat(t) for t in _texts(d.get("stats")))
-            footer = tuple(_texts(d.get("footer")))
-            title = _text(d.get("title")) or f"{heading} · News Digest"
+        window = window_label(d.get("window_hours"))
+        method, cost = self._method_and_cost(d)
+        heading = day_heading(run_date)
         return Digest(
             run_id=files.run_id,
-            version=version,
-            flow=flow,
-            title=title,
-            eyebrow=eyebrow,
+            title=f"{heading} · News Digest",
+            eyebrow=f"Digest · run {files.run_id}" + (f" · {window}" if window else ""),
             heading=heading,
             time=time,
             window=window,
-            stats=stats,
-            overview=_text(d.get("overview")),
-            for_you=stories,
+            stats=self._stats(files.run_id, d, method, cost),
             sections=sections,
             warnings=tuple(_texts(d.get("warnings"))),
-            footer=footer,
+            footer=self._footer(time, method, d, window),
             method=method,
             cost=cost,
             has_radio=files.episode is not None,
-            area_counts=counts,
-            top=top,
+            area_counts={sec.id: sec.count for sec in sections},
+            top=self._top(d, refs, run_date.date()),
         )
 
     def _top(self, d: dict, refs: RefIndex, today: dt.date) -> tuple[TopStory, ...]:
         """The section items of the cluster ids in `top`, in that order, with their area."""
         found: dict[str, TopStory] = {}
         for sec in _dicts(d.get("sections")):
-            area = self.area(sec.get("id"), sec.get("title"))
+            area = self.area(sec.get("id"))
             for i in _dicts(sec.get("items")):
                 cid = _text(i.get("cluster"))
                 if cid and cid not in found:
-                    found[cid] = TopStory(self._item(i, refs, today, None, 2), area, f"area-{area.id}")
+                    found[cid] = TopStory(self._item(i, refs, today), area, f"area-{area.id}")
         return tuple(found[c] for c in _texts(d.get("top")) if c in found)
-
-    # --- for you
-
-    def _story(self, run_id: str, s: dict, refs: RefIndex, version: int, titles: dict) -> Story:
-        slug = clean_slug(s.get("slug")) or clean_slug(s.get("headline")) or "story"
-        area = self.area(s.get("area"), titles.get(_text(s.get("area"))))
-        links, resolved = [], []
-        for link in _dicts(s.get("links")):
-            built = _link(link, refs, version)
-            if built is not None:
-                links.append(built[0])
-                if built[1] is not None:
-                    resolved.append(built[1])
-        prev = s.get("previous")
-        developing = _previous(prev) is not None
-        timeline = self._timeline(run_id, slug, _text(s.get("headline")), prev) if developing else ()
-        feed_only = feed_text_only(resolved)
-        first = resolved[0] if resolved else None
-        return Story(
-            run_id=run_id,
-            slug=slug,
-            anchor=f"story-{slug}",
-            area=area,
-            status=_status(s.get("status")),
-            headline=_text(s.get("headline")),
-            summary=_text(s.get("summary")),
-            impact=_text(s.get("impact")),
-            action=_text(s.get("action")),
-            basis=_text(s.get("basis")),
-            links=tuple(links),
-            feed_text_only=feed_only,
-            developing=developing,
-            timeline=timeline,
-            feedback_key=slug,
-            source=(first.feed or first.source or "") if first else "",
-        )
-
-    def _timeline(self, run_id: str, slug: str, headline: str, prev: Any) -> tuple[TimelineEntry, ...]:
-        """Follow `previous` back through earlier runs. Stops at a missing run or story, or a loop."""
-        earlier: list[TimelineEntry] = []
-        seen = {run_id}
-        target = _previous(prev)
-        while target is not None and len(earlier) < MAX_TIMELINE:
-            prev_run, prev_slug = target
-            if prev_run in seen or prev_run >= run_id:
-                break
-            seen.add(prev_run)
-            digest = self.store.digest(prev_run)
-            found = _find_story(digest, prev_slug) if digest else None
-            if found is None:
-                break
-            earlier.append(
-                TimelineEntry(prev_run, prev_slug, short_date(prev_run, self.tz), _text(found.get("headline")))
-            )
-            target = _previous(found.get("previous"))
-        if not earlier:
-            return ()
-        now = TimelineEntry(run_id, slug, short_date(run_id, self.tz), headline, now=True)
-        return (*reversed(earlier), now)
 
     # --- sections
 
-    def _section(self, s: dict, refs: RefIndex, today: dt.date, version: int) -> Section:
-        area = self.area(s.get("id"), s.get("title"))
-        anchor = f"area-{area.id}"
-        default_status = "know" if area.id == "forums" else None
-        items = tuple(self._item(i, refs, today, default_status, version) for i in _dicts(s.get("items")))
-        groups: tuple[Group, ...] = ()
-        if version == 1 and isinstance(s.get("groups"), list):
-            groups = tuple(
-                Group(
-                    _text(g.get("title")) or "Other",
-                    tuple(self._item(i, refs, today, default_status, version) for i in _dicts(g.get("items"))),
-                )
-                for g in _dicts(s.get("groups"))
-            )
-            groups = tuple(g for g in groups if g.items)
-        elif area.id == "forums" and items:
-            groups, items = _group_by_source(items), ()
-        return Section(area.id, anchor, area.title, area.icon, items, groups)
+    def _section(self, s: dict, refs: RefIndex, today: dt.date) -> Section:
+        area = self.area(s.get("id"))
+        items = tuple(self._item(i, refs, today) for i in _dicts(s.get("items")))
+        return Section(area.id, f"area-{area.id}", area.title, area.icon, items)
 
-    def _item(self, i: dict, refs: RefIndex, today: dt.date, default_status: str | None, version: int) -> Item:
+    def _item(self, i: dict, refs: RefIndex, today: dt.date) -> Item:
         ref_key = normalize_ref(i.get("ref"))
         r = refs.get(ref_key) if ref_key is not None else None
-        # Version 2 links only refs the app fetched (architecture 7). Only version 1 files carry written URLs.
-        written = version == 1
-        url = (safe_url(i.get("url")) if written else None) or (r.url if r else None)
-        discussion = (safe_url(i.get("discussion_url")) if written else None) or (r.discussion_url if r else None)
+        # Only refs the app fetched are linked (architecture 7).
+        url = r.url if r else None
+        discussion = r.discussion_url if r else None
         slug = clean_slug(i.get("slug")) if i.get("slug") else None
         headline = _text(i.get("headline"))
-        also = self._also(i, ref_key, refs) if version == 2 else ()
         source_title = _text(i.get("title"))
         return Item(
             headline=headline,
             url=url,
-            status=_status(i.get("status")) or default_status,
             note=_text(i.get("note")),
             slug=slug,
             source=(r.source or "") if r else "",
@@ -388,17 +218,17 @@ class Builder:
             comments=r.comments if r else None,
             discussion_url=discussion if discussion and discussion != url else None,
             feed_text_only=feed_text_only([r] if r else []),
-            meta_text="" if r else _text(i.get("meta")),
             feedback_key=slug or ref_key or clean_slug(headline) or "item",
-            also=also,
+            also=self._also(i, ref_key, refs),
             source_title=source_title if source_title != headline else "",
         )
 
     def _also(self, i: dict, main_ref: str | None, refs: RefIndex) -> tuple[Link, ...]:
-        """The other sources of a v2 story (`refs` without its main `ref`): one link per source, first ref wins."""
+        """The other sources of a story (`refs` without its main `ref`): one link per source, first ref wins."""
         out: list[Link] = []
         seen = {(refs.get(main_ref).source or "") if main_ref and refs.get(main_ref) else ""}
-        for value in i.get("refs") or []:
+        values = i.get("refs")
+        for value in values if isinstance(values, list) else []:
             key = normalize_ref(value)
             r = refs.get(key) if key is not None and key != main_ref else None
             if r is None or not r.url or (r.source or "") in seen:
@@ -407,7 +237,7 @@ class Builder:
             out.append(Link(r.source or "Source", r.url))
         return tuple(out)
 
-    # --- header and footer (version 2)
+    # --- header and footer
 
     def _method_and_cost(self, d: dict) -> tuple[str, str]:
         m = d.get("method") if isinstance(d.get("method"), dict) else {}
@@ -415,7 +245,7 @@ class Builder:
         usage = d.get("usage") if isinstance(d.get("usage"), dict) else {}
         return method, money(usage.get("cost_usd"))
 
-    def _stats_v2(self, run_id: str, d: dict, method: str, cost: str) -> tuple[Stat, ...]:
+    def _stats(self, run_id: str, d: dict, method: str, cost: str) -> tuple[Stat, ...]:
         st = d.get("stats") if isinstance(d.get("stats"), dict) else {}
         out = []
         if _num(st.get("items")) is not None:
@@ -441,7 +271,7 @@ class Builder:
             out.append(Stat(spend))
         return tuple(out)
 
-    def _footer_v2(self, time: str, method: str, d: dict, window: str) -> tuple[str, ...]:
+    def _footer(self, time: str, method: str, d: dict, window: str) -> tuple[str, ...]:
         usage = d.get("usage") if isinstance(d.get("usage"), dict) else {}
         parts = [f"Generated {time} ({self.cfg.timezone})"]
         if method:
@@ -463,169 +293,69 @@ class Builder:
     # --- across runs
 
     def mentions(self, slug: str) -> list[Mention]:
-        """Every appearance of a story (all slugs linked to this one by `previous`), oldest run first."""
-        digests = list(reversed(self.store.digests()))
-        story = _story_of(digests)
-        key = story.get(slug, slug)
+        """Every appearance of a story slug, oldest run first."""
         out = []
-        for run_id, d in digests:
-            for entry in _entries(d):
-                own = clean_slug(entry.data.get("slug"))
-                if own and story.get(own, own) == key:
-                    out.append(self._mention(run_id, entry))
+        for run_id, d in reversed(self.store.digests()):
+            for item, area_id in _entries(d):
+                if clean_slug(item.get("slug")) == slug:
+                    out.append(self._mention(run_id, item, area_id))
         return out
 
     def search(self, terms: list[str], limit: int = 200) -> list[Mention]:
-        """Stories and items whose text has every term (case-insensitive), newest run first."""
+        """Stories whose headline or note has every term (case-insensitive), newest run first."""
         hits = []
         for run_id, d in self.store.digests():
-            for entry in _entries(d):
-                fields = ("headline", "summary", "impact", "action", "note", "meta")
-                text = " ".join(_text(entry.data.get(k)) for k in fields).casefold()
+            for item, area_id in _entries(d):
+                text = " ".join(_text(item.get(k)) for k in ("headline", "note")).casefold()
                 if all(t in text for t in terms):
-                    hits.append(self._mention(run_id, entry))
+                    hits.append(self._mention(run_id, item, area_id))
                     if len(hits) >= limit:
                         return hits
         return hits
 
     def developing(self) -> list[tuple[str, Mention, int]]:
-        """Stories seen in more than one run: (latest slug, latest mention, number of runs), latest first.
-
-        Slugs linked by `previous` count as one story, so a story whose slug changed is still listed.
-        """
-        digests = self.store.digests()
-        story = _story_of(digests)
+        """Stories seen in more than one run: (slug, latest mention, number of runs), latest first."""
         seen: dict[str, tuple[Mention, set[str]]] = {}
-        for run_id, d in digests:  # newest first, so the first mention of a story is its latest
-            for entry in _entries(d):
-                slug = clean_slug(entry.data.get("slug"))
+        for run_id, d in self.store.digests():  # newest first, so the first mention of a story is its latest
+            for item, area_id in _entries(d):
+                slug = clean_slug(item.get("slug"))
                 if not slug:
                     continue
-                key = story.get(slug, slug)
-                if key not in seen:
-                    seen[key] = (self._mention(run_id, entry), set())
-                seen[key][1].add(run_id)
-        rows = [(m.slug or key, m, len(runs)) for key, (m, runs) in seen.items() if len(runs) > 1]
+                if slug not in seen:
+                    seen[slug] = (self._mention(run_id, item, area_id), set())
+                seen[slug][1].add(run_id)
+        rows = [(slug, m, len(runs)) for slug, (m, runs) in seen.items() if len(runs) > 1]
         return sorted(rows, key=lambda r: (r[1].run_id, r[2]), reverse=True)
 
-    def _mention(self, run_id: str, entry: "_Entry") -> Mention:
-        data = entry.data
-        slug = clean_slug(data.get("slug")) or None
-        area = self.area(entry.area, entry.area_title)
-        if entry.for_you:
-            anchor = f"story-{slug or clean_slug(data.get('headline')) or 'story'}"
-            text = tuple(x for x in (_text(data.get("summary")), _text(data.get("impact"))) if x)
-        else:
-            anchor = f"area-{area.id}"
-            text = tuple(x for x in (_text(data.get("note")),) if x)
+    def _mention(self, run_id: str, item: dict, area_id: str) -> Mention:
+        slug = clean_slug(item.get("slug")) or None
+        area = self.area(area_id)
         return Mention(
             run_id=run_id,
             date=run_label(run_id, self.tz),
-            for_you=entry.for_you,
             area=area,
-            status=_status(data.get("status")),
-            headline=_text(data.get("headline")),
-            text=text,
-            href=f"/r/{run_id}#{anchor}",
+            headline=_text(item.get("headline")),
+            text=tuple(x for x in (_text(item.get("note")),) if x),
+            href=f"/r/{run_id}#area-{area.id}",
             slug=slug if slug and SLUG.fullmatch(slug) else None,
         )
 
 
-@dataclass(frozen=True)
-class _Entry:
-    data: dict
-    area: str
-    area_title: str
-    for_you: bool
-
-
-def _entries(d: dict) -> Iterator[_Entry]:
-    for s in _dicts(d.get("for_you")):
-        yield _Entry(s, _text(s.get("area")), "", True)
+def _entries(d: dict) -> Iterator[tuple[dict, str]]:
+    """Each section item of a digest with its area id."""
     for sec in _dicts(d.get("sections")):
-        area_id, title = _text(sec.get("id")), _text(sec.get("title"))
+        area_id = _text(sec.get("id"))
         for item in _dicts(sec.get("items")):
-            yield _Entry(item, area_id, title, False)
-        for g in _dicts(sec.get("groups")):
-            for item in _dicts(g.get("items")):
-                yield _Entry(item, area_id, title, False)
-
-
-def _story_of(digests: list[tuple[str, dict]]) -> dict[str, str]:
-    """Map each slug to one key per story. Slugs linked by `previous` (in either direction) share a key.
-
-    A story can change its slug from one run to the next; `previous` links the two.
-    """
-    links: dict[str, set[str]] = {}
-    for _, d in digests:
-        for entry in _entries(d):
-            own, prev = clean_slug(entry.data.get("slug")), _previous(entry.data.get("previous"))
-            if own and prev and prev[1] != own:
-                links.setdefault(own, set()).add(prev[1])
-                links.setdefault(prev[1], set()).add(own)
-    key: dict[str, str] = {}
-    for start in sorted(links):
-        if start in key:
-            continue
-        group, todo = {start}, [start]
-        while todo:
-            for other in links.get(todo.pop(), ()):
-                if other not in group:
-                    group.add(other)
-                    todo.append(other)
-        root = min(group)
-        for member in group:
-            key[member] = root
-    return key
-
-
-def _find_story(d: dict, slug: str) -> dict | None:
-    for entry in _entries(d):
-        if clean_slug(entry.data.get("slug")) == slug:
-            return entry.data
-    return None
-
-
-def _previous(prev: Any) -> tuple[str, str] | None:
-    if not isinstance(prev, dict):
-        return None
-    run, slug = prev.get("run"), clean_slug(prev.get("slug"))
-    if not isinstance(run, str) or not RUN_ID.fullmatch(run) or not slug:
-        return None
-    return run, slug
-
-
-def _link(link: dict, refs: RefIndex, version: int) -> tuple[Link, Ref | None] | None:
-    label = _text(link.get("label")) or "Source"
-    thread = link.get("thread") is True
-    r = refs.get(link["ref"]) if "ref" in link else None
-    url = safe_url(link.get("url")) if version == 1 else None  # version 2: refs only (architecture 7)
-    if url is None and r is not None:
-        url = r.discussion_url if thread else r.url
-    if url is None:
-        return None
-    extra = ""
-    if thread and r is not None:
-        bits = [str(r.score) if r.score is not None else "", plural(r.comments, "comment") if r.comments else ""]
-        extra = " · ".join(b for b in bits if b)
-    return Link(label, url, thread, extra), r
+            yield item, area_id
 
 
 def feed_text_only(refs: list[Ref]) -> bool:
-    """The "Feed text only" badge, the same rule for "For you" stories and section items (spec 6).
+    """The "Feed text only" badge (spec 6).
 
     Shown when none of the refs has article text (status ok) and the read step tried at least one of them, or
-    could not try it (Google News). Section items the read step never tried get no badge: reading them is not
-    part of a run.
+    could not try it (Google News). Items the read step never tried get no badge: it reads only the top stories.
     """
     return not any(r.article_status == "ok" for r in refs) and any(r.feed_text_only for r in refs)
-
-
-def _group_by_source(items: tuple[Item, ...]) -> tuple[Group, ...]:
-    groups: dict[str, list[Item]] = {}
-    for item in items:
-        groups.setdefault(item.source or "Other", []).append(item)
-    return tuple(Group(title, tuple(rows)) for title, rows in groups.items())
 
 
 # --- small formatting helpers ----------------------------------------------------------------------------
@@ -688,10 +418,6 @@ def clean_slug(value: Any) -> str:
     if not isinstance(value, str):
         return ""
     return NON_SLUG.sub("-", value.lower()).strip("-")[:80].strip("-")
-
-
-def _status(value: Any) -> str | None:
-    return value if isinstance(value, str) and value in STATUSES else None
 
 
 def _text(value: Any) -> str:

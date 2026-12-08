@@ -1,8 +1,7 @@
-"""The radio script of a v2 run ([digest] flow = "v2"): the plan from the area stories and the articles read for the
-top stories, the v2 prompt, and the usage kept in script.json for compare-runs. FakeText, FakeTTS and a stub of the
-mix: no network, no ffmpeg."""
+"""The radio script of a run: the plan from the area stories and the articles read for the top stories, the
+prompt, and the usage kept in script.json for compare-runs. FakeText, FakeTTS and a stub of the mix: no network, no
+ffmpeg."""
 
-import dataclasses
 import json
 import shutil
 import threading
@@ -11,7 +10,7 @@ import pytest
 
 from news_digest.radio import mix
 from news_digest.radio.episode import estimate, plan_for_run, run_radio
-from news_digest.radio.script import ARTICLE_PLAN_CHARS, RADIO_ARTICLE_CHARS, build_plan_v2
+from news_digest.radio.script import ARTICLE_PLAN_CHARS, RADIO_ARTICLE_CHARS, build_plan
 from news_digest.store import db
 from news_digest.textgen.base import Usage
 from news_digest.textgen.fake import FakeText
@@ -23,10 +22,9 @@ RUN = "2026-11-28-1000"
 LONG = "Card skimmers were found on twelve cash machines of the bank. " * 60  # over RADIO_ARTICLE_CHARS
 
 
-def v2_digest() -> dict:
+def run_digest() -> dict:
     return {
-        "version": 2,
-        "flow": "v2",
+        "version": 3,
         "run_id": RUN,
         "sections": [
             {
@@ -86,13 +84,13 @@ def cfg(tmp_path, monkeypatch):
         ]
     }
     (folder / "articles.json").write_text(json.dumps(articles), encoding="utf-8")
-    (folder / "digest.json").write_text(json.dumps(v2_digest()), encoding="utf-8")
+    (folder / "digest.json").write_text(json.dumps(run_digest()), encoding="utf-8")
     return cfg
 
 
-def test_v2_plan_has_area_stories_with_the_articles_of_the_top_stories(cfg):
-    plan = plan_for_run(cfg, RUN, v2_digest())
-    assert [p.id for p in plan] == ["intro", "money", "security", "outro"]  # no world, no overview
+def test_plan_has_area_stories_with_the_articles_of_the_top_stories(cfg):
+    plan = plan_for_run(cfg, RUN, run_digest())
+    assert [p.id for p in plan] == ["intro", "money", "security", "outro"]
     assert plan[0].entries == ()
     [skimmers] = plan[1].entries
     assert skimmers["type"] == "story" and skimmers["sources"] == ["Example Security Wire"]
@@ -111,28 +109,26 @@ def test_v2_plan_has_area_stories_with_the_articles_of_the_top_stories(cfg):
     assert plan[1].size == len("Bank warns about skimmers") + len("Check your card statements.") + ARTICLE_PLAN_CHARS
 
 
-def test_v2_plan_merges_to_fit_like_classic(cfg):
-    plan = build_plan_v2(v2_digest(), cfg.digest.areas, 3, {})
+def test_plan_merges_to_fit(cfg):
+    plan = build_plan(run_digest(), cfg.digest.areas, 3, {})
     assert [p.id for p in plan] == ["intro", "money+security", "outro"]
 
 
-def test_v2_prompt_and_input(cfg):
+def test_prompt_and_input(cfg):
     import datetime as dt
 
-    plan = plan_for_run(cfg, RUN, v2_digest())
-    inputs = {"flow": "v2", "plan": plan, "radio": cfg.radio, "run_date": dt.date(2026, 11, 28), "profile": ""}
+    plan = plan_for_run(cfg, RUN, run_digest())
+    inputs = {"plan": plan, "radio": cfg.radio, "run_date": dt.date(2026, 11, 28), "profile": ""}
     system, user = RADIO_SCRIPT.system(inputs), RADIO_SCRIPT.user(inputs)
     assert "the `article` text: take the facts of the story from it" in system and "There is no `overview`" in system
-    assert "a `summary`, the `impact`" not in system
+    assert "`summary`" not in system and "`world`" not in system and "`basis`" not in system
     assert "Card skimmers were found on twelve cash machines" in user and '"sources":["Example Security Wire"]' in user
-    classic = RADIO_SCRIPT.system({**inputs, "flow": "classic"})
-    assert "a `summary`, the `impact` on the listener" in classic
 
 
-def test_v2_radio_job_writes_the_script_with_its_usage(cfg):
+def test_radio_job_writes_the_script_with_its_usage(cfg):
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     conn.execute("INSERT INTO runs (id, created_at, status) VALUES (?, '2026-11-28T10:03:00+01:00', 'ok')", (RUN,))
-    ids = [p.id for p in plan_for_run(cfg, RUN, v2_digest())]
+    ids = [p.id for p in plan_for_run(cfg, RUN, run_digest())]
     answer = {"sections": [{"id": i, "lines": [{"speaker": "A", "text": f"Section {i}."}]} for i in ids]}
     fake = FakeText({"radio_script": [answer]}, usage=Usage(9000, 2000, 0.03), answered_models={"radio_script": "m2"})
     factory = TtsFactory()
@@ -145,10 +141,3 @@ def test_v2_radio_job_writes_the_script_with_its_usage(cfg):
     assert [s["id"] for s in script["sections"]] == ids
     assert script["usage"] == {"input_tokens": 9000, "output_tokens": 2000, "cost_usd": pytest.approx(0.03)}
     assert script["model"] == "m2"
-
-
-def test_classic_runs_keep_the_classic_plan(cfg):
-    classic = dataclasses.replace(cfg)
-    digest = json.loads((FIXTURES / "digest.v2.json").read_text())
-    plan = plan_for_run(classic, "2026-11-28-0800", digest)
-    assert "world" in [p.id for p in plan] and plan[0].entries  # the overview goes to intro

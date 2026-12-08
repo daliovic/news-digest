@@ -7,7 +7,8 @@ from datetime import UTC, datetime
 import pytest
 
 from news_digest.config import FetchConfig
-from news_digest.pipeline import brief, fetch
+from news_digest.pipeline import collect as collect_step
+from news_digest.pipeline import fetch
 from news_digest.pipeline.fetch import Source, fetch_feeds, parse_retry_after, plan_tasks, retry_delay
 from tests.fake_http import FakeTransport, http_error
 
@@ -285,9 +286,9 @@ def test_collect_passes_fetch_options_to_fetch_feeds(monkeypatch, fixtures):
         seen.update(kw)
         return [(s, [], None) for s in sources]
 
-    monkeypatch.setattr(brief, "fetch_feeds", fake_fetch_feeds)
+    monkeypatch.setattr(collect_step, "fetch_feeds", fake_fetch_feeds)
     pacing = FetchConfig(1.0, {})
-    brief.collect(
+    collect_step.collect(
         fetch.load_sources(fixtures / "sources.json"),
         now=NOW,
         window_hours=24,

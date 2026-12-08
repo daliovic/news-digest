@@ -7,4 +7,4 @@ SECTION_ID = re.compile(r"^[a-z0-9-]{1,40}(\+[a-z0-9-]{1,40}){0,9}$")
 
 
 class RadioError(Exception):
-    """The radio job cannot go on: no digest, a version 1 digest, a broken script.json, a bad section, no ffmpeg."""
+    """The radio job cannot go on: no digest, an older digest, a broken script.json, a bad section, no ffmpeg."""

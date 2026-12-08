@@ -33,7 +33,7 @@ def check_positive(data, inputs):
 
 
 TOY = Task(
-    name="shortlist",
+    name="rank",
     schema=SCHEMA,
     system=lambda inputs: f"system for {inputs['who']}",
     user=lambda inputs: f"input for {inputs['who']}",
@@ -52,12 +52,12 @@ def run(fake, cfg, run_dir=None, cancel=None, events=None):
 
 
 def test_valid_first_answer(cfg, tmp_path):
-    fake = FakeText({"shortlist": [{"n": 3}]}, usage=Usage(10, 2, 0.5))
+    fake = FakeText({"rank": [{"n": 3}]}, usage=Usage(10, 2, 0.5))
     result = run(fake, cfg, tmp_path)
     assert result.data == {"n": 3}
     assert result.attempts == 1
     assert result.usage == Usage(10, 2, 0.5)
-    assert result.raw_path == tmp_path / "outputs" / "shortlist-1.txt"
+    assert result.raw_path == tmp_path / "outputs" / "rank-1.txt"
     request = fake.requests[0]
     assert (request.system, request.user, request.schema, request.attempt) == (
         "system for reader",
@@ -68,7 +68,7 @@ def test_valid_first_answer(cfg, tmp_path):
 
 
 def test_invalid_answer_is_retried_once_with_the_errors(cfg, tmp_path):
-    fake = FakeText({"shortlist": [{"n": -1}, {"n": 2}]}, usage=Usage(10, 2, 0.5))
+    fake = FakeText({"rank": [{"n": -1}, {"n": 2}]}, usage=Usage(10, 2, 0.5))
     events = []
     result = run(fake, cfg, tmp_path, events=events)
     assert result.data == {"n": 2} and result.attempts == 2
@@ -78,42 +78,42 @@ def test_invalid_answer_is_retried_once_with_the_errors(cfg, tmp_path):
     assert retry.user.startswith("input for reader\n")
     assert "<previous_answer_errors>" in retry.user and "- n: must be more than 0" in retry.user
     assert [e["type"] for e in events if e["type"] == "warning"] == ["warning"]
-    assert result.raw_paths == (tmp_path / "outputs" / "shortlist-1.txt", tmp_path / "outputs" / "shortlist-2.txt")
+    assert result.raw_paths == (tmp_path / "outputs" / "rank-1.txt", tmp_path / "outputs" / "rank-2.txt")
 
 
 def test_schema_errors_are_retried(cfg):
-    fake = FakeText({"shortlist": [{"n": "three"}, {"n": 3}]})
+    fake = FakeText({"rank": [{"n": "three"}, {"n": 3}]})
     assert run(fake, cfg).attempts == 2
     assert "- n: 'three' is not of type 'integer'" in fake.requests[1].user
 
 
 def test_not_json_is_retried(cfg):
-    fake = FakeText({"shortlist": ['Here it is:\n```json\n{"n": 1}\n```', '{"n": 1}']})
+    fake = FakeText({"rank": ['Here it is:\n```json\n{"n": 1}\n```', '{"n": 1}']})
     assert run(fake, cfg).attempts == 2
     assert "output is not valid JSON" in fake.requests[1].user
 
 
 def test_answer_in_one_code_block_needs_no_retry(cfg):
-    fake = FakeText({"shortlist": ['```json\n{"n": 1}\n```']})
+    fake = FakeText({"rank": ['```json\n{"n": 1}\n```']})
     assert run(fake, cfg).attempts == 1
 
 
 def test_still_invalid_after_the_retry_fails_and_keeps_the_raw_output(cfg, tmp_path):
-    fake = FakeText({"shortlist": ['{"n": 0}', "not json at all"]}, usage=Usage(5, 1, None))
+    fake = FakeText({"rank": ['{"n": 0}', "not json at all"]}, usage=Usage(5, 1, None))
     with pytest.raises(InvalidOutput) as info:
         run(fake, cfg, tmp_path)
     err = info.value
     assert len(fake.requests) == 2  # exactly one retry
-    assert err.task == "shortlist" and err.errors[0].startswith("output is not valid JSON")
+    assert err.task == "rank" and err.errors[0].startswith("output is not valid JSON")
     assert err.usage == Usage(10, 2, None)
     assert [p.read_text(encoding="utf-8") for p in err.raw_paths] == ['{"n": 0}', "not json at all"]
     assert "invalid model output after 2 attempts" in str(err)
 
 
 def test_inputs_file_has_the_exact_prompts(cfg, tmp_path):
-    fake = FakeText({"shortlist": [{"n": 0}, {"n": 1}]})
+    fake = FakeText({"rank": [{"n": 0}, {"n": 1}]})
     run(fake, cfg, tmp_path)
-    saved = json.loads((tmp_path / "inputs" / "shortlist.json").read_text(encoding="utf-8"))
+    saved = json.loads((tmp_path / "inputs" / "rank.json").read_text(encoding="utf-8"))
     assert saved["system"] == "system for reader"
     assert saved["user_inputs"] == [r.user for r in fake.requests]
     assert saved["method"] == cfg.method and saved["model"] == cfg.model
@@ -121,12 +121,12 @@ def test_inputs_file_has_the_exact_prompts(cfg, tmp_path):
 
 def test_no_files_without_a_run_dir(cfg, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
-    result = run(FakeText({"shortlist": [{"n": 1}]}), cfg)
+    result = run(FakeText({"rank": [{"n": 1}]}), cfg)
     assert result.raw_path is None and list(tmp_path.iterdir()) == []
 
 
 def test_cancel_before_the_call(cfg):
-    fake = FakeText({"shortlist": [{"n": 1}]})
+    fake = FakeText({"rank": [{"n": 1}]})
     cancel = threading.Event()
     cancel.set()
     with pytest.raises(Cancelled):
@@ -141,7 +141,7 @@ def test_cancel_before_the_retry(cfg):
         cancel.set()
         return {"n": 0}
 
-    fake = FakeText({"shortlist": [answer, {"n": 1}]})
+    fake = FakeText({"rank": [answer, {"n": 1}]})
     with pytest.raises(Cancelled):
         run(fake, cfg, cancel=cancel)
     assert len(fake.requests) == 1
@@ -306,13 +306,13 @@ def test_provider_error_keeps_retryable():
 def test_codex_cli_is_not_built_yet(cfg):
     codex_cfg = dataclasses.replace(cfg, method="codex_cli")
     with pytest.raises(ConfigError, match="codex_cli"):
-        generate("shortlist", {}, codex_cfg, lambda e: None, threading.Event())
+        generate("rank", {}, codex_cfg, lambda e: None, threading.Event())
 
 
 def test_no_model_is_a_config_error_before_any_call(cfg):
     no_model = dataclasses.replace(cfg, method="openai_compat", model=None, models=())
-    with pytest.raises(ConfigError, match=r"no model is set for the shortlist task \(openai_compat\).*Settings"):
-        generate("shortlist", {}, no_model, lambda e: None, threading.Event(), adapter=FakeText({}))
+    with pytest.raises(ConfigError, match=r"no model is set for the rank task \(openai_compat\).*Settings"):
+        generate("rank", {}, no_model, lambda e: None, threading.Event(), adapter=FakeText({}))
 
 
 def test_unknown_task(cfg):
@@ -349,14 +349,14 @@ def test_fake_text_without_answers_fails_loudly(cfg):
 
 
 def test_answered_models_and_meta_files(tmp_path):
-    fake = FakeText({"shortlist": [{"n": 0}, {"n": 2}]}, usage=Usage(10, 2, None), answered_models={"shortlist": "m-b"})
+    fake = FakeText({"rank": [{"n": 0}, {"n": 2}]}, usage=Usage(10, 2, None), answered_models={"rank": "m-b"})
     result = generate(TOY, {"who": "me"}, example_config().text, lambda e: None, threading.Event(), adapter=fake,
                       run_dir=tmp_path)  # fmt: skip
     assert result.answered_models == ("m-b",)  # two attempts, one model, no repeat
     for attempt in (1, 2):
-        meta = json.loads((tmp_path / "outputs" / f"shortlist-{attempt}.meta.json").read_text(encoding="utf-8"))
+        meta = json.loads((tmp_path / "outputs" / f"rank-{attempt}.meta.json").read_text(encoding="utf-8"))
         assert meta == {
-            "task": "shortlist",
+            "task": "rank",
             "attempt": attempt,
             "method": example_config().text.method,
             "requested_model": example_config().text.model,
@@ -369,7 +369,7 @@ def test_answered_models_and_meta_files(tmp_path):
 
 def test_no_answered_model_gives_an_empty_tuple():
     result = generate(TOY, {"who": "me"}, example_config().text, lambda e: None, threading.Event(),
-                      adapter=FakeText({"shortlist": [{"n": 1}]}))  # fmt: skip
+                      adapter=FakeText({"rank": [{"n": 1}]}))  # fmt: skip
     assert result.answered_models == ()
 
 
@@ -381,22 +381,22 @@ def cut_answer(text, usage=None):
 
 
 def test_invalid_cut_answer_is_not_retried(cfg, tmp_path):
-    fake = FakeText({"shortlist": [cut_answer('{"n": ')]})
+    fake = FakeText({"rank": [cut_answer('{"n": ')]})
     with pytest.raises(base.OutputCut) as info:
         run(fake, cfg, tmp_path)
     err = info.value
     assert len(fake.requests) == 1  # the same limit would cut the retry too
-    assert isinstance(err, InvalidOutput) and err.task == "shortlist" and err.attempt == 1
+    assert isinstance(err, InvalidOutput) and err.task == "rank" and err.attempt == 1
     assert err.usage == Usage(900, 8000, 0.04)  # the billed call stays in the cost lines
-    assert err.raw_paths == [tmp_path / "outputs" / "shortlist-1.txt"]
+    assert err.raw_paths == [tmp_path / "outputs" / "rank-1.txt"]
     message = str(err)
-    assert message.startswith("shortlist: the answer stopped at the output token limit (max_output_tokens = ")
-    assert "Raise max_output_tokens in [text] or [text.tasks.shortlist]" in message
+    assert message.startswith("rank: the answer stopped at the output token limit (max_output_tokens = ")
+    assert "Raise max_output_tokens in [text] or [text.tasks.rank]" in message
     assert "reasoning model also spends output tokens on its reasoning" in message
 
 
 def test_cut_answer_on_the_retry_names_the_attempt_and_keeps_both_usages(cfg):
-    fake = FakeText({"shortlist": [{"n": 0}, cut_answer('{"n": 1', Usage(5, 7, 0.5))]}, usage=Usage(10, 2, 0.5))
+    fake = FakeText({"rank": [{"n": 0}, cut_answer('{"n": 1', Usage(5, 7, 0.5))]}, usage=Usage(10, 2, 0.5))
     with pytest.raises(base.OutputCut) as info:
         run(fake, cfg)
     assert info.value.attempt == 2 and "on attempt 2" in str(info.value)
@@ -404,12 +404,12 @@ def test_cut_answer_on_the_retry_names_the_attempt_and_keeps_both_usages(cfg):
 
 
 def test_valid_cut_answer_is_kept(cfg):
-    fake = FakeText({"shortlist": [cut_answer('{"n": 4}')]})
+    fake = FakeText({"rank": [cut_answer('{"n": 4}')]})
     assert run(fake, cfg).data == {"n": 4}
 
 
 def test_cut_answer_that_breaks_an_app_rule_is_not_retried(cfg):
-    fake = FakeText({"shortlist": [cut_answer('{"n": 0}')]})
+    fake = FakeText({"rank": [cut_answer('{"n": 0}')]})
     events = []
     with pytest.raises(base.OutputCut) as info:
         run(fake, cfg, events=events)
@@ -419,8 +419,8 @@ def test_cut_answer_that_breaks_an_app_rule_is_not_retried(cfg):
     assert warnings == [
         {
             "type": "warning",
-            "task": "shortlist",
-            "message": "shortlist: attempt 1 gave invalid output (1 errors)",
+            "task": "rank",
+            "message": "rank: attempt 1 gave invalid output (1 errors)",
             "errors": ["n: must be more than 0"],
         }
     ]
@@ -465,7 +465,7 @@ NULLABLE_SCHEMA = {
 }
 
 NULLABLE = Task(
-    name="shortlist",
+    name="rank",
     schema=NULLABLE_SCHEMA,
     system=lambda inputs: "system",
     user=lambda inputs: "input",
@@ -481,7 +481,7 @@ def test_missing_nullable_keys_are_filled_with_null_when_structured_is_none(cfg)
     cfg = dataclasses.replace(cfg, structured="none")
     answer = {"items": [{"name": "a", "extra": None}, {"name": "b", "slug": "b", "extra": {}}]}
     events = []
-    result = run_nullable(FakeText({"shortlist": [answer]}), cfg, events)
+    result = run_nullable(FakeText({"rank": [answer]}), cfg, events)
     assert result.attempts == 1
     assert result.data == {
         "items": [{"name": "a", "extra": None, "slug": None}, {"name": "b", "slug": "b", "extra": {"note": None}}]
@@ -494,7 +494,7 @@ def test_missing_nullable_keys_are_filled_with_null_when_structured_is_none(cfg)
 
 def test_missing_key_that_does_not_allow_null_stays_an_error(cfg):
     cfg = dataclasses.replace(cfg, structured="none")
-    fake = FakeText({"shortlist": [{"items": [{"slug": None}]}, {"items": []}]})
+    fake = FakeText({"rank": [{"items": [{"slug": None}]}, {"items": []}]})
     run_nullable(fake, cfg, [])
     errors = fake.requests[1].user
     assert "items[0]: 'name' is a required property" in errors
@@ -503,7 +503,7 @@ def test_missing_key_that_does_not_allow_null_stays_an_error(cfg):
 
 def test_missing_nullable_keys_are_errors_with_structured_output(cfg):
     assert cfg.structured != "none"
-    fake = FakeText({"shortlist": [{"items": [{"name": "a", "extra": None}]}, {"items": []}]})
+    fake = FakeText({"rank": [{"items": [{"name": "a", "extra": None}]}, {"items": []}]})
     run_nullable(fake, cfg, [])
     assert "items[0]: 'slug' is a required property" in fake.requests[1].user
 
@@ -519,7 +519,7 @@ def test_fill_nullable_leaves_a_complete_answer_alone():
 
 
 def test_unexpected_key_error_names_the_keys_the_object_needs(cfg):
-    fake = FakeText({"shortlist": [{"items": [{"name": "a", "slug": None, "extra": None, "x": 1}]}, {"items": []}]})
+    fake = FakeText({"rank": [{"items": [{"name": "a", "slug": None, "extra": None, "x": 1}]}, {"items": []}]})
     run_nullable(fake, cfg, [])
     assert (
         "- items[0]: Additional properties are not allowed ('x' was unexpected); remove it only from this object "
@@ -552,17 +552,17 @@ def test_retry_warnings_are_sent_and_kept_on_the_result(cfg):
     task = dataclasses.replace(TOY, retry_warnings=warn)
     events = []
     result = generate(
-        task, {"who": "r"}, cfg, events.append, threading.Event(), adapter=FakeText({"shortlist": [{"n": 0}, {"n": 2}]})
+        task, {"who": "r"}, cfg, events.append, threading.Event(), adapter=FakeText({"rank": [{"n": 0}, {"n": 2}]})
     )
     assert seen == [({"n": 0}, {"n": 2})]
     assert result.warnings == ("went from 0 to 2",)
-    assert {"type": "warning", "task": "shortlist", "message": "went from 0 to 2"} in events
+    assert {"type": "warning", "task": "rank", "message": "went from 0 to 2"} in events
 
 
 def test_retry_warnings_are_not_asked_on_a_first_answer_or_after_unparsable_json(cfg):
     task = dataclasses.replace(TOY, retry_warnings=lambda previous, data, inputs: ["called"])
-    one = generate(task, {"who": "r"}, cfg, [].append, threading.Event(), adapter=FakeText({"shortlist": [{"n": 1}]}))
+    one = generate(task, {"who": "r"}, cfg, [].append, threading.Event(), adapter=FakeText({"rank": [{"n": 1}]}))
     assert one.warnings == ()
-    fake = FakeText({"shortlist": ["not json", {"n": 1}]})
+    fake = FakeText({"rank": ["not json", {"n": 1}]})
     two = generate(task, {"who": "r"}, cfg, [].append, threading.Event(), adapter=fake)
     assert two.attempts == 2 and two.warnings == ()

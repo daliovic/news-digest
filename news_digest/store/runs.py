@@ -8,6 +8,13 @@ from zoneinfo import ZoneInfo
 
 RUN_ID = re.compile(r"^\d{4}-\d\d-\d\d-\d{4}$")
 RUN_STATUSES = ("running", "ok", "failed", "cancelled")
+DIGEST_VERSION = 3  # the `version` of digest.json
+
+
+def is_current(digest: object) -> bool:
+    """A digest.json of this app version (DIGEST_VERSION). Older ones (the classic flow before 0.2, and an
+    imported archive) are listed in the archive but not shown, read out on the radio or used as history."""
+    return isinstance(digest, dict) and digest.get("version") == DIGEST_VERSION
 
 
 def new_run_id(now: dt.datetime, timezone: str) -> str:

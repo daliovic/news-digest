@@ -1,9 +1,9 @@
 """The synthetic fixtures are consistent with each other and with spec 4.1 and 4.2.
 
 Layout:
-- `raw.json`, `brief.txt`, `articles.json`, `digest.v2.json`: one run in the new format (2026-11-28-0800).
-- `runs/2026-11-27-0800/`: an earlier run, so `previous` can point to a real story.
-- `v1/`: today's archive format (old raw.json with int ids, old sources.json, feedback.json, settings.json).
+- `raw.json`, `articles.json`, `digest.json`: one run in the current format (2026-11-28-0800).
+- `runs/2026-11-27-0800/`: a run with a digest of an older version (the classic flow), for the older digest page.
+- `v1/`: the old archive format (old raw.json with int ids, old sources.json, feedback.json, settings.json).
 """
 
 import json
@@ -14,7 +14,6 @@ from news_digest.config import load_config_file
 
 URL_IN_TEXT = re.compile(r"https?://|www\.")
 TEXT_FIELDS = {"overview", "headline", "summary", "impact", "action", "basis", "note", "label"}
-BRIEF_LINE = re.compile(r"^(r?\d+) \| [^|]+ \| \d\d \d\d:\d\d \| (-|\d+p/\d+c) \| [^|]+( \| .+)?$")
 ARTICLE_STATUSES = {"ok", "paywall", "failed", "feed_only"}
 
 
@@ -35,50 +34,6 @@ def text_values(node, key=None):
 
 def brief_lines(path):
     return [line for line in path.read_text(encoding="utf-8").splitlines() if line and not line.startswith("#")]
-
-
-def check_v2_run(run_dir, digest, fixtures, earlier_runs):
-    """Spec 4.2 rules that the fixtures must follow (the real validator comes in T2.1)."""
-    cfg = load_config_file(fixtures.parent.parent / "examples" / "config.example.toml")
-    raw = {i["ref"]: i for i in load(run_dir / "raw.json")["items"]}
-    articles = {a["ref"]: a for a in load(run_dir / "articles.json")["articles"]}
-    areas = {a.id for a in cfg.digest.areas}
-
-    def story_ref(ref):
-        # An article ref `aN` stands for the feed item it was read from (its `source_ref`). So a story linked
-        # as "a1" in for_you also counts as item "2" when a1 was read from item 2 (spec 4.2).
-        return articles[ref]["source_ref"] if ref in articles else ref
-
-    assert digest["version"] == 2
-    assert digest["run_id"] == run_dir.name or run_dir == fixtures
-    assert len(digest["for_you"]) <= cfg.digest.for_you_max
-    for_you_items = set()
-    for story in digest["for_you"]:
-        assert story["area"] in areas
-        assert story["status"] in {"act", "watch", "know"}
-        assert re.fullmatch(r"[a-z0-9-]{1,80}", story["slug"])
-        for link in story["links"]:
-            assert link["ref"] in raw or link["ref"] in articles
-            if link.get("thread"):
-                assert raw[link["ref"]].get("discussion_url")
-            for_you_items.add(story_ref(link["ref"]))
-        if story["previous"] is not None:
-            earlier = earlier_runs[story["previous"]["run"]]
-            assert story["previous"]["slug"] in {s["slug"] for s in earlier["for_you"]}
-    used = []
-    for section in digest["sections"]:
-        assert section["id"] in areas | {"forums", "also"}
-        for item in section["items"]:
-            assert item["ref"] in raw or item["ref"] in articles
-            # for_you items never appear again in the sections, by any of their refs.
-            assert story_ref(item["ref"]) not in for_you_items, item
-            used.append(story_ref(item["ref"]))
-            if "status" in item:
-                assert item["status"] in {"act", "watch", "know"}
-    assert len(used) == len(set(used))
-    for text in text_values(digest):
-        assert not URL_IN_TEXT.search(text), text
-        assert "\u2014" not in text
 
 
 # --- feeds -----------------------------------------------------------------------------------------------
@@ -112,18 +67,6 @@ def test_raw_is_version_2_with_unique_string_refs(fixtures):
 def test_raw_has_a_google_news_item_with_outlet(fixtures):
     items = [i for i in load(fixtures / "raw.json")["items"] if i.get("via_google_news")]
     assert len(items) == 1 and items[0]["outlet"] == "Sampleton Times"
-    line = next(x for x in brief_lines(fixtures / "brief.txt") if x.startswith(items[0]["ref"] + " |"))
-    assert f"| {items[0]['source']}/{items[0]['outlet']} |" in line
-
-
-def test_brief_has_one_line_per_raw_item(fixtures):
-    raw = load(fixtures / "raw.json")
-    lines = brief_lines(fixtures / "brief.txt")
-    assert len(lines) == len(raw["items"])
-    for line, item in zip(lines, raw["items"], strict=True):
-        m = BRIEF_LINE.match(line)
-        assert m, line
-        assert m[1] == item["ref"]
 
 
 def test_articles_cover_every_status(fixtures):
@@ -136,18 +79,26 @@ def test_articles_cover_every_status(fixtures):
         assert bool(a["text"]) == (a["status"] == "ok")
 
 
-def test_v2_digest_follows_spec_4_2(fixtures):
-    earlier = {p.name: load(p / "digest.json") for p in (fixtures / "runs").iterdir()}
-    digest = load(fixtures / "digest.v2.json")
-    check_v2_run(fixtures, digest, fixtures, earlier)
-    assert any(s["previous"] for s in digest["for_you"])
-    assert any(link.get("thread") for s in digest["for_you"] for link in s["links"])
+def test_digest_follows_spec_4_2(fixtures):
+    cfg = load_config_file(fixtures.parent.parent / "examples" / "config.example.toml")
+    digest = load(fixtures / "digest.json")
+    raw = {i["ref"] for i in load(fixtures / "raw.json")["items"]}
+    assert digest["version"] == 3 and "for_you" not in digest and "flow" not in digest
+    assert [s["id"] for s in digest["sections"]] == [a.id for a in cfg.digest.areas]
+    clusters = []
+    for section in digest["sections"]:
+        for item in section["items"]:
+            assert item["ref"] in raw and set(item["refs"]) <= raw and item["ref"] in item["refs"]
+            assert re.fullmatch(r"[a-z0-9-]{1,80}", item["slug"]) and 1 <= item["score"] <= 5
+            clusters.append(item["cluster"])
+    assert len(clusters) == len(set(clusters)) and set(digest["top"]) <= set(clusters)
+    for text in text_values(digest):
+        assert not URL_IN_TEXT.search(text), text
 
 
-def test_earlier_run_follows_spec_4_2(fixtures):
-    run = fixtures / "runs" / "2026-11-27-0800"
-    check_v2_run(run, load(run / "digest.json"), fixtures, {})
-    assert len(brief_lines(run / "brief.txt")) == len(load(run / "raw.json")["items"])
+def test_earlier_run_has_an_older_digest(fixtures):
+    digest = load(fixtures / "runs" / "2026-11-27-0800" / "digest.json")
+    assert digest["version"] == 2 and digest["for_you"]  # the classic flow before 0.2
 
 
 # --- v1 archive (today's format) --------------------------------------------------------------------------

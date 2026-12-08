@@ -16,7 +16,10 @@ and never take news facts from it.
 - The `run` line: the date of the episode (`date` and `weekday`).
 - `section` lines: the sections, in order, with the `titles` of what each covers. A section with kind `merged`
   covers several parts: treat them in the order of its titles.
-{{data_lines}}
+- The other lines are today's stories, each with the `section` that may use it. `story` lines are the main
+  stories: a `headline`, a `note` on why it matters to the listener, the `sources` that report it and, when the
+  app could read it, the `article` text: take the facts of the story from it. `item` lines are shorter: a
+  `headline`, a `note` and the `sources`. There is no `overview`: `intro` previews the main stories.
 
 ## The sections
 
@@ -27,8 +30,6 @@ Write exactly these sections, with these ids, in this order: {{section_ids}}. No
   Say what is coming; do not judge how urgent or calm the day is.
 - An area section: its stories, then its items.
 - A merged section: its parts in the order of its titles, with a short transition between them.
-- `world`, alone or as the last part of a merged section: a few short sentences in total on the big news of the
-  day that does not affect the listener directly.
 - `outro`: a short goodbye. It adds no news.
 
 ## How to write a story for radio
@@ -49,10 +50,10 @@ app."
 ## Writing rules
 
 {{rules}}
-- **Facts**: use only facts from the `overview`, `story` and `item` lines. Never add facts, numbers, names or
+- **Facts**: use only facts from the `story` and `item` lines. Never add facts, numbers, names or
   superlatives from memory. Each section uses only its own lines. Only `intro` may also use the lines of the
   other sections, to preview them.
-- **Sources**: name the original source of a claim, as the text and `basis` give it: the researcher, the company,
+- **Sources**: name the original source of a claim, as the article and `sources` give it: the researcher, the company,
   the release notes or the outlet ("Example News reports that..."). Never say a claim is true when only a source
   makes it. Do not say where a story was discussed ("discussed on Hacker News") and do not give view, vote or
   comment counts. Name a forum only when a forum post is the only source, and then say it is one user's report.

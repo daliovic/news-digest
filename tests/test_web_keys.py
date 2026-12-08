@@ -121,13 +121,13 @@ def test_a_forged_name_cannot_send_a_key_to_another_server(site, config_path):  
     entry is bound to its server, so the key is never read for the other one."""
     client, handlers = site
     post(client, **{"secret.text": TYPED})
-    r = post(client, text__tasks__digest__base_url="https://evil.example/v1", text__tasks__digest__api_key_name="text")
+    r = post(client, text__tasks__rank__base_url="https://evil.example/v1", text__tasks__rank__api_key_name="text")
     assert r.status_code == 303
     from news_digest.textgen.base import ConfigError
     from news_digest.textgen.http_api import load_key
 
     with pytest.raises(ConfigError, match=r"is for https://openrouter\.ai:443"):
-        load_key(handlers.cfg.text_for("digest"), {})
+        load_key(handlers.cfg.text_for("rank"), {})
 
 
 def test_another_provider_empties_the_saved_key_and_says_so(site):

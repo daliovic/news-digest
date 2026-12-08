@@ -356,29 +356,20 @@ def _check_sources(cfg: Config, path: Path) -> list[Check]:
 # --- providers ---------------------------------------------------------------------------------------------
 
 
-def _check_flow(cfg: Config) -> list[Check]:
-    """`[digest] flow`: the model of the rank step of a v2 run, and a note when a step is set up but not used."""
-    d = cfg.digest
-    if d.flow == "v2":
-        tc = cfg.text_for("rank")
-        detail = (
-            f"v2: rank by {tc.model or 'no model'} ({tc.method}), {d.per_area} stories per area, "
-            f"{d.read_top} articles read"
-        )
-        unused = [t for t in ("shortlist", "digest") if t in cfg.text_tasks]
-    else:
-        detail, unused = "", ["rank"] if "rank" in cfg.text_tasks else []
-    out = [Check(INFO, "digest flow", detail)] if detail else []
-    for task in unused:
-        note = f"[text.tasks.{task}] is set, but [digest] flow {d.flow} does not use it"
-        out.append(Check(INFO, "digest flow", note))
-    return out
+def _check_digest(cfg: Config) -> list[Check]:
+    """The model of the rank step and the digest size."""
+    d, tc = cfg.digest, cfg.text_for("rank")
+    detail = (
+        f"rank by {tc.model or 'no model'} ({tc.method}), up to {d.per_area} stories per area, "
+        f"{d.read_top} articles read"
+    )
+    return [Check(INFO, "digest", detail)]
 
 
 def _check_text(cfg: Config, p: Probes) -> list[Check]:
     from news_digest.textgen.base import TextGenError
 
-    out = _check_flow(cfg)
+    out = _check_digest(cfg)
     claude_done = False
     container = in_container(p)
     for where, tc in _text_configs(cfg):

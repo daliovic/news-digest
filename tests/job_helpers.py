@@ -4,9 +4,9 @@ import dataclasses
 import datetime as dt
 import threading
 
-from news_digest.pipeline.digest import DigestSteps, run_digest
+from news_digest.pipeline.digest import run_digest
 from news_digest.textgen.fake import FakeText
-from tests.digest_helpers import example_config, fixture_steps, model_digest, model_shortlist
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, example_config, fixture_steps
 
 WAIT_S = 10.0
 
@@ -35,7 +35,7 @@ class FakeDigest:
     """A digest job that runs the real pipeline with the fixture steps and FakeText (never a model).
 
     `gate`: while it is not set, the fetch step waits (the job stays at its first stage), until cancel.
-    `answers`: FakeText answers per task (default: a valid shortlist and digest).
+    `answers`: FakeText answers per task (default: a valid rank answer).
     `calls`: (run_id, window_hours, model) of every run. `fetching` is set once the job waits at the gate
     (its run folder and its `fetch` stage event exist then).
     """
@@ -50,16 +50,11 @@ class FakeDigest:
 
     def __call__(self, cfg, run_id, conn, on_event, cancel, *, window_hours, model):
         self.calls.append((run_id, window_hours, model))
-        answers = self.answers or {"shortlist": [model_shortlist()], "digest": [model_digest()]}
+        answers = self.answers or {"rank": [FIXTURE_RANK_ANSWER]}
         fake = FakeText({k: list(v) for k, v in answers.items()})
         steps = fixture_steps()
         if self.gate is not None:
-            steps = DigestSteps(
-                fetch=self._gated(steps.fetch),
-                read_articles=steps.read_articles,
-                history=steps.history,
-                feedback=steps.feedback,
-            )
+            steps = dataclasses.replace(steps, fetch=self._gated(steps.fetch))
         self.started.set()
         run_digest(
             cfg,

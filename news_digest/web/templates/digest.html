@@ -1,10 +1,9 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, story_card, item_row, done_count, stat %}
+{% from "_macros.html" import icon, item_row, stat %}
 {% block content %}
       <section class="page-head" aria-labelledby="day">
         <div class="eyebrow">{{ digest.eyebrow }}</div>
         <h1 class="page-title" id="day">{{ digest.heading }}</h1>
-        {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         {% if digest.stats %}
         <div class="stats">
           {% for s in digest.stats %}<span>{{ stat(s) }}</span>{% endfor %}
@@ -14,34 +13,15 @@
           {% if digest.has_radio %}
           <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("headphones", "icon-sm") }}Listen</a>
           {% else %}
-          {% if digest.version == 2 and radio_enabled %}
+          {% if radio_enabled %}
           <a class="btn btn-primary" href="/r/{{ digest.run_id }}/radio">{{ icon("radio", "icon-sm") }}Make radio episode</a>
           {% else %}
-          <button class="btn btn-primary" type="button" disabled title="{{ 'Radio episodes need a version 2 digest' if radio_enabled else 'Radio is off in config ([radio] enabled)' }}">{{ icon("radio", "icon-sm") }}Make radio episode</button>
+          <button class="btn btn-primary" type="button" disabled title="Radio is off in config ([radio] enabled)">{{ icon("radio", "icon-sm") }}Make radio episode</button>
           {% endif %}
           {% endif %}
           <a class="btn btn-secondary" href="/archive">{{ icon("archive", "icon-sm") }}Archive</a>
         </div>
       </section>
-
-      {% if digest.flow != "v2" %}
-      <section aria-labelledby="foryou-h">
-        <div class="section-head">
-          <h2 id="foryou-h">For you</h2>
-          <span class="count">{{ digest.for_you|length }} {{ "story" if digest.for_you|length == 1 else "stories" }}</span>
-          {{ done_count(done, digest.for_you|length) }}
-        </div>
-        {% if digest.for_you %}
-        <div class="stories" data-for-you>
-          {% for s in digest.for_you %}
-          {{ story_card(s, fb_state.get(s.feedback_key, ()), s.source and s.source.lower() in muted_sources) }}
-          {% endfor %}
-        </div>
-        {% else %}
-        <div class="card"><p class="empty">Nothing today needs your attention. The lists below are for context.</p></div>
-        {% endif %}
-      </section>
-      {% endif %}
 
       {% for sec in digest.sections %}
       <section id="{{ sec.anchor }}" aria-labelledby="{{ sec.anchor }}-h">
@@ -51,23 +31,11 @@
           <span class="count">{{ sec.count }}</span>
         </div>
         <div class="card">
-          {% if sec.items %}
           <ul class="items">
             {% for it in sec.items %}
-            {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", pressed=fb_state.get(it.feedback_key, ())) }}
+            {{ item_row(digest.run_id, it, pressed=fb_state.get(it.feedback_key, ())) }}
             {% endfor %}
           </ul>
-          {% endif %}
-          {% for g in sec.groups %}
-          <div class="group">
-            <div class="group-label">{{ icon("message-square", "icon-sm") }}{{ g.title }}</div>
-            <ul class="items">
-              {% for it in g.items %}
-              {{ item_row(digest.run_id, it, sec.kind == "area", sec.kind != "also", hide_source=true, pressed=fb_state.get(it.feedback_key, ())) }}
-              {% endfor %}
-            </ul>
-          </div>
-          {% endfor %}
         </div>
       </section>
       {% endfor %}

@@ -32,10 +32,10 @@ from news_digest.store.prefs import muted_sources
 from news_digest.textgen import base as textgen_base
 from news_digest.textgen.fake import FakeText
 from news_digest.web import app as web_app
-from tests.digest_helpers import EARLIER_RUN, FIXTURES, model_digest, model_shortlist
+from tests.digest_helpers import FIXTURE_RANK_ANSWER, FIXTURES
 from tests.job_helpers import START, WAIT_S, Clock, FakeDigest, job_config
 
-STAGES = ["fetch", "context", "shortlist", "read", "digest", "save"]
+STAGES = ["fetch", "context", "cluster", "rank", "read", "save"]
 
 
 @pytest.fixture
@@ -138,10 +138,10 @@ def test_a_job_of_another_process_cannot_be_cancelled_here(cfg, clock):
 
 
 def test_a_failed_run_records_the_error(cfg, clock):
-    fake = FakeDigest(answers={"shortlist": ["not json", "still not json"]})
+    fake = FakeDigest(answers={"rank": ["not json", "still not json"]})
     runner = runner_for(cfg, clock, digest_job=fake)
     done = finish(runner, runner.start("digest", "manual"))
-    assert done.status == "failed" and "shortlist" in done.error
+    assert done.status == "failed" and "rank" in done.error
     events = [e for _, e in read_events(cfg.data_dir, done)]
     assert [e["type"] for e in events[-2:]] == ["error", "end"]
     assert events[-1]["status"] == "failed"
@@ -326,7 +326,7 @@ def test_cli_run_holds_the_lock_so_the_app_refuses(cfg, tmp_path, capsys, monkey
 
 
 def test_cli_run_reports_a_failed_run(cfg, tmp_path, monkeypatch, capsys):
-    monkeypatch.setattr(jobs, "run_digest_job", FakeDigest(answers={"shortlist": ["x", "y"]}))
+    monkeypatch.setattr(jobs, "run_digest_job", FakeDigest(answers={"rank": ["x", "y"]}))
     assert cli.main(["--config", str(write_config(cfg, tmp_path)), "run"]) == 1
     assert "Job failed" in capsys.readouterr().err
 
@@ -361,13 +361,11 @@ def test_event_reader_reads_only_complete_new_lines(tmp_path):
 
 
 def test_event_text():
-    assert event_text({"type": "stage", "stage": "shortlist"}) == "Shortlist stories"
-    assert event_text({"type": "stage", "stage": "validate", "task": "digest", "attempt": 2}) == (
-        "digest: checking the answer (attempt 2)"
+    assert event_text({"type": "stage", "stage": "cluster"}) == "Group the stories"
+    assert event_text({"type": "stage", "stage": "validate", "task": "rank", "attempt": 2}) == (
+        "rank: checking the answer (attempt 2)"
     )
-    assert (
-        event_text({"type": "detail", "task": "digest", "detail": "calling the model"}) == "digest: calling the model"
-    )
+    assert event_text({"type": "detail", "task": "rank", "detail": "calling the model"}) == "rank: calling the model"
     assert event_text({"type": "warning", "message": "TAP: feed failed"}) == "Warning: TAP: feed failed"
     assert event_text({"type": "done", "input_tokens": 10, "output_tokens": 2, "cost_usd": 0.5}) == (
         "Digest saved: 10 tokens in, 2 out, $0.50"
@@ -481,7 +479,6 @@ def test_serve_recovers_and_catches_up_before_serving(cfg, clock, monkeypatch, s
 def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, monkeypatch):
     """Acceptance: the real digest job takes window, muted sources and muted topics from prefs, and the model from
     [text] model (a saved "model" pref, left by an older version, is ignored)."""
-    shutil.copytree(FIXTURES / "runs" / EARLIER_RUN, cfg.data_dir / "runs" / EARLIER_RUN)  # for `previous`
     conn = db.connect(cfg.data_dir / db.DB_NAME)
     prefs.set_pref(conn, "window", "48h")
     prefs.set_pref(conn, "model", "opus")
@@ -492,15 +489,14 @@ def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, 
 
     def fake_fetch_into(cfg_, conn_, run_dir, window_hours, cancel, **kw):  # no network
         seen["window_hours"], seen["muted"] = window_hours, muted_sources(conn_)
-        for name in ("raw.json", "brief.txt"):
-            shutil.copy(FIXTURES / name, run_dir / name)
+        shutil.copy(FIXTURES / "raw.json", run_dir / "raw.json")
         return []
 
     def fake_read(run_dir, refs, cancel, **kw):  # no network
         shutil.copy(FIXTURES / "articles.json", run_dir / "articles.json")
         return []
 
-    fake = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    fake = FakeText({"rank": [FIXTURE_RANK_ANSWER]})
     monkeypatch.setattr(jobs.digest_pipeline, "fetch_into", fake_fetch_into)
     monkeypatch.setattr(jobs.digest_pipeline.article_step, "read_into", fake_read)
     monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake)  # never a real model
@@ -512,7 +508,7 @@ def test_a_run_uses_the_saved_window_and_mutes_and_the_config_model(cfg, clock, 
     assert all("celebrity gossip" in r.user for r in fake.requests)
     # a model chosen on the run page wins for that run only
     clock.advance(minutes=1)
-    fake2 = FakeText({"shortlist": [model_shortlist()], "digest": [model_digest()]})
+    fake2 = FakeText({"rank": [{"keep": []}]})  # the stories of the first run are left out of the second
     monkeypatch.setattr(textgen_base, "adapter_for", lambda text_cfg: fake2)
     assert finish(runner, runner.start("digest", "manual", model="haiku")).status == "ok"
     assert {r.cfg.model for r in fake2.requests} == {"haiku"}

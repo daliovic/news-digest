@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, status_pill %}
+{% from "_macros.html" import icon %}
 {% block content %}
       <section class="page-head start" aria-labelledby="search-h">
         <div class="eyebrow">Search</div>
@@ -11,7 +11,6 @@
         <ul class="list">
           {% for h in hits %}
           <li>
-            {{ status_pill(h.status) }}
             <div class="row-main">
               <a class="row-title" href="{{ h.href }}">{{ h.headline }}</a>
               <div class="row-meta"><span>{{ h.date }}</span><span>{{ h.area.title }}</span>{% if h.slug %}<a href="/story/{{ h.slug }}">Timeline</a>{% endif %}</div>
@@ -20,9 +19,9 @@
           {% endfor %}
         </ul>
         {% elif searched %}
-        <p class="empty">No headline or summary has all of these words.</p>
+        <p class="empty">No headline or note has all of these words.</p>
         {% else %}
-        <p class="empty">Type words in the search field. Results have all of them, in headlines, summaries and notes.</p>
+        <p class="empty">Type words in the search field. Results have all of them, in headlines and notes.</p>
         {% endif %}
       </div>
 {% endblock %}

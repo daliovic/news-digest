@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "_macros.html" import icon, status_pill %}
+{% from "_macros.html" import icon %}
 {% block content %}
       <section class="page-head start" aria-labelledby="stories-h">
         <div class="eyebrow">Stories</div>
@@ -11,7 +11,6 @@
         <ul class="list">
           {% for slug, m, runs in stories %}
           <li>
-            {{ status_pill(m.status) }}
             <div class="row-main">
               <a class="row-title" href="/story/{{ slug }}">{{ m.headline }}</a>
               <div class="row-meta"><span>{{ m.area.title }}</span><span>{{ runs }} runs</span><span>latest {{ m.date }}</span></div>

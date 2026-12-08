@@ -89,22 +89,19 @@ News Digest. Use the combo name as the model of that task:
 
 ```toml
 [text]
-model = "news-digest-digest"
-models = ["news-digest-digest"]
+model = "news-digest-rank"
+models = ["news-digest-rank"]
 
-[text.tasks.shortlist]
-model = "news-digest-shortlist"      # a fast, cheap model is enough: it only picks stories
-
-[text.tasks.digest]
-model = "news-digest-digest"
+[text.tasks.rank]
+model = "news-digest-rank"           # ranks the stories and writes the headlines and notes
 
 [text.tasks.radio_script]
 model = "news-digest-radio"          # needs long output: keep max_output_tokens high
 max_output_tokens = 16000
 ```
 
-The task tables take the `[text]` server and key, so they only need the model. The tasks are `shortlist`,
-`digest` and `radio_script` (see [spec.md](spec.md), section 3).
+The task tables take the `[text]` server and key, so they only need the model. The tasks are `rank` and
+`radio_script` (see [spec.md](spec.md), section 3).
 
 The **source finder** (`[source_finder]`) cannot use 9router: it needs a web search tool, and with
 `openai_compat` the app supports only OpenRouter's web search. Keep it on `claude_cli`, OpenRouter or

@@ -63,7 +63,7 @@ def build_parser() -> argparse.ArgumentParser:
         "compare-runs",
         help="compare two digest runs: tokens and cost per step, stories, overlap (reads run folders only)",
         description="Compare two digest runs: input and output tokens "
-        "and cost per model step, the number of For you stories and which stories both runs chose. It reads the "
+        "and cost per model step, the number of top stories and which stories both runs chose. It reads the "
         "run folders only: no model call and no network.",
     )
     compare.add_argument("run_a", help="run id, for example 2026-12-08-0800")

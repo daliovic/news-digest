@@ -33,7 +33,7 @@ The decision areas, in priority order:
 ## How to judge every story
 
 1. **Area**: one of the areas above. Correct the given area when the story belongs to another one (a story about
-   politics abroad is not `money` because a money feed carried it). If no area fits, the story is not for the
+   politics abroad is not a money story because a money feed carried it). If no area fits, the story is not for the
    reader.
 2. **Products and tools**: a story about a product, tool, library, app, store, game or service counts only when
    it names something in the profile's "What I use", or it is a big shift for the whole field (for example a

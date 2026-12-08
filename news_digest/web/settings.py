@@ -20,7 +20,7 @@ from typing import Any
 
 from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
-from news_digest.pipeline.brief import source_outcomes
+from news_digest.pipeline.collect import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
@@ -383,18 +383,18 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A classic run has two text tasks (shortlist and digest), a v2 run one (rank). The usual worst case
-    is MAX_ATTEMPTS calls per task call (one retry for invalid output), each up to the task's `max_input_tokens`
-    plus `max_output_tokens`. The bound after it adds the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per
-    task. Those failed calls are usually not billed, but one that fails after the provider did the work (a
-    connection reset while reading the answer) may be, so the bound counts them in full. With prices for the model
-    of each task (prices belong to the model of the table that sets them) the line is money; without, tokens and a
-    hint to set prices. The form has prices for the Writing model only: a step with its own model gets its prices in
-    the config file (`[text.tasks.<task>.prices]`), and the hint names that table.
+    A run has one text task (rank). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
+    invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds the
+    retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed, but
+    one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
+    bound counts them in full. With prices for the model of each task (prices belong to the model of the table that
+    sets them) the line is money; without, tokens and a hint to set prices. The form has prices for the Writing
+    model only: a step with its own model gets its prices in the config file (`[text.tasks.<task>.prices]`), and
+    the hint names that table.
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tasks = {"rank": 1} if cfg.digest.flow == "v2" else {"shortlist": 1, "digest": 1}
+    tasks = {"rank": 1}
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)

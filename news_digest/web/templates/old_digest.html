@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% from "_macros.html" import icon %}
+{#- A run whose digest.json was made by an older version of the app (the classic flow before 0.2, or an imported
+    archive). It is listed in the archive, but its digest is not shown. -#}
+{% block content %}
+      <section class="page-head start" aria-labelledby="old-h">
+        <div class="eyebrow">Run {{ run_id }}</div>
+        <h1 class="page-title" id="old-h">{{ run_title }}</h1>
+        <p class="lede">This digest was made by an older version of the app and can no longer be shown. Its files are still in the run folder.</p>
+        <div class="btn-row">
+          <a class="btn btn-secondary" href="/archive">{{ icon("archive", "icon-sm") }}Archive</a>
+        </div>
+      </section>
+{% endblock %}

@@ -162,16 +162,6 @@
   }
   var KIND_TEXT = { up: "More like this", down: "Less like this", done: "Done" };
 
-  // "2 of 4 done" next to the "For you" heading: counted again from the cards after a Done press.
-  function updateDoneCount() {
-    var label = document.querySelector("[data-done-count] [data-done-text]");
-    var list = document.querySelector("[data-for-you]");
-    if (!label || !list) return;
-    var cards = list.querySelectorAll("[data-feedback-item]");
-    var done = list.querySelectorAll("[data-feedback-item].is-done");
-    label.textContent = done.length + " of " + cards.length + " done";
-  }
-
   function pressFeedback(button) {
     var group = button.closest(".fb");
     var kind = button.getAttribute("data-kind");
@@ -187,31 +177,10 @@
       });
       var item = group.closest("[data-feedback-item]");
       if (item) item.classList.toggle("is-done", state.indexOf("done") >= 0);
-      updateDoneCount();
       toast(KIND_TEXT[kind] + (state.indexOf(kind) >= 0 ? ": saved" : ": removed"));
     }).catch(function (err) {
       toast(err.message, true);
     }).then(function () { busy(button, false); });
-  }
-
-  function muteSource(button) {
-    var source = button.getAttribute("data-mute-source");
-    if (!source) return;
-    busy(button, true);
-    post("/api/prefs/mute", { kind: "source", value: source }).then(function () {
-      document.querySelectorAll("[data-mute-source]").forEach(function (b) {
-        if (b.getAttribute("data-mute-source").toLowerCase() !== source.toLowerCase()) return;
-        b.setAttribute("aria-pressed", "true");
-        b.setAttribute("aria-label", source + " is muted");
-        b.setAttribute("title", source + " is muted (change in Settings)");
-        b.disabled = true;
-      });
-      button.removeAttribute("aria-busy");
-      toast(source + " muted. It is skipped from the next run.");
-    }).catch(function (err) {
-      busy(button, false);
-      toast(err.message, true);
-    });
   }
 
   function undoFeedback(button) {
@@ -440,11 +409,10 @@
 
   document.addEventListener("click", function (event) {
     var el = event.target.closest(
-      ".fb button[data-kind], [data-mute-source], [data-undo], [data-provider-test], [data-fetch-models]"
+      ".fb button[data-kind], [data-undo], [data-provider-test], [data-fetch-models]"
     );
     if (!el || el.disabled) return;
     if (el.matches(".fb button[data-kind]")) pressFeedback(el);
-    else if (el.hasAttribute("data-mute-source")) muteSource(el);
     else if (el.hasAttribute("data-undo")) undoFeedback(el);
     else if (el.hasAttribute("data-fetch-models")) fetchModels(el);
     else testProvider(el);

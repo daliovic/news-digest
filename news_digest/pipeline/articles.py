@@ -1,4 +1,4 @@
-"""Read the articles of the shortlisted stories, with the SSRF guard (task T1.2, architecture 3.4 step 4 and 7).
+"""Read the articles of the top stories, with the SSRF guard (task T1.2, architecture 3.4 step 4 and 7).
 
 - `read_into(run_dir, refs, cancel)` is the read step of a run: it reads the items of `refs` from `raw.json`,
   fetches their pages, and writes `articles.json` (spec 4.1). Each article gets an `aN` ref, in the order of
@@ -40,10 +40,10 @@ from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
 
-from news_digest.pipeline.brief import write_atomic
+from news_digest.pipeline.collect import write_atomic
 from news_digest.pipeline.fetch import Request, Response, Transport, build_transport, fold
 
-ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4); the brief budget reserves room for it
+ARTICLE_TEXT_CHARS = 4000  # an article's text cap (architecture 3.4, step 4)
 MAX_ARTICLE_BYTES = 2 * 1024 * 1024
 TIMEOUT_S = 10.0  # each connect or read on the socket
 ARTICLE_DEADLINE_S = 30.0  # one article: every redirect hop and the body
