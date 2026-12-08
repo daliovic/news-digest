@@ -44,6 +44,30 @@ def test_none_mode_has_no_output_config():
     assert "output_config" not in sent.json()
 
 
+@pytest.mark.parametrize("level", ["low", "medium", "high"])
+def test_reasoning_sends_the_effort_next_to_the_format(level):
+    _, sent, events = call([recorded("anthropic_messages_ok.json")], text_cfg("anthropic_compat", reasoning=level))
+    assert sent.json()["output_config"] == {"format": {"type": "json_schema", "schema": SCHEMA}, "effort": level}
+    assert any(e["type"] == "detail" and f"effort {level})" in e["detail"] for e in events)
+
+
+def test_reasoning_without_structured_output_sends_the_effort_alone():
+    cfg = text_cfg("anthropic_compat", structured="none", reasoning="low")
+    _, sent, _ = call([recorded("anthropic_messages_ok.json")], cfg)
+    assert sent.json()["output_config"] == {"effort": "low"}
+
+
+def test_no_reasoning_sends_no_effort():
+    _, sent, _ = call([recorded("anthropic_messages_ok.json")])
+    assert "effort" not in sent.json()["output_config"]
+
+
+@pytest.mark.parametrize("level", ["none", "minimal"])
+def test_a_level_without_an_anthropic_effort_is_a_config_error(level):
+    with pytest.raises(ConfigError, match="use low, medium or high"):
+        call([], text_cfg("anthropic_compat", reasoning=level))
+
+
 def test_json_object_mode_is_a_config_error():
     with pytest.raises(ConfigError, match="json_object"):
         call([], text_cfg("anthropic_compat", structured="json_object"))

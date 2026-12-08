@@ -299,8 +299,9 @@ The app does all data work in code. The model only judges and writes JSON, with 
    the main cluster's source title, with no note. A `same_as` id that is also kept, or in two lists, is merged
    (`rank.ranked_stories`): lists that share an id join, the story takes the area and score of its best entry
    (highest score, then the first), and the refs, titles, sources and URLs of the other clusters are added
-   (`cluster.merge_clusters`). More stories than `per_area` times the number of areas is not an error: the best
-   are kept with a warning. When the cluster lines do not fit the step's `max_input_tokens` (minus the prompt,
+   (`cluster.merge_clusters`). More stories than `per_area` in an area is not an error: the best `per_area` of
+   that area are kept with a warning. The cut is per area, never over all areas, so a crowded area cannot take
+   the slots of a quiet one (a global cut of the best `per_area` times the areas left 21 of 24 slots filled). When the cluster lines do not fit the step's `max_input_tokens` (minus the prompt,
    profile, feedback and the retry reserve, `collect.input_budget`), the stories with the fewest sources (then
    the oldest) are left out first, with a warning.
 5. **Sections** (`pipeline/rank.py`, no model): one per area in config order, the best `per_area` stories each
@@ -474,10 +475,17 @@ limit goes under `[text] token_param` for `openai_compat`: `max_tokens` (default
 (OpenAI reasoning models refuse `max_tokens`); `anthropic_compat` always sends `max_tokens`. An optional
 `reasoning` line (`[text]` or a task; `none`, `minimal`, `low`, `medium`, `high`) adds the server's own reasoning field, picked
 by the `base_url` host (`config.REASONING_FORMATS`): OpenRouter gets its unified `reasoning: {"effort": <level>}`,
-OpenAI and Google's OpenAI compatibility layer get `reasoning_effort: <level>`. Without the line no reasoning key is
-sent. The config check refuses the line for any other server (9router and local servers: their field is not known,
-and a guess could be refused or ignored), for `anthropic_compat` (no thinking settings) and the CLI methods; a task
-that inherits it from `[text]` but uses such a provider does not send it, with a config warning. Not every model
+OpenAI and Google's OpenAI compatibility layer get `reasoning_effort: <level>`, and `anthropic_compat` gets the
+Messages API effort, `output_config: {effort: <level>}` next to the format (`low`, `medium` or `high`,
+`config.ANTHROPIC_EFFORTS`; the app sends only the effort, never a thinking setting, so `none` and `minimal` are a
+config error). Without
+the line no reasoning key is sent. The config check refuses the line for any other `openai_compat` server (9router
+and local servers: their field is not known, and a guess could be refused or ignored) and the CLI methods; a task
+that inherits from `[text]` a level its provider cannot send does not send it, with a config warning. The Claude
+thinking is hidden but counts against `max_tokens` (a Haiku rank wrote about 10k output tokens for 1.5k of answer),
+so `anthropic_compat` needs a high `max_output_tokens`: when no table writes one, `config.default_max_output_tokens`
+gives `anthropic_compat` 32000 instead of 8000 (`TextConfig.max_output_set` tells a step whether its `[text]` value
+was written or is the default, so it takes its own method's default). Not every model
 takes every level: OpenRouter models with mandatory reasoning, Gemini 3 and newer and some OpenAI models refuse
 `none`, so `minimal` is the lowest level for them (Gemini maps it to its own lowest thinking level); the provider's
 error names a refused level. The structured setting is `response_format` for `openai_compat`,

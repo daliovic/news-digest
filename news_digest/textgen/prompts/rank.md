@@ -81,8 +81,10 @@ are the same news again.
 When two or more `cluster` lines tell the same story (the same event, from other outlets, in other words or in
 another language), keep one of them and put the ids of the others in its `same_as` list. Keep the line with the
 most `sources` (on a tie, the first), because the page links that line and shows its headline. Never keep the
-same story twice. Two stories on the same topic but about different events are not the same story. When a story
-has no repeat, `same_as` is `[]`.
+same story twice. An update or patch that ships as part of another line's event (same vendor, same release day, for
+example Patch Tuesday and that month's Windows cumulative updates) is the same story; a later or separate release is
+a new event. Two stories on the same topic but about different events are not the same story. When a story has no
+repeat, `same_as` is `[]`.
 
 ## What to return
 

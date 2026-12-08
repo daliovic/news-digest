@@ -350,10 +350,10 @@ def test_rank_schema_and_rules():
 # --- sections and read ------------------------------------------------------------------------------------
 
 
-def ranked_for(answer, keep_max=24):
+def ranked_for(answer, per_area=24):
     raw = json.loads((FIXTURES / "raw.json").read_text())
     by_id = {c.id: c for c in cluster_items(raw["items"], AREAS)}
-    return rank.ranked_stories(answer, by_id, keep_max)
+    return rank.ranked_stories(answer, by_id, per_area)
 
 
 def test_sections_keep_the_best_per_area_in_config_order():
@@ -425,8 +425,38 @@ def test_more_stories_than_asked_keeps_the_best_with_a_warning():
         }
         for n in range(1, 8)
     ]
-    ranked, warnings = ranked_for(answer, keep_max=3)
-    assert [r.score for r in ranked] == [5, 4, 3] and "more than the 3 asked" in warnings[0]
+    ranked, warnings = ranked_for(answer, per_area=3)
+    assert [r.score for r in ranked] == [5, 4, 3]
+    assert warnings == [
+        "rank: the model kept more than the 3 stories asked per area (work 7); the best 3 of each area are used"
+    ]
+
+
+def test_an_overfilled_answer_is_cut_per_area_not_over_all_areas():
+    """A crowded area keeps only its best `per_area`; a quiet area keeps all of its stories, even weak ones (the
+    global cut of before kept the best 4 over all areas: 4 work stories, of which the page then showed 2, and no
+    money story)."""
+
+    def e(cid, score, area):
+        return {
+            "id": cid,
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": score,
+            "area": area,
+            "note": "N.",
+        }
+
+    answer = [e("c1", 5, "work"), e("c4", 5, "work"), e("c5", 4, "work"), e("c12", 4, "work"), e("c2", 2, "money")]
+    ranked, warnings = ranked_for(answer, per_area=2)
+    assert sorted(r.cluster.id for r in ranked if r.area == "work") == ["c1", "c4"]
+    assert [r.cluster.id for r in ranked if r.area == "money"] == ["c2"]
+    sections = rank.build_sections(ranked, example_config().digest.areas, per_area=2)
+    assert sum(len(s["items"]) for s in sections) == 3  # 2 work + 1 money: no slot lost
+    assert warnings == [
+        "rank: the model kept more than the 2 stories asked per area (work 4); the best 2 of each area are used"
+    ]
 
 
 def test_rank_lines_fit_the_budget_dropping_the_least_covered_first():

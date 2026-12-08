@@ -31,7 +31,7 @@ import threading
 from collections.abc import Mapping
 from typing import Any
 
-from news_digest.config import REASONING_LEVELS, TOKEN_PARAMS, TextConfig, reasoning_format, reasoning_unsupported
+from news_digest.config import REASONING_LEVELS, TOKEN_PARAMS, TextConfig, reasoning_format, reasoning_refused
 from news_digest.textgen.base import (
     AdapterRequest,
     AdapterResponse,
@@ -120,7 +120,7 @@ def reasoning_field(cfg: TextConfig) -> dict[str, Any]:
         return {"reasoning": {"effort": cfg.reasoning}}
     if found == "openai":
         return {"reasoning_effort": cfg.reasoning}
-    raise ConfigError(f"reasoning is not supported: {reasoning_unsupported(cfg.method, cfg.base_url)}")
+    raise ConfigError(f"reasoning is not supported: {reasoning_refused(cfg.method, cfg.base_url, cfg.reasoning)}")
 
 
 def exa_search_price(max_results: int) -> float:

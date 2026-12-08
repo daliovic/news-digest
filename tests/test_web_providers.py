@@ -1475,7 +1475,10 @@ def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
     )
     assert "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there." in html
     field = html[html.rindex('<div class="field', 0, html.index('name="text.reasoning"')) :]
-    assert field.startswith('<div class="field" data-show-for="gemini openai_compat openrouter">')
+    assert field.startswith(
+        '<div class="field" data-show-for="anthropic anthropic_compat gemini openai_compat openrouter">'
+    )
+    assert "Anthropic takes Low, Medium or High (the app sends only its effort)." in html
     assert "Same as Writing</option>" in _select(html, "text.tasks.rank.reasoning")
     assert 'name="source_finder.reasoning"' not in html  # the finder has no reasoning line
 
@@ -1516,5 +1519,55 @@ def test_a_provider_without_reasoning_empties_the_field():
     old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
     values = {**old, "text.reasoning": "low", "text.model": "x"}
     assert pv.apply_provider(values, "text", "gemini", old).values["text.reasoning"] == "low"
-    for provider in ("9router", "claude_cli", "anthropic"):
+    assert pv.apply_provider(values, "text", "anthropic", old, check=False).values["text.reasoning"] == "low"
+    for provider in ("9router", "claude_cli"):
         assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider
+
+
+def test_the_anthropic_preset_writes_32000_output_tokens_and_keeps_a_written_value():
+    """Switching to Anthropic sets 32000 unless the user wrote a value; leaving it drops the preset again."""
+    old = {"text.method": "openai_compat", "text.base_url": "https://openrouter.ai/api/v1", "text.model": "m"}
+    out = pv.apply_provider({**old, "text.model": "x"}, "text", "anthropic", old, check=False).values
+    assert out["text.max_output_tokens"] == "32000"
+    written = {**old, "text.max_output_tokens": "12000"}
+    out = pv.apply_provider({**written, "text.model": "x"}, "text", "anthropic", written, check=False).values
+    assert out["text.max_output_tokens"] == "12000"
+    typed = {**old, "text.max_output_tokens": "20000", "text.model": "x"}
+    assert pv.apply_provider(typed, "text", "anthropic", old, check=False).values["text.max_output_tokens"] == "20000"
+    anthropic = {
+        "text.method": "anthropic_compat",
+        "text.base_url": "https://api.anthropic.com",
+        "text.model": "m",
+        "text.max_output_tokens": "32000",
+    }
+    out = pv.apply_provider({**anthropic, "text.model": "x"}, "text", "openrouter", anthropic, check=False).values
+    assert out["text.max_output_tokens"] == ""
+
+
+EXAMPLE = Path(__file__).resolve().parent.parent / "examples" / "config.example.toml"
+
+
+def test_an_install_from_the_example_gets_32000_when_it_picks_anthropic():
+    """`news-digest init` copies the example: its [text] must not write an output limit, so the preset applies."""
+    old = pv.file_values(ce.read_document(EXAMPLE)[1])
+    assert old["text.max_output_tokens"] == "" and old["text.tasks.radio_script.max_output_tokens"] == "32000"
+    out = pv.apply_provider({**old, "text.model": "x"}, "text", "anthropic", old, check=False).values
+    assert out["text.max_output_tokens"] == "32000"
+
+
+def test_the_output_limit_hint_is_the_limit_an_empty_field_gets(tmp_path):
+    def hints(body: str) -> dict[str, str]:
+        path = tmp_path / "config.toml"
+        path.write_text(body, encoding="utf-8")
+        return pv.placeholders(load_config_file(path))
+
+    anthropic = '[text]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    openrouter = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "m"\n'
+    step = '[text.tasks.rank]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "m"\n'
+    h = hints(anthropic + step)
+    assert h["text.max_output_tokens"] == "32000" and h["text.tasks.rank.max_output_tokens"] == "8000"
+    assert h["text.tasks.radio_script.max_output_tokens"] == "32000"
+    h = hints(openrouter + "max_output_tokens = 12000\n")
+    assert h["text.max_output_tokens"] == "8000" and h["text.tasks.rank.max_output_tokens"] == "12000"
+    finder = '[source_finder]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+    assert hints(openrouter + finder)["source_finder.max_output_tokens"] == "32000"

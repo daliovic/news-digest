@@ -38,6 +38,10 @@ GEMINI_TTS_URL = "https://generativelanguage.googleapis.com/v1beta"  # what an e
 
 TEXT_METHODS = ("claude_cli", "openai_compat", "anthropic_compat", "codex_cli")
 API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
+# The output limit when no table sets max_output_tokens. Claude thinks before it answers on the Messages API, and the
+# hidden thinking counts against max_tokens, so anthropic_compat starts higher (a radio script needs 32000).
+DEFAULT_MAX_OUTPUT_TOKENS = 8000
+ANTHROPIC_MAX_OUTPUT_TOKENS = 32000
 DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
@@ -45,11 +49,15 @@ REASONING_LEVELS = ("none", "minimal", "low", "medium", "high")  # [text] reason
 # The reasoning field of each openai_compat server whose docs we checked, by base_url host (architecture 3.5):
 # "openrouter" sends OpenRouter's `reasoning: {effort}` object, "openai" the Chat Completions `reasoning_effort`
 # (OpenAI, and Google's OpenAI compatibility layer). Other servers (9router, local servers) are not supported.
+# anthropic_compat sends the Messages API `output_config.effort` ("anthropic", any base_url).
 REASONING_FORMATS = {
     "openrouter.ai": "openrouter",
     "api.openai.com": "openai",
     "generativelanguage.googleapis.com": "openai",
 }
+# The levels that anthropic_compat takes: the Anthropic effort levels of REASONING_LEVELS. The app sends only the
+# effort (`output_config.effort`), never a thinking setting, so "none" and "minimal" have no Anthropic equivalent.
+ANTHROPIC_EFFORTS = ("low", "medium", "high")
 TEXT_TASKS = ("search_plan", "rank", "extract", "radio_script")
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
@@ -158,7 +166,7 @@ class TextConfig:
     models: tuple[str, ...] = (DEFAULT_CLI_MODEL,)
     timeout_s: int = 600
     max_input_tokens: int = 100_000
-    max_output_tokens: int = 8000
+    max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS
     max_budget_usd: float = 1.0
     base_url: str | None = None
     structured: str = "json_schema"
@@ -166,9 +174,13 @@ class TextConfig:
     api_key_env: str | None = None
     token_param: str = "max_tokens"  # body field of the output limit (openai_compat)
     prices: TextPrices | None = None  # API methods only; claude_cli reports its own cost
-    reasoning: str | None = None  # REASONING_LEVELS, openai_compat on a REASONING_FORMATS host only; None: not sent
+    reasoning: str | None = None  # REASONING_LEVELS; openai_compat on a REASONING_FORMATS host, anthropic_compat
+    # (ANTHROPIC_EFFORTS only); None: not sent
     api_key_name: str | None = None  # a saved key (keystore.py), instead of api_key_file
     api_key_saved: keystore.KeyRef | None = None  # set by parse_config from api_key_name
+    # True when a table set max_output_tokens (a step or the finder inherits it). False: the method's default
+    # (`default_max_output_tokens`), so an anthropic_compat step under an openai_compat [text] gets 32000.
+    max_output_set: bool = False
     # A key typed in Settings for one "Test" of the form values (spec section 3, "Test before save"): set only in
     # memory for that check, never read from or written to a file, and never in a repr. It wins over the others.
     api_key_typed: str | None = field(default=None, repr=False, compare=False)
@@ -531,7 +543,7 @@ def parse_config(data: Mapping[str, Any], path: Path) -> Config:
         if text.reasoning is not None and tc.reasoning is None:
             warnings.append(
                 f"text.tasks.{task}: the [text] reasoning is not sent for this step: "
-                f"{reasoning_unsupported(tc.method, tc.base_url)}"
+                f"{reasoning_refused(tc.method, tc.base_url, text.reasoning)}"
             )
     return Config(
         path=path,
@@ -706,7 +718,8 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         models = tuple(c.get(t, "models", p, "list[str]", list(base.models), check=_check_models))
     timeout_s = c.get(t, "timeout_s", p, "int", base.timeout_s, check=_int_range(1, 24 * 3600))
     max_in = c.get(t, "max_input_tokens", p, "int", base.max_input_tokens, check=_int_range(1000, 10_000_000))
-    max_out = c.get(t, "max_output_tokens", p, "int", base.max_output_tokens, check=_int_range(1, 1_000_000))
+    max_out_base = base.max_output_tokens if base.max_output_set else default_max_output_tokens(method)
+    max_out = c.get(t, "max_output_tokens", p, "int", max_out_base, check=_int_range(1, 1_000_000))
     budget = c.get(t, "max_budget_usd", p, "float", base.max_budget_usd, check=_float_range(0.0, 1000.0, True))
     base_url = c.get(t, "base_url", p, "str", base.base_url, check=_check_url)
     structured = c.get(t, "structured", p, "str", base.structured, check=_enum(STRUCTURED_MODES))
@@ -716,11 +729,11 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
     if base_url is not None:
         base_url = base_url.rstrip("/")
     reasoning = c.get(t, "reasoning", p, "str", base.reasoning, check=_enum(REASONING_LEVELS))
-    if reasoning is not None and reasoning_format(method, base_url) is None:
+    why = reasoning_refused(method, base_url, reasoning) if reasoning in REASONING_LEVELS else None
+    if why is not None:
         if "reasoning" in t:
-            why = reasoning_unsupported(method, base_url)
-            c.error(p + "reasoning", f"is not supported here: {why}. Remove the line")
-        reasoning = None  # inherited from [text] by a step with another provider that has no reasoning field
+            c.error(p + "reasoning", f"is not supported here: {why}")
+        reasoning = None  # inherited from [text] by a step whose provider cannot send this level
     if method in API_TEXT_METHODS and not base_url and "base_url" not in t:
         c.error(p + "base_url", f"is required when method is {method!r}")
     if method == "anthropic_compat" and base_url and base_url.endswith("/v1"):
@@ -745,27 +758,42 @@ def _parse_text(c: "_Checker", t: dict, p: str, base: TextConfig, *, top: bool) 
         prices,
         reasoning,
         api_key_name=key_name,
+        max_output_set=base.max_output_set or "max_output_tokens" in t,
     )
 
 
+def default_max_output_tokens(method: str) -> int:
+    """max_output_tokens when no table sets it: higher for anthropic_compat (see ANTHROPIC_MAX_OUTPUT_TOKENS)."""
+    return ANTHROPIC_MAX_OUTPUT_TOKENS if method == "anthropic_compat" else DEFAULT_MAX_OUTPUT_TOKENS
+
+
 def reasoning_format(method: str, base_url: str | None) -> str | None:
-    """How a table sends `reasoning` (a REASONING_FORMATS value), or None when it cannot: only openai_compat on a
-    server whose reasoning field we know."""
+    """How a table sends `reasoning` (a REASONING_FORMATS value, or "anthropic"), or None when it cannot:
+    openai_compat on a server whose reasoning field we know, and anthropic_compat."""
+    if method == "anthropic_compat":
+        return "anthropic"
     if method != "openai_compat" or not base_url:
         return None
     return REASONING_FORMATS.get(_url_host(base_url))
 
 
-def reasoning_unsupported(method: str, base_url: str | None) -> str:
-    """Why a table cannot send `reasoning` (for the config error and warning)."""
+def reasoning_refused(method: str, base_url: str | None, level: str) -> str | None:
+    """Why a table cannot send `reasoning = level` (for the config error and warning), or None when it can."""
     if method in ("claude_cli", "codex_cli"):
-        return f"{method} has no reasoning setting in this app (the CLI picks its own)"
+        return f"{method} has no reasoning setting in this app (the CLI picks its own). Remove the line"
     if method == "anthropic_compat":
-        return "anthropic_compat sends no thinking settings in this app"
+        if level in ANTHROPIC_EFFORTS:
+            return None
+        return (
+            f"anthropic_compat takes low, medium or high, not {level}: the app sends only the Anthropic effort "
+            "(low, medium or high), never a thinking setting. Use low"
+        )
+    if reasoning_format(method, base_url) is not None:
+        return None
     host = _url_host(base_url) if base_url else ""
     return (
         f"the app knows the reasoning field of OpenRouter, OpenAI and Google Gemini only, not of "
-        f"{host or 'this server'} (9router and other servers could refuse or ignore a guess)"
+        f"{host or 'this server'} (9router and other servers could refuse or ignore a guess). Remove the line"
     )
 
 

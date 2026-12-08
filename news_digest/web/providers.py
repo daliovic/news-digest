@@ -26,6 +26,7 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
+    ANTHROPIC_MAX_OUTPUT_TOKENS,
     FINDER_METHODS,
     REASONING_LEVELS,
     SEARCH_BACKENDS,
@@ -43,6 +44,7 @@ from news_digest.config import (
     SourceFinderConfig,
     TextConfig,
     TtsConfig,
+    default_max_output_tokens,
     parse_config,
 )
 
@@ -118,7 +120,8 @@ TEXT_API = OPENAI_SERVERS | {"anthropic", "anthropic_compat"}
 TYPED_URL = frozenset({"9router", "openai_compat", "anthropic_compat"})
 # The providers whose reasoning field the app knows (config.REASONING_FORMATS). "Other OpenAI-compatible server"
 # shows it too (it may be api.openai.com); the save refuses it for an unknown server. 9router is not supported.
-REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat"})
+# The Anthropic providers send it as the effort (low, medium or high; the save refuses None and Minimal there).
+REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat", "anthropic", "anthropic_compat"})
 REASONING_LABELS = (
     ("none", "None (no reasoning, where the model allows it)"),
     ("minimal", "Minimal"),
@@ -211,7 +214,8 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
                 "are cut. "
                 + ("Default: nothing is sent, so the model's own default applies. " if top else blank + " ")
                 + "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there. "
-                + "OpenRouter, OpenAI and Google Gemini only."
+                + "Anthropic takes Low, Medium or High (the app sends only its effort). "
+                + "OpenRouter, OpenAI, Google Gemini and Anthropic only."
             ),
             show=REASONING_PROVIDERS,
             advanced=True,
@@ -219,7 +223,17 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
         ),
         Field("timeout_s", "Timeout, seconds", kind="int", widget="number", advanced=True),
         Field("max_input_tokens", "Most input tokens per call", kind="int", widget="number", advanced=True),
-        Field("max_output_tokens", "Most output tokens per call", kind="int", widget="number", advanced=True),
+        Field(
+            "max_output_tokens",
+            "Most output tokens per call",
+            kind="int",
+            widget="number",
+            help=(
+                "Reasoning and Claude's hidden thinking count as output. Default: 32000 on Anthropic, "
+                "8000 on the others."
+            ),
+            advanced=True,
+        ),
         Field(
             "max_budget_usd",
             "Budget per run (USD)",
@@ -267,6 +281,20 @@ TTS_FIELDS = (
     ),
 )
 
+
+def _writing_defaults(cfg: Config) -> TextConfig:
+    """What an empty Writing field means: the TextConfig default, and the output limit of the saved method."""
+    return replace(TextConfig(), max_output_tokens=default_max_output_tokens(cfg.text.method))
+
+
+def _step_defaults(cfg: Config, task: str) -> TextConfig:
+    """What an empty step field means: the Writing value, but an output limit that Writing did not write is the
+    default of the step's own method (an Anthropic step under OpenRouter gets 32000)."""
+    if cfg.text.max_output_set:
+        return cfg.text
+    return replace(cfg.text, max_output_tokens=default_max_output_tokens(cfg.text_for(task).method))
+
+
 STEP_NAMES = {
     "search_plan": "Plan the web searches",
     "rank": "Rank the stories",
@@ -274,7 +302,7 @@ STEP_NAMES = {
     "radio_script": "Write the radio script",
 }
 TEXT_SECTIONS = (
-    Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
+    Section("text", "Writing", _text_fields(top=True), defaults=_writing_defaults, test="text"),
     Section(
         "text.prices",
         "Prices for cost estimates",
@@ -286,7 +314,7 @@ TEXT_SECTIONS = (
             f"text.tasks.{task}",
             f"{STEP_NAMES[task]} (one step)",
             _text_fields(top=False),
-            defaults=lambda cfg: cfg.text,
+            defaults=lambda cfg, task=task: _step_defaults(cfg, task),
             note="Empty fields use the Writing settings above.",
             empty_label="Same as Writing",
         )
@@ -330,8 +358,11 @@ class _FinderDefaults:
 
     def __init__(self, cfg: Config):
         self._finder = SourceFinderConfig()
+        self._method = cfg.source_finder.text.method
 
     def __getattr__(self, name: str) -> Any:
+        if name == "max_output_tokens":  # the finder never inherits [text]: its own method's default
+            return default_max_output_tokens(self._method)
         if hasattr(self._finder, name):
             return getattr(self._finder, name)
         return getattr(self._finder.text, name)
@@ -635,14 +666,24 @@ def _text_provider(id: str, label: str, method: str, base_url: str, **kw: Any) -
     structured = kw.pop("structured", "json_schema")
     token_param = kw.pop("token_param", "max_tokens" if method == "openai_compat" else "")
     values = {"method": method, "base_url": base_url, "structured": structured, "token_param": token_param}
+    # Claude's hidden thinking counts as output: the Anthropic presets write the larger default (empty: 8000)
+    values["max_output_tokens"] = str(ANTHROPIC_MAX_OUTPUT_TOKENS) if method == "anthropic_compat" else ""
     return Provider(id, label, values, **kw)
 
 
 TEXT_PROVIDERS = (
     Provider(
-        "claude_cli", "Claude Code (your Claude subscription)", {"method": "claude_cli", "base_url": ""}, key="no"
+        "claude_cli",
+        "Claude Code (your Claude subscription)",
+        {"method": "claude_cli", "base_url": "", "max_output_tokens": ""},
+        key="no",
     ),
-    Provider("codex_cli", "Codex CLI (your ChatGPT subscription)", {"method": "codex_cli", "base_url": ""}, key="no"),
+    Provider(
+        "codex_cli",
+        "Codex CLI (your ChatGPT subscription)",
+        {"method": "codex_cli", "base_url": "", "max_output_tokens": ""},
+        key="no",
+    ),
     _text_provider("openrouter", "OpenRouter", "openai_compat", "https://openrouter.ai/api/v1"),
     _text_provider(
         "gemini", "Google Gemini", "openai_compat", "https://generativelanguage.googleapis.com/v1beta/openai"
@@ -847,13 +888,13 @@ def apply_provider(
         return ProviderResult(out, changed=changed)
     errors: list[str] = []
     kind = _kind_key(section)
+    old_provider = find_provider(section, before)
     # the same provider keeps its keys as written (an unset method stays unset; a URL with another path stays)
     out[f"{section}.{kind}"] = old.get(f"{section}.{kind}", "") if not changed else provider.values[kind]
     if provider.url == "fixed":
         out[f"{section}.base_url"] = old.get(f"{section}.base_url", "") if not changed else provider.values["base_url"]
     else:
         typed = out.get(f"{section}.base_url", "").strip()
-        old_provider = find_provider(section, before)
         hidden_before = changed and (old_provider is None or old_provider.url == "fixed")
         if hidden_before and typed == old.get(f"{section}.base_url", "").strip():
             typed = ""  # the old provider did not show the field: this is its fixed URL, not something typed
@@ -873,6 +914,16 @@ def apply_provider(
             name = f"{section}.{key}"
             if key in provider.values and out.get(name, "") == old.get(name, ""):
                 out[name] = provider.values[key]
+        # the output limit follows the provider only while it is a preset value (empty, or the old provider's): a
+        # number the user wrote stays
+        name, old_limit = f"{section}.max_output_tokens", old.get(f"{section}.max_output_tokens", "").strip()
+        preset_before = old_provider.values.get("max_output_tokens", "") if old_provider else ""
+        if (
+            "max_output_tokens" in provider.values
+            and out.get(name, "").strip() == old_limit
+            and old_limit in ("", preset_before)
+        ):
+            out[name] = provider.values["max_output_tokens"]
         for key in ("model", "models"):
             name = f"{section}.{key}"
             if name in out and out[name].strip() == old.get(name, "").strip():

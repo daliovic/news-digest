@@ -22,14 +22,25 @@ All notable changes to this project are listed here. The format follows
   and whether the page reports the story. The radio script keeps the article text of a page read and gets the facts
   of the other outlets' pages, one line per outlet. Settings has a model row for each new step ("Plan the web
   searches", "Pick the key facts of the articles").
-
+- `reasoning` works for `anthropic_compat`: `low`, `medium` or `high` is sent as the Messages API effort
+  (`output_config.effort`). `none` and `minimal` are a config error there, because the app sends only the
+  Anthropic effort (`low`, `medium` or `high`), never a thinking setting. Settings shows the Reasoning field for
+  the Anthropic providers too.
+- `max_output_tokens` defaults to 32000 for `anthropic_compat` (8000 stays the default of the other methods),
+  because Claude's hidden thinking counts against it and a radio script needs about 32000. A value written in the
+  config always wins; a step inherits a written `[text]` value, and otherwise takes its own method's default. The
+  Anthropic presets of Settings write 32000, and the "Default:" hints of Settings show the limit that applies. The
+  example config no longer writes 8000 in `[text]` (so a new install that picks Anthropic gets 32000), and its
+  `[text.tasks.radio_script]` limit is now 32000.
+- An Anthropic API example in `examples/config.example.toml`: rank on `claude-opus-5-5`, radio script on
+  `claude-sonnet-5-5`, with their prices, and a note on the cheaper Haiku 5.5 rank.
 - Optional reasoning effort per text step: `reasoning = "none" | "minimal" | "low" | "medium" | "high"` in `[text]` or
   `[text.tasks.<task>]` (Settings > AI providers > Writing, Advanced, "Reasoning", also in each step's own
   settings). Absent (the default) sends nothing, so the request is the same as before. It is sent as OpenRouter's
   `reasoning: {effort}` object, or as `reasoning_effort` for OpenAI and Google Gemini, picked by the server URL.
   Gemini 3 and some OpenAI models refuse `none`: use `minimal` or `low` there. A lower effort leaves more of `max_output_tokens` for the answer (a live test saw a Gemini model spend about 6000
   of 8000 output tokens on reasoning, so the digest was cut). The config check and the Settings save refuse the
-  line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
+  line for other servers (9router included), `claude_cli` and `codex_cli`; a step that takes it
   from `[text]` but uses such a provider does not send it, and `doctor` warns.
 - A new digest flow, now the only one. The app groups the items of the same story in code (same canonical URL
   or close titles), drops the stories shown in the last `history_runs` runs, and one small `rank` call (its own
@@ -99,6 +110,14 @@ All notable changes to this project are listed here. The format follows
 - The example config uses `google/gemini-3.8-flash` for the rank step (reasoning minimal) instead of flash-lite.
 - `news-digest compare-runs` sizes its columns to the longest cell, so long model ids no longer touch.
 - The job log line of every digest run shows the tokens and cost per model step (it did only for two-stage runs).
+
+### Fixed
+
+- An answer that keeps too many stories is now cut per area (the best `per_area` of each area), not over all
+  areas. Before, a crowded area took slots that its section could not show, so the page had fewer stories (21 of
+  24 in a test).
+- The rank prompt says that an update, patch or release that is part of another line's event is the same story
+  (Patch Tuesday and that month's Windows cumulative updates were often kept as two stories).
 
 ## [0.1.3] - 2026-12-08
 

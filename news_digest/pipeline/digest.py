@@ -266,12 +266,11 @@ class _Run:
 
         self._stage("rank")
         by_id = {c.id: c for c in kept}
-        keep_max = cfg.digest.per_area * len(cfg.digest.areas)
         ranked: list[rank_step.Ranked] = []
         if lines:
             inputs = rank_inputs(cfg, profile, feedback, lines)
             result = self._generate(RANK, inputs, rank_cfg)
-            ranked, warnings = rank_step.ranked_stories(result.data["keep"], by_id, keep_max)
+            ranked, warnings = rank_step.ranked_stories(result.data["keep"], by_id, cfg.digest.per_area)
             self._warn(warnings)
             merges = [f"{r.cluster.id} <- {', '.join(r.merged)}" for r in ranked if r.merged]
             if merges:
