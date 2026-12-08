@@ -96,13 +96,18 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     assert calls == [("fetch", 24), ("read", ["2", "4", "6"])]
     stages = [e["stage"] for e in events if e["type"] == "stage"]
     assert stages == ["fetch", "context", "shortlist", "validate", "read", "digest", "validate", "save"]
+    one_call = {"input_tokens": 1000, "output_tokens": 200, "cost_usd": pytest.approx(0.01)}
     assert events[-1] == {
         "type": "done",
         "run_id": RUN_ID,
         "input_tokens": 2000,
         "output_tokens": 400,
         "cost_usd": pytest.approx(0.02),
+        "pipeline": "single",
+        "stages": {"shortlist": one_call, "digest": one_call},
     }
+    assert saved["pipeline"] == "single" and "understand" not in saved
+    assert saved["usage_by_stage"] == {"shortlist": one_call, "digest": one_call}
 
     # Files of spec 4.1 and the run row.
     assert sorted(p.name for p in (folder / "outputs").iterdir()) == [

@@ -6,6 +6,19 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Two-stage digest, behind a switch that is off by default: `[digest] pipeline = "two_stage"` (Settings > AI
+  providers > Writing, "Digest steps"). A new "Understand articles" step writes a short note per read article
+  (summary in our own words, key facts, entities, topics, language) without the reader profile, and the digest
+  step reads the notes instead of the article text. Notes are cached in `app.db` for 30 days, keyed by canonical
+  URL, text hash, output language and prompt version; articles from sources whose URL carries a token are never
+  cached, and never share a model call with cached ones. The step has its own model row (`[text.tasks.understand]`). `doctor` names its model. The output format
+  does not change.
+- Every digest run records tokens and cost per model step (shortlist, understand, digest) in its `done` event
+  and in `digest.json` (`usage_by_stage`, `pipeline`); the job log line of a two-stage run shows them. New command `news-digest compare-runs <run A> <run B>` prints two
+  runs side by side: tokens and cost per step, story count, and the stories both chose.
+
 ## [0.1.2] - 2026-12-08
 
 ### Changed

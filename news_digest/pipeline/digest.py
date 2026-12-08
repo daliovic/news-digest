@@ -1,5 +1,11 @@
 """One digest run, as in architecture 3.4: fetch, context, shortlist, read, digest, validate, save.
 
+`[digest] pipeline` picks how the digest task gets the articles. "single" (the default): the article text.
+"two_stage": an `understand` stage after "read" writes one profile independent note per article (stage A,
+cached, `pipeline.understand`), and the digest task (stage B, `DIGEST_TWO_STAGE`) reads the notes instead of the
+text. The output format is the same, so pages, radio and archive do not change. A two-stage run sends a
+`{"type": "pipeline", "pipeline": "two_stage"}` event first, so the run page shows the extra stage.
+
 The data steps are given as functions (`DigestSteps`), so this module does not depend on how they are built:
 - `fetch(run_dir, window_hours, cancel)` writes `raw.json` and `brief.txt` (spec 4.1) and returns warnings
   (feed errors are read from `raw.json`, so it returns only the others, such as trimming or Reddit refusals);
@@ -15,9 +21,12 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 
 Events go to `on_event` as dicts: `{"type": "stage", "stage": ...}`, `{"type": "detail", ...}`,
 `{"type": "warning", "message": ...}`, `{"type": "error", "message": ...}` and, at the end,
-`{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd"}`, plus `cost_note` ("cost unknown (no
-[text.prices])") when an API method has no cost, and `answered_models` (the model ids the API answers named, so a
-router's fallback model shows) when the method gives them.
+`{"type": "done", "run_id", "input_tokens", "output_tokens", "cost_usd", "pipeline", "stages"}`, plus `cost_note`
+("cost unknown (no [text.prices])") when an API method has no cost, and `answered_models` (the model ids the API
+answers named, so a router's fallback model shows) when the method gives them. `stages` maps each model stage
+(`shortlist`, `understand`, `digest`) to its `input_tokens`, `output_tokens` and `cost_usd`; `digest.json` keeps
+it as `usage_by_stage`, next to `pipeline` (and, for a two-stage run, the `understand` counts: articles, notes
+from the cache, new notes, private ones, calls). `news-digest compare-runs` reads them.
 
 After a fetch that was not cancelled, the outcome of each source read goes to the `source_failures` table
 (failed runs in a row per source, for Settings > Sources), also when a later stage fails.
@@ -41,11 +50,12 @@ from zoneinfo import ZoneInfo
 from news_digest.config import Config, TextConfig
 from news_digest.pipeline import articles as article_step
 from news_digest.pipeline.articles import ARTICLE_TEXT_CHARS, PUBLIC_WEB, Guard
-from news_digest.pipeline.brief import brief_budget, estimate_tokens, fetch_into, source_outcomes
+from news_digest.pipeline.brief import SOURCES_FILE, brief_budget, estimate_tokens, fetch_into, source_outcomes
 from news_digest.pipeline.context import FeedbackSummary, HistoryEntry
 from news_digest.pipeline.feedback import feedback_step
 from news_digest.pipeline.fetch import Transport, urllib_transport
 from news_digest.pipeline.history import history_step
+from news_digest.pipeline.understand import NoteCache, PrivacyRule, understand_articles
 from news_digest.pipeline.validate import TEXT_LIMITS, load_context
 from news_digest.store import runs, source_failures
 from news_digest.textgen.base import (
@@ -53,16 +63,19 @@ from news_digest.textgen.base import (
     Adapter,
     Cancelled,
     OnEvent,
+    Task,
     TextGenError,
+    TextResult,
     Usage,
     generate,
     old_prices_warning,
     retry_input,
     unknown_cost_note,
 )
-from news_digest.textgen.tasks import DIGEST, SHORTLIST, brief_lines, data_line
+from news_digest.textgen.tasks import DIGEST, DIGEST_TWO_STAGE, SHORTLIST, UNDERSTAND, brief_lines, data_line
 
 DIGEST_VERSION = 2
+MODEL_STAGES = ("shortlist", "understand", "digest")  # the stages that call a model, in order
 # Room kept for inputs that are not known before the fetch (upper bounds, for the brief budget).
 RETRY_ERROR_CHARS = 300  # one error line of the retry input
 # The placeholder character of those reserves: 2 UTF-8 bytes, the worst case for Arabic text (an ASCII "x" is
@@ -118,14 +131,19 @@ def run_digest(
     hours = window_hours if window_hours is not None else cfg.digest.window_hours
     shortlist_cfg = _task_cfg(cfg, "shortlist", model)
     digest_cfg = _task_cfg(cfg, "digest", model)
+    two_stage = cfg.digest.pipeline == "two_stage"
+    understand_cfg = _task_cfg(cfg, "understand", model) if two_stage else None
+    task_cfgs = [c for c in (shortlist_cfg, understand_cfg, digest_cfg) if c is not None]
     folder = runs.create_run_dir(cfg.data_dir, run_id)
     runs.start_run(db, run_id, _iso(clock(), tz), digest_cfg.method, digest_cfg.model, hours)
     run = _Run(cfg, run_id, folder, steps, db, on_event, cancel, adapter)
     try:
-        prices_warning = old_prices_warning([shortlist_cfg, digest_cfg], clock().astimezone(tz).date())
+        if two_stage:
+            on_event({"type": "pipeline", "pipeline": "two_stage", "run_id": run_id})
+        prices_warning = old_prices_warning(task_cfgs, clock().astimezone(tz).date())
         if prices_warning:
             run._warn([prices_warning])
-        outcome = run.execute(hours, shortlist_cfg, digest_cfg, lambda: _iso(clock(), tz))
+        outcome = run.execute(hours, shortlist_cfg, digest_cfg, lambda: _iso(clock(), tz), understand_cfg, clock)
     except BaseException as e:
         status = "cancelled" if isinstance(e, Cancelled) else "failed"
         message = str(e) or type(e).__name__
@@ -143,7 +161,8 @@ def run_digest(
         spent = run.usage
         if spent.input_tokens or spent.output_tokens or spent.cost_usd:
             event = {"type": "spent", "job": "digest", "run_id": run_id, **spent.as_dict()}
-            note = unknown_cost_note([shortlist_cfg, digest_cfg]) if spent.cost_usd is None else None
+            event.update(pipeline=cfg.digest.pipeline, stages=run.stages())
+            note = unknown_cost_note(task_cfgs) if spent.cost_usd is None else None
             if note:
                 event["cost_note"] = note
             on_event(event)
@@ -160,10 +179,11 @@ def run_digest(
         output_tokens=usage.output_tokens,
         cost_usd=usage.cost_usd,
     )
-    done = {"type": "done", "run_id": run_id, **usage.as_dict()}
+    done = {"type": "done", "run_id": run_id, **usage.as_dict(), "pipeline": cfg.digest.pipeline}
+    done["stages"] = run.stages()
     if run.answered_models:
         done["answered_models"] = run.answered_models
-    note = unknown_cost_note([shortlist_cfg, digest_cfg]) if usage.cost_usd is None else None
+    note = unknown_cost_note(task_cfgs) if usage.cost_usd is None else None
     if note:
         done["cost_note"] = note
     on_event(done)
@@ -183,12 +203,24 @@ class _Run:
         self.cancel: threading.Event = cancel
         self.adapter = adapter
         self.usage = Usage(0, 0, 0.0)
+        self.stage_usage: dict[str, Usage] = {}  # per model stage (MODEL_STAGES)
+        self.understand_stats: dict[str, int] | None = None
         self.answered_models: list[str] = []  # the models the answers named (a router may change them)
         self.items: int | None = None
         self.feed_errors: int | None = None
         self.warnings: list[str] = []
 
-    def execute(self, hours: int, shortlist_cfg: TextConfig, digest_cfg: TextConfig, stamp) -> DigestOutcome:
+    def execute(
+        self,
+        hours: int,
+        shortlist_cfg: TextConfig,
+        digest_cfg: TextConfig,
+        stamp,
+        understand_cfg: TextConfig | None = None,
+        clock: Callable[[], dt.datetime] | None = None,
+    ) -> DigestOutcome:
+        """The stages of the run. With `understand_cfg` (a two-stage run) the `understand` stage writes the notes
+        and the digest task reads them instead of the article text."""
         cfg = self.cfg
         self._stage("fetch")
         fetch_warnings = self.steps.fetch(self.folder, hours, self.cancel)
@@ -211,18 +243,24 @@ class _Run:
         inputs["context"] = load_context(self.folder, self.run_id, area_ids, cfg.digest.for_you_max, pairs)
 
         self._stage("shortlist")
-        shortlist = self._generate("shortlist", inputs, shortlist_cfg)
+        shortlist = self._generate(SHORTLIST, inputs, shortlist_cfg)
         picks = shortlist.data["for_you"]
 
         self._stage("read")
         self._warn(self.steps.read_articles(self.folder, [p["ref"] for p in picks], self.cancel))
         articles = _load_json(self.folder / "articles.json").get("articles", [])
         inputs["shortlist"] = picks
-        inputs["articles"] = [{k: a.get(k, "") for k in ("ref", "source_ref", "status", "text")} for a in articles]
         inputs["context"] = load_context(self.folder, self.run_id, area_ids, cfg.digest.for_you_max, pairs)
+        if understand_cfg is None:
+            inputs["articles"] = [{k: a.get(k, "") for k in ("ref", "source_ref", "status", "text")} for a in articles]
+            digest_task = DIGEST
+        else:
+            self._stage("understand")
+            inputs["articles"] = self._understand(articles, raw, understand_cfg, clock)
+            digest_task = DIGEST_TWO_STAGE
 
         self._stage("digest")
-        written = self._generate("digest", inputs, digest_cfg)
+        written = self._generate(digest_task, inputs, digest_cfg)
 
         self._stage("save")
         digest = {
@@ -239,24 +277,66 @@ class _Run:
                 "for_you_with_text": for_you_with_text(written.data.get("for_you", []), articles),
             },
             "usage": self.usage.as_dict(),
+            "pipeline": cfg.digest.pipeline,
+            "usage_by_stage": self.stages(),
+            **({"understand": self.understand_stats} if self.understand_stats is not None else {}),
             "warnings": self.warnings,
             **written.data,
         }
         _write_json_atomic(self.folder / "digest.json", digest)
         return DigestOutcome(self.run_id, self.folder, digest, self.usage, tuple(self.warnings))
 
-    def _generate(self, task: str, inputs: dict, text_cfg: TextConfig):
+    def _understand(
+        self, articles: list[dict], raw: dict, text_cfg: TextConfig, clock: Callable[[], dt.datetime] | None
+    ) -> list[dict]:
+        """Stage A: the notes of the `ok` articles (cache or `understand` task), and the article entries of the
+        digest input with the note in place of the text. An article without a note keeps ref, source and status."""
+        items = {str(i.get("ref")): i for i in raw.get("items", [])}
+        cache = NoteCache(self.db, clock or (lambda: dt.datetime.now(dt.UTC)))
+        privacy = PrivacyRule.from_file(self.cfg.data_dir / SOURCES_FILE)
+
+        def call(inputs: dict) -> tuple[TextResult, str, str | None]:
+            return self._generate(UNDERSTAND, inputs, text_cfg), text_cfg.method, text_cfg.model
+
+        outcome = understand_articles(
+            articles, items, self.cfg.language, cache, privacy, call, text_cfg.max_input_tokens
+        )
+        self.understand_stats = outcome.stats
+        s = outcome.stats
+        detail = f"{s['articles']} articles: {s['cached']} notes from the cache, {s['new']} new in {s['calls']} call(s)"
+        if s["private"]:
+            detail += f", {s['private']} from private sources (not cached)"
+        self.on_event({"type": "detail", "task": "understand", "detail": detail})
+        out = []
+        for a in articles:
+            entry = {k: a.get(k, "") for k in ("ref", "source_ref", "status")}
+            note = outcome.notes.get(str(a.get("ref")))
+            if note is not None:
+                entry.update(note)
+            out.append(entry)
+        return out
+
+    def _generate(self, task: Task, inputs: dict, text_cfg: TextConfig) -> TextResult:
+        """Run one model task and add its usage to the run and to its stage (the task name)."""
         self._check_cancel()
         try:
             result = generate(
                 task, inputs, text_cfg, self.on_event, self.cancel, adapter=self.adapter, run_dir=self.folder
             )
         except TextGenError as e:
-            self.usage = self.usage + e.usage
+            self._spend(task.name, e.usage)
             raise
-        self.usage = self.usage + result.usage
+        self._spend(task.name, result.usage)
         self.answered_models += [m for m in result.answered_models if m not in self.answered_models]
         return result
+
+    def _spend(self, stage: str, usage: Usage) -> None:
+        self.usage = self.usage + usage
+        self.stage_usage[stage] = self.stage_usage.get(stage, Usage(0, 0, 0.0)) + usage
+
+    def stages(self) -> dict[str, dict]:
+        """The usage of each model stage that ran, in MODEL_STAGES order."""
+        return {s: self.stage_usage[s].as_dict() for s in MODEL_STAGES if s in self.stage_usage}
 
     def _stage(self, name: str) -> None:
         self._check_cancel()

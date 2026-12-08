@@ -58,12 +58,14 @@ DIGEST_STAGES = (
     ("context", "Profile, history and feedback"),
     ("shortlist", "Shortlist stories"),
     ("read", "Read articles"),
+    ("understand", "Understand articles"),  # two-stage digest only ([digest] pipeline)
     ("digest", "Write the digest"),
     ("save", "Save"),
 )
 STAGES = {"digest": DIGEST_STAGES, "radio": radio_episode.RADIO_STAGES, "source_finder": finder_job.FINDER_STAGES}
 KIND_LABELS = {"digest": "Digest", "radio": "Radio", "source_finder": "Find sources"}
 STAGE_LABELS = {sid: label for stages in STAGES.values() for sid, label in stages}
+TWO_STAGE_ONLY = ("understand",)  # digest stages shown only when the run says it is two-stage
 
 log = logging.getLogger("news_digest.jobs")
 
@@ -341,6 +343,8 @@ def event_text(event: dict) -> str:
         return f"Warning: {event.get('message', '')}"
     if kind == "error":
         return f"Error: {event.get('message', '')}"
+    if kind == "pipeline":
+        return "Two-stage digest: short notes per article, then the digest from the notes"
     if kind == "done" and event.get("job") == "source_finder":
         parts = [f"{event.get('proposed') or 0} proposed", f"{event.get('refused') or 0} refused by the check"]
         if event.get("skipped"):
@@ -379,9 +383,9 @@ def event_text(event: dict) -> str:
         models = [str(m) for m in event.get("answered_models") or () if m]
         if models:
             parts.append(("answered by " if len(models) == 1 else "answered by models ") + ", ".join(models))
-        return "Digest saved: " + ", ".join(parts)
+        return "Digest saved: " + ", ".join(parts) + _stage_text(event)
     if kind == "spent":
-        return "Spent before the job ended: " + ", ".join(_spent_parts(event))
+        return "Spent before the job ended: " + ", ".join(_spent_parts(event)) + _stage_text(event)
     if kind == "end":
         status = event.get("status")
         warnings = event.get("warnings")
@@ -390,6 +394,23 @@ def event_text(event: dict) -> str:
         text = {"ok": "Job finished", "failed": "Job failed", "cancelled": "Job cancelled"}.get(status, "Job ended")
         return f"{text}: {event['error']}" if event.get("error") and status != "ok" else text
     return str(event.get("message") or kind or "")
+
+
+def _stage_text(event: dict) -> str:
+    """The usage per model stage of a `done` or `spent` event of a two-stage run, like "; shortlist 1200 in, 80
+    out, $0.01". A single run keeps the line it had before (its stages stay in the event and in digest.json)."""
+    stages = event.get("stages")
+    if event.get("pipeline") != "two_stage" or not isinstance(stages, dict) or not stages:
+        return ""
+    parts = []
+    for stage, u in stages.items():
+        if not isinstance(u, dict):
+            continue
+        text = f"{stage} {u.get('input_tokens') or 0} in, {u.get('output_tokens') or 0} out"
+        if isinstance(u.get("cost_usd"), int | float):
+            text += f", ${u['cost_usd']:.3f}"
+        parts.append(text)
+    return "; " + "; ".join(parts) if parts else ""
 
 
 def _spent_parts(event: dict) -> list[str]:
@@ -408,8 +429,11 @@ def _spent_parts(event: dict) -> list[str]:
 
 
 def stage_states(kind: str, status: str, events: list[dict]) -> list[tuple[str, str, str]]:
-    """(stage id, label, state) for the stage list: done, current, failed or pending."""
+    """(stage id, label, state) for the stage list: done, current, failed or pending. A digest shows the
+    two-stage stages (TWO_STAGE_ONLY) only when its events say it is two-stage."""
     stages = STAGES.get(kind, ())
+    if kind == "digest" and not any(e.get("type") == "pipeline" or e.get("stage") in TWO_STAGE_ONLY for e in events):
+        stages = tuple(s for s in stages if s[0] not in TWO_STAGE_ONLY)
     seen = [e.get("stage") for e in events if e.get("type") == "stage"]
     reached = max((i for i, (sid, _) in enumerate(stages) if sid in seen), default=-1)
     out = []
