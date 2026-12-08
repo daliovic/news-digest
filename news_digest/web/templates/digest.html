@@ -33,7 +33,7 @@
         <div class="card">
           <ul class="items">
             {% for it in sec.items %}
-            {{ item_row(digest.run_id, it, pressed=fb_state.get(it.feedback_key, ())) }}
+            {{ item_row(digest.run_id, it, pressed=fb_state.get(it.feedback_key, ()), muted=it.source and it.source.lower() in muted_sources) }}
             {% endfor %}
           </ul>
         </div>

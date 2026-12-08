@@ -14,7 +14,6 @@ from news_digest.web import app as web_app
 from news_digest.web import settings as st
 from news_digest.web.runs import RunStore
 from tests.auth_helpers import PUBLIC, USER, log_in, login_site, page_token
-from tests.digest_helpers import FIXTURES
 from tests.web_data import RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
@@ -52,12 +51,10 @@ def muted(data_dir):
         conn.close()
 
 
-def write_raw(data_dir, run_id, raw, *, digest=False):
+def write_raw(data_dir, run_id, raw):
     folder = data_dir / "runs" / run_id
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
-    if digest:
-        shutil.copy(FIXTURES / "digest.v2.json", folder / "digest.json")
 
 
 # --- the list ---------------------------------------------------------------------------------------------------

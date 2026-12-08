@@ -502,7 +502,7 @@ a.item-title:hover { color: var(--accent-text); text-decoration: none; }
   color: var(--muted); }
 .item-meta span, .item-meta a { display: inline-flex; align-items: center; gap: 4px; }
 .item-meta a:hover { color: var(--text); }
-.item-side { flex: none; align-self: center; }
+.item-side { flex: none; align-self: center; display: flex; align-items: center; gap: 4px; }
 
 /* ---------- Callouts ---------- */
 .callout { display: flex; gap: var(--space-3); padding: var(--space-4) var(--space-5); border-radius: var(--radius);

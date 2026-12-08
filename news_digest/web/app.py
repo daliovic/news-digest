@@ -345,6 +345,7 @@ class App:
         digest = self.views.digest(files)
         with self._read_db() as conn:
             state = _safe(lambda: fb.run_state(conn, run_id), {}) if conn else {}
+            muted = _safe(lambda: prefs_store.muted_sources(conn), set()) if conn else set()
         return self.render(
             request,
             "digest.html",
@@ -353,6 +354,7 @@ class App:
             digest=digest,
             doc_title=digest.title,
             fb_state=state,
+            muted_sources=muted,
         )
 
     async def archive(self, request: Request) -> Response:

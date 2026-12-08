@@ -36,7 +36,7 @@ All notable changes to this project are listed here. The format follows
   forums and "Also happening" parts of the pages, their validation, Settings rows and `doctor` lines. A config
   that still sets these keys must remove them. Runs made by an older version (and imported archives) stay in
   the archive, with a short page that says an older version made them; they are not shown, read on the radio or
-  used as history.
+  used as history. The "Mute this source" button of the "For you" cards is now on every area item.
 - The two-stage digest (`[digest] pipeline`, the "Understand articles" step, `[text.tasks.understand]` and its
   note cache). The live comparison of 2026-12-08 showed no saving (about 5% more tokens than one digest step).
   Migration 0006 drops the `article_understandings` table. A config that still sets `[digest] pipeline` or

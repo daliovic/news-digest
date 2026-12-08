@@ -24,7 +24,9 @@
 </div>
 {%- endmacro %}
 
-{% macro item_row(run_id, it, pressed=()) -%}
+{#- `muted`: the item's source is in the muted list, so its Mute button shows pressed and disabled. Like the
+    feedback buttons, the Mute button needs JS (static/app.js posts to /api/prefs/mute with the write token). -#}
+{% macro item_row(run_id, it, pressed=(), muted=false) -%}
 <li data-feedback-item{% if 'done' in pressed %} class="is-done"{% endif %}>
   <div class="item-main">
     {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</a>{% else %}<span class="item-title"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</span>{% endif %}
@@ -40,6 +42,15 @@
       {%- if it.slug %}<a href="/story/{{ it.slug }}"><span>{{ icon("trending-up", "icon-sm") }}Story</span></a>{% endif %}
     </div>
   </div>
-  <div class="item-side">{{ feedback(run_id, it.feedback_key, compact=true, pressed=pressed) }}</div>
+  <div class="item-side">
+    {{ feedback(run_id, it.feedback_key, compact=true, pressed=pressed) }}
+    {%- if it.source %}
+    {% if muted %}
+    <button class="icon-btn" type="button" data-mute-source="{{ it.source }}" aria-pressed="true" aria-label="{{ it.source }} is muted" title="{{ it.source }} is muted (change in Settings)" disabled>{{ icon("volume-x", "icon-sm") }}</button>
+    {% else %}
+    <button class="icon-btn" type="button" data-mute-source="{{ it.source }}" aria-pressed="false" aria-label="Mute this source: {{ it.source }}" title="Mute {{ it.source }}">{{ icon("volume-x", "icon-sm") }}</button>
+    {% endif %}
+    {%- endif %}
+  </div>
 </li>
 {%- endmacro %}

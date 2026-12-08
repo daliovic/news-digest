@@ -271,7 +271,7 @@ The tab has one card per AI job, and each card is its own form with its own Save
 
 | Card (`<job>`) | Tables |
 |---|---|
-| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[digest] flow` |
+| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]` |
 | Voice (`tts`) | `[tts]`, `[tts.prices]`, `[tts.fallback]` (the backup voice), `[tts.fallback.prices]` |
 | Finding sources (`source_finder`) | `[source_finder]`, `[source_finder.prices]` |
 
@@ -709,7 +709,8 @@ column. `lang` and `dir` set per page; Arabic radio text uses `dir="rtl"`; CSS u
 - **Digest**: eyebrow, heading, stats, a "Listen" or "Make radio episode" button, one section per area (each
   item: the headline linked to the source, with the source title as the tooltip, the note, the source, "Also:
   <source>" links for the other sources of the story, points and comments, time, a "Story" link, and icon-only
-  feedback buttons: up, down, done), warnings, footer.
+  feedback buttons: up, down, done, and a Mute button for its source, which posts to `/api/prefs/mute` and
+  then shows pressed), warnings, footer.
   **Feed text only** badge: shown when none of the item's refs has article text (`articles.json` status `ok`)
   and the read step tried at least one of them (status `paywall`, `failed` or `feed_only`) or could not try it
   (a Google News item). Items the read step never tried get no badge.

@@ -373,11 +373,6 @@ def day_heading(when: dt.datetime) -> str:
     return f"{when.strftime('%A')}, {when.day} {when.strftime('%B')}"
 
 
-def short_date(run_id: str, tz: ZoneInfo) -> str:
-    when = run_datetime(run_id, tz)
-    return f"{when.day} {when.strftime('%b')}"
-
-
 def run_label(run_id: str, tz: ZoneInfo) -> str:
     when = run_datetime(run_id, tz)
     return f"{when.strftime('%a')} {when.day} {when.strftime('%b %Y')}"

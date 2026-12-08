@@ -230,3 +230,14 @@ def test_recent_sorts_by_time_across_utc_offsets(tmp_path):
         assert [e.item_key for e in fb.recent(conn)] == ["new", "imported"]
     finally:
         conn.close()
+
+
+def test_area_items_have_a_mute_button_rendered_pressed_once_muted(site):
+    """The "Mute this source" button moved from the old "For you" cards to the area item rows (JS only, like the
+    feedback buttons: it posts to /api/prefs/mute with the write token)."""
+    html = site.get(f"/r/{RUN}").text
+    source = re.search(r'data-mute-source="([^"]+)" aria-pressed="false"', html)[1]
+    site.post("/api/prefs/mute", json={"kind": "source", "value": source.upper()}, headers=WRITE)
+    html = site.get(f"/r/{RUN}").text
+    assert f'data-mute-source="{source}" aria-pressed="true"' in html
+    assert f'data-mute-source="{source}" aria-pressed="false"' not in html
