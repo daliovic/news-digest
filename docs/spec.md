@@ -19,6 +19,7 @@ Made by the owner (2026-11-28):
 | Storage | Files per run, SQLite for feedback, runs, jobs, quota and preferences. |
 | MVP text methods | `claude_cli`, `openai_compat`, `anthropic_compat`. `codex_cli` right after the MVP. |
 | Output token limit field | `[text] token_param` (also per task): `max_tokens` (default) or `max_completion_tokens`, which OpenAI reasoning models need. Only `openai_compat` reads it; `anthropic_compat` always sends `max_tokens`. (owner decision, 2026-11-28) |
+| Reasoning effort | `[text] reasoning` (also per task): `none`, `minimal`, `low`, `medium` or `high`; absent (the default) sends nothing, so the request is as before. Only `openai_compat` on a server whose field is known sends it: OpenRouter (`reasoning: {effort}`), OpenAI and Google Gemini (`reasoning_effort`). The config check refuses it for other servers (9router included), `anthropic_compat` and the CLI methods; a task that inherits it but uses such a provider does not send it, and the config warns (doctor). Some models refuse `none` (OpenRouter models with mandatory reasoning, Gemini 3 and newer, some OpenAI models): `minimal` is the lowest level they take. Reasoning tokens are output tokens, so a lower effort leaves more of `max_output_tokens` for the answer. (2026-12-08, after the two-stage live test cut a Gemini answer) |
 | Radio section breaks | One TTS request per section (at most 7 sections). Confirmed by the M0.5 live test (the owner listened and approved it, 2026-11-28): pace and loudness are as even across sections as in the one-request episode. The whisper fallback is not built. |
 | TTS default model | `gemini-3.8-flash-tts` stays the default (owner decision, 2026-11-28). `gemini-3.8-flash-lite-tts` can be set in config, but in the M0.5 test it silently skipped about 480 characters of one section while returning `finishReason: STOP`. |
 | Dropped text check | After each TTS section, the app compares its seconds per character with the other sections and flags a section that is far too short (spec section 7, step 5). No whisper dependency. (owner decision, 2026-11-28) |
@@ -132,6 +133,9 @@ api_key_file = "~/.config/openrouter/api-key"
 # models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
+# reasoning = "low"                  # none | minimal | low | medium | high; absent (default): not sent. On
+#                                    # OpenRouter, OpenAI or Google Gemini only; also per step in [text.tasks.<task>].
+#                                    # Gemini 3 and some OpenAI models refuse none: use minimal or low there
 timeout_s = 600
 max_input_tokens = 100000
 max_output_tokens = 8000             # required by Anthropic-compatible APIs
@@ -251,7 +255,7 @@ never changes it:
 
 | Table | Keys |
 |---|---|
-| `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
+| `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `reasoning`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
 | `[text.tasks.<task>]` (`shortlist`, `understand`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
 | `[digest]` | `pipeline` (the select "Digest steps" of the Writing card) |
@@ -259,7 +263,7 @@ never changes it:
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
 | `[tts.fallback.prices]` | `checked`, `input`, `output` |
-| `[source_finder]` | the `[text]` keys except `models`, plus `max_candidates`, `min_recent_items`, `search_max_uses`, `search_max_results`, `search_price_usd` |
+| `[source_finder]` | the `[text]` keys except `models` and `reasoning`, plus `max_candidates`, `min_recent_items`, `search_max_uses`, `search_max_results`, `search_price_usd` |
 | `[source_finder.prices]` | `checked`, `input`, `output` |
 
 The tab has one card per AI job, and each card is its own form with its own Save

@@ -28,6 +28,7 @@ from news_digest import config_edit as ce
 from news_digest.config import (
     DIGEST_PIPELINES,
     FINDER_METHODS,
+    REASONING_LEVELS,
     SECRET_VALUE,
     STRUCTURED_MODES,
     TEXT_METHODS,
@@ -66,9 +67,14 @@ class Field:
     help: str = ""
     show: frozenset[str] | None = None
     advanced: bool = False
+    labels: tuple[tuple[str, str], ...] = ()  # choice labels of this field only, over CHOICE_LABELS
 
     def shows_for(self, provider: str) -> bool:
         return self.widget != "hidden" and (self.show is None or provider in self.show)
+
+    def choice_label(self, choice: str, shared: Mapping[str, str]) -> str:
+        """A select choice in plain words: this field's own label, else the shared one, else the value."""
+        return dict(self.labels).get(choice) or shared.get(choice, choice)
 
 
 # The choices of a select in plain words (the value stays the config value).
@@ -111,6 +117,16 @@ CLI = frozenset({"claude_cli", "codex_cli"})
 OPENAI_SERVERS = frozenset({"openrouter", "gemini", "9router", "openai_compat"})
 TEXT_API = OPENAI_SERVERS | {"anthropic", "anthropic_compat"}
 TYPED_URL = frozenset({"9router", "openai_compat", "anthropic_compat"})
+# The providers whose reasoning field the app knows (config.REASONING_FORMATS). "Other OpenAI-compatible server"
+# shows it too (it may be api.openai.com); the save refuses it for an unknown server. 9router is not supported.
+REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat"})
+REASONING_LABELS = (
+    ("none", "None (no reasoning, where the model allows it)"),
+    ("minimal", "Minimal"),
+    ("low", "Low"),
+    ("medium", "Medium"),
+    ("high", "High"),
+)
 
 
 def _key_fields(env_example: str, file_example: str, show: frozenset[str] | None) -> tuple[Field, ...]:
@@ -185,6 +201,22 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
             help="OpenAI-compatible servers only.",
             show=OPENAI_SERVERS,
             advanced=True,
+        ),
+        Field(
+            "reasoning",
+            "Reasoning",
+            widget="select",
+            choices=REASONING_LEVELS,
+            help=(
+                "How much the model thinks before it answers. Reasoning uses output tokens: lower it when answers "
+                "are cut. "
+                + ("Default: nothing is sent, so the model's own default applies. " if top else blank + " ")
+                + "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there. "
+                + "OpenRouter, OpenAI and Google Gemini only."
+            ),
+            show=REASONING_PROVIDERS,
+            advanced=True,
+            labels=REASONING_LABELS,
         ),
         Field("timeout_s", "Timeout, seconds", kind="int", widget="number", advanced=True),
         Field("max_input_tokens", "Most input tokens per call", kind="int", widget="number", advanced=True),
@@ -334,7 +366,7 @@ FINDER_FIELDS = (
         help="The address of your Anthropic-compatible server.",
         show=frozenset({"anthropic_compat"}),
     ),
-    *(f for f in _text_fields(top=True) if f.key not in ("method", "model", "models", "base_url")),
+    *(f for f in _text_fields(top=True) if f.key not in ("method", "model", "models", "base_url", "reasoning")),
     Field("max_candidates", "Feeds asked for per search", kind="int", widget="number", help="1 to 20."),
     Field(
         "min_recent_items",

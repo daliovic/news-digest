@@ -930,3 +930,99 @@ def test_login_mode_defaults(tmp_path):
     assert (s.bind, s.secure_cookies, s.trusted_proxies) == ("127.0.0.1", True, ())
     s = load_config_file(write(tmp_path, "[server]\nbind = 'localhost'\n")).server  # loopback works in any mode
     assert s.bind == "localhost"
+
+
+# --- reasoning ----------------------------------------------------------------------------------------------
+
+OPENROUTER_TEXT = '[text]\nmethod = "openai_compat"\nbase_url = "https://openrouter.ai/api/v1"\nmodel = "a/b"\n'
+
+
+def test_reasoning_is_absent_by_default(tmp_path):
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT))
+    assert cfg.text.reasoning is None and cfg.text_for("digest").reasoning is None
+    assert load_config_file(write(tmp_path, "")).text.reasoning is None
+
+
+def test_reasoning_inherits_like_the_other_step_lines(tmp_path):
+    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.digest]\nreasoning = "none"\n[text.tasks.shortlist]\n'
+    body += "timeout_s = 60\n"
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text.reasoning == "low"
+    assert cfg.text_for("shortlist").reasoning == "low" and cfg.text_for("radio_script").reasoning == "low"
+    assert cfg.text_for("digest").reasoning == "none"
+    assert cfg.warnings == ()
+
+
+def test_a_step_can_set_reasoning_alone(tmp_path):
+    cfg = load_config_file(write(tmp_path, OPENROUTER_TEXT + '[text.tasks.digest]\nreasoning = "high"\n'))
+    assert cfg.text.reasoning is None and cfg.text_for("digest").reasoning == "high"
+
+
+@pytest.mark.parametrize(
+    "base_url",
+    [
+        "https://openrouter.ai/api/v1",
+        "https://api.openai.com/v1",
+        "https://generativelanguage.googleapis.com/v1beta/openai",
+    ],
+)
+def test_reasoning_is_accepted_for_the_known_servers(tmp_path, base_url):
+    for level in ("none", "minimal", "low", "medium", "high"):
+        body = f'[text]\nmethod = "openai_compat"\nbase_url = "{base_url}"\nmodel = "m"\nreasoning = "{level}"\n'
+        assert load_config_file(write(tmp_path, body)).text.reasoning == level
+
+
+@pytest.mark.parametrize(
+    ("body", "key", "words"),
+    [
+        (OPENROUTER_TEXT + 'reasoning = "max"\n', "text.reasoning", "one of"),
+        (OPENROUTER_TEXT + "reasoning = 1\n", "text.reasoning", "string"),
+        ('[text]\nreasoning = "low"\n', "text.reasoning", "claude_cli has no reasoning setting"),
+        ('[text]\nmethod = "codex_cli"\nreasoning = "low"\n', "text.reasoning", "codex_cli has no reasoning setting"),
+        (
+            '[text]\nmethod = "anthropic_compat"\nbase_url = "https://api.anthropic.com"\nmodel = "m"\n'
+            'reasoning = "low"\n',
+            "text.reasoning",
+            "anthropic_compat sends no thinking settings",
+        ),
+        (
+            '[text]\nmethod = "openai_compat"\nbase_url = "http://localhost:20128/v1"\nmodel = "m"\n'
+            'reasoning = "low"\n',
+            "text.reasoning",
+            "not of localhost (9router",
+        ),
+        (
+            '[text]\nmethod = "openai_compat"\nbase_url = "https://llm.example.com/v1"\nmodel = "m"\n'
+            'reasoning = "low"\n',
+            "text.reasoning",
+            "not of llm.example.com",
+        ),
+        (
+            OPENROUTER_TEXT + '[text.tasks.digest]\nmethod = "claude_cli"\nreasoning = "low"\n',
+            "text.tasks.digest.reasoning",
+            "claude_cli has no reasoning setting",
+        ),
+        (
+            OPENROUTER_TEXT + '[source_finder]\nreasoning = "low"\n',
+            "source_finder.reasoning",
+            "unknown key",
+        ),
+    ],
+)
+def test_reasoning_is_refused_where_the_app_cannot_send_it(tmp_path, body, key, words):
+    error = one_error(tmp_path, body)
+    assert f": {key}: " in error and words in error, error
+    if "not supported" in error:
+        assert "Remove the line" in error
+
+
+def test_a_step_on_another_provider_does_not_get_the_writing_reasoning(tmp_path):
+    """Inherited by a step whose provider has no reasoning field: not sent, and the config warns."""
+    body = OPENROUTER_TEXT + 'reasoning = "low"\n[text.tasks.digest]\nmethod = "claude_cli"\n'
+    body += '[text.tasks.shortlist]\nbase_url = "http://localhost:20128/v1"\napi_key_env = "NINE_KEY"\n'
+    cfg = load_config_file(write(tmp_path, body))
+    assert cfg.text_for("digest").reasoning is None and cfg.text_for("shortlist").reasoning is None
+    assert cfg.text_for("radio_script").reasoning == "low"
+    assert len(cfg.warnings) == 2
+    assert cfg.warnings[0].startswith("text.tasks.digest: the [text] reasoning is not sent for this step: claude_cli")
+    assert "not of localhost" in cfg.warnings[1]

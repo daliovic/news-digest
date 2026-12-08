@@ -6,6 +6,17 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Optional reasoning effort per text step: `reasoning = "none" | "minimal" | "low" | "medium" | "high"` in `[text]` or
+  `[text.tasks.<task>]` (Settings > AI providers > Writing, Advanced, "Reasoning", also in each step's own
+  settings). Absent (the default) sends nothing, so the request is the same as before. It is sent as OpenRouter's
+  `reasoning: {effort}` object, or as `reasoning_effort` for OpenAI and Google Gemini, picked by the server URL.
+  Gemini 3 and some OpenAI models refuse `none`: use `minimal` or `low` there. A lower effort leaves more of `max_output_tokens` for the answer (a live test saw a Gemini model spend about 6000
+  of 8000 output tokens on reasoning, so the digest was cut). The config check and the Settings save refuse the
+  line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
+  from `[text]` but uses such a provider does not send it, and `doctor` warns.
+
 ## [0.1.3] - 2026-12-08
 
 ### Added
