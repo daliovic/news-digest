@@ -83,8 +83,15 @@ def test_compare_a_classic_run_with_a_v2_run_and_its_radio_script(cfg, db):
     v2_cfg = dataclasses.replace(cfg, digest=dataclasses.replace(cfg.digest, flow="v2", read_top=2))
     answer = {
         "keep": [
-            {"id": "c2", "score": 5, "area": "money", "note": "Check your card statements."},
-            {"id": "c4", "score": 4, "area": "work", "note": "Faster startup."},
+            {
+                "id": "c2",
+                "same_as": [],
+                "headline": "Headline.",
+                "score": 5,
+                "area": "money",
+                "note": "Check your card statements.",
+            },
+            {"id": "c4", "same_as": [], "headline": "Headline.", "score": 4, "area": "work", "note": "Faster startup."},
         ]
     }
     later = "2026-11-28-0900"
@@ -139,3 +146,13 @@ def test_digest_prompts_and_inputs_match_the_golden_file():
         out += f"===== {name} system\n{task.system(inputs)}\n===== {name} user\n{task.user(inputs)}\n"
     golden = (FIXTURES / "textgen" / "single_prompts.golden.txt").read_text(encoding="utf-8")
     assert out == golden
+
+
+def test_long_model_ids_never_touch():
+    from news_digest.compare import _table
+
+    lines = _table(
+        [("", "run a (classic)", "run b (v2)"), ("model", "google/gemini-3.8-flash", "google/gemini-3.5-flash-lite")]
+    )
+    assert lines[1].split() == ["model", "google/gemini-3.8-flash", "google/gemini-3.5-flash-lite"]
+    assert len({len(line) for line in lines}) == 1  # the columns line up

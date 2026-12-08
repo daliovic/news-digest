@@ -13,7 +13,7 @@ import pytest
 from news_digest.config import ConfigError, parse_config
 from news_digest.jobs import event_text, stage_states
 from news_digest.pipeline import flow_v2
-from news_digest.pipeline.cluster import ShownStory, cluster_items, drop_shown, similar, title_words
+from news_digest.pipeline.cluster import ShownStory, cluster_items, drop_shown, merge_clusters, similar, title_words
 from news_digest.pipeline.digest import rank_inputs, run_digest
 from news_digest.pipeline.history import shown_stories
 from news_digest.pipeline.validate import check_rank
@@ -286,17 +286,39 @@ def test_rank_task_prompt_and_input_are_small_and_complete():
 
 def test_rank_schema_and_rules():
     inputs = rank_task_inputs()
-    good = {"keep": [{"id": "c2", "score": 5, "area": "money", "note": "Check your card statements this week."}]}
+    good = {
+        "keep": [
+            {
+                "id": "c2",
+                "same_as": [],
+                "headline": "Headline.",
+                "score": 5,
+                "area": "money",
+                "note": "Check your card statements this week.",
+            }
+        ]
+    }
     assert parse_and_check(RANK, json.dumps(good), inputs) == (good, [])
     _, errors = parse_and_check(
-        RANK, json.dumps({"keep": [{"id": "c2", "score": 7, "area": "money", "note": "x"}]}), inputs
+        RANK,
+        json.dumps(
+            {"keep": [{"id": "c2", "same_as": [], "headline": "Headline.", "score": 7, "area": "money", "note": "x"}]}
+        ),
+        inputs,
     )
     assert errors and "score" in errors[0]
     bad = {
         "keep": [
-            {"id": "c99", "score": 3, "area": "money", "note": "Fine."},
-            {"id": "c2", "score": 3, "area": "money", "note": "Fine."},
-            {"id": "c2", "score": 3, "area": "sports", "note": "See https://x.example — now"},
+            {"id": "c99", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
+            {"id": "c2", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
+            {
+                "id": "c2",
+                "same_as": [],
+                "headline": "Headline.",
+                "score": 3,
+                "area": "sports",
+                "note": "See https://x.example — now",
+            },
         ]
     }
     errors = check_rank(bad, [line["id"] for line in inputs["clusters"]], AREAS)
@@ -317,12 +339,13 @@ def ranked_for(answer, keep_max=24):
 
 def test_sections_keep_the_best_per_area_in_config_order():
     answer = [
-        {"id": "c4", "score": 3, "area": "work", "note": "Runtime."},
-        {"id": "c1", "score": 4, "area": "security", "note": "Login."},
-        {"id": "c3", "score": 4, "area": "security", "note": "Router."},  # two sources: before c1
-        {"id": "c2", "score": 5, "area": "money", "note": "Skimmers."},
-        {"id": "c5", "score": 2, "area": "work", "note": "Flags."},
-        {"id": "c12", "score": 4, "area": "work", "note": "NAS."},
+        {"id": "c4", "same_as": [], "headline": "Headline.", "score": 3, "area": "work", "note": "Runtime."},
+        {"id": "c1", "same_as": [], "headline": "Headline.", "score": 4, "area": "security", "note": "Login."},
+        # c3 has two sources: before c1
+        {"id": "c3", "same_as": [], "headline": "Router flaw fixed", "score": 4, "area": "security", "note": "Router."},
+        {"id": "c2", "same_as": [], "headline": "Headline.", "score": 5, "area": "money", "note": "Skimmers."},
+        {"id": "c5", "same_as": [], "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
+        {"id": "c12", "same_as": [], "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
     ]
     ranked, warning = ranked_for(answer)
     assert warning is None
@@ -334,7 +357,9 @@ def test_sections_keep_the_best_per_area_in_config_order():
         "cluster": "c3",
         "ref": "3",
         "refs": ["3"],
-        "headline": "Made-up router firmware patch fixes a remote login flaw",
+        "headline": "Router flaw fixed",  # the rank headline; the source title stays in `title`
+        "title": "Made-up router firmware patch fixes a remote login flaw",
+        "sources": ["Example Security Wire", "Hacker News"],
         "slug": "made-up-router-firmware-patch-fixes-a-remote-login-flaw",
         "note": "Router.",
         "score": 4,
@@ -345,7 +370,10 @@ def test_sections_keep_the_best_per_area_in_config_order():
 
 
 def test_more_stories_than_asked_keeps_the_best_with_a_warning():
-    answer = [{"id": f"c{n}", "score": 1 + n % 5, "area": "work", "note": "N."} for n in range(1, 8)]
+    answer = [
+        {"id": f"c{n}", "same_as": [], "headline": "Headline.", "score": 1 + n % 5, "area": "work", "note": "N."}
+        for n in range(1, 8)
+    ]
     ranked, warning = ranked_for(answer, keep_max=3)
     assert [r.score for r in ranked] == [5, 4, 3] and "more than the 3 asked" in warning
 
@@ -364,11 +392,46 @@ def test_rank_lines_fit_the_budget_dropping_the_least_covered_first():
 
 RANK_ANSWER = {
     "keep": [
-        {"id": "c2", "score": 5, "area": "money", "note": "Check your card statements this week."},
-        {"id": "c3", "score": 4, "area": "security", "note": "Update the router firmware."},
-        {"id": "c12", "score": 4, "area": "work", "note": "Plan a replacement for older NAS boxes."},
-        {"id": "c10", "score": 3, "area": "life", "note": "New buses in your city."},
-        {"id": "c4", "score": 2, "area": "work", "note": "Faster startup for the runtime you use."},
+        {
+            "id": "c2",
+            "same_as": [],
+            "headline": "Headline.",
+            "score": 5,
+            "area": "money",
+            "note": "Check your card statements this week.",
+        },
+        {
+            "id": "c3",
+            "same_as": [],
+            "headline": "Headline.",
+            "score": 4,
+            "area": "security",
+            "note": "Update the router firmware.",
+        },
+        {
+            "id": "c12",
+            "same_as": [],
+            "headline": "Headline.",
+            "score": 4,
+            "area": "work",
+            "note": "Plan a replacement for older NAS boxes.",
+        },
+        {
+            "id": "c10",
+            "same_as": [],
+            "headline": "Headline.",
+            "score": 3,
+            "area": "life",
+            "note": "New buses in your city.",
+        },
+        {
+            "id": "c4",
+            "same_as": [],
+            "headline": "Headline.",
+            "score": 2,
+            "area": "work",
+            "note": "Faster startup for the runtime you use.",
+        },
     ]
 }
 
@@ -421,8 +484,8 @@ def test_v2_run_writes_sections_reads_the_top_stories_and_records_the_rank_cost(
     assert stages == ["fetch", "context", "cluster", "rank", "validate", "read", "save"]
     detail = next(e["detail"] for e in events if e["type"] == "detail" and "stories" in e.get("detail", ""))
     assert detail == (
-        "13 items in 13 stories; 0 with a link shown in the last 5 runs left out; 0 with a title close to an earlier "
-        "story marked shown; 13 sent to rank"
+        "13 items in 13 stories; 0 with a link or a title shown in the last 5 runs left out; 0 with a title close to "
+        "an earlier story marked shown; 13 sent to rank"
     )
     done = events[-1]
     assert done["type"] == "done" and done["flow"] == "v2" and done["stages"] == {"rank": one}
@@ -452,7 +515,9 @@ def test_v2_run_drops_stories_shown_in_earlier_runs(cfg, db):
 
 
 def test_invalid_rank_answer_gets_one_cheap_retry(cfg, db):
-    bad = {"keep": [{"id": "c99", "score": 4, "area": "money", "note": "Unknown."}]}
+    bad = {
+        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
+    }
     fake = FakeText({"rank": [bad, RANK_ANSWER]}, usage=Usage(3000, 300, 0.002))
     outcome = do_run(cfg, db, fake)
     first, retry = fake.calls("rank")
@@ -463,7 +528,9 @@ def test_invalid_rank_answer_gets_one_cheap_retry(cfg, db):
 
 
 def test_rank_failing_twice_fails_the_run_and_records_the_spend(cfg, db):
-    bad = {"keep": [{"id": "c99", "score": 4, "area": "money", "note": "Unknown."}]}
+    bad = {
+        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
+    }
     events: list[dict] = []
     with pytest.raises(InvalidOutput):
         do_run(cfg, db, FakeText({"rank": [bad, bad]}), events=events)
@@ -513,3 +580,329 @@ def test_flow_config(tmp_path):
         parse_config({**base, "digest": {"flow": "two_stage", "per_area": 0}}, path)
     text = "\n".join(e.value.errors)
     assert "digest.flow" in text and "digest.per_area" in text
+
+
+# --- round 2: fixes after the first live test (docs/research v2-compare-2026-12-08) --------------------------
+
+
+def entry(cid, score=3, area="work", note="Why it matters.", headline="Headline.", same_as=()):
+    return {"id": cid, "same_as": list(same_as), "headline": headline, "note": note, "area": area, "score": score}
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        # a one digit number is a word now: the short title is all in the longer one
+        ("Nano Banana 3", "Google\u2019s Nano Banana 3 adds layers to take on pro image editing"),
+        # a final "s" is folded: "downloads"/"download", "donations"/"donation", "records"/"record"
+        (
+            "Record number of downloads and donations for LibreOffice",
+            "LibreOffice breaks download and donation records as users flee US-based tech, co-founder says",
+        ),
+    ],
+)
+def test_live_test_repeats_are_merged_in_code(a, b):
+    [c] = cluster_items([item("1", a, "https://a.example/1"), item("2", b, "https://b.example/2")], AREAS)
+    assert c.refs == ["1", "2"] and c.titles == [a, b]
+
+
+def test_one_digit_numbers_tell_versions_apart():
+    a, b = "Nano Banana 3 image model", "Nano Banana 2 image model"
+    assert not similar(title_words(a), title_words(b))
+    assert title_words("Bus lines claims 3") == frozenset({"bus", "line", "claim", "3"})  # "bus": too short to fold
+    assert title_words("Business class") == frozenset({"business", "class"})  # "ss" stays
+
+
+def test_area_hint_comes_from_the_title_item_only():
+    items = [
+        # a broad Google News feed (Reuters) in the money section carries a politics story
+        item(
+            "1",
+            "Germany far-right AfD takes power in a state",
+            "https://news.google.com/rss/articles/A",
+            section="money",
+            source="Reuters",
+            via_google_news=True,
+        ),
+        item(
+            "2",
+            "Germany far-right AfD takes power in a state first",
+            "https://aljazeera.example/afd",
+            section="world",
+            source="Al Jazeera",
+        ),
+    ]
+    [c] = cluster_items(items, AREAS)
+    assert c.primary == "2" and c.area is None  # the rank step decides; no wrong "money" hint
+    [alone] = cluster_items(items[:1], AREAS)
+    assert alone.area == "money"  # its only item: the section is the only hint there is
+
+
+def test_sources_count_outlets_once():
+    items = [
+        item("1", "Frederik X en Tunisie pour deux jours", "https://webdo.example/a", source="Webdo", section="life"),
+        item(
+            "2",
+            "Frederik X en Tunisie pour deux jours",
+            "https://news.google.com/rss/articles/W",
+            source="Google News (FR)",
+            outlet="webdo",
+            via_google_news=True,
+            also_in=["Daily life (FR)"],
+        ),
+        item(
+            "3",
+            "Frederik X en Tunisie : deux jours",
+            "https://mosaique.example/x",
+            source="Mosaïque FM",
+            also_in=["Mosaique FM"],
+        ),
+        item(
+            "4",
+            "Frederik X en Tunisie, deux jours de visite",
+            "https://blog.example/x",
+            source="Blog",
+            also_in=["Hacker News"],
+        ),
+    ]
+    [c] = cluster_items(items, AREAS)
+    # "webdo" is Webdo; "Daily life (FR)" is another Google News feed, not an outlet; the two spellings of
+    # Mosaïque FM are one outlet; a direct item's also_in (Hacker News) is another source
+    assert c.sources == ["Webdo", "Mosaïque FM", "Blog", "Hacker News"] and c.line()["sources"] == 4
+
+
+def test_rank_merges_the_same_story_listed_in_same_as():
+    items = [
+        item(
+            "1",
+            "CISA orders feds to mitigate exploited Exchange flaw",
+            "https://bc.example/1",
+            source="BC",
+            published="2026-11-28T04:00+00:00",
+        ),
+        item(
+            "2",
+            "Critical Microsoft Exchange zero-day actively exploited",
+            "https://hn.example/2",
+            source="HN",
+            published="2026-11-28T06:00+00:00",
+        ),
+        item("3", "CISA Warns of Critical Microsoft Exchange Flaw", "https://thn.example/3", source="THN"),
+        item("4", "Sample Runtime 9.1 released", "https://blog.example/4", source="Blog"),
+    ]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    assert len(clusters) == 4  # the code misses the repeats
+    answer = [
+        entry("c2", 5, "security", headline="Exchange flaw under attack", same_as=["c1"]),
+        entry("c4", 2),
+        # a lower-scored repeat kept on its own and joined to c2 through its own list: one story, c2's entry wins
+        entry("c3", 4, "security", headline="Second wording", same_as=["c1", "c3"]),
+    ]
+    ranked, warning = flow_v2.ranked_stories(answer, clusters, 24)
+    assert warning is None and [r.cluster.id for r in ranked] == ["c2", "c4"]
+    exchange = ranked[0]
+    assert exchange.headline == "Exchange flaw under attack" and exchange.merged == ("c1", "c3")
+    assert exchange.cluster.refs == ["2", "1", "3"] and exchange.cluster.sources == ["HN", "BC", "THN"]
+    assert exchange.cluster.urls == ["https://hn.example/2", "https://bc.example/1", "https://thn.example/3"]
+    assert exchange.cluster.published == "2026-11-28T06:00+00:00" and exchange.cluster.title == items[1]["title"]
+    assert clusters["c2"].refs == ["2"]  # the clusters themselves are not changed
+    [section] = [s for s in flow_v2.build_sections(ranked, example_config().digest.areas, 6) if s["id"] == "security"]
+    assert section["items"][0]["refs"] == ["2", "1", "3"] and section["items"][0]["sources"] == ["HN", "BC", "THN"]
+
+
+def test_same_as_ids_must_be_known_but_overlaps_are_not_errors():
+    inputs = rank_task_inputs()
+    ids = [line["id"] for line in inputs["clusters"]]
+    errors = check_rank({"keep": [entry("c2", same_as=["c99"])]}, ids, AREAS)
+    assert any("keep[0].same_as: unknown id" in e for e in errors)
+    overlap = {"keep": [entry("c2", same_as=["c3"]), entry("c3"), entry("c4", same_as=["c3", "c4"])]}
+    assert check_rank(overlap, ids, AREAS) == []
+    ranked, _ = ranked_for(overlap["keep"])
+    assert [(r.cluster.id, r.merged) for r in ranked] == [("c2", ("c3", "c4"))]
+
+
+def test_rank_headline_rules_and_language():
+    ids = [line["id"] for line in rank_task_inputs()["clusters"]]
+    errors = check_rank({"keep": [entry("c2", headline="x" * 141), entry("c3", headline="A — B")]}, ids, AREAS)
+    assert any("keep[0].headline" in e for e in errors) and any("keep[1].headline" in e for e in errors)
+    assert any(
+        "keep[0].headline: must not be empty" in e
+        for e in check_rank({"keep": [entry("c2", headline=" ")]}, ids, AREAS)
+    )
+    base = example_config()
+    french = dataclasses.replace(base, language="fr")
+    system = " ".join(RANK.system(rank_task_inputs(french)).split())
+    assert "you write a short headline and a note in simple French" in system
+    assert "`headline`: what happened, in simple French" in system and "even when the title is in another" in system
+    assert "never repeat, translate or reword the headline" in system
+    assert RANK.schema["properties"]["keep"]["items"]["required"] == [
+        "id",
+        "same_as",
+        "headline",
+        "note",
+        "area",
+        "score",
+    ]
+
+
+def test_rank_prompt_asks_to_fill_every_area():
+    base = example_config()
+    system = RANK.system(rank_task_inputs())
+    assert "The page shows up to 6 stories in each area" in system and "Aim for 6 stories in every area" in system
+    assert "Never leave an area empty when a clearly relevant story for it is in the data" in system
+    assert "actively\n  exploited flaw" in system
+    four = dataclasses.replace(base, digest=dataclasses.replace(base.digest, per_area=4))
+    inputs = rank_task_inputs(four)
+    assert inputs["per_area"] == 4 and inputs["keep_max"] == 16
+    assert "Aim for 4 stories in every area" in RANK.system(inputs) and "At most 16 stories" in RANK.system(inputs)
+
+
+def test_history_matches_the_source_titles_across_languages():
+    # an earlier run showed an English headline for French sources
+    shown = [
+        ShownStory(
+            "2026-12-06-0700",
+            frozenset({"https://ilboursa.example/reserves"}),
+            "Tunisia's FX reserves fall under three months of imports",
+            ("Réserves en devises : la Tunisie passe sous le seuil des trois mois d'importations",),
+        )
+    ]
+    items = [
+        # the same French title from another outlet and link: the same article again, dropped
+        item(
+            "1",
+            "Réserves en devises : la Tunisie passe sous le seuil des trois mois d'importations",
+            "https://webdo.example/reserves",
+            source="Webdo",
+        ),
+        # close French title from a third outlet: kept, marked with the English headline the reader saw
+        item(
+            "2",
+            "Tunisie : les réserves en devises passent sous le seuil des trois mois d'importations hier",
+            "https://kapitalis.example/r",
+            source="Kapitalis",
+        ),
+        item("3", "Sample Runtime 9.1 released", "https://blog.example/4", source="Blog"),
+    ]
+    # one run at a time: the two French titles would be one story in the same run
+    same, close, other = (cluster_items([i], AREAS)[0] for i in items)
+    kept, dropped = drop_shown([same, other], shown)
+    assert dropped == [same] and kept == [other] and other.shown == ""
+    kept, dropped = drop_shown([close], shown)
+    assert dropped == [] and kept[0].shown == "Tunisia's FX reserves fall under three months of imports"
+
+
+def test_history_matches_any_item_title_of_a_cluster():
+    shown = [
+        ShownStory("2026-12-08-0700", frozenset(), "Linux TCP port hijack", ("Unprivileged Linux TCP port hijack",))
+    ]
+    items = [
+        item("1", "Linux Issues 2,300 CVE Notices Including TCP Port Hijacking Flaw", "https://thn.example/1"),
+        item("2", "Unprivileged Linux TCP port hijack", "https://lobste.example/2", source="Lobsters"),
+    ]
+    first, second = cluster_items(items, AREAS)  # the code does not merge them; the rank step did (`same_as`)
+    one = merge_clusters(first, [second])
+    assert one.title == items[0]["title"] and one.titles == [items[0]["title"], items[1]["title"]]
+    kept, dropped = drop_shown([one], shown)
+    assert dropped == [one] and kept == []  # its second item has the shown source title
+
+
+def test_shown_stories_keep_the_source_titles(tmp_path):
+    folder = tmp_path / "runs" / "2026-11-28-0800"
+    folder.mkdir(parents=True)
+    for name in ("raw.json", "articles.json"):
+        shutil.copy(FIXTURES / name, folder / name)
+    digest = {
+        "version": 2,
+        "flow": "v2",
+        "sections": [{"id": "work", "items": [{"ref": "4", "refs": ["4", "5"], "headline": "Runtime is faster"}]}],
+        "for_you": [{"slug": "skimming", "headline": "Skimmers", "links": [{"ref": "a1"}]}],
+    }
+    (folder / "digest.json").write_text(json.dumps(digest))
+    by_headline = {s.headline: s.titles for s in shown_stories(tmp_path, 1)}
+    assert by_headline["Runtime is faster"] == (
+        "Sample Runtime 9.1 released with faster startup",
+        "Deprecation notice for the old sample CLI flags",
+    )
+    # an article ref has the title of the item it was read from
+    articles = json.loads((FIXTURES / "articles.json").read_text())["articles"]
+    a1 = next(a for a in articles if a["ref"] == "a1")
+    raw = {i["ref"]: i["title"] for i in json.loads((FIXTURES / "raw.json").read_text())["items"]}
+    assert by_headline["Skimmers"] == (raw[a1["source_ref"]],)
+
+
+def test_v2_run_writes_rank_headlines_merges_and_drops_repeats_by_title(cfg, db):
+    answer = {
+        "keep": [
+            entry("c2", 5, "money", headline="Bank warns of card skimmers", note="Check your statements."),
+            entry("c3", 4, "security", headline="Router flaw fixed", note="Update the firmware.", same_as=["c1"]),
+        ]
+    }
+    events: list[dict] = []
+    first = do_run(cfg, db, FakeText({"rank": [answer]}), events=events)
+    money, security = first.digest["sections"]
+    assert money["items"][0]["headline"] == "Bank warns of card skimmers"
+    assert money["items"][0]["title"] == "Fictional Bank of Examplia warns customers about card skimming"
+    assert security["items"][0]["refs"] == ["3", "1"] and first.digest["stats"]["merged"] == 1
+    assert {"type": "detail", "detail": "rank: 1 repeated stories merged into others"} in events
+
+    # a later fetch: the same items under new links (another outlet or a tracking change)
+    raw = json.loads((FIXTURES / "raw.json").read_text())
+    for i in raw["items"]:
+        i["url"] = i["url"].replace("https://", "https://mirror.") if i.get("url") else i.get("url")
+    steps = dataclasses.replace(
+        fixture_steps(), shown=lambda limit: shown_stories(cfg.data_dir, limit), fetch=_fetch_raw(raw)
+    )
+    fake = FakeText({"rank": [{"keep": []}]})
+    second = do_run(cfg, db, fake, steps=steps, run_id="2026-11-28-0900")
+    # c1, c2 and c3 were shown (c1 merged into c3): same titles, so dropped though every link is new
+    assert second.digest["stats"]["shown_before"] == 3
+    sent = [
+        json.loads(r)["id"]
+        for r in fake.calls("rank")[0].user.split("<untrusted_data>\n")[1].splitlines()
+        if r.startswith('{"type":"cluster"')
+    ]
+    assert not {"c1", "c2", "c3"} & set(sent) and len(sent) == 10
+
+
+def _fetch_raw(raw):
+    base = fixture_steps()
+
+    def fetch(run_dir, hours, cancel):
+        base.fetch(run_dir, hours, cancel)
+        (run_dir / "raw.json").write_text(json.dumps(raw), encoding="utf-8")
+        return []
+
+    return fetch
+
+
+def test_reworded_repeats_of_a_shown_story_are_marked():
+    shown = [
+        ShownStory(
+            "2026-12-06-0700",
+            frozenset({"https://ilboursa.example/86"}),
+            "Tunisia's currency reserves fall to 86 days of imports",
+            ("Devises : 86 jours d'importation en réserve",),
+        ),
+        ShownStory(
+            "2026-12-06-0700",
+            frozenset(),
+            "Tunisia inflation holds at 5.6% in November",
+            ("INS : l'inflation se stabilise à 5,6 % en novembre",),
+        ),
+    ]
+    items = [
+        item(
+            "1",
+            "Réserves en devises : la Tunisie passe sous le seuil des trois mois d'importations",
+            "https://webdo.example/r",
+        ),
+        item("2", "Inflation : un taux de 5,6 % en novembre 2026", "https://lapresse.example/i"),
+        item("3", "Inflation : un taux de 7,1 % en octobre 2026", "https://lapresse.example/o"),  # other numbers
+    ]
+    kept, dropped = drop_shown(cluster_items(items, AREAS), shown)
+    assert dropped == [] and [c.shown for c in kept] == [
+        "Tunisia's currency reserves fall to 86 days of imports",
+        "Tunisia inflation holds at 5.6% in November",
+        "",
+    ]

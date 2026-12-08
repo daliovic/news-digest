@@ -7,7 +7,9 @@ No model and no embeddings: two items are the same story when
    or
 2. their titles are close (`similar`): after `title_words` (lowercase words, punctuation and a small list of
    English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1" or
-   "CVE-2026-1234" is one word), they share at least MIN_SHARED words, and
+   "CVE-2026-1234" is one word, and a one digit number such as the "3" of "Nano Banana 3" is kept; a word of at
+   least PLURAL_MIN letters that ends in a Latin "s" (not "ss") loses it, so "claims" and "claim" or "réserves"
+   and "réserve" match), they share at least MIN_SHARED words, and
    - when the shorter title has at most SHORT_TITLE_EXACT words, all its words are in the longer one ("Apple
      releases iOS update" and "Apple releases macOS update" are two stories);
    - when it has at most SHORT_TITLE words, all of them but one are ("Tunisia central bank cuts key rate to 7%"
@@ -21,19 +23,34 @@ cluster's first item, so a chain of titles that each look like the next one does
 
 Each cluster (`Cluster`) has an id ("c1", "c2", ... in the order of its first item in raw.json), the refs of its
 items, a title (`primary`: the first item that is neither a Reddit post nor a Google News item, else the first
-item), its sources (with the `also_in` sources of the fetch dedupe), the canonical URLs, the area (the section of
-a source when it is a configured area id, else None) and the newest time.
+item), the titles of all its items, its sources (`source_names`), the canonical URLs, the area (the section of the
+`primary` item when it is a configured area id, else None: a broad feed such as a Google News search in the money
+section says little about the other stories it carries) and the newest time.
 
-`drop_shown` uses the stories shown in the last runs (`ShownStory`, from `history.shown_stories`): a cluster is
-dropped when one of its URLs was shown. A cluster whose title is only close to a shown headline (rule 2, on the
-cluster title) is kept with that earlier headline in `shown` (the closest one): it may be a follow-up, so the rank
-step decides, and its line says `"shown": "<earlier headline>"` so the model can see what is new.
+`source_names`: the outlet (or source) of each item, then the `also_in` sources of the fetch dedupe, once per
+outlet: names that differ only in case, accents or punctuation ("Mosaïque FM" and "Mosaique FM") count once. The
+`also_in` names of a Google News item are left out: they are other Google News feeds that carried the same
+article, not other outlets.
+
+`drop_shown` uses the stories shown in the last runs (`ShownStory`, from `history.shown_stories`), with the source
+titles of their items (any language) next to the headline the digest showed (often in another language):
+
+- a cluster is dropped when one of its URLs was shown, or when one of its item titles has the same words
+  (`title_words`) as a source title of a shown story (the same article again, from another link);
+- a kept cluster whose item titles are near a shown story's source titles or headline gets that earlier
+  headline in `shown` (the story that shares the most words): it may be a follow-up, so the rank step decides,
+  and its line says `"shown": "<earlier headline>"` so the model can see what is new. "Near" (`near_shown`) is
+  looser than rule 2, because a mark drops nothing: at least MIN_SHARED shared words that are at least
+  SHOWN_OVERLAP of the shorter title, with the number rule of rule 2. Two outlets rarely word one story the same
+  way ("Devises : 86 jours d'importation en réserve" and "Réserves en devises : la Tunisie passe sous le seuil
+  des trois mois d'importations" share 3 of 5 words).
 """
 
+import datetime as dt
 import re
 import unicodedata
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from news_digest.pipeline.urls import canonical_url
 
@@ -42,7 +59,10 @@ SHORT_TITLE_EXACT = 4  # a title of at most this many words matches only when al
 SHORT_TITLE = 6  # up to this many words, all of them but one must be in the other title
 JACCARD = 0.5  # shared words / all words of both titles (longer titles)
 OVERLAP = 0.8  # shared words / words of the shorter title (longer titles)
+SHOWN_OVERLAP = 0.5  # `near_shown`: shared words / words of the shorter title
+PLURAL_MIN = 4  # a Latin word of at least this many letters loses a final "s" (not "ss")
 WORD = re.compile(r"\w+(?:[.\-]\w+)*", re.UNICODE)  # "9.1", "cve-2026-1234" and "e-mail" stay one word
+NOT_NAME = re.compile(r"[^a-z0-9]+")
 # Words that say nothing about the story: English, French and Arabic (the languages of the example sources), and
 # the prefixes of Hacker News posts ("Show HN:", "Ask HN:", "Launch HN:").
 STOP_TEXT = """
@@ -58,11 +78,13 @@ STOP_WORDS = frozenset(STOP_TEXT.split())
 
 @dataclass(frozen=True)
 class ShownStory:
-    """A story shown in an earlier run: its canonical URLs and its headline."""
+    """A story shown in an earlier run: its canonical URLs, the headline the digest showed and the titles of the
+    items it linked (from that run's raw.json)."""
 
     run_id: str
     urls: frozenset[str]
     headline: str
+    titles: tuple[str, ...] = ()
 
 
 @dataclass
@@ -75,6 +97,7 @@ class Cluster:
     urls: list[str]  # canonical, in item order, without repeats
     area: str | None
     published: str  # the newest item time (ISO), or ""
+    titles: list[str] = field(default_factory=list)  # the titles of all its items, in item order, without repeats
     shown: str = ""  # the closest earlier headline when the title is close to one (`drop_shown`): maybe a follow-up
 
     def line(self) -> dict:
@@ -85,9 +108,16 @@ class Cluster:
 
 
 def title_words(title: str) -> frozenset[str]:
-    """The words of a title that can tell two stories apart: lowercase (NFKC), no stop words, no one letter word."""
+    """The words of a title that can tell two stories apart: lowercase (NFKC), no stop words, no one letter word
+    (a one digit number stays), a final "s" off a long Latin word."""
     text = unicodedata.normalize("NFKC", title).casefold()
-    return frozenset(w for w in WORD.findall(text) if len(w) > 1 and w not in STOP_WORDS)
+    return frozenset(_singular(w) for w in WORD.findall(text) if (len(w) > 1 or w.isdigit()) and w not in STOP_WORDS)
+
+
+def _singular(word: str) -> str:
+    if len(word) >= PLURAL_MIN and word.endswith("s") and not word.endswith("ss") and word.isalpha():
+        return word[:-1]
+    return word
 
 
 def similar(a: frozenset[str], b: frozenset[str]) -> bool:
@@ -104,6 +134,17 @@ def similar(a: frozenset[str], b: frozenset[str]) -> bool:
     if shorter <= SHORT_TITLE:
         return shared >= shorter - 1
     return shared / shorter >= OVERLAP or shared / len(a | b) >= JACCARD
+
+
+def near_shown(a: frozenset[str], b: frozenset[str]) -> bool:
+    """A title near a shown title (module docstring, `drop_shown`): looser than `similar`, only to mark."""
+    shared = len(a & b)
+    if shared < MIN_SHARED:
+        return False
+    numbers_a, numbers_b = {w for w in a if _has_digit(w)}, {w for w in b if _has_digit(w)}
+    if numbers_a and numbers_b and not numbers_a & numbers_b:
+        return False
+    return shared / min(len(a), len(b)) >= SHOWN_OVERLAP
 
 
 def cluster_items(items: Sequence[Mapping], area_ids: Iterable[str]) -> list[Cluster]:
@@ -145,37 +186,85 @@ def cluster_items(items: Sequence[Mapping], area_ids: Iterable[str]) -> list[Clu
 
 
 def drop_shown(clusters: Sequence[Cluster], shown: Sequence[ShownStory]) -> tuple[list[Cluster], list[Cluster]]:
-    """(kept, dropped): a cluster that shares a URL with a shown story is dropped; a kept cluster whose title is
-    close to a shown headline gets that headline in `shown` (the one that shares the most words; the rank step
-    keeps the story only when it adds something to it)."""
+    """(kept, dropped), by the rules of the module docstring. `shown` is newest run first, so on a tie the newest
+    earlier story names the follow-up."""
     urls = {u for s in shown for u in s.urls}
-    headlines = [(title_words(s.headline), s.headline) for s in shown]
+    same = {title_words(t) for s in shown for t in s.titles} - {frozenset()}
+    earlier = [(s.headline, [title_words(t) for t in (*s.titles, s.headline) if t]) for s in shown]
     kept, dropped = [], []
     for c in clusters:
-        if any(u in urls for u in c.urls):
+        words = [title_words(t) for t in c.titles or [c.title]]
+        if any(u in urls for u in c.urls) or any(w in same for w in words):
             dropped.append(c)
             continue
-        words = title_words(c.title)
-        close = [(len(words & h), text) for h, text in headlines if similar(words, h)]
-        c.shown = max(close, key=lambda m: m[0])[1] if close else ""  # the first of a tie: the newest run
+        best, best_shared = "", 0
+        for headline, shown_words in earlier:
+            shared = max((len(w & h) for w in words for h in shown_words if near_shown(w, h)), default=0)
+            if shared > best_shared:
+                best, best_shared = headline, shared
+        c.shown = best
         kept.append(c)
     return kept, dropped
 
 
+def merge_clusters(main: Cluster, others: Sequence[Cluster]) -> Cluster:
+    """`main` with the items of `others` (the same story, as the rank step says): their refs, titles, sources and
+    URLs are added after its own, and the newest time is kept. The id, title, primary item and area stay."""
+    out = Cluster(
+        id=main.id,
+        refs=list(main.refs),
+        title=main.title,
+        primary=main.primary,
+        sources=list(main.sources),
+        urls=list(main.urls),
+        area=main.area,
+        published=main.published,
+        titles=list(main.titles),
+        shown=main.shown,
+    )
+    keys = {_name_key(n) for n in out.sources}
+    for other in others:
+        out.refs += [r for r in other.refs if r not in out.refs]
+        out.titles += [t for t in other.titles if t not in out.titles]
+        out.urls += [u for u in other.urls if u not in out.urls]
+        for name in other.sources:
+            if _name_key(name) not in keys:
+                keys.add(_name_key(name))
+                out.sources.append(name)
+        if _time_key(other.published) > _time_key(out.published):
+            out.published = other.published
+    return out
+
+
+def source_names(items: Sequence[Mapping]) -> list[str]:
+    """The source names of a story's items, once per outlet (module docstring)."""
+    names: list[str] = []
+    keys: set[str] = set()
+    for item in items:
+        also = [] if _is_gnews(item) else [str(n) for n in item.get("also_in") or []]
+        for name in [_source(item), *also]:
+            key = _name_key(name)
+            if key and key not in keys:
+                keys.add(key)
+                names.append(name)
+    return names
+
+
 def _cluster(cid: str, items: list[Mapping], areas: set[str]) -> Cluster:
     main = next((i for i in items if not _is_forum_or_gnews(i)), items[0])
-    sources: list[str] = []
-    for item in [main, *items]:
-        for name in [_source(item), *item.get("also_in", [])]:
-            if name and name not in sources:
-                sources.append(name)
+    sources = source_names([main, *items])
+    titles: list[str] = []
+    for item in items:
+        title = str(item.get("title") or "")
+        if title and title not in titles:
+            titles.append(title)
     urls: list[str] = []
     for item in items:
         url = _url(item)
         if url and url not in urls:
             urls.append(url)
-    area = next((s for s in [main.get("section"), *(i.get("section") for i in items)] if s in areas), None)
-    times = [str(i["published"]) for i in items if i.get("published")]
+    area = main.get("section") if main.get("section") in areas else None
+    times = sorted((str(i["published"]) for i in items if i.get("published")), key=_time_key)
     return Cluster(
         id=cid,
         refs=[str(i["ref"]) for i in items],
@@ -184,7 +273,8 @@ def _cluster(cid: str, items: list[Mapping], areas: set[str]) -> Cluster:
         sources=sources,
         urls=urls,
         area=area,
-        published=max(times, default=""),
+        published=times[-1] if times else "",
+        titles=titles,
     )
 
 
@@ -202,6 +292,22 @@ def _source(item: Mapping) -> str:
     return str(item.get("outlet") or item.get("source") or "")
 
 
+def _name_key(name: str) -> str:
+    """A source name without case, accents and punctuation: "Mosaïque FM" and "mosaique-fm" are one outlet."""
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()
+    return NOT_NAME.sub("", ascii_name) or name.strip().casefold()
+
+
+def _time_key(iso: str) -> float:
+    try:
+        return dt.datetime.fromisoformat(iso).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _is_gnews(item: Mapping) -> bool:
+    return bool(item.get("via_google_news")) or "news.google.com" in str(item.get("url") or "")
+
+
 def _is_forum_or_gnews(item: Mapping) -> bool:
-    url = str(item.get("url") or "")
-    return str(item.get("ref", "")).startswith("r") or bool(item.get("via_google_news")) or "news.google.com" in url
+    return str(item.get("ref", "")).startswith("r") or _is_gnews(item)

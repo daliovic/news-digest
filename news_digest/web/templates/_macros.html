@@ -84,7 +84,7 @@
 <li{% if with_feedback %} data-feedback-item{% if 'done' in pressed %} class="is-done"{% endif %}{% endif %}>
   {% if with_dot and it.status %}<span class="dot dot-{{ it.status }}" title="{{ {'act': 'Act', 'watch': 'Watch', 'know': 'Know'}[it.status] }}"></span>{% endif %}
   <div class="item-main">
-    {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer">{{ it.headline }}</a>{% else %}<span class="item-title">{{ it.headline }}</span>{% endif %}
+    {% if it.url %}<a class="item-title" href="{{ it.url }}" target="_blank" rel="noopener noreferrer"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</a>{% else %}<span class="item-title"{% if it.source_title %} title="{{ it.source_title }}"{% endif %}>{{ it.headline }}</span>{% endif %}
     {% if it.note %}<p class="item-note">{{ it.note }}</p>{% endif %}
     <div class="item-meta">
       {%- if it.source and not hide_source %}<span>{{ it.source }}</span>{% endif %}

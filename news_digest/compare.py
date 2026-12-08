@@ -124,21 +124,23 @@ def matches(a: Story, b: Story) -> bool:
 def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
     """The comparison as text lines."""
     a, b = load_run(data_dir, run_a), load_run(data_dir, run_b)
-    lines = [_row("", _head(a), _head(b))]
-    lines.append(_row("model", a.model, b.model))
+    rows = [("", _head(a), _head(b))]
+    rows.append(("model", a.model, b.model))
     if a.radio_model or b.radio_model:
-        lines.append(_row("radio script model", a.radio_model or "-", b.radio_model or "-"))
+        rows.append(("radio script model", a.radio_model or "-", b.radio_model or "-"))
     for stage in [s for s in STAGE_ORDER if s in a.stages or s in b.stages]:
         for key, label in USAGE_KEYS:
-            lines.append(_row(f"{stage} {label}", _num(a.stages, stage, key), _num(b.stages, stage, key)))
+            rows.append((f"{stage} {label}", _num(a.stages, stage, key), _num(b.stages, stage, key)))
     for key, label in USAGE_KEYS:
-        lines.append(_row(f"digest job {label}", _value(a.usage.get(key), key), _value(b.usage.get(key), key)))
+        rows.append((f"digest job {label}", _value(a.usage.get(key), key), _value(b.usage.get(key), key)))
     if "radio_script" in a.stages or "radio_script" in b.stages:
         ra, rb = a.with_radio(), b.with_radio()
         for key, label in USAGE_KEYS:
-            lines.append(_row(f"with radio {label}", _value(ra.get(key), key), _value(rb.get(key), key)))
-    lines.append(_row("top stories", str(len(a.top)), str(len(b.top))))
-    lines.append(_row("section items", str(len(a.items)), str(len(b.items))))
+            rows.append((f"with radio {label}", _value(ra.get(key), key), _value(rb.get(key), key)))
+    rows.append(("top stories", str(len(a.top)), str(len(b.top))))
+    rows.append(("section items", str(len(a.items)), str(len(b.items))))
+
+    lines = _table(rows)
 
     in_both = [s for s in a.top if any(matches(s, t) for t in b.top)]
     lines.append("")
@@ -159,8 +161,11 @@ def compare_runs(data_dir: Path, run_a: str, run_b: str) -> str:
     return "\n".join(lines)
 
 
-def _row(label: str, a: str, b: str) -> str:
-    return f"{label:<22}{a:>28}{b:>28}"
+def _table(rows: list[tuple[str, str, str]]) -> list[str]:
+    """The rows as text: the label column on the left, the two run columns on the right, each as wide as its
+    longest cell plus two spaces, so long model ids never touch."""
+    widths = [max(len(r[n]) for r in rows) + 2 for n in range(3)]
+    return [f"{label:<{widths[0]}}{a:>{widths[1]}}{b:>{widths[2]}}" for label, a, b in rows]
 
 
 def _head(run: RunSummary) -> str:

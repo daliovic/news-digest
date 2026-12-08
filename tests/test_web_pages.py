@@ -512,7 +512,9 @@ def test_v2_flow_digest_renders_area_lists_without_for_you(data_dir, tmp_path):
                         "cluster": "c3",
                         "ref": "3",
                         "refs": ["3", "6"],
-                        "headline": "Made-up router firmware patch fixes a remote login flaw",
+                        "headline": "Router patch closes a remote login hole",
+                        "title": "Made-up router firmware patch fixes a remote login flaw",
+                        "sources": ["Example Security Wire", "Hacker News"],
                         "note": "Update the router firmware.",
                         "score": 4,
                     }
@@ -525,7 +527,9 @@ def test_v2_flow_digest_renders_area_lists_without_for_you(data_dir, tmp_path):
     html = client_for(make_config(data_dir)).get(f"/r/{run}").text
     text = text_of(html)
     assert "For you" not in text and "Nothing today needs your attention" not in text
-    assert "Made-up router firmware patch fixes a remote login flaw" in text and "Update the router firmware." in text
+    assert "Router patch closes a remote login hole" in text and "Update the router firmware." in text
+    # the rank step wrote the headline; the source title is the link's tooltip
+    assert 'title="Made-up router firmware patch fixes a remote login flaw">Router patch closes' in html
     assert 'href="https://security.example.com/2026/11/router-patch"' in html
     assert 'Also: <a href="https://editor.example.net/"' in html and ">Hacker News</a>" in html
     assert "13 stories (2 shown before)" in text

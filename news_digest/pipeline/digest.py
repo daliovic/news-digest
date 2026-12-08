@@ -4,8 +4,9 @@
 - "classic" (the default): fetch, context, shortlist, read, digest, validate, save. The digest task writes the
   overview, the "For you" stories and every section from the whole brief.
 - "v2": fetch, context, cluster, rank, read, save. The app groups the items into stories (`pipeline.cluster`)
-  and drops the stories shown in the last `history_runs` runs; one cheap `rank` call scores the stories and writes
-  one note each from compact lines (no brief, no article text); the app builds the area sections
+  and drops the stories shown in the last `history_runs` runs; one `rank` call scores the stories, says which
+  lines are the same story (`same_as`, merged in code) and writes a headline in the configured language and a
+  note for each, from compact lines (no brief, no article text); the app builds the area sections
   (`pipeline.flow_v2`) and reads the articles of the best `read_top` stories, which the radio script uses. No
   "For you", forums or "Also happening". A v2 run sends `{"type": "flow", "flow": "v2"}` first, so the run page
   shows its stages, and its `digest.json` has `"flow": "v2"`, `sections` and `top` (the cluster ids read).
@@ -16,7 +17,8 @@ The data steps are given as functions (`DigestSteps`), so this module does not d
 - `read_articles(run_dir, refs, cancel)` reads the articles of the shortlisted refs, writes `articles.json`
   (spec 4.1) and returns warnings;
 - `history(limit)` returns the stories of the last `limit` runs before this one (classic);
-- `shown(limit)` returns the stories and items shown in the last `limit` runs, with their URLs (v2);
+- `shown(limit)` returns the stories and items shown in the last `limit` runs, with their URLs and source titles
+  (v2);
 - `feedback()` returns the reader's feedback summary.
 
 `default_steps()` builds the real fetch step (`pipeline.brief.fetch_into`) with the brief budget of
@@ -310,9 +312,9 @@ class _Run:
         lines, left_out = flow_v2.rank_lines(kept, budget, rank_lines_tokens)
         close = sum(1 for c in kept if c.shown)
         detail = (
-            f"{len(raw.get('items', []))} items in {len(clusters)} stories; {len(dropped)} with a link shown in the "
-            f"last {cfg.digest.history_runs} runs left out; {close} with a title close to an earlier story marked "
-            f"shown; {len(lines)} sent to rank"
+            f"{len(raw.get('items', []))} items in {len(clusters)} stories; {len(dropped)} with a link or a title "
+            f"shown in the last {cfg.digest.history_runs} runs left out; {close} with a title close to an earlier "
+            f"story marked shown; {len(lines)} sent to rank"
         )
         self.on_event({"type": "detail", "detail": detail})
         if left_out:
@@ -332,6 +334,9 @@ class _Run:
             result = self._generate(RANK, inputs, rank_cfg)
             ranked, warning = flow_v2.ranked_stories(result.data["keep"], by_id, keep_max)
             self._warn([warning] if warning else [])
+            merged = sum(len(r.merged) for r in ranked)
+            if merged:
+                self.on_event({"type": "detail", "detail": f"rank: {merged} repeated stories merged into others"})
         sections = flow_v2.build_sections(ranked, cfg.digest.areas, cfg.digest.per_area)
         top = flow_v2.top_stories(ranked, sections, cfg.digest.read_top)
 
@@ -358,6 +363,7 @@ class _Run:
                 "shown_before": len(dropped),
                 "shown_close": close,
                 "ranked": len(ranked),
+                "merged": sum(len(r.merged) for r in ranked),
                 "articles_read": sum(1 for a in articles if a.get("status") == "ok"),
             },
             "usage": self.usage.as_dict(),
@@ -459,6 +465,7 @@ def rank_inputs(cfg: Config, profile: str, feedback: FeedbackSummary, lines: lis
             "less_like": list(feedback.less_like),
         },
         "clusters": lines,
+        "per_area": cfg.digest.per_area,
         "keep_max": cfg.digest.per_area * len(cfg.digest.areas),
     }
 

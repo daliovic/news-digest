@@ -85,7 +85,7 @@ CHOICE_LABELS = {
     "max_tokens": "max_tokens",
     "max_completion_tokens": "max_completion_tokens (OpenAI reasoning models)",
     "classic": "Classic: the model picks and writes every section from all the headlines",
-    "v2": "v2: the app groups the stories, one cheap call ranks them and writes a note each",
+    "v2": "v2: the app groups the stories, one call ranks them and writes a headline and a note each",
 }
 
 

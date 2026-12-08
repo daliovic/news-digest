@@ -3,7 +3,8 @@
 Version 2 (spec 4.2) names sources only by ref; links, times, sources, points and comments come from
 `pipeline/refs.py`. A version 2 digest of the v2 flow (`"flow": "v2"`) has only area sections, built by the app:
 each item is one story with the ref of its title (`ref`), all its refs (`refs`, shown as "Also: <source>" links)
-and the note of the rank step; it has no "For you" stories and no overview.
+and the headline and note of the rank step (the source `title` is the link's tooltip); it has no "For you" stories
+and no overview.
 
 Version 1 (today's archive) has int refs, its own `title`, `heading`, `stats`, `meta` strings and Reddit items with
 a `url`; those are shown as they are.
@@ -117,6 +118,7 @@ class Item:
     meta_text: str  # version 1 `meta` string, shown when the ref is unknown
     feedback_key: str
     also: tuple[Link, ...] = ()  # v2 flow: the other sources of the story (label: the source name)
+    source_title: str = ""  # v2 flow: the title of the source when the rank step wrote another headline (tooltip)
 
 
 @dataclass(frozen=True)
@@ -373,6 +375,7 @@ class Builder:
         slug = clean_slug(i.get("slug")) if i.get("slug") else None
         headline = _text(i.get("headline"))
         also = self._also(i, ref_key, refs) if version == 2 else ()
+        source_title = _text(i.get("title"))
         return Item(
             headline=headline,
             url=url,
@@ -388,6 +391,7 @@ class Builder:
             meta_text="" if r else _text(i.get("meta")),
             feedback_key=slug or ref_key or clean_slug(headline) or "item",
             also=also,
+            source_title=source_title if source_title != headline else "",
         )
 
     def _also(self, i: dict, main_ref: str | None, refs: RefIndex) -> tuple[Link, ...]:

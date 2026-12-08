@@ -36,6 +36,7 @@ def v2_digest() -> dict:
                         "cluster": "c2",
                         "ref": "2",
                         "refs": ["2"],
+                        "sources": ["Example Security Wire"],
                         "headline": "Bank warns about skimmers",
                         "note": "Check your card statements.",
                         "score": 5,
@@ -49,6 +50,7 @@ def v2_digest() -> dict:
                         "cluster": "c3",
                         "ref": "3",
                         "refs": ["3"],
+                        "sources": ["Example Security Wire", "Hacker News"],
                         "headline": "Router patch fixes a login flaw",
                         "note": "Update the router.",
                         "score": 4,
@@ -57,6 +59,7 @@ def v2_digest() -> dict:
                         "cluster": "c1",
                         "ref": "1",
                         "refs": ["1"],
+                        "sources": ["Example Security Wire"],
                         "headline": "Payment app adds two-step login",
                         "note": "Turn it on.",
                         "score": 3,
@@ -109,7 +112,7 @@ def test_v2_plan_has_area_stories_with_the_articles_of_the_top_stories(cfg):
 
 
 def test_v2_plan_merges_to_fit_like_classic(cfg):
-    plan = build_plan_v2(v2_digest(), cfg.digest.areas, 3, {}, {})
+    plan = build_plan_v2(v2_digest(), cfg.digest.areas, 3, {})
     assert [p.id for p in plan] == ["intro", "money+security", "outro"]
 
 

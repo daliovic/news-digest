@@ -9,12 +9,14 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "score", "area", "note"],
+        "required": ["id", "same_as", "headline", "note", "area", "score"],
         "properties": {
           "id": {"type": "string"},
-          "score": {"type": "integer", "enum": [1, 2, 3, 4, 5]},
+          "same_as": {"type": "array", "items": {"type": "string"}},
+          "headline": {"type": "string"},
+          "note": {"type": "string"},
           "area": {"type": "string"},
-          "note": {"type": "string"}
+          "score": {"type": "integer", "enum": [1, 2, 3, 4, 5]}
         }
       }
     }
