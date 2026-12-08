@@ -47,6 +47,7 @@ from news_digest.pipeline.validate import (
     check_digest,
     check_shortlist,
     check_understand,
+    dropped_sections,
 )
 from news_digest.radio.script import WORDS_PER_MINUTE, check_script
 from news_digest.textgen.base import Task
@@ -284,6 +285,7 @@ DIGEST = Task(
     system=lambda inputs: system_prompt("digest", inputs),
     user=lambda inputs: user_input(inputs, with_articles=True),
     check=lambda data, inputs: check_digest(data, inputs["context"]),
+    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
 )
 
 # Stage B of the two-stage digest: the digest task over the notes of stage A. Its name is `digest`, so it uses
@@ -294,6 +296,7 @@ DIGEST_TWO_STAGE = Task(
     system=lambda inputs: system_prompt("digest", inputs, articles="notes"),
     user=lambda inputs: user_input(inputs, with_articles=True, notes=True),
     check=lambda data, inputs: check_digest(data, inputs["context"]),
+    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
 )
 
 UNDERSTAND = Task(

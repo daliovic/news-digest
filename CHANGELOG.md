@@ -19,6 +19,22 @@ All notable changes to this project are listed here. The format follows
   and in `digest.json` (`usage_by_stage`, `pipeline`); the job log line of a two-stage run shows them. New command `news-digest compare-runs <run A> <run B>` prints two
   runs side by side: tokens and cost per step, story count, and the stories both chose.
 
+### Fixed
+
+- An answer that the provider cut at the output token limit (`finish_reason` `length` with `openai_compat`,
+  `stop_reason` `max_tokens` with `anthropic_compat`) and that is not valid is no longer retried with the same
+  limit, which only cut it again and spent more. The step fails at once with an error that names it and says to
+  raise `max_output_tokens` (a reasoning model also spends output tokens on its reasoning). The tokens and cost of
+  the cut call still count in the run. The app never raises the limit by itself.
+- A digest answer accepted on the retry that has no items in a section the rejected answer had with items (for
+  example `forums` and `also`) now gives a warning in the run log and in `digest.json`. It stays valid, as the
+  prompt allows a missing or empty section.
+- With `structured = "none"`, a required key that the model left out and whose schema allows null (like `slug`
+  of a section item) is set to null before the check, with a line in the run log, instead of failing the
+  answer. A key that does not allow null is still an error.
+- The retry error for an unexpected key now names the keys that object needs and says to remove the key only
+  there, so a small model does not remove the same key from other objects that require it.
+
 ## [0.1.2] - 2026-12-08
 
 ### Changed

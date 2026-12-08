@@ -227,6 +227,45 @@ def test_a_failed_run_logs_what_its_model_calls_spent(cfg, db):
     assert events[-1]["type"] == "error"
 
 
+def test_sections_dropped_on_the_retry_give_a_kept_warning(cfg, db):
+    bad = model_digest()
+    bad["sections"][4]["items"][0]["status"] = "maybe"  # forums: a wrong status
+    good = model_digest()
+    good["sections"] = [s for s in good["sections"] if s["id"] not in ("forums", "also")]
+    fake = FakeText({"shortlist": [model_shortlist()], "digest": [bad, good]})
+    events = []
+    outcome = do_run(cfg, db, fake, events=events)
+    expected = (
+        "digest: the answer accepted on the retry has no items in section(s) 'forums', 'also', which the rejected "
+        "answer had with items; the retry may have dropped them"
+    )
+    assert expected in outcome.digest["warnings"]
+    assert [e for e in events if e.get("message") == expected] == [
+        {"type": "warning", "task": "digest", "message": expected}
+    ]  # one event only
+    assert run_row(db)["status"] == "ok"
+
+
+def test_a_cut_digest_fails_the_run_at_once_with_its_usage(cfg, db):
+    from news_digest.textgen.base import AdapterResponse, OutputCut
+
+    fake = FakeText(
+        {
+            "shortlist": [model_shortlist()],
+            "digest": [AdapterResponse('{"overview": "', Usage(9, 8000, 0.5), cut=True)],
+        },
+        usage=Usage(7, 3, 0.01),
+    )
+    events = []
+    with pytest.raises(OutputCut):
+        do_run(cfg, db, fake, events=events)
+    assert len(fake.calls("digest")) == 1
+    row = run_row(db)
+    assert row["status"] == "failed" and "raise max_output_tokens" in row["error"].lower()
+    assert (row["input_tokens"], row["output_tokens"]) == (16, 8003)
+    assert row["cost_usd"] == pytest.approx(0.51)
+
+
 def test_invalid_shortlist_twice_fails_before_reading(cfg, db):
     calls = []
     fake = FakeText({"shortlist": [{"for_you": [{"ref": "99", "reason": "x"}]}] * 2})

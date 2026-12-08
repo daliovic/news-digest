@@ -98,6 +98,26 @@ def test_length_stop_gives_a_warning_and_keeps_the_text():
     assert result.text.startswith('{"for_you"')
     warnings = [e for e in events if e["type"] == "warning"]
     assert len(warnings) == 1 and "max_tokens (8000)" in warnings[0]["message"]
+    assert result.cut is True  # generate() does not retry it when it is not valid
+
+
+def test_normal_stop_is_not_cut():
+    result, _, _ = call([recorded("openai_chat_ok.json")])
+    assert result.cut is False
+
+
+def test_cut_answer_fails_at_once_in_generate():
+    from news_digest.textgen.base import OutputCut, Task, generate
+
+    task = Task("shortlist", SCHEMA, lambda i: "system prompt", lambda i: "user input", lambda d, i: [])
+    transport = FakeTransport([recorded("openai_chat_length.json")])
+    with pytest.raises(OutputCut) as info:
+        generate(
+            task, {}, text_cfg("openai_compat"), [].append, threading.Event(), adapter=OpenAICompat(transport, ENV)
+        )
+    assert len(transport.sent) == 1
+    assert info.value.usage == Usage(1200, 16, None)
+    assert "max_output_tokens = 8000" in str(info.value)
 
 
 def test_empty_answer_at_the_limit_says_to_raise_max_output_tokens():

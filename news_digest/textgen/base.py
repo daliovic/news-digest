@@ -1,11 +1,16 @@
 """The text generation interface: generate(), TextResult and errors (architecture 3.5).
 
 `generate()` is shared by every text method. It builds the prompt of a task, calls the adapter, parses and
-validates the JSON answer, and retries once with the list of errors. A retryable provider error (a rate limit (HTTP
-429), a busy or failing server (408, 409, 425, 5xx), a network error, or a failed `claude` run) is retried too, at
-most PROVIDER_RETRIES times per task, after a wait (the Retry-After of the answer when given, capped at
-RETRY_WAIT_MAX_S). An error carries the usage of a failed call the provider may have billed; generate() adds it
-to the task's usage. An adapter only turns (system prompt, user input, JSON schema) into text plus usage.
+validates the JSON answer, and retries once with the list of errors. An answer that the provider cut at the output
+token limit (`AdapterResponse.cut`) and that is not valid is not retried: the same limit would cut the retry too,
+so generate() raises OutputCut at once. With `structured = "none"`, a required key that the model left out and
+whose schema allows null is filled with null before the check (a `detail` event lists them).
+
+A retryable provider error (a rate limit (HTTP 429), a busy or failing server (408, 409, 425, 5xx), a network
+error, or a failed `claude` run) is retried too, at most PROVIDER_RETRIES times per task, after a wait (the
+Retry-After of the answer when given, capped at RETRY_WAIT_MAX_S). An error carries the usage of a failed call
+the provider may have billed; generate() adds it to the task's usage. An adapter only turns (system prompt, user
+input, JSON schema) into text plus usage.
 
 Files written in the run folder (spec 4.1), when `run_dir` is given:
 - `inputs/<task>.json`: the exact system prompt and the user input of every attempt (no secrets).
@@ -34,6 +39,9 @@ RETRY_WAIT_S = (5.0, 15.0)  # wait before provider retry 1 and 2 when the answer
 RETRY_WAIT_MAX_S = 60.0  # a longer Retry-After is cut to this
 FREE_MODEL_HINT = "free models are rate limited upstream; try again later or pick a paid model"
 MAX_ERRORS_SHOWN = 30  # errors sent back to the model on the retry
+HINTED_ERROR_CHARS = (
+    260  # an "unexpected key" error with the keys hint (with its path, under pipeline.digest.RETRY_ERROR_CHARS)
+)
 # The whole answer is one Markdown code block (```json ... ```). Models wrap JSON like this when nothing holds
 # them to a schema (structured = "none", for example behind 9router), even when the prompt says "JSON only".
 FENCED_ANSWER = re.compile(r"\A\s*```[A-Za-z]*[ \t]*\n(.*)\n[ \t]*```\s*\Z", re.DOTALL)
@@ -143,13 +151,44 @@ class Cancelled(TextGenError):
 class InvalidOutput(TextGenError):
     """The model output was still invalid after the retry. The raw outputs stay in `raw_paths`."""
 
-    def __init__(self, task: str, errors: list[str], raw_paths: list[Path], usage: Usage | None = None):
+    def __init__(
+        self,
+        task: str,
+        errors: list[str],
+        raw_paths: list[Path],
+        usage: Usage | None = None,
+        message: str | None = None,
+    ):
         self.task = task
         self.usage = usage if usage is not None else ZERO_USAGE
         self.errors = list(errors)
         self.raw_paths = list(raw_paths)
-        shown = "; ".join(self.errors[:5]) + (f" (and {len(self.errors) - 5} more)" if len(self.errors) > 5 else "")
-        super().__init__(f"{task}: invalid model output after {MAX_ATTEMPTS} attempts: {shown}")
+        if message is None:
+            shown = "; ".join(self.errors[:5]) + (f" (and {len(self.errors) - 5} more)" if len(self.errors) > 5 else "")
+            message = f"{task}: invalid model output after {MAX_ATTEMPTS} attempts: {shown}"
+        super().__init__(message)
+
+
+class OutputCut(InvalidOutput):
+    """The provider cut the answer at the output token limit and the answer is not valid. It is not retried:
+    the retry has the same limit and a longer input, so it would very likely be cut again. Raising the limit is
+    the owner's choice (it changes the worst case cost), so the app never raises it by itself."""
+
+    def __init__(
+        self, task: str, attempt: int, max_tokens: int, errors: list[str], raw_paths: list[Path], usage: Usage
+    ):
+        self.attempt = attempt
+        self.max_tokens = max_tokens
+        message = (
+            f"{task}: the answer stopped at the output token limit (max_output_tokens = {max_tokens}) on attempt "
+            f"{attempt} and is not valid, so it was not retried (the same limit would cut the retry too). Raise "
+            f"max_output_tokens in [text] or [text.tasks.{task}]; a reasoning model also spends output tokens on "
+            "its reasoning"
+        )
+        shown = "; ".join(errors[:2]) + (f" (and {len(errors) - 2} more)" if len(errors) > 2 else "")
+        if shown:
+            message += f". Errors: {shown}"
+        super().__init__(task, errors, raw_paths, usage, message)
 
 
 @dataclass(frozen=True)
@@ -180,11 +219,14 @@ class AdapterRequest:
 @dataclass(frozen=True)
 class AdapterResponse:
     """`model`: the model id the answer names (the `model` field of an API answer), or None. A router such as
-    9router or OpenRouter may answer with another model than the one asked for (a combo fallback)."""
+    9router or OpenRouter may answer with another model than the one asked for (a combo fallback).
+    `cut`: True when the provider says the answer stopped at the output token limit (finish_reason `length`,
+    stop_reason `max_tokens`)."""
 
     text: str
     usage: Usage = field(default_factory=Usage)
     model: str | None = None
+    cut: bool = False
 
 
 class Adapter(Protocol):
@@ -198,6 +240,9 @@ class Task:
     `system(inputs)` returns the system prompt, `user(inputs)` the user input, and `check(data, inputs)` the
     list of rule errors (empty when the data is valid). The schema uses only the subset every provider accepts.
     `web_search`: only a task marked True may be called with web search (the source finder).
+    `retry_warnings(previous, data, inputs)`: when an answer passes on the retry, the warnings to log about what
+    it changed from the rejected answer (`previous`, the parsed data of that answer), for example a part it left
+    out. None: no such check.
     """
 
     name: str
@@ -206,6 +251,7 @@ class Task:
     user: Callable[[dict], str]
     check: Callable[[Any, dict], list[str]]
     web_search: bool = False
+    retry_warnings: Callable[[Any, Any, dict], list[str]] | None = None
 
 
 @dataclass(frozen=True)
@@ -216,6 +262,7 @@ class TextResult:
     raw_path: Path | None  # raw output of the attempt that passed
     raw_paths: tuple[Path, ...] = ()
     answered_models: tuple[str, ...] = ()  # the models the answers named, in order, without repeats
+    warnings: tuple[str, ...] = ()  # from Task.retry_warnings, already sent as `warning` events
 
 
 def generate(
@@ -234,7 +281,8 @@ def generate(
     A retryable ProviderError is retried with the same input, at most PROVIDER_RETRIES times for the task, after
     a wait (see retry_wait_s) that `cancel` stops at once. Each retry is a `warning` event in the job log.
     `web_search` gives the model its provider's web search tool; only a task marked `web_search=True` may get it
-    (a ValueError otherwise). Raises InvalidOutput after the retry, Cancelled when `cancel` is set, and passes
+    (a ValueError otherwise). Raises InvalidOutput after the retry, OutputCut (an InvalidOutput) at once when an
+    invalid answer was cut at the output token limit, Cancelled when `cancel` is set, and passes
     the other adapter errors (ConfigError, AuthError, a ProviderError that is not retryable or has no retry left,
     Timeout, Cancelled) on. A config with no
     model (an API method without a `model` line) is a ConfigError before any call.
@@ -253,6 +301,7 @@ def generate(
     usage = ZERO_USAGE
     errors: list[str] = []
     answered: list[str] = []
+    previous: Any = None  # the parsed data of the rejected answer, for Task.retry_warnings
     retries = 0
     try:
         for attempt in range(1, MAX_ATTEMPTS + 1):
@@ -294,9 +343,18 @@ def generate(
             if raw_path is not None:
                 raw_paths.append(raw_path)
             on_event({"type": "stage", "stage": "validate", "task": spec.name, "attempt": attempt})
-            data, errors = parse_and_check(spec, response.text, inputs)
+            data, errors = parse_answer(response.text)
             if not errors:
-                return TextResult(data, usage, attempt, raw_path, tuple(raw_paths), tuple(answered))
+                if cfg.structured == "none":
+                    filled = fill_nullable(spec.schema, data)
+                    if filled:
+                        on_event({"type": "detail", "task": spec.name, "detail": _filled_detail(attempt, filled)})
+                errors = check_data(spec, data, inputs)
+            if not errors:
+                warnings = _retry_warnings(spec, previous, data, inputs) if attempt > 1 else []
+                for w in warnings:
+                    on_event({"type": "warning", "task": spec.name, "message": w})
+                return TextResult(data, usage, attempt, raw_path, tuple(raw_paths), tuple(answered), tuple(warnings))
             on_event(
                 {
                     "type": "warning",
@@ -305,6 +363,9 @@ def generate(
                     "errors": errors[:MAX_ERRORS_SHOWN],
                 }
             )
+            if response.cut:
+                raise OutputCut(spec.name, attempt, cfg.max_output_tokens, errors, raw_paths, usage)
+            previous = data
         raise InvalidOutput(spec.name, errors, raw_paths, usage)
     except TextGenError as e:
         if not isinstance(e, InvalidOutput):  # InvalidOutput already carries the usage of both attempts
@@ -345,22 +406,97 @@ def parse_and_check(spec: Task, text: str, inputs: dict) -> tuple[Any, list[str]
 
     An answer that is only one Markdown code block is read without the fence; the JSON inside gets the same checks.
     """
-    fenced = FENCED_ANSWER.match(text) if isinstance(text, str) else None
-    try:
-        data = json.loads(fenced.group(1) if fenced else text)
-    except (ValueError, TypeError) as e:
-        return None, [f"output is not valid JSON ({e})"]
-    errors = schema_errors(spec.schema, data)
+    data, errors = parse_answer(text)
     if errors:
         return data, errors
-    return data, spec.check(data, inputs)
+    return data, check_data(spec, data, inputs)
+
+
+def parse_answer(text: str) -> tuple[Any, list[str]]:
+    """Parse the JSON text of an answer (one Markdown code block is read without the fence). Returns (data, errors)."""
+    fenced = FENCED_ANSWER.match(text) if isinstance(text, str) else None
+    try:
+        return json.loads(fenced.group(1) if fenced else text), []
+    except (ValueError, TypeError) as e:
+        return None, [f"output is not valid JSON ({e})"]
+
+
+def check_data(spec: Task, data: Any, inputs: dict) -> list[str]:
+    """The schema errors of parsed data, then (when there are none) the app rules of the task."""
+    errors = schema_errors(spec.schema, data)
+    if errors:
+        return errors
+    return spec.check(data, inputs)
+
+
+def fill_nullable(schema: dict, data: Any, path: tuple = ()) -> list[str]:
+    """Set to null every required key that `data` leaves out and whose schema allows null, in place. Returns the
+    paths of the keys it filled, like `sections[5].items[0].slug`.
+
+    Used only with `structured = "none"`, where nothing holds the model to the schema: a small model often leaves
+    out a key whose value would be null anyway, and a retry for that can make it break other parts. A key whose
+    schema does not allow null is never filled, so it stays an error.
+    """
+    filled: list[str] = []
+    if isinstance(data, dict):
+        props = schema.get("properties")
+        props = props if isinstance(props, dict) else {}
+        for key in schema.get("required", []):
+            if key not in data and isinstance(props.get(key), dict) and _allows_null(props[key]):
+                data[key] = None
+                filled.append(json_path((*path, key)))
+        for key, value in data.items():
+            if isinstance(props.get(key), dict):
+                filled += fill_nullable(props[key], value, (*path, key))
+    elif isinstance(data, list) and isinstance(schema.get("items"), dict):
+        for i, value in enumerate(data):
+            filled += fill_nullable(schema["items"], value, (*path, i))
+    for branch in schema.get("anyOf", []):
+        # Fill only through a branch of the same JSON type as the data (an object inside "object or null").
+        if isinstance(branch, dict) and _same_kind(branch, data):
+            filled += fill_nullable(branch, data, path)
+    return filled
+
+
+def _allows_null(schema: dict) -> bool:
+    return jsonschema.Draft202012Validator(schema).is_valid(None)
+
+
+def _same_kind(schema: dict, data: Any) -> bool:
+    kind = schema.get("type")
+    return (kind == "object" and isinstance(data, dict)) or (kind == "array" and isinstance(data, list))
+
+
+def _filled_detail(attempt: int, filled: list[str]) -> str:
+    shown = ", ".join(filled[:10]) + (f" and {len(filled) - 10} more" if len(filled) > 10 else "")
+    return f"attempt {attempt}: filled {len(filled)} missing keys that allow null with null ({shown})"
+
+
+def _retry_warnings(spec: Task, previous: Any, data: Any, inputs: dict) -> list[str]:
+    if spec.retry_warnings is None or previous is None:
+        return []
+    return spec.retry_warnings(previous, data, inputs)
 
 
 def schema_errors(schema: dict, data: Any) -> list[str]:
-    """Readable JSON schema errors, like `for_you[0].slug: 'X' is not of type 'string'`."""
+    """Readable JSON schema errors, like `for_you[0].slug: 'X' is not of type 'string'`.
+
+    An "unexpected key" error also names the keys that object needs, so on the retry the model removes the key
+    only there and does not drop the same key from other objects that require it."""
     validator = jsonschema.Draft202012Validator(schema)
     found = sorted(validator.iter_errors(data), key=lambda e: [str(p) for p in e.absolute_path])
-    return [f"{json_path(e.absolute_path)}: {_short(e.message)}" for e in found]
+    return [f"{json_path(e.absolute_path)}: {_error_text(e)}" for e in found]
+
+
+def _error_text(error: jsonschema.ValidationError) -> str:
+    """The message of a schema error. For an unexpected key, it adds the keys the object needs (cut to
+    HINTED_ERROR_CHARS in all, so a retry error line stays short)."""
+    required = error.schema.get("required") if isinstance(error.schema, dict) else None
+    if error.validator != "additionalProperties" or not isinstance(required, list) or not required:
+        return _short(error.message)
+    keys = ", ".join(map(str, required))
+    hint = f"; remove it only from this object (it needs the keys {keys}) and keep the keys other objects need"
+    return _short(error.message + hint, HINTED_ERROR_CHARS)
 
 
 def json_path(parts) -> str:
@@ -456,6 +592,7 @@ __all__ = [
     "Cancelled",
     "ConfigError",
     "InvalidOutput",
+    "OutputCut",
     "ProviderError",
     "Task",
     "TextGenError",
@@ -464,8 +601,11 @@ __all__ = [
     "Usage",
     "WebSearch",
     "adapter_for",
+    "check_data",
+    "fill_nullable",
     "generate",
     "get_task",
     "parse_and_check",
+    "parse_answer",
     "schema_errors",
 ]

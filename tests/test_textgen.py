@@ -331,7 +331,10 @@ def test_usage_cost_is_unknown_when_one_part_is_unknown():
 
 def test_schema_error_paths():
     errors = base.schema_errors(SCHEMA, {"n": 1, "x": 2})
-    assert errors == ["(top level): Additional properties are not allowed ('x' was unexpected)"]
+    assert errors == [
+        "(top level): Additional properties are not allowed ('x' was unexpected); remove it only from this object "
+        "(it needs the keys n) and keep the keys other objects need"
+    ]
     assert base.json_path(["for_you", 0, "links", 1, "ref"]) == "for_you[0].links[1].ref"
 
 
@@ -368,3 +371,198 @@ def test_no_answered_model_gives_an_empty_tuple():
     result = generate(TOY, {"who": "me"}, example_config().text, lambda e: None, threading.Event(),
                       adapter=FakeText({"shortlist": [{"n": 1}]}))  # fmt: skip
     assert result.answered_models == ()
+
+
+# --- an answer cut at the output token limit (no retry) --------------------------------------------------
+
+
+def cut_answer(text, usage=None):
+    return base.AdapterResponse(text, usage or Usage(900, 8000, 0.04), cut=True)
+
+
+def test_invalid_cut_answer_is_not_retried(cfg, tmp_path):
+    fake = FakeText({"shortlist": [cut_answer('{"n": ')]})
+    with pytest.raises(base.OutputCut) as info:
+        run(fake, cfg, tmp_path)
+    err = info.value
+    assert len(fake.requests) == 1  # the same limit would cut the retry too
+    assert isinstance(err, InvalidOutput) and err.task == "shortlist" and err.attempt == 1
+    assert err.usage == Usage(900, 8000, 0.04)  # the billed call stays in the cost lines
+    assert err.raw_paths == [tmp_path / "outputs" / "shortlist-1.txt"]
+    message = str(err)
+    assert message.startswith("shortlist: the answer stopped at the output token limit (max_output_tokens = ")
+    assert "Raise max_output_tokens in [text] or [text.tasks.shortlist]" in message
+    assert "reasoning model also spends output tokens on its reasoning" in message
+
+
+def test_cut_answer_on_the_retry_names_the_attempt_and_keeps_both_usages(cfg):
+    fake = FakeText({"shortlist": [{"n": 0}, cut_answer('{"n": 1', Usage(5, 7, 0.5))]}, usage=Usage(10, 2, 0.5))
+    with pytest.raises(base.OutputCut) as info:
+        run(fake, cfg)
+    assert info.value.attempt == 2 and "on attempt 2" in str(info.value)
+    assert info.value.usage == Usage(15, 9, 1.0)
+
+
+def test_valid_cut_answer_is_kept(cfg):
+    fake = FakeText({"shortlist": [cut_answer('{"n": 4}')]})
+    assert run(fake, cfg).data == {"n": 4}
+
+
+def test_cut_answer_that_breaks_an_app_rule_is_not_retried(cfg):
+    fake = FakeText({"shortlist": [cut_answer('{"n": 0}')]})
+    events = []
+    with pytest.raises(base.OutputCut) as info:
+        run(fake, cfg, events=events)
+    assert info.value.errors == ["n: must be more than 0"]
+    assert str(info.value).endswith(". Errors: n: must be more than 0")
+    warnings = [e for e in events if e["type"] == "warning"]
+    assert warnings == [
+        {
+            "type": "warning",
+            "task": "shortlist",
+            "message": "shortlist: attempt 1 gave invalid output (1 errors)",
+            "errors": ["n: must be more than 0"],
+        }
+    ]
+
+
+def test_cut_error_shows_the_first_two_errors():
+    err = base.OutputCut("digest", 1, 100, ["e1", "e2", "e3", "e4"], [], Usage())
+    assert str(err).endswith(". Errors: e1; e2 (and 2 more)")
+
+
+# --- missing keys that allow null (structured = "none") ---------------------------------------------------
+
+NULLABLE_SCHEMA = {
+    "type": "object",
+    "additionalProperties": False,
+    "required": ["items"],
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["name", "slug", "extra"],
+                "properties": {
+                    "name": {"type": "string"},
+                    "slug": {"anyOf": [{"type": "string"}, {"type": "null"}]},
+                    "extra": {
+                        "anyOf": [
+                            {
+                                "type": "object",
+                                "additionalProperties": False,
+                                "required": ["note"],
+                                "properties": {"note": {"type": ["string", "null"]}},
+                            },
+                            {"type": "null"},
+                        ]
+                    },
+                },
+            },
+        }
+    },
+}
+
+NULLABLE = Task(
+    name="shortlist",
+    schema=NULLABLE_SCHEMA,
+    system=lambda inputs: "system",
+    user=lambda inputs: "input",
+    check=lambda data, inputs: [],
+)
+
+
+def run_nullable(fake, cfg, events):
+    return generate(NULLABLE, {}, cfg, events.append, threading.Event(), adapter=fake)
+
+
+def test_missing_nullable_keys_are_filled_with_null_when_structured_is_none(cfg):
+    cfg = dataclasses.replace(cfg, structured="none")
+    answer = {"items": [{"name": "a", "extra": None}, {"name": "b", "slug": "b", "extra": {}}]}
+    events = []
+    result = run_nullable(FakeText({"shortlist": [answer]}), cfg, events)
+    assert result.attempts == 1
+    assert result.data == {
+        "items": [{"name": "a", "extra": None, "slug": None}, {"name": "b", "slug": "b", "extra": {"note": None}}]
+    }
+    details = [e["detail"] for e in events if e["type"] == "detail" and "filled" in e["detail"]]
+    assert details == [
+        "attempt 1: filled 2 missing keys that allow null with null (items[0].slug, items[1].extra.note)"
+    ]
+
+
+def test_missing_key_that_does_not_allow_null_stays_an_error(cfg):
+    cfg = dataclasses.replace(cfg, structured="none")
+    fake = FakeText({"shortlist": [{"items": [{"slug": None}]}, {"items": []}]})
+    run_nullable(fake, cfg, [])
+    errors = fake.requests[1].user
+    assert "items[0]: 'name' is a required property" in errors
+    assert "'extra' is a required property" not in errors  # filled: it allows null
+
+
+def test_missing_nullable_keys_are_errors_with_structured_output(cfg):
+    assert cfg.structured != "none"
+    fake = FakeText({"shortlist": [{"items": [{"name": "a", "extra": None}]}, {"items": []}]})
+    run_nullable(fake, cfg, [])
+    assert "items[0]: 'slug' is a required property" in fake.requests[1].user
+
+
+def test_fill_nullable_leaves_a_complete_answer_alone():
+    data = {"items": [{"name": "a", "slug": None, "extra": {"note": "x"}}]}
+    before = json.loads(json.dumps(data))
+    assert base.fill_nullable(NULLABLE_SCHEMA, data) == []
+    assert data == before
+
+
+# --- retry error list ------------------------------------------------------------------------------------
+
+
+def test_unexpected_key_error_names_the_keys_the_object_needs(cfg):
+    fake = FakeText({"shortlist": [{"items": [{"name": "a", "slug": None, "extra": None, "x": 1}]}, {"items": []}]})
+    run_nullable(fake, cfg, [])
+    assert (
+        "- items[0]: Additional properties are not allowed ('x' was unexpected); remove it only from this object "
+        "(it needs the keys name, slug, extra) and keep the keys other objects need\n"
+    ) in fake.requests[1].user
+
+
+def test_unexpected_key_error_with_its_hint_stays_short():
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "required": [f"key_number_{i}" for i in range(40)],
+        "properties": {f"key_number_{i}": {} for i in range(40)},
+    }
+    data = {**{f"key_number_{i}": 1 for i in range(40)}, "x": 1}
+    [error] = base.schema_errors(schema, data)
+    assert len(error) <= len("(top level): ") + base.HINTED_ERROR_CHARS and error.endswith("...")
+
+
+# --- warnings about what a retry changed -----------------------------------------------------------------
+
+
+def test_retry_warnings_are_sent_and_kept_on_the_result(cfg):
+    seen = []
+
+    def warn(previous, data, inputs):
+        seen.append((previous, data))
+        return [f"went from {previous['n']} to {data['n']}"]
+
+    task = dataclasses.replace(TOY, retry_warnings=warn)
+    events = []
+    result = generate(
+        task, {"who": "r"}, cfg, events.append, threading.Event(), adapter=FakeText({"shortlist": [{"n": 0}, {"n": 2}]})
+    )
+    assert seen == [({"n": 0}, {"n": 2})]
+    assert result.warnings == ("went from 0 to 2",)
+    assert {"type": "warning", "task": "shortlist", "message": "went from 0 to 2"} in events
+
+
+def test_retry_warnings_are_not_asked_on_a_first_answer_or_after_unparsable_json(cfg):
+    task = dataclasses.replace(TOY, retry_warnings=lambda previous, data, inputs: ["called"])
+    one = generate(task, {"who": "r"}, cfg, [].append, threading.Event(), adapter=FakeText({"shortlist": [{"n": 1}]}))
+    assert one.warnings == ()
+    fake = FakeText({"shortlist": ["not json", {"n": 1}]})
+    two = generate(task, {"who": "r"}, cfg, [].append, threading.Event(), adapter=fake)
+    assert two.attempts == 2 and two.warnings == ()

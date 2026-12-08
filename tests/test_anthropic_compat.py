@@ -89,6 +89,12 @@ def test_max_tokens_stop_gives_a_warning():
     assert warnings == [
         "shortlist: the answer stopped at max_tokens (8000); raise max_output_tokens if this happens again"
     ]
+    assert result.cut is True
+
+
+def test_end_turn_is_not_cut():
+    result, _, _ = call([recorded("anthropic_messages_ok.json")])
+    assert result.cut is False
 
 
 def test_empty_answer_at_the_limit_says_to_raise_max_output_tokens():

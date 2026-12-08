@@ -428,7 +428,10 @@ def test_null_action_and_note_are_allowed(digest, ctx):
 def test_schema_refuses_extra_fields_like_url(digest, ctx):
     digest["for_you"][0]["links"][0]["url"] = "https://evil.example"
     _, errors = parse_and_check(DIGEST, _json(digest), {"context": ctx})
-    assert errors == ["for_you[0].links[0]: Additional properties are not allowed ('url' was unexpected)"]
+    assert errors == [
+        "for_you[0].links[0]: Additional properties are not allowed ('url' was unexpected); remove it only from "
+        "this object (it needs the keys label, ref, thread) and keep the keys other objects need"
+    ]
 
 
 def test_schema_needs_every_field(digest, ctx):
@@ -484,3 +487,45 @@ def test_shortlist_reason_text_rules(ctx):
 
 def _json(data):
     return json.dumps(data)
+
+
+# --- sections left out by the retry (a warning, not a rule) ------------------------------------------------
+
+
+def sections(**counts):
+    return {"sections": [{"id": sid, "items": [{"ref": str(i)} for i in range(n)]} for sid, n in counts.items()]}
+
+
+def test_no_warning_when_the_retry_keeps_every_filled_section(ctx):
+    assert v.dropped_sections(sections(security=2, forums=1), sections(forums=3, security=1), ctx) == []
+
+
+def test_warning_names_the_sections_the_retry_left_out_or_emptied(ctx):
+    [warning] = v.dropped_sections(sections(security=2, forums=1, also=2), sections(security=2, forums=0), ctx)
+    assert warning == (
+        "digest: the answer accepted on the retry has no items in section(s) 'forums', 'also', which the rejected "
+        "answer had with items; the retry may have dropped them"
+    )
+
+
+def test_sections_that_were_already_empty_give_no_warning(ctx):
+    assert v.dropped_sections(sections(security=2, work=0), sections(security=1), ctx) == []
+
+
+@pytest.mark.parametrize(
+    "previous",
+    [None, [], "text", {"sections": "x"}, {"sections": [None, {"id": 3, "items": [1]}, {"id": "also", "items": 2}]}],
+)
+def test_a_malformed_rejected_answer_gives_no_warning(previous, ctx):
+    assert v.dropped_sections(previous, sections(security=1), ctx) == []
+
+
+def test_a_section_with_an_id_that_is_not_a_section_id_is_not_counted(ctx):
+    # The rejected answer used "tech" (not a section id); the retry moved its items to an area section.
+    assert v.dropped_sections(sections(tech=2, forums=1), sections(security=2, forums=1), ctx) == []
+
+
+def test_a_digest_without_forums_or_also_is_still_valid():
+    data = model_digest()
+    data["sections"] = [s for s in data["sections"] if s["id"] not in ("forums", "also")]
+    assert check_digest(data, fixture_context()) == []
