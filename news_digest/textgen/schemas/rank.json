@@ -9,10 +9,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["id", "same_as", "headline", "note", "area", "score"],
+        "required": ["id", "same_as", "new", "headline", "note", "area", "score"],
         "properties": {
           "id": {"type": "string"},
           "same_as": {"type": "array", "items": {"type": "string"}},
+          "new": {"type": "string"},
           "headline": {"type": "string"},
           "note": {"type": "string"},
           "area": {"type": "string"},

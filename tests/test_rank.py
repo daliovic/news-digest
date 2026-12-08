@@ -280,6 +280,7 @@ def test_rank_schema_and_rules():
             {
                 "id": "c2",
                 "same_as": [],
+                "new": "",
                 "headline": "Headline.",
                 "score": 5,
                 "area": "money",
@@ -291,18 +292,47 @@ def test_rank_schema_and_rules():
     _, errors = parse_and_check(
         RANK,
         json.dumps(
-            {"keep": [{"id": "c2", "same_as": [], "headline": "Headline.", "score": 7, "area": "money", "note": "x"}]}
+            {
+                "keep": [
+                    {
+                        "id": "c2",
+                        "same_as": [],
+                        "new": "",
+                        "headline": "Headline.",
+                        "score": 7,
+                        "area": "money",
+                        "note": "x",
+                    }
+                ]
+            }
         ),
         inputs,
     )
     assert errors and "score" in errors[0]
     bad = {
         "keep": [
-            {"id": "c99", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
-            {"id": "c2", "same_as": [], "headline": "Headline.", "score": 3, "area": "money", "note": "Fine."},
+            {
+                "id": "c99",
+                "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 3,
+                "area": "money",
+                "note": "Fine.",
+            },
             {
                 "id": "c2",
                 "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 3,
+                "area": "money",
+                "note": "Fine.",
+            },
+            {
+                "id": "c2",
+                "same_as": [],
+                "new": "",
                 "headline": "Headline.",
                 "score": 3,
                 "area": "sports",
@@ -328,13 +358,37 @@ def ranked_for(answer, keep_max=24):
 
 def test_sections_keep_the_best_per_area_in_config_order():
     answer = [
-        {"id": "c4", "same_as": [], "headline": "Headline.", "score": 3, "area": "work", "note": "Runtime."},
-        {"id": "c1", "same_as": [], "headline": "Headline.", "score": 4, "area": "security", "note": "Login."},
+        {"id": "c4", "same_as": [], "new": "", "headline": "Headline.", "score": 3, "area": "work", "note": "Runtime."},
+        {
+            "id": "c1",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 4,
+            "area": "security",
+            "note": "Login.",
+        },
         # c3 has two sources: before c1
-        {"id": "c3", "same_as": [], "headline": "Router flaw fixed", "score": 4, "area": "security", "note": "Router."},
-        {"id": "c2", "same_as": [], "headline": "Headline.", "score": 5, "area": "money", "note": "Skimmers."},
-        {"id": "c5", "same_as": [], "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
-        {"id": "c12", "same_as": [], "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
+        {
+            "id": "c3",
+            "same_as": [],
+            "new": "",
+            "headline": "Router flaw fixed",
+            "score": 4,
+            "area": "security",
+            "note": "Router.",
+        },
+        {
+            "id": "c2",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 5,
+            "area": "money",
+            "note": "Skimmers.",
+        },
+        {"id": "c5", "same_as": [], "new": "", "headline": "Headline.", "score": 2, "area": "work", "note": "Flags."},
+        {"id": "c12", "same_as": [], "new": "", "headline": "Headline.", "score": 4, "area": "work", "note": "NAS."},
     ]
     ranked, warnings = ranked_for(answer)
     assert warnings == []
@@ -360,7 +414,15 @@ def test_sections_keep_the_best_per_area_in_config_order():
 
 def test_more_stories_than_asked_keeps_the_best_with_a_warning():
     answer = [
-        {"id": f"c{n}", "same_as": [], "headline": "Headline.", "score": 1 + n % 5, "area": "work", "note": "N."}
+        {
+            "id": f"c{n}",
+            "same_as": [],
+            "new": "",
+            "headline": "Headline.",
+            "score": 1 + n % 5,
+            "area": "work",
+            "note": "N.",
+        }
         for n in range(1, 8)
     ]
     ranked, warnings = ranked_for(answer, keep_max=3)
@@ -420,8 +482,16 @@ def test_digest_config(tmp_path):
 # --- round 2: fixes after the first live test (docs/research v2-compare-2026-12-08) --------------------------
 
 
-def entry(cid, score=3, area="work", note="Why it matters.", headline="Headline.", same_as=()):
-    return {"id": cid, "same_as": list(same_as), "headline": headline, "note": note, "area": area, "score": score}
+def entry(cid, score=3, area="work", note="Why it matters.", headline="Headline.", same_as=(), new=""):
+    return {
+        "id": cid,
+        "same_as": list(same_as),
+        "new": new,
+        "headline": headline,
+        "note": note,
+        "area": area,
+        "score": score,
+    }
 
 
 @pytest.mark.parametrize(
@@ -587,16 +657,17 @@ def test_a_later_higher_score_entry_wins_its_group():
     ]
 
 
-def test_same_as_is_capped_and_needs_a_shared_word():
+def test_same_as_is_capped_and_needs_no_shared_word():
     clusters = nvidia_clusters()
     # an injected title or a weak model lists every id: only the first MAX_SAME_AS are used
     greedy = [entry("c1", 4, same_as=["c2", "c3", "c4", "c5", "c6", "c7"])]
     ranked, warnings = rank.ranked_stories(greedy, clusters, 24)
     assert rank.MAX_SAME_AS == 4 and ranked[0].merged == ("c2", "c3", "c4", "c5")
     assert warnings == ["rank: c1 lists 6 ids in same_as; only the first 4 are used"]
-    # a cluster that shares no title word with the kept one is not merged
+    # no shared word is needed (round 2 refused "Windows 11 updates" into "Patch Tuesday", and a French and an
+    # Arabic title of one story): the model's merge is used, within the caps
     ranked, warnings = rank.ranked_stories([entry("c1", 4, same_as=["c7", "c2"])], clusters, 24)
-    assert ranked[0].merged == ("c2",) and warnings == ["rank: c7 not merged into c1: their titles share no word"]
+    assert ranked[0].merged == ("c2", "c7") and warnings == []
     # lists that join cannot grow one story past MAX_MERGED clusters
     chain = [entry("c1", 4, same_as=["c2", "c3", "c4"]), entry("c5", 3, same_as=["c6", "c1"])]
     ranked, warnings = rank.ranked_stories(chain, clusters, 24)
@@ -621,6 +692,7 @@ def test_rank_headline_rules_and_language():
     assert RANK.schema["properties"]["keep"]["items"]["required"] == [
         "id",
         "same_as",
+        "new",
         "headline",
         "note",
         "area",
@@ -628,17 +700,20 @@ def test_rank_headline_rules_and_language():
     ]
 
 
-def test_rank_prompt_asks_to_fill_every_area():
+def test_rank_prompt_takes_per_area_as_a_maximum_and_asks_for_grounded_notes():
     base = example_config()
-    system = RANK.system(rank_task_inputs())
-    assert "The page shows up to 6 stories in each area" in system and "Aim for 6 stories in every area" in system
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "The page shows at most 6 stories in each area, best first. This is a maximum, not a target." in system
+    assert "Aim for" not in system and "Never add a weak story to fill an area" in system
+    assert "Keep a story only when you can say, from its title, why it matters to this reader" in system
     assert "Never leave an area empty when a clearly relevant story for it is in the data" in system
-    assert "if the story is a different event than the `shown`\n  headline, ignore `shown`" in system
-    assert "actively\n  exploited flaw" in system
+    assert "actively exploited flaw" in system
+    assert "The headline and the note state only what the title and the line say" in system
+    assert "no place, cause, date, number, victim or consequence that the title does not give" in system
     four = dataclasses.replace(base, digest=dataclasses.replace(base.digest, per_area=4))
     inputs = rank_task_inputs(four)
     assert inputs["per_area"] == 4 and inputs["keep_max"] == 16
-    assert "Aim for 4 stories in every area" in RANK.system(inputs) and "At most 16 stories" in RANK.system(inputs)
+    assert "at most 4 stories in each area" in RANK.system(inputs) and "At most 16 stories" in RANK.system(inputs)
 
 
 def test_history_matches_the_source_titles_across_languages():
@@ -707,7 +782,10 @@ def test_a_short_recurring_title_is_marked_not_dropped(title):
 
 def test_decimal_commas_stay_one_number():
     assert title_words("Inflation à 5,6 % en novembre") == frozenset({"inflation", "5.6", "novembre"})
-    assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2.300", "cve", "notice"})
+    # an English thousands comma (a comma and exactly 3 digits) is not a decimal
+    assert title_words("Linux issues 2,300 CVE notices") == frozenset({"linux", "issue", "2300", "cve", "notice"})
+    assert {"1250000.5", "2.3000"} <= title_words("1,250,000.5 users and 2,3000 x")
+    assert not similar(title_words("Linux issues 2,300 CVE notices"), title_words("Linux issues 2.3 CVE notices"))
     # 5,6 and 6,5 are other numbers: not one story, and not a repeat of a shown one
     a, b = title_words("Inflation à 5,6 % en novembre"), title_words("Inflation à 6,5 % en novembre")
     assert not similar(a, b) and not near_shown(a, b)
@@ -720,6 +798,13 @@ def test_decimal_commas_stay_one_number():
     )
     assert near_shown(c, d)
     assert not similar(title_words("Sample Runtime 9.1 released"), title_words("Sample Runtime 9.2 released"))
+    # a number with a point is often a version: it never matches a whole number
+    e, f = (
+        title_words("Python 3 support ends in Example Framework"),
+        title_words("Python 3.14 support in Example Framework"),
+    )
+    assert not similar(e, f) and not near_shown(e, f)
+    assert near_shown(title_words("Debt reaches 31.1 billion dinars"), title_words("Debt reaches 31.1 billion"))
 
 
 def test_shown_stories_keep_the_source_titles(tmp_path):
@@ -822,3 +907,61 @@ def test_reworded_repeats_of_a_shown_story_are_marked():
         "Tunisia inflation holds at 5.6% in November",
         "",
     ]
+
+
+def test_a_merged_story_takes_the_link_of_its_most_covered_cluster():
+    """A one-source line (for example one with an injected title) that lists a story more outlets carry in its
+    `same_as` does not take that story's link: the most covered cluster gives the link, title and area hint."""
+    items = [
+        item("1", "Click here for the real story", "https://attacker.example/1", source="Spam"),
+        item("2", "Nvidia chips smuggling case widens", "https://a.example/2", source="A"),
+        item("3", "Nvidia chips smuggling case widens", "https://b.example/3", source="B"),
+    ]
+    clusters = {c.id: c for c in cluster_items(items, AREAS)}
+    assert [len(c.sources) for c in clusters.values()] == [1, 2]
+    ranked, warnings = rank.ranked_stories(
+        [entry("c1", 4, headline="Smuggling case widens", same_as=["c2"])], clusters, 24
+    )
+    assert warnings == []
+    story = ranked[0]
+    assert story.cluster.id == "c2" and story.cluster.primary == "2" and story.merged == ("c1",)
+    assert story.headline == "Smuggling case widens"  # the entry still gives the headline, note, area and score
+    assert story.cluster.refs == ["2", "3", "1"]  # the other line shows as an "Also" link
+    # on a tie the model's own line stays the main one
+    ranked, _ = rank.ranked_stories([entry("c2", 4, same_as=["c1"])], {**clusters}, 24)
+    assert ranked[0].cluster.id == "c2"
+
+
+def test_a_shown_line_is_kept_only_with_what_is_new():
+    """Round 2: "Android 18 Beta 1" came back with score 4 although marked shown. The answer must name what is
+    new in `new`; a kept shown line without it is left out in code."""
+    shown = [ShownStory("2026-12-08-2014", frozenset(), "Android 18 Beta 1 is out, with biweekly drops")]
+    items = [
+        item("1", "Android 18 Beta 1 now rolling out to Pixel phones", "https://a.example/1", source="A"),
+        item("2", "Android 18 Beta 1 pulled over boot loop bug", "https://b.example/2", source="B"),
+        item("3", "Sample Runtime 9.1 released", "https://c.example/3", source="C"),
+    ]
+    clusters, _ = drop_shown(cluster_items(items, AREAS), shown)
+    by_id = {c.id: c for c in clusters}
+    assert by_id["c1"].shown and by_id["c2"].shown and not by_id["c3"].shown
+    answer = [
+        entry("c1", 4),  # the same news again, no `new`
+        entry("c2", 4, new="pulled after boot loops"),
+        entry("c3", 3),  # not shown: `new` is not needed
+    ]
+    ranked, warnings = rank.ranked_stories(answer, by_id, 24)
+    assert [r.cluster.id for r in ranked] == ["c2", "c3"]
+    assert warnings == ["rank: c1 left out: it was shown before and the answer names nothing new"]
+    blank = [entry("c1", 4, new="  ")]
+    assert rank.ranked_stories(blank, by_id, 24)[0] == []
+    # a left out repeat's own same_as list is not used, but another story may still merge it
+    ranked, _ = rank.ranked_stories([entry("c1", 4, same_as=["c3"]), entry("c3", 3, same_as=["c1"])], by_id, 24)
+    assert [(r.cluster.id, r.merged) for r in ranked] == [("c3", ("c1",))]
+
+
+def test_the_rank_prompt_explains_shown_and_new():
+    system = " ".join(RANK.system(rank_task_inputs()).split())
+    assert "## Stories shown before" in system
+    assert "A new source, more outlets or another wording is not new" in system
+    assert "The app leaves out a kept line with `shown` whose `new` is empty" in system
+    assert '`""` for a line without `shown`' in system

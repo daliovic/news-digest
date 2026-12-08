@@ -6,6 +6,14 @@ story of `top` (the ones whose article was read), with its `headline`, `note`, `
 most RADIO_ARTICLE_CHARS, only when the article was read), and an `item` for the others (`headline`, `note`,
 `sources`).
 
+Length (`length_budget`): the script should last about `target_minutes`. The words of the target (minus
+FRAME_WORDS for the intro, the transitions and the closing) are shared out in code: each `item` gets ITEM_WORDS
+(one or two sentences) and each `story` the rest, from STORY_MIN_WORDS up to STORY_MAX_WORDS (its article text,
+capped at RADIO_ARTICLE_CHARS, gives the facts for that depth). Without `story` lines the items share the words,
+up to ITEM_MAX_WORDS each. The prompt gets these numbers, so the model knows how much to say about each story
+(the live test of 2026-12-08 gave 4 of 7 minutes, with the small stories packed in lists). A digest with little
+news gives a shorter script: the caps stop the model from padding.
+
 When the plan has more than `max_sections` sections, the two neighbouring area sections
 with the smallest digest text together are merged, again and again, until the count fits. A merged section
 keeps the order of its parts and has the id `<id>+<id>`.
@@ -57,6 +65,12 @@ CLOSING_CHARS = 120
 # script retells a story in a few more sentences, not the whole article. A guess until the live comparison.
 RADIO_ARTICLE_CHARS = 2500
 ARTICLE_PLAN_CHARS = 300
+# The length budget (module docstring), in spoken words.
+FRAME_WORDS = 80  # intro preview, transitions and closing
+ITEM_WORDS = 25  # one or two sentences
+ITEM_MAX_WORDS = 50  # an item when the plan has no story lines
+STORY_MIN_WORDS = 60
+STORY_MAX_WORDS = 220  # about what a 2,500 character article can tell without repeating itself
 NOT_SIZED = ("type", "article", "sources")
 
 SectionLimit = Callable[[str], None]  # raises tts.base.TooLong when the section is over the provider limit
@@ -107,6 +121,29 @@ def build_plan(
             plan.append(PlanSection(area.id, "area", (area.title,), tuple(entries)))
     plan.append(PlanSection(OUTRO, OUTRO, ("closing",)))
     return merge_to_fit(plan, max_sections)
+
+
+@dataclass(frozen=True)
+class LengthBudget:
+    story_words: int  # words for each `story` line
+    item_words: int  # words for each `item` line
+    words: int  # the whole script: at most the target, less when the plan has little news
+
+
+def length_budget(plan: Sequence[PlanSection], target_words: int) -> LengthBudget:
+    """Words per story and per item for a script of about `target_words` (module docstring)."""
+    entries = [e for p in plan for e in p.entries]
+    stories = sum(1 for e in entries if e.get("type") == "story")
+    items = len(entries) - stories
+    room = max(target_words - FRAME_WORDS, 0)
+    if stories:
+        item_words = ITEM_WORDS
+        story_words = min(max((room - items * item_words) // stories, STORY_MIN_WORDS), STORY_MAX_WORDS)
+    else:
+        item_words = min(max(room // items, ITEM_WORDS), ITEM_MAX_WORDS) if items else ITEM_WORDS
+        story_words = STORY_MIN_WORDS
+    words = FRAME_WORDS + stories * story_words + items * item_words
+    return LengthBudget(story_words, item_words, min(words, max(target_words, FRAME_WORDS)))
 
 
 def expected_script_chars(plan: Sequence[PlanSection]) -> float:

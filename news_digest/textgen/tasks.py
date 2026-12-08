@@ -27,7 +27,7 @@ from typing import Any
 
 from news_digest.finder.candidates import check_candidates
 from news_digest.pipeline.validate import RANK_HEADLINE_CHARS, RANK_NOTE_CHARS, check_rank
-from news_digest.radio.script import WORDS_PER_MINUTE, check_script
+from news_digest.radio.script import WORDS_PER_MINUTE, check_script, length_budget
 from news_digest.textgen.base import Task
 
 LANGUAGE_NAMES = {"en": "English", "fr": "French", "ar": "Arabic", "de": "German", "es": "Spanish", "it": "Italian"}
@@ -102,6 +102,8 @@ def rank_user_input(inputs: dict) -> str:
 def radio_system_prompt(inputs: dict) -> str:
     radio = inputs["radio"]
     rules = render(load_prompt(f"radio_rules_{radio.script_rules}"), {"language": language_name(radio.language)})
+    target_words = radio.target_minutes * WORDS_PER_MINUTE[radio.script_rules]
+    budget = length_budget(inputs["plan"], target_words)
     return render(
         load_prompt("radio_script"),
         {
@@ -109,7 +111,9 @@ def radio_system_prompt(inputs: dict) -> str:
             "rules": rules.strip(),
             "section_ids": ", ".join(f"`{p.id}`" for p in inputs["plan"]),
             "target_minutes": str(radio.target_minutes),
-            "target_words": str(radio.target_minutes * WORDS_PER_MINUTE[radio.script_rules]),
+            "target_words": str(target_words),
+            "story_words": str(budget.story_words),
+            "item_words": str(budget.item_words),
         },
     )
 

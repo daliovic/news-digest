@@ -233,13 +233,15 @@ The app does all data work in code. The model only judges and writes JSON, with 
 3. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
    (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
    stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), a decimal number one word with a
-   point ("5,6" and "5.6" both give "5.6"), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on
+   point ("5,6" and "5.6" both give "5.6"), an English thousands comma read as such ("2,300" is 2300: a comma
+   followed by exactly 3 digits), a one digit number kept ("Nano Banana 3"), a final Latin "s" folded on
    words of 4 letters or more ("claims" and "claim"), at least 3 shared words; a title of at most 4 such words
    must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two stories), one of 5 or
    6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers key interest rate to
    7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5;
-   titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never match (a whole number matches a decimal
-   with the same whole part: "31" and "31,1 milliards"). An item joins a cluster by title only when it is close
+   titles whose numbers differ ("9.1", "9.2"; "5,6 %", "6,5 %") never match (a whole number matches an amount
+   with a decimal comma and the same whole part, "31" and "31,1 milliards", but not a number with a point, which
+   is often a version: "Python 3" and "Python 3.14" differ). An item joins a cluster by title only when it is close
    to an item of the cluster and to its first item, so titles do not chain. This first pass is strict on
    purpose: outlets word one story very differently (the live test of 2026-12-08 found the Nvidia export story
    in 5 clusters), so the rank step merges the repeats it sees (step 4).
@@ -262,22 +264,32 @@ The app does all data work in code. The model only judges and writes JSON, with 
    `google/gemini-3.8-flash`, reasoning minimal, because flash-lite left areas empty and repeated the titles in
    the 2026-12-08 test): input = profile, feedback and one compact line per cluster (`id`, `title`, `area`, main
    `source`, number of distinct `sources`, and `shown` when set; no URL, no description, no article text). The
-   prompt gets `per_area` and asks the model to aim for that many stories in every area when there are enough
-   relevant ones, and never to leave an area empty when a clearly relevant story exists. Output
-   `{"keep": [{"id", "same_as" (ids), "headline", "note", "area", "score" (1 to 5)}]}`: a flat list; stories
-   that are not for the reader are left out. `headline` is written in the configured language (at most 100
+   prompt gets `per_area` as a maximum, not a target: a story is kept only when its title gives a reason it
+   matters to the reader, a quiet area has fewer stories (the 2026-12-08 test filled areas with weak stories
+   when the prompt said "aim for"), and an area is never left empty when a clearly relevant story exists. The
+   headline and the note may state only what the title and the line say (no invented place, cause or number).
+   Output `{"keep": [{"id", "same_as" (ids), "new", "headline", "note", "area", "score" (1 to 5)}]}`: a flat
+   list; stories that are not for the reader are left out. `headline` is written in the configured language (at most 100
    characters asked, 140 allowed), `note` says why the story matters to the reader and must not repeat the
    headline. `same_as` lists the other cluster lines of the same story (`[]` when none): a flat list of ids is
-   the simplest shape for small models. Rules (`validate.check_rank`): known kept ids, no kept id twice, a
+   the simplest shape for small models. `new` is what a line marked `shown` adds to the earlier headline (`""`
+   otherwise): a kept line with `shown` and an empty `new` is left out in code with a warning
+   (`rank.shown_repeats`; the 2026-12-08 test kept "Android 18 Beta 1" although it was marked), so a repeat
+   needs an explicit reason to come back. Rules (`validate.check_rank`): known kept ids, no kept id twice, a
    configured area, a headline and a note with the text rules (no URL, no em dash; note cap 200 characters, the
    prompt asks for 160). On failure, one retry with the error list; then the run fails with a clear message, and
    the raw model output is kept in the run folder. The input is small, so the retry is cheap.
    `same_as` is never an error, so it never costs a retry, and it is untrusted (a title can try to pull other
-   stories in): `rank.same_as_links` ignores, with a warning, unknown ids, ids past the first 4 of a list and
-   ids whose cluster shares no title word or number with the kept one, and a story joins at most 5 clusters. A
-   `same_as` id that is also kept, or in two lists, is merged (`rank.ranked_stories`): lists that share an id
-   join, the story takes the headline, note, area and score of its best entry (highest score, then the first)
-   and its cluster, and the refs, titles, sources and URLs of the other clusters are added
+   stories in, a weak model can join two events). The rule needs no shared words, because outlets word one
+   story differently and in other languages (the 2026-12-08 test: a shared word check refused "Windows 11
+   updates" into "Patch Tuesday", which then came back as a repeat, and a French and an Arabic title of one
+   story): `rank.same_as_links` ignores, with a warning, unknown ids and ids past the first 4 of a list, a
+   story joins at most 5 clusters, and the merged story takes its link, title, primary item and area hint from
+   its cluster with the most sources (on a tie, the entry's own), so a one-source line cannot take over the
+   link of a story that more outlets carry; the other clusters show as "Also" links, so a wrong merge is visible
+   on the page. A `same_as` id that is also kept, or in two lists, is merged (`rank.ranked_stories`): lists
+   that share an id join, the story takes the headline, note, area and score of its best entry (highest score,
+   then the first), and the refs, titles, sources and URLs of the other clusters are added
    (`cluster.merge_clusters`). More stories than `per_area` times the number of areas is not an error: the best
    are kept with a warning. When the cluster lines do not fit the step's `max_input_tokens` (minus the prompt,
    profile, feedback and the retry reserve, `collect.input_budget`), the stories with the fewest sources (then
@@ -337,7 +349,13 @@ third of the old cost. The old flow and its `shortlist` and `digest` tasks were 
    estimate, quota check, "Try again" and "Rewrite script" (3.6). Its plan (`radio.episode.plan_for_run`,
    `radio.script.build_plan`) is intro, one section per area, outro: a `story` line for each top story
    (headline, note, source names from the digest item, and the article text, capped at 2,500 characters, when
-   it was read) and an `item` line for the others. `radio/script.json` keeps the `usage` and `model` of the call.
+   it was read) and an `item` line for the others. The length follows `target_minutes`: `radio.script.
+   length_budget` shares the words of the target between the lines (about 25 words per item, the rest per
+   story, 60 to 220 words each) and the prompt gets these numbers, so the script tells the top stories in
+   depth from their article text instead of packing items in lists (the 2026-12-08 test gave 4 of 7 minutes).
+   A digest with little news gives a shorter script (the caps stop padding). The estimate before the script
+   exists takes the larger of this length and the guess from the plan text. `radio/script.json` keeps the
+   `usage` and `model` of the call.
 
 Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web
 search results) can join the feed items before clustering; the read step is `DigestSteps.read_articles` and can

@@ -36,8 +36,10 @@ Write exactly these sections, with these ids, in this order: {{section_ids}}. No
 
 - The first sentence says what happened. The next says why it matters to the listener. If there is an action,
   say it in one short sentence, then move on.
-- Tell every story completely: what happened and why it matters to the listener. An item gets one or two
-  sentences.
+- Tell every story completely: what happened, the details that matter from its `article` (who, what changes,
+  when, what to do) and why it matters to the listener. A `story` gets about {{story_words}} words.
+- An `item` gets one or two sentences of its own, about {{item_words}} words. Never pack several items into one
+  sentence or a list of names.
 - Put only one or two names in a sentence. Speak to the listener as "you".
 - Join sections, and the parts of a merged section, with short natural transitions. Vary them: do not open every
   section or story the same way. Never count stories out loud ("first", "second", "third").
@@ -64,9 +66,9 @@ app."
   digit.
 - **Spoken text**: write for the ear: short sentences, no lists, no headings, no symbols, no abbreviations
   that cannot be read aloud. Never write a web address, a ref or an id from the data.
-- **Length**: about {{target_minutes}} minutes when read aloud (about {{target_words}} words) is a guide, not a
-  goal. Go over it when the stories need it to be complete. Never pad and never repeat: when the news is told,
-  end.
+- **Length**: the episode should last about {{target_minutes}} minutes when read aloud (about {{target_words}}
+  words). Reach it with the words per story and per item above, taking the depth from the `article` text of the
+  stories. When a story has no more facts to tell, do not pad it and do not repeat: move on.
 - Every line has `"speaker": "A"`. Each line has one or a few sentences.
 - No em dashes anywhere. Use commas or two sentences.
 

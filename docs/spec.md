@@ -885,8 +885,11 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    Arabic-specific parts. Both share the main prompt (owner decision, 2026-12-01): a calm news broadcast style; a neutral
    greeting (no morning or evening); an intro that previews the main stories without judging urgency (the only
    section that may use the other sections' lines); every story told completely (what happened, why it matters
-   to the listener, the action in one sentence if any), with `target_minutes` as a guide, not a goal (longer when
-   the stories need it, never padded, no code check on length); no numbers the listener does not need (exact
+   to the listener, the action in one sentence if any); the length follows `target_minutes`: the app shares the
+   words of the target between the lines (`length_budget`: about 25 words per item, the rest per top story, 60
+   to 220 words each) and the prompt gives these numbers, so the top stories are told in depth from their
+   article text and items are not packed in lists; never padded (a digest with little news gives a shorter
+   script; no code check on length) (owner decision, 2026-12-08); no numbers the listener does not need (exact
    versions, ids, counts), only prices, fees, rates, dates and deadlines; the original source named (not "discussed
    on Hacker News", no view counts; a forum only when it is the only source, as one user's report); short, varied
    transitions.
@@ -900,9 +903,10 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    (scheduled runs skip the confirm but still respect the cap). With `[tts.fallback]`, each provider has its own
    cap, so on automatic runs (no confirm) the fallback's `daily_request_cap` is the only limit on paid fallback
    requests: set it to the number of sections (about 7).
-   Minutes before the script exists: a guess from the digest text of the section plan (1.6 script characters per
-   plan character, plus the closing, measured on the Arabic episodes of 2026-11-30 to 2026-12-02), not
-   `target_minutes`, which the script often stays under. Once the script exists, the minutes come from its text.
+   Minutes before the script exists: the larger of a guess from the digest text of the section plan (1.6 script
+   characters per plan character, plus the closing, measured on the Arabic episodes of 2026-11-30 to
+   2026-12-02) and the length the prompt asks for (`length_budget`, at most `target_minutes`). Once the script
+   exists, the minutes come from its text.
    The worst-case request count is still one per plan section.
    With `[tts.fallback]`: the estimate names the main provider and the fallback. The fallback line shows its quota
    left and its worst-case cost: the cost if every section that needs a request had to use it (its own

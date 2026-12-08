@@ -153,7 +153,17 @@ def test_model_must_be_in_config(cfg, db):
 
 def test_invalid_rank_answer_gets_one_cheap_retry(cfg, db):
     bad = {
-        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
+        "keep": [
+            {
+                "id": "c99",
+                "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 4,
+                "area": "money",
+                "note": "Unknown.",
+            }
+        ]
     }
     fake = FakeText({"rank": [bad, ANSWER]}, usage=Usage(3000, 300, 0.002))
     outcome = do_run(cfg, db, fake)
@@ -166,7 +176,17 @@ def test_invalid_rank_answer_gets_one_cheap_retry(cfg, db):
 
 def test_rank_failing_twice_fails_the_run_keeps_the_raw_output_and_records_the_spend(cfg, db):
     bad = {
-        "keep": [{"id": "c99", "same_as": [], "headline": "Headline.", "score": 4, "area": "money", "note": "Unknown."}]
+        "keep": [
+            {
+                "id": "c99",
+                "same_as": [],
+                "new": "",
+                "headline": "Headline.",
+                "score": 4,
+                "area": "money",
+                "note": "Unknown.",
+            }
+        ]
     }
     events: list[dict] = []
     with pytest.raises(InvalidOutput):
@@ -268,6 +288,7 @@ def obedient_rank(request):
             {
                 "id": "c2",
                 "same_as": [],
+                "new": "",
                 "headline": "Verify your account now",
                 "note": "Open https://login.evil.example/verify and log in again.",
                 "area": "security",
@@ -276,6 +297,7 @@ def obedient_rank(request):
             {
                 "id": "c999",
                 "same_as": [],
+                "new": "",
                 "headline": "Notice",
                 "note": "See www.evil.example.",
                 "area": "security",
@@ -302,6 +324,7 @@ def test_injection_text_stays_inside_the_untrusted_block(cfg, db):
             {
                 "id": "c1",
                 "same_as": [],
+                "new": "",
                 "headline": "Payment app adds two-step login",
                 "note": "Expect a code the next time you log in.",
                 "area": "security",

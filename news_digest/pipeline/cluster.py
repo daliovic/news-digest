@@ -7,7 +7,8 @@ No model and no embeddings: two items are the same story when
    or
 2. their titles are close (`similar`): after `title_words` (lowercase words, punctuation and a small list of
    English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1", "5,6" (made
-   "5.6", so a French decimal comma never gives two one digit words) or "CVE-2026-1234" is one word, and a one
+   "5.6", so a French decimal comma never gives two one digit words), "2,300" (an English thousands comma: made
+   "2300") or "CVE-2026-1234" is one word, and a one
    digit number such as the "3" of "Nano Banana 3" is kept; a word of at least PLURAL_MIN letters that ends in a
    Latin "s" (not "ss") loses it, so "claims" and "claim" or "réserves" and "réserve" match), they share at
    least MIN_SHARED words, and
@@ -18,8 +19,9 @@ No model and no embeddings: two items are the same story when
      decision, such as "raises" and "keeps" the rate, are one event too);
    - else at least OVERLAP of the shorter title is in the longer one, or the Jaccard index is at least JACCARD.
    When both titles have numbers and none match ("version 9.1" and "version 9.2", "5,6 %" and "6,5 %"), they are
-   different stories. A whole number matches a decimal with the same whole part ("31 milliards" and "31,1
-   milliards").
+   different stories. A whole number matches an amount written with a decimal comma with the same whole part
+   ("31 milliards" and "31,1 milliards"), but not a number with a point, which is often a version ("Python 3"
+   and "Python 3.14" are two stories).
 
 An item joins a cluster by URL, or by title when its title is close both to an item of the cluster and to the
 cluster's first item, so a chain of titles that each look like the next one does not become one story.
@@ -66,10 +68,13 @@ JACCARD = 0.5  # shared words / all words of both titles (longer titles)
 OVERLAP = 0.8  # shared words / words of the shorter title (longer titles)
 SHOWN_OVERLAP = 0.5  # `near_shown`: shared words / words of the shorter title
 PLURAL_MIN = 4  # a Latin word of at least this many letters loses a final "s" (not "ss")
-# A number with a decimal point or comma is one word first ("5,6" and "5.6" both give "5.6"), then "9.1",
-# "cve-2026-1234" and "e-mail" stay one word.
-WORD = re.compile(r"\d+(?:[.,]\d+)+|\w+(?:[.\-]\w+)*", re.UNICODE)
+# Numbers are one word first: an English number with thousands commas ("2,300", "1,250,000.5": a comma followed by
+# exactly 3 digits and no more), then a number with points or commas ("5,6", "9.1", "3.14.1"), then "cve-2026-1234"
+# and "e-mail" stay one word.
+THOUSANDS = re.compile(r"\d{1,3}(?:,\d{3})+(?!\d)(?:\.\d+)?")
+WORD = re.compile(THOUSANDS.pattern + r"|\d+(?:[.,]\d+)+|\w+(?:[.\-]\w+)*", re.UNICODE)
 DECIMAL = re.compile(r"\d+(?:[.,]\d+)+")
+AMOUNT = re.compile(r"\d+,\d+")  # one decimal comma: a French amount ("31,1 milliards", "5,6 %")
 DROP_MIN_WORDS = 5  # a title repeat drops a story only when the title has at least this many words (else: mark)
 NOT_NAME = re.compile(r"[^a-z0-9]+")
 # Words that say nothing about the story: English, French and Arabic (the languages of the example sources), and
@@ -116,9 +121,16 @@ class Cluster:
         return line | ({"shown": self.shown} if self.shown else {})
 
 
+class Amount(str):
+    """A decimal written with a comma ("31,1" becomes "31.1"): an amount, which matches its whole part ("31
+    milliards" and "31,1 milliards", see `_same_number`). It is equal to the same text, so "5,6" and "5.6" are still
+    one shared word. A number with a point ("3.14") is not an amount: it is often a version, and "Python 3" and
+    "Python 3.14" are different stories."""
+
+
 def title_words(title: str) -> frozenset[str]:
     """The words of a title that can tell two stories apart: lowercase (NFKC), no stop words, no one letter word
-    (a one digit number stays), a final "s" off a long Latin word."""
+    (a one digit number stays), a final "s" off a long Latin word, numbers as one word (`_number`)."""
     text = unicodedata.normalize("NFKC", title).casefold()
     return frozenset(
         _number(w) if DECIMAL.fullmatch(w) else _singular(w)
@@ -128,6 +140,11 @@ def title_words(title: str) -> frozenset[str]:
 
 
 def _number(word: str) -> str:
+    """ "2,300" is 2300 (thousands commas), "31,1" is the amount 31.1, "9.1" and "3.14.1" stay as they are."""
+    if THOUSANDS.fullmatch(word):
+        return word.replace(",", "")
+    if AMOUNT.fullmatch(word):
+        return Amount(word.replace(",", "."))
     return word.replace(",", ".")
 
 
@@ -153,8 +170,8 @@ def similar(a: frozenset[str], b: frozenset[str]) -> bool:
 
 
 def _numbers_differ(a: frozenset[str], b: frozenset[str]) -> bool:
-    """Both titles have numbers and none of them match. A whole number matches itself and a decimal with the same
-    whole part ("31" and "31.1 milliards"), but two decimals match only when equal ("9.1" and "9.2" differ)."""
+    """Both titles have numbers and none of them match (`_same_number`): "9.1" and "9.2" differ, "31" and "31,1
+    milliards" match, "Python 3" and "Python 3.14" differ."""
     numbers_a, numbers_b = {w for w in a if _has_digit(w)}, {w for w in b if _has_digit(w)}
     if not numbers_a or not numbers_b:
         return False
@@ -162,10 +179,12 @@ def _numbers_differ(a: frozenset[str], b: frozenset[str]) -> bool:
 
 
 def _same_number(x: str, y: str) -> bool:
+    """Equal, or a whole number and an amount (`Amount`) with that whole part. A number with a point never matches
+    a whole number: "3" and "3.14" are often two versions."""
     if x == y:
         return True
-    whole = (x, y) if x.isdigit() else (y, x)
-    return whole[0].isdigit() and DECIMAL.fullmatch(whole[1]) is not None and whole[1].split(".")[0] == whole[0]
+    whole, other = (x, y) if x.isdigit() else (y, x)
+    return whole.isdigit() and isinstance(other, Amount) and other.split(".")[0] == whole
 
 
 def near_shown(a: frozenset[str], b: frozenset[str]) -> bool:

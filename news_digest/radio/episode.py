@@ -46,8 +46,11 @@ from news_digest.radio.script import (
     INTRO,
     MERGE_JOIN,
     OUTRO,
+    WORDS_PER_MINUTE,
+    PlanSection,
     build_plan,
     expected_script_chars,
+    length_budget,
     provider_section_limit,
     section_text,
 )
@@ -180,6 +183,14 @@ def read_script(folder: Path) -> dict | None:
     return data
 
 
+def script_chars_guess(cfg: Config, plan: list[PlanSection]) -> float:
+    """The characters of a script not written yet: the larger of the guess from the plan's digest text and the
+    length the prompt asks for (`length_budget`, in words, read at WORDS_PER_MINUTE), as audio characters."""
+    wpm = WORDS_PER_MINUTE[cfg.radio.script_rules]
+    words = length_budget(plan, cfg.radio.target_minutes * wpm).words
+    return max(expected_script_chars(plan), words / wpm * 60 / AUDIO_S_PER_CHAR)
+
+
 def section_title(section_id: str, cfg: Config) -> str:
     """A title for a section id: the fixed titles, the area titles from config, merged parts joined by " + "."""
     areas = {a.id: a.title for a in cfg.digest.areas}
@@ -257,9 +268,9 @@ def estimate(
     if section:
         raise RadioError("this run has no radio script yet, so there is no section to regenerate")
     # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache. The
-    # length is a guess from the digest text of the plan; the job log gives the real one once the script exists.
+    # length is a guess; the job log gives the real one once the script exists.
     plan = plan_for_run(cfg, run_id, digest)
-    chars = expected_script_chars(plan)
+    chars = script_chars_guess(cfg, plan)
     audio_s = chars * AUDIO_S_PER_CHAR
     cost = _plan_cost(provider.prices, chars, audio_s)
     if cost is None:

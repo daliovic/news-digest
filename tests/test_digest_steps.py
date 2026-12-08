@@ -111,6 +111,7 @@ def article_rank() -> dict:
         {
             "id": f"c{ref}",
             "same_as": [],
+            "new": "",
             "headline": "A story.",
             "note": "Why it matters.",
             "area": area,

@@ -46,6 +46,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c2",
             "same_as": [],
+            "new": "",
             "headline": "Examplia bank finds card skimmers on cash machines in Sampleton",
             "score": 5,
             "area": "money",
@@ -54,6 +55,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c3",
             "same_as": [],
+            "new": "",
             "headline": "Router firmware patch fixes a remote login flaw",
             "score": 4,
             "area": "security",
@@ -62,6 +64,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c1",
             "same_as": [],
+            "new": "",
             "headline": "Payment app turns on two-step login for every user",
             "score": 3,
             "area": "security",
@@ -70,6 +73,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c12",
             "same_as": [],
+            "new": "",
             "headline": "NAS vendor ends updates for older models",
             "score": 4,
             "area": "work",
@@ -78,6 +82,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c4",
             "same_as": [],
+            "new": "",
             "headline": "Sample Runtime 9.1 starts twice as fast and drops two flags",
             "score": 3,
             "area": "work",
@@ -86,6 +91,7 @@ FIXTURE_RANK_ANSWER = {
         {
             "id": "c10",
             "same_as": [],
+            "new": "",
             "headline": "Sampleton plans three new bus lines",
             "score": 3,
             "area": "life",

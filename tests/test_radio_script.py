@@ -333,7 +333,10 @@ def test_system_prompt_msa_tunisia():
     assert "Modern Standard Arabic" in text and "full diacritics" in text
     assert "مَاي" in text and "أَفْرِيل" in text  # Tunisian month names
     assert "about 7 minutes when read aloud" in text
-    assert f"about {7 * script.WORDS_PER_MINUTE['msa-tunisia']} words) is a guide, not a goal" in text
+    assert f"about {7 * script.WORDS_PER_MINUTE['msa-tunisia']} words)" in text
+    budget = script.length_budget(plan, 7 * script.WORDS_PER_MINUTE["msa-tunisia"])
+    assert f"A `story` gets about {budget.story_words} words" in text
+    assert f"about {budget.item_words} words. Never pack several items into one sentence" in text
     assert "Never write a digit" in text and "name the original source" in text
     assert text.count("calm news broadcast style") == 1
 
@@ -343,7 +346,7 @@ def test_system_prompt_rules_of_the_new_script_prompt():
     assert 'no "good morning" or "good evening"' in text  # neutral greeting
     assert "do not judge how urgent or calm the day is" in text
     assert "Only `intro` may also use the lines of the other sections" in text
-    assert "Never pad and never repeat" in text
+    assert "do not pad it and do not repeat" in text
     assert "exact versions, long numbers, ids and counts" in text
     assert '"discussed on Hacker News"' in text and "one user's report" in text
     assert "## How to write a story for radio" in text and 'Speak to the listener as "you"' in text
@@ -358,7 +361,7 @@ def test_rule_files_leave_the_style_to_the_main_prompt(name):
 
 def test_system_prompt_plain_has_no_arabic_rules():
     plan = plan_of("intro", "outro")
-    text = RADIO_SCRIPT.system(inputs(plan, replace(PLAIN, language="fr", target_minutes=5)))
+    text = " ".join(RADIO_SCRIPT.system(inputs(plan, replace(PLAIN, language="fr", target_minutes=5))).split())
     assert "simple French" in text
     assert "Arabic" not in text and "diacritic" not in text
     assert "about 5 minutes when read aloud" in text and "about 750 words" in text
@@ -469,3 +472,31 @@ def test_expected_script_chars_follows_the_plan_text():
     big = [PlanSection("intro", "intro", ("introduction",), ({"type": "item", "headline": "x" * 1000},))]
     assert expected_script_chars(small) == 100 * SCRIPT_CHARS_PER_PLAN_CHAR + CLOSING_CHARS
     assert expected_script_chars(big) - expected_script_chars(small) == 900 * SCRIPT_CHARS_PER_PLAN_CHAR
+
+
+def test_length_budget_shares_the_target_between_stories_and_items():
+    def entries(stories, items):
+        return tuple([{"type": "story", "headline": "S"}] * stories + [{"type": "item", "headline": "I"}] * items)
+
+    def plan(stories, items):
+        return [
+            PlanSection("intro", "intro", ("introduction",)),
+            PlanSection("work", "area", ("Work",), entries(stories, items)),
+            PlanSection("outro", "outro", ("closing",)),
+        ]
+
+    # the round 2 live test: 8 stories and 13 items for 7 Arabic minutes (770 words)
+    b = script.length_budget(plan(8, 13), 770)
+    assert (b.item_words, b.story_words) == (script.ITEM_WORDS, script.STORY_MIN_WORDS) and b.words == 770
+    # fewer items leave more words for each story, up to the cap
+    b = script.length_budget(plan(4, 2), 770)
+    assert b.story_words == (770 - script.FRAME_WORDS - 2 * script.ITEM_WORDS) // 4 and b.words == 770
+    b = script.length_budget(plan(1, 0), 770)
+    assert b.story_words == script.STORY_MAX_WORDS  # a thin digest gives a shorter script, never padding
+    assert b.words == script.FRAME_WORDS + script.STORY_MAX_WORDS
+    # items only: they share the words, up to their own cap
+    b = script.length_budget(plan(0, 30), 770)
+    assert b.item_words == script.ITEM_WORDS
+    b = script.length_budget(plan(0, 3), 770)
+    assert b.item_words == script.ITEM_MAX_WORDS and b.words == script.FRAME_WORDS + 3 * script.ITEM_MAX_WORDS
+    assert script.length_budget(plan(0, 0), 770).words == script.FRAME_WORDS

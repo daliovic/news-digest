@@ -15,8 +15,15 @@ import pytest
 
 from news_digest.jobs import JobError, JobRunner, event_text
 from news_digest.radio import RadioError, mix, retention
-from news_digest.radio.episode import estimate, load_digest, plan_for_run, run_radio, section_title
-from news_digest.radio.script import expected_script_chars, section_text
+from news_digest.radio.episode import (
+    estimate,
+    load_digest,
+    plan_for_run,
+    run_radio,
+    script_chars_guess,
+    section_title,
+)
+from news_digest.radio.script import WORDS_PER_MINUTE, expected_script_chars, length_budget, section_text
 from news_digest.store import db
 from news_digest.textgen.base import Cancelled, Usage
 from news_digest.textgen.fake import FakeText
@@ -469,7 +476,7 @@ def test_estimate_before_and_after_an_episode(cfg):
     first = estimate(cfg, RUN, provider)
     assert (first.script, first.requests, first.sections, first.quota_left) == ("write", 6, 6, 10)
     plan = plan_for_run(cfg, RUN, load_digest(cfg, RUN))
-    assert first.audio_s == pytest.approx(expected_script_chars(plan) * AUDIO_S_PER_CHAR)
+    assert first.audio_s == pytest.approx(script_chars_guess(cfg, plan) * AUDIO_S_PER_CHAR)
     assert first.cost_usd is not None
     assert first.fits
     run_radio(cfg, RUN, conn, lambda e: None, threading.Event(), provider=provider, adapter=fake_text(cfg))
@@ -483,13 +490,21 @@ def test_estimate_before_and_after_an_episode(cfg):
         estimate(cfg, RUN, provider, section="nope")
 
 
-def test_estimate_before_the_script_follows_the_digest_not_the_target(cfg):
-    """E2E 2026-12-02: the estimate said 7.0 min (target_minutes) for an episode of 3 min 44 s."""
+def test_estimate_before_the_script_follows_the_length_budget(cfg):
+    """The script now follows `target_minutes` (length_budget), within what the news of the plan can carry: the
+    estimate is the larger of the plan text guess and the budget, and a longer target stops at the story caps."""
     provider = TtsFactory()(cfg, connect(cfg))
+    plan = plan_for_run(cfg, RUN, load_digest(cfg, RUN))
+    wpm = WORDS_PER_MINUTE[cfg.radio.script_rules]
     first = estimate(cfg, RUN, provider)
-    longer_target = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, target_minutes=30))
-    assert estimate(longer_target, RUN, provider).audio_s == first.audio_s
-    assert first.audio_s < cfg.radio.target_minutes * 60
+    budget = length_budget(plan, cfg.radio.target_minutes * wpm)
+    assert first.audio_s == pytest.approx(max(expected_script_chars(plan) * AUDIO_S_PER_CHAR, budget.words / wpm * 60))
+    longer = dataclasses.replace(cfg, radio=dataclasses.replace(cfg.radio, target_minutes=60))
+    capped = length_budget(plan, 60 * wpm).words
+    assert estimate(longer, RUN, provider).audio_s == pytest.approx(
+        max(expected_script_chars(plan) * AUDIO_S_PER_CHAR, capped / wpm * 60)
+    )
+    assert capped < 60 * wpm  # the plan cannot carry an hour: no padding
 
 
 # --- TTS fallback ----------------------------------------------------------------------------------------
