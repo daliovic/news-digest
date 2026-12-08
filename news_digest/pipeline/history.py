@@ -3,6 +3,10 @@
 A run counts when its folder `<data_dir>/runs/<run_id>/` has a readable `digest.json` (version 1 or 2), as in
 the old `history.py`. A run that is still going (no `digest.json` yet) or a broken file is skipped. Stories are
 the `for_you` stories and the section items that have a valid slug; a section item's area is its section id.
+
+`shown_stories` is the history of the v2 flow, which drops stories already shown (`cluster.drop_shown`): every
+"For you" story and section item of the last runs (both flows), with the canonical URLs of the refs it links
+(from that run's `raw.json` and `articles.json`) and its headline.
 """
 
 import json
@@ -10,7 +14,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from news_digest.pipeline.cluster import ShownStory
 from news_digest.pipeline.context import HistoryEntry
+from news_digest.pipeline.urls import canonical_url
 from news_digest.pipeline.validate import SLUG
 from news_digest.store.runs import RUN_ID
 
@@ -32,6 +38,56 @@ def recent_history(data_dir: Path, limit: int) -> list[HistoryEntry]:
         taken += 1
         if taken == limit:
             break
+    return out
+
+
+def shown_stories(data_dir: Path, limit: int) -> list[ShownStory]:
+    """The stories and items shown in the last `limit` runs with a digest, newest run first."""
+    if limit <= 0:
+        return []
+    out: list[ShownStory] = []
+    taken = 0
+    for run_id in _run_ids(data_dir / "runs"):
+        folder = data_dir / "runs" / run_id
+        digest = _read_digest(folder / "digest.json")
+        if digest is None:
+            continue
+        urls = ref_urls(_read_digest(folder / "raw.json"), _read_digest(folder / "articles.json"))
+        for obj, refs in _shown(digest):
+            found = frozenset(u for ref in refs for u in urls.get(ref, ()))
+            out.append(ShownStory(run_id, found, _text(obj.get("headline"))))
+        taken += 1
+        if taken == limit:
+            break
+    return out
+
+
+def _shown(digest: dict) -> list[tuple[dict, list[str]]]:
+    """Each shown story or item with the refs it links: `links[].ref` of a story, `ref` and `refs` of an item."""
+    out = []
+    for story in _dicts(digest.get("for_you")):
+        out.append((story, [str(link.get("ref")) for link in _dicts(story.get("links"))]))
+    for section in _dicts(digest.get("sections")):
+        for item in _section_items(section):
+            refs = [str(r) for r in item.get("refs") or [] if isinstance(r, str)]
+            if isinstance(item.get("ref"), str) and item["ref"] not in refs:
+                refs.insert(0, item["ref"])
+            out.append((item, refs))
+    return out
+
+
+def ref_urls(raw: Any, articles: Any) -> dict[str, set[str]]:
+    """Each ref of a run to the canonical URLs it stands for. An article (`aN`) stands for its final URL and the
+    URL of the item it was read from."""
+    out: dict[str, set[str]] = {}
+    for item in _dicts(raw.get("items") if isinstance(raw, dict) else None):
+        if item.get("url"):
+            out.setdefault(str(item.get("ref")), set()).add(canonical_url(str(item["url"])))
+    for a in _dicts(articles.get("articles") if isinstance(articles, dict) else None):
+        found = set(out.get(str(a.get("source_ref")), set()))
+        if a.get("url"):
+            found.add(canonical_url(str(a["url"])))
+        out[str(a.get("ref"))] = found
     return out
 
 

@@ -254,8 +254,6 @@ The app does all data work in code. The model only judges and writes JSON, with 
    `article_guard` of `default_steps()`): tests pass one that also allows their 127.0.0.1 test server, and the
    production rule (`PUBLIC_WEB`) has no switch to weaken it.
 5. **Digest** (model call 2, task `digest`): returns digest JSON that uses refs only (no URLs, no times).
-   With `[digest] pipeline = "two_stage"` (off by default), see "Two-stage digest" below: an **Understand** stage
-   between Read and Digest, and the digest task reads short notes instead of the article text.
 6. **Validate** (`validate.py`): JSON schema, then app rules (refs exist, enums, slug format, `previous` points to a
    real story, no URLs in text, no em dashes, length caps). On failure, one retry with the error list. Then the run
    fails with a clear message, and the raw model output is kept in the run folder.
@@ -275,56 +273,84 @@ model only sees refs of `brief.txt` lines (an item trimmed from the brief is an 
 source item is in the brief. A model chosen on the run page applies only to the tasks that use the `[text]` method and have no model of
 their own in `[text.tasks.<task>]`; a task with another method or model keeps its own.
 
-#### Two-stage digest (`[digest] pipeline = "two_stage"`, plan-public 7.4 step 1)
+#### Flow v2 (`[digest] flow = "v2"`)
 
-The first step towards the shared layer of the hosted service: split the digest into a profile independent part,
-which can be cached (and later shared), and a small personal part. `"single"` (the default) is the pipeline above,
-unchanged: same prompts, same inputs.
+A simpler flow for the public app: the model only scores and annotates; the app does the rest in code. The
+switch is `[digest] flow` ("classic", the default, is the flow above). Measured reason (research
+two-stage-compare-2026-12-08): about 85% of the classic input is the brief, sent to both the shortlist and the
+digest call (about 60k input tokens per run), and the large digest JSON often fails validation with small
+models, each retry repeating about 30k tokens.
 
-- **Stage A, Understand** (`pipeline/understand.py`, task `understand`, prompt `prompts/understand.md`): for
-  each `ok` article, a note with `language` (of the article), `summary` (2 to 4 sentences in our own words, in the
-  output language), `key_facts` (up to 6: products and versions, prices, dates, whether a fix exists), `entities`
-  (up to 8) and `topics` (up to 5). The task input is only the article title and text: no profile, history or
-  feedback. Articles without a cached note go in batches of up to 8 per call (`BATCH_MAX`, and at most the task's
-  `max_input_tokens`): a run reads at most `for_you_max` articles, so one call is usual, and the system prompt is
-  paid once instead of once per article. Each note is still cached on its own. Articles of private sources are
-  batched apart from the others, so no cached note comes from a call that saw private text. The task has its own
-  `[text.tasks.understand]` table, so a cheaper model can do it.
-- **Cache** (table `article_understandings` in `app.db`): key = sha256 of canonical URL (final URL, tracking
-  parameters, fragment, user info and trailing slash removed, query sorted), sha256 of the article text, output
-  language and prompt version. The prompt version is `<UNDERSTAND_VERSION>-<hash>`, where the hash covers the
-  prompt, the safety rule, the schema and the caps: any change to them gives new keys, and the number is bumped by
-  hand when a note's meaning changes some other way. Each row keeps its provenance: method, model asked for, model
-  that answered, `created_at`, the tokens and cost of the call that wrote it, and `batch_size` (notes written by
-  that call). Notes live 30 days (`CACHE_DAYS`, owner decision 2026-12-02): older ones are not used, and each run
-  deletes them.
-- **Privacy** (plan-public 7.3): nothing written around the profile enters the cache (the task never sees it).
-  Articles of private sources are understood but never written to the cache: a source whose feed URL carries user
-  info, a query parameter named like a token, key or user (`token`, `key`, `auth`, `sig`, `secret`, `session`,
-  `user`, ...), or a path segment or query value with a random looking part (16 or more letters and digits with
-  both kinds, or 20 or more hex digits, between `-`, `_`, `.` and `~`); an item or article URL that carries one;
-  or a source no longer in `sources.json`. False positives only mean a note is not cached. An item counts as
-  private when any source it is also in (`also_in`) is private. Sources have no "private" flag yet. The pool
-  allowlist of models (plan 7.2) is for the hosted service; the single-user cache stores the notes of any model.
-- **Stage B, Digest** (`DIGEST_TWO_STAGE`, named `digest`, so it uses `[text.tasks.digest]` and writes the same run
-  files): the same prompt and output as the digest task, but each `article` line holds the note instead of the
-  text. Ranking stays in the shortlist (it decides which articles to read, before stage A); stage B picks the
-  stories, areas, "why it matters" and "what to do" from the brief and the notes. `digest.json` keeps the same
-  format, so pages, radio and archive do not change.
-- **Cost per stage**: every run (both pipelines) records the tokens and cost of each model stage (`shortlist`,
-  `understand`, `digest`) in the `done` (or `spent`) event and in `digest.json` as
-  `usage_by_stage`, next to `pipeline` and, for a two-stage run, `understand` (articles, notes from the cache, new
-  notes, private ones, calls). The job log line shows them only for a two-stage run, so the line of a default
-  run does not change. `news-digest compare-runs <run A> <run B>` prints both runs side by side (tokens
-  and cost per stage, story count, the "For you" stories both chose, matched by linked URL or slug). It reads only
-  the run folders.
-- The run page shows the "Understand articles" stage only for a two-stage run: the run sends a `pipeline` event
-  first.
-- Settings > AI providers > Writing has the select "Digest steps" (`[digest] pipeline`) and a model row
-  "Understand the articles (two stages only)". `doctor` says which model writes the notes, or that
-  `[text.tasks.understand]` is set while the pipeline is single. The worst case cost of a run counts the
-  understand calls with the same batching rule, for articles of the largest size and the worst split between
-  public and private articles (`understand.worst_case_calls`).
+1. **Fetch**: as above. The brief is still written (for reading and debugging) but never trimmed: it is not a
+   model input in v2.
+2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
+   (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
+   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), at least 3 shared words; a title of
+   at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two
+   stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers
+   key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5; titles
+   whose numbers differ ("9.1", "9.2") never match. An item joins a cluster by title only when it is close to an
+   item of the cluster and to its first item, so titles do not chain. A cluster has an id (`cN`), the title of
+   its first item that is not a Reddit post or a Google News item, its distinct sources (with the `also_in` of
+   the fetch dedupe), canonical URLs, the area of its source section when that is a configured area (else none:
+   the rank step gives one) and the newest time. Then the stories shown in the last `history_runs` runs
+   (`history.shown_stories`: every story and item of those runs, both flows, with the URLs of their refs) are
+   used: a cluster that shares a URL with one is dropped; a cluster whose title is only close to a shown headline
+   is kept and its rank line says `"shown": "<that earlier headline>"`, so the rank step can keep a follow-up and
+   leave out a repeat.
+3. **Rank** (task `rank`, `[text.tasks.rank]`, meant for a cheap model): input = profile, feedback and one compact
+   line per cluster (`id`, `title`, `area`, main `source`, number of distinct `sources`, and `shown` when set; no
+   URL, no description). Output
+   `{"keep": [{"id", "score" (1 to 5), "area", "note"}]}`: a flat list; stories that are not for the reader are
+   left out. Rules (`check_rank`): known ids, no repeats, a configured area, a note with the usual text rules
+   (cap 200 characters, the prompt asks for 160). More stories than `per_area` times the number of areas is not
+   an error: the best are kept with a warning. The input is small (a few thousand tokens), so the one retry with
+   the error list is cheap. When the cluster lines do not fit the step's `max_input_tokens`, the stories with
+   the fewest sources (then the oldest) are left out first, with a warning.
+4. **Sections** (`pipeline/flow_v2.py`, no model): one per area in config order, the best `per_area` stories each
+   (score, then sources, then newest). Each item: the title, the note, the refs (link, sources and time come from
+   the refs, as for classic items). No "For you", forums or "Also happening".
+5. **Read**: the articles of the best `read_top` stories of all sections (the ref of the title), with the read
+   step and SSRF guard above. `top` in `digest.json` lists them.
+6. **Save**: `digest.json` with `"flow": "v2"` (spec 4.2), the run row, the `done` event.
+
+7. **Radio** (task `radio_script`, `[text.tasks.radio_script]`, the better model): unchanged trigger. The radio
+   stays its own job, started by "Make radio episode" or by the scheduler after the scheduled digest
+   (`radio_auto` and `[radio] enabled`), so its estimate, quota check, "Try again" and "Rewrite script" work as
+   for classic runs. For a v2 run its plan (`radio.episode.plan_for_run`, `radio.script.build_plan_v2`) is intro,
+   one section per area, outro: a `story` line for each top story (headline, note, source names and the article
+   text, capped at 2,500 characters, when it was read) and an `item` line for the others. The prompt gets the v2
+   data part (`tasks.RADIO_DATA_LINES`); the output format is the same, so TTS, join and mix do not change.
+   `radio/script.json` keeps the `usage` and `model` of the call.
+
+Expected tokens per run (estimates, to check in the live comparison): classic about 60k input (two calls with the
+brief) plus 3k output; v2 rank about 4k to 8k input (one line of about 20 tokens per story, a few hundred stories
+after the history drop) plus 1k to 2k output, and the radio script about 6k to 10k input (8 articles of at most
+2,500 characters plus the notes) plus its script. The rank retry repeats only the rank input.
+
+Seams for later work: `cluster_items` takes plain item dicts, so items from another source (for example web
+search results) can join the feed items before clustering; the read step is `DigestSteps.read_articles` and can
+be replaced (for example by a step that extracts facts); the radio plan takes the article text by ref, so it can
+take other text.
+
+The run sends a `flow` event first, so the run page lists the v2 stages (fetch, context, cluster, rank, read,
+save). The digest page shows the area lists (with "Also: <source>" links for the other sources of a story) and no
+"For you"; the home page shows "Top stories" (the `top` list). Settings > AI providers > Writing has the select
+"Digest flow" and a model row "Rank the stories (v2)". The worst case cost of a v2 run counts the rank step only.
+`doctor` names the rank model, and says when a step is set up that the flow does not use.
+
+#### Cost per stage and `compare-runs`
+
+Every run records the tokens and cost of each model stage (`shortlist` and `digest`, or `rank`) in the `done`
+(or `spent`) event, in the job log line, and in `digest.json` as `usage_by_stage`, next to `flow`. `news-digest compare-runs <run A> <run B>`
+prints both runs side by side (tokens and cost per stage, story count, the "For you" stories both chose, matched
+by linked URL (`pipeline.urls.canonical_url`) or slug). For a v2 run the top stories are its `top` stories; the
+`radio_script` step comes from `radio/script.json`, with a "with radio" total; section items of both runs are
+matched by link. It reads only the run folders.
+
+A two-stage digest (a cached note per article, then the digest from the notes) was tried in 0.1.3 and removed
+after the live comparison of 2026-12-08: it used about 5% more tokens than one digest step, because the brief,
+not the articles, is most of the digest input. Migration 0006 drops its cache table.
 
 Input size: today's brief is about 46 KB (12k to 15k tokens). With profile, history and 6 articles it is about
 25k to 30k tokens. Each text method has `max_input_tokens`. When the input is too big, the app trims the brief per
@@ -340,7 +366,7 @@ mode 700.
 ```python
 def generate(task: str, inputs: dict, cfg: TextConfig,
              on_event: Callable[[dict], None], cancel: threading.Event) -> TextResult
-# task: "shortlist" | "understand" | "digest" | "radio_script"
+# task: "shortlist" | "digest" | "rank" | "radio_script" | "source_finder"
 #   each task = prompts/<task>.md + schemas/<task>.json + validate_<task>(data, inputs)
 # TextResult: data (validated dict), usage {input_tokens, output_tokens, cost_usd or None},
 #             attempts, raw_path (raw model output saved in the run folder)
@@ -590,8 +616,7 @@ All user data lives in two places:
 ```
 
 SQLite tables: `runs`, `jobs`, `feedback`, `tts_usage` (quota counter), `prefs` (settings edited in the app),
-`source_failures` (sources that failed in the last runs in a row), `source_proposals` (source finder),
-`article_understandings` (notes of the two-stage digest, 30 days). Full
+`source_failures` (sources that failed in the last runs in a row), `source_proposals` (source finder). Full
 definitions are in [spec.md, section 4](spec.md#4-data-model). Run artifacts and audio are never stored in the
 database. Backup is one copy of the two folders.
 

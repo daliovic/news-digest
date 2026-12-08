@@ -20,12 +20,11 @@ Rules for `digest`:
 A digest answer accepted on the retry that has no items in a section the rejected answer had with items is
 not an error (the prompt allows a missing or empty section), but `dropped_sections` gives a warning for it.
 
+Rules for `rank` (the v2 flow): known cluster ids, no repeats, a configured area and a one-line note with the
+same text rules (`check_rank`).
+
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
-
-Rules for `understand` (stage A of the two-stage digest): exactly one note per article ref of the input, a
-language code, a summary, and at most UNDERSTAND_MAX_FACTS key facts, UNDERSTAND_MAX_ENTITIES entities and
-UNDERSTAND_MAX_TOPICS topics, all with the same text rules.
 """
 
 import json
@@ -63,16 +62,9 @@ TEXT_LIMITS = {
     "note": 300,
     "label": 60,
     "reason": 200,
-    # understand (stage A)
-    "article_summary": 600,
-    "key_fact": 200,
-    "entity": 80,
-    "topic": 40,
+    "rank_note": 200,  # the prompt asks for RANK_NOTE_CHARS; the cap leaves room, so a slightly long note passes
 }
-UNDERSTAND_MAX_FACTS = 6
-UNDERSTAND_MAX_ENTITIES = 8
-UNDERSTAND_MAX_TOPICS = 5
-LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+RANK_NOTE_CHARS = 160
 
 
 @dataclass(frozen=True)
@@ -159,43 +151,6 @@ def check_shortlist(data: Mapping[str, Any], ctx: RunContext) -> list[str]:
             errors.append(f"{p}.ref: ref {_q(ref)} is repeated")
         seen.add(ref)
         errors += text_errors(f"{p}.reason", "reason", pick["reason"])
-    return errors
-
-
-# --- understand -----------------------------------------------------------------------------------------
-
-
-def check_understand(data: Mapping[str, Any], refs: Iterable[str]) -> list[str]:
-    """App rules for the notes of stage A: one note per ref of `refs` (the article refs of the input), no other
-    ref, and the text rules on every field."""
-    errors: list[str] = []
-    expected = list(refs)
-    seen: set[str] = set()
-    lists = (
-        ("key_facts", "key_fact", UNDERSTAND_MAX_FACTS),
-        ("entities", "entity", UNDERSTAND_MAX_ENTITIES),
-        ("topics", "topic", UNDERSTAND_MAX_TOPICS),
-    )
-    for i, note in enumerate(data.get("articles", [])):
-        p = f"articles[{i}]"
-        ref = note["ref"]
-        if ref not in expected:
-            errors.append(f"{p}.ref: unknown ref {_q(ref)} (use only the refs of the article lines)")
-        elif ref in seen:
-            errors.append(f"{p}.ref: ref {_q(ref)} is repeated")
-        seen.add(ref)
-        if not LANGUAGE_CODE.fullmatch(note["language"]):
-            errors.append(f"{p}.language: {_q(note['language'])} is not a language code (like en, fr, ar)")
-        errors += text_errors(f"{p}.summary", "article_summary", note["summary"])
-        for key, kind, most in lists:
-            values = note[key]
-            if len(values) > most:
-                errors.append(f"{p}.{key}: has {len(values)} entries, the most allowed is {most}")
-            for j, value in enumerate(values):
-                errors += text_errors(f"{p}.{key}[{j}]", kind, value)
-    missing = [ref for ref in expected if ref not in seen]
-    if missing:
-        errors.append(f"articles: no note for {', '.join(_q(r) for r in missing)} (write one note per article)")
     return errors
 
 
@@ -342,6 +297,29 @@ def _filled_section_ids(data: Any) -> list[str]:
 # --- shared rules ---------------------------------------------------------------------------------------
 
 
+# --- rank (v2 flow) ----------------------------------------------------------------------------------------
+
+
+def check_rank(data: Mapping[str, Any], cluster_ids: Iterable[str], area_ids: Iterable[str]) -> list[str]:
+    """App rules for the `rank` answer: known cluster ids, no repeats, a configured area and a note with the text
+    rules. The score range is in the schema. More entries than asked are not an error: the flow keeps the best."""
+    errors: list[str] = []
+    known, areas = set(cluster_ids), list(area_ids)
+    seen: set[str] = set()
+    for i, entry in enumerate(data.get("keep", [])):
+        p = f"keep[{i}]"
+        cid = entry["id"]
+        if cid not in known:
+            errors.append(f"{p}.id: unknown id {_q(cid)} (use only the ids of the cluster lines)")
+        elif cid in seen:
+            errors.append(f"{p}.id: id {_q(cid)} is repeated")
+        seen.add(cid)
+        if entry["area"] not in areas:
+            errors.append(f"{p}.area: {_q(entry['area'])} is not one of {', '.join(areas)}")
+        errors += text_errors(f"{p}.note", "rank_note", entry["note"])
+    return errors
+
+
 def text_errors(path: str, kind: str, value: Any) -> list[str]:
     """A text field: a non-empty string, under its cap, with no URL and no em dash."""
     if not isinstance(value, str):
@@ -411,8 +389,8 @@ __all__ = [
     "RunContext",
     "brief_refs",
     "check_digest",
+    "check_rank",
     "check_shortlist",
-    "check_understand",
     "dropped_sections",
     "has_web_address",
     "load_context",

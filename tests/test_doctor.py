@@ -509,26 +509,6 @@ def test_outside_the_image_nothing_changes(tmp_path):
     assert by_name(checks, "text (claude_cli)")[0].status == OK
 
 
-def test_digest_pipeline_lines(tmp_path):
-    calls = Calls()
-    checks = run_doctor(str(write_config(tmp_path, "")), probes(calls))
-    assert not [c for c in checks if c.name == "digest pipeline"]  # the default says nothing
-    (tmp_path / "data").rename(tmp_path / "data-1")
-    body = API_TEXT.format(key=key_file(tmp_path, "text")) + '[digest]\npipeline = "two_stage"\n'
-    body += '[text.tasks.understand]\nmodel = "cheap"\n'
-    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
-    [line] = by_name(checks, "digest pipeline")
-    assert line.status == INFO and line.detail == "two stages: notes per article by cheap (openai_compat), kept 30 days"
-    assert not doctor.failed(checks), output(checks)
-    (tmp_path / "data").rename(tmp_path / "data-2")
-    body = '[text.tasks.understand]\nmodel = "sonnet"\n'
-    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
-    assert (
-        by_name(checks, "digest pipeline")[0].detail
-        == "[text.tasks.understand] is set, but [digest] pipeline is single"
-    )
-
-
 def test_a_step_that_cannot_send_the_writing_reasoning_is_a_warning(tmp_path):
     calls = Calls()
     body = API_TEXT.format(key=key_file(tmp_path, "text")).replace("api.example.test", "openrouter.ai")
@@ -544,3 +524,23 @@ def test_reasoning_on_an_unknown_server_fails_the_config_check(tmp_path):
     [fail] = by_name(checks, "config")
     assert fail.status == FAIL and "text.reasoning: is not supported here" in fail.detail
     assert "not of api.example.test" in fail.detail
+
+
+def test_digest_flow_lines(tmp_path):
+    calls = Calls()
+    checks = run_doctor(str(write_config(tmp_path, "")), probes(calls))
+    assert not [c for c in checks if c.name == "digest flow"]  # the default says nothing
+    (tmp_path / "data").rename(tmp_path / "data-1")
+    body = API_TEXT.format(key=key_file(tmp_path, "text")) + '[digest]\nflow = "v2"\n'
+    body += '[text.tasks.rank]\nmodel = "cheap"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
+    [line] = by_name(checks, "digest flow")
+    assert line.status == INFO
+    assert line.detail == "v2: rank by cheap (openai_compat), 6 stories per area, 8 articles read"
+    assert not doctor.failed(checks), output(checks)
+    (tmp_path / "data").rename(tmp_path / "data-2")
+    body = '[text.tasks.rank]\nmodel = "sonnet"\n'
+    checks = run_doctor(str(write_config(tmp_path, body)), probes(calls))
+    assert by_name(checks, "digest flow")[0].detail == (
+        "[text.tasks.rank] is set, but [digest] flow classic does not use it"
+    )

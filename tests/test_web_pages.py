@@ -13,7 +13,7 @@ from starlette.testclient import TestClient
 from news_digest.store import db
 from news_digest.store import feedback as fb
 from news_digest.web import app as web_app
-from tests.web_data import V1_RUNS, V2_EARLIER, V2_RUN, make_config, make_data_dir
+from tests.web_data import FIXTURES, V1_RUNS, V2_EARLIER, V2_RUN, make_config, make_data_dir
 
 BASE = "http://127.0.0.1:8790"
 
@@ -485,3 +485,70 @@ def test_done_count_is_hidden_without_for_you_stories(data_dir):
     path.write_text(json.dumps(d), encoding="utf-8")
     site = client_for(make_config(data_dir))
     assert "data-done-count" not in site.get("/").text and "data-done-count" not in site.get(f"/r/{V2_RUN}").text
+
+
+def test_v2_flow_digest_renders_area_lists_without_for_you(data_dir, tmp_path):
+    run = "2026-11-28-1000"
+    folder = data_dir / "runs" / run
+    folder.mkdir()
+    for name in ("raw.json", "articles.json"):
+        shutil.copy(FIXTURES / name, folder / name)
+    digest = {
+        "version": 2,
+        "flow": "v2",
+        "run_id": run,
+        "generated_at": "2026-11-28T10:01:00+01:00",
+        "window_hours": 24,
+        "method": {"kind": "openai_compat", "model": "cheap/model"},
+        "stats": {"items": 13, "feeds": 6, "feed_errors": 0, "stories": 13, "shown_before": 2, "ranked": 2},
+        "usage": {"input_tokens": 3000, "output_tokens": 300, "cost_usd": 0.002},
+        "usage_by_stage": {"rank": {"input_tokens": 3000, "output_tokens": 300, "cost_usd": 0.002}},
+        "warnings": [],
+        "sections": [
+            {
+                "id": "security",
+                "items": [
+                    {
+                        "cluster": "c3",
+                        "ref": "3",
+                        "refs": ["3", "6"],
+                        "headline": "Made-up router firmware patch fixes a remote login flaw",
+                        "note": "Update the router firmware.",
+                        "score": 4,
+                    }
+                ],
+            }
+        ],
+        "top": ["c3"],
+    }
+    (folder / "digest.json").write_text(json.dumps(digest), encoding="utf-8")
+    html = client_for(make_config(data_dir)).get(f"/r/{run}").text
+    text = text_of(html)
+    assert "For you" not in text and "Nothing today needs your attention" not in text
+    assert "Made-up router firmware patch fixes a remote login flaw" in text and "Update the router firmware." in text
+    assert 'href="https://security.example.com/2026/11/router-patch"' in html
+    assert 'Also: <a href="https://editor.example.net/"' in html and ">Hacker News</a>" in html
+    assert "13 stories (2 shown before)" in text
+
+
+def test_home_of_a_v2_run_lists_the_top_stories(data_dir):
+    run = "2026-11-29-0800"  # newer than the fixture runs: the home page shows it
+    folder = data_dir / "runs" / run
+    folder.mkdir()
+    shutil.copy(FIXTURES / "raw.json", folder / "raw.json")
+    item = {"cluster": "c2", "ref": "2", "refs": ["2"], "headline": "Bank warns about skimmers", "note": "Check cards."}
+    other = {"cluster": "c4", "ref": "4", "refs": ["4"], "headline": "Runtime released", "note": "Faster."}
+    digest = {
+        "version": 2,
+        "flow": "v2",
+        "run_id": run,
+        "generated_at": "2026-11-29T08:01:00+01:00",
+        "window_hours": 24,
+        "sections": [{"id": "money", "items": [item]}, {"id": "work", "items": [other]}],
+        "top": ["c4", "c2"],
+    }
+    (folder / "digest.json").write_text(json.dumps(digest), encoding="utf-8")
+    text = text_of(client_for(make_config(data_dir)).get("/").text)
+    assert "2 top stories" in text and "For you" not in text
+    assert text.index("Runtime released") < text.index("Bank warns about skimmers")
+    assert "Money &amp; banks Check cards." in text

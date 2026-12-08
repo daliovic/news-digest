@@ -17,8 +17,8 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 window = "24h"
 for_you_max = 8
 history_runs = 5
-# pipeline = "two_stage"             # default "single"; "two_stage": a short note per article (kept 30 days), then
-                                     # the digest from the notes, for fewer digest tokens
+# flow = "v2"                        # default "classic"; "v2": the app groups and ranks the stories, one small
+                                     # rank call writes a note each ([text.tasks.rank] can use a cheaper model)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },
@@ -34,6 +34,8 @@ api_key_file = "~/.config/openrouter/api-key"
 # api_key_env = "OPENROUTER_API_KEY" # optional override
 # model = "provider/model-id"        # no default: pick one from the provider's list (setup page step 3, Settings >
 #                                    # "Refresh list"); `news-digest doctor` and runs refuse a [text] without a model
+# model = "google/gemini-3.8-flash"  # one key, two models: a better model here writes (radio script, classic digest),
+#                                    # a cheap one ranks in [text.tasks.rank] below (OpenRouter ids of 2026-12-08)
 # models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
@@ -55,6 +57,15 @@ max_output_tokens = 8000             # required by Anthropic-compatible APIs
 # model = "haiku"                    # a Claude Code alias: haiku | sonnet | opus
 # models = ["haiku", "sonnet", "opus"]
 # max_budget_usd = 1.0               # claude_cli only
+
+# [text.tasks.rank]                  # flow v2: one small call that scores the stories; a cheap model is enough
+# model = "google/gemini-3.5-flash-lite"
+# max_output_tokens = 4000           # the answer is small; a reasoning model also spends output tokens on reasoning
+# reasoning = "minimal"             # ranking needs little reasoning; keeps the output tokens for the answer
+# [text.tasks.rank.prices]           # its own prices (the [text.prices] belong to the [text] model)
+# checked = "2026-12-08"
+# input = 0.30
+# output = 2.50
 
 [text.tasks.radio_script]            # optional per-task override (any [text] key)
 # model = "provider/model-id"        # a stronger model for the script, if you want one

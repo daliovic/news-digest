@@ -20,7 +20,9 @@ The decision areas, in priority order:
 
 - `brief` lines: one per news item, as `ref | source[/outlet][+also_in] | DD HH:MM | points/comments or - |
   title | short description`. Items are grouped by source group (`group` lines). `ref` is the item's id.
-{{article_lines}}
+- `article` lines: articles the app read for the shortlisted stories, each with its own `aN` ref, the
+  `source_ref` of the brief item it was read from, a `status` and the text. `ok` means the text was read;
+  `paywall`, `failed` and `feed_only` mean only the feed text is known.
 - `shortlist` lines: the stories picked earlier as candidates for "For you", with a reason.
 - `history` lines: stories of earlier digests (`run`, `slug`, `area`, `status`, `headline`).
 - `feedback` lines: the reader's muted topics and the stories they liked or disliked.
@@ -47,7 +49,8 @@ ref once). Then, for each story:
    Reddit scores only break a tie between stories that pass the checks above; a high score is never a reason
    alone.
 5. Never stretch a story to make it look relevant. A quiet day can have 1 or 2 "For you" stories, or none.
-{{security_hint}}
+6. For security stories, look in the article for the affected products and versions, and whether a fix
+   exists: that is what the reader needs to act.
 
 Then pick:
 

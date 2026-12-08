@@ -113,8 +113,10 @@ trusted_proxies = []                 # login mode: reverse proxy addresses (or n
 window = "24h"
 for_you_max = 8
 history_runs = 5
-pipeline = "single"                  # or "two_stage": a short cached note per article, then the digest from the
-                                     # notes (architecture 3.4, "Two-stage digest"); default "single"
+flow = "classic"                     # or "v2": the app groups and ranks the stories, one cheap rank call writes a
+                                     # note per story (architecture 3.4, "Flow v2"); default "classic"
+per_area = 6                         # v2: stories per area section (1 to 20)
+read_top = 8                         # v2: articles read for the best stories of all areas (0 to 20)
 areas = [                            # decision areas, in priority order (ids: a-z and -)
   { id = "money",    title = "Money & banks" },
   { id = "security", title = "Security & privacy" },
@@ -257,8 +259,8 @@ never changes it:
 |---|---|
 | `[text]` | `method`, `model`, `models`, `base_url`, `structured`, `token_param`, `reasoning`, `timeout_s`, `max_input_tokens`, `max_output_tokens`, `max_budget_usd`, `api_key_name`, `api_key_file`, `api_key_env` |
 | `[text.prices]` | `checked`, `input`, `output` |
-| `[text.tasks.<task>]` (`shortlist`, `understand`, `digest`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
-| `[digest]` | `pipeline` (the select "Digest steps" of the Writing card) |
+| `[text.tasks.<task>]` (`shortlist`, `digest`, `rank`, `radio_script`) | the `[text]` keys above except `models` (a task's own `models` and `prices` stay file-only) |
+| `[digest]` | `flow` (the select "Digest flow" of the Writing card) |
 | `[tts]` | `provider`, `model`, `voice`, `style`, `base_url`, `api_key_name`, `api_key_file`, `api_key_env`, `daily_request_cap`, `min_interval_s`, `quota_reset` |
 | `[tts.prices]` | `checked`, `input`, `output` |
 | `[tts.fallback]` | the `[tts]` keys above |
@@ -271,7 +273,7 @@ The tab has one card per AI job, and each card is its own form with its own Save
 
 | Card (`<job>`) | Tables |
 |---|---|
-| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[digest] pipeline` |
+| Writing (`text`) | `[text]`, `[text.prices]`, `[text.tasks.<task>]`, `[digest] flow` |
 | Voice (`tts`) | `[tts]`, `[tts.prices]`, `[tts.fallback]` (the backup voice), `[tts.fallback.prices]` |
 | Finding sources (`source_finder`) | `[source_finder]`, `[source_finder.prices]` |
 
@@ -447,8 +449,7 @@ posts the card's form to `POST /settings/providers/<job>/test` with `section` (t
   has prices (prices belong to the model of the table that sets them): "about $0.30 (4 calls, 432,000 tokens); up to $0.59 (8 calls) if the provider fails and the retries run";
   else tokens and "(set prices to see the cost)", with the same "up to 8 calls" bound. The form has prices for the Writing model only: when a step
   with its own model has no prices, the hint names its table instead, "(set [text.tasks.digest.prices] in the config
-  file to see the cost)". A two-stage digest adds the understand calls for `for_you_max` articles of the largest size,
-  batched like the step does (up to 8 per call, within its `max_input_tokens`, private ones apart).
+  file to see the cost)".
 
 **Model lists** (W13, [research/model-lists.md](research/model-lists.md)). Every provider block of the form with a
 model field (`[text]`, each `[text.tasks.<task>]`, `[tts]`, `[tts.fallback]`, `[source_finder]`) has a "Refresh
@@ -522,7 +523,7 @@ The model writes the content fields. The app adds the rest.
   "method": {"kind": "claude_cli", "model": "sonnet"},
   "stats": {"items": 305, "feeds": 29, "feed_errors": 1, "reddit": 7, "articles_read": 6, "for_you_with_text": 5},
   "usage": {"input_tokens": 28100, "output_tokens": 4200, "cost_usd": 0.12},
-  "pipeline": "single",
+  "flow": "classic",
   "usage_by_stage": {"shortlist": {"input_tokens": 14000, "output_tokens": 600, "cost_usd": 0.05},
                      "digest": {"input_tokens": 14100, "output_tokens": 3600, "cost_usd": 0.07}},
   "warnings": ["TAP: feed failed (HTTPError 404)"],
@@ -575,10 +576,44 @@ Rules (checked by `validate.py`):
 - The app adds display data from refs: URL, time, source, points and comments (the model no longer writes `meta`
   or times). Forum items are grouped by source by the app.
 - Version 1 digests (today's, imported) are still rendered: the renderer accepts both.
-- `pipeline` and `usage_by_stage` (written by the app): the `[digest] pipeline` of the run and the tokens and cost
-  of each model stage (`shortlist`, `understand`, `digest`). A two-stage run also has `understand`: `articles`
-  (`ok` articles), `cached` (notes from the cache), `new`, `private` (new notes not cached) and `calls`. Older
-  digests have none of these. `news-digest compare-runs <run A> <run B>` reads them.
+- `flow` and `usage_by_stage` (written by the app): the `[digest] flow` of the run (`classic` or `v2`) and the
+  tokens and cost of each model stage (`shortlist` and `digest`, or `rank`). Older digests have none (they are
+  classic runs). `news-digest compare-runs <run A> <run B>` reads them, and the `usage` and `model` that `radio/script.json` keeps
+of its `radio_script` call.
+
+#### A v2 run (`"flow": "v2"`)
+
+Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2"); still `"version": 2`:
+
+```json
+{
+  "version": 2, "flow": "v2", "run_id": "2026-12-09-0800", "generated_at": "...", "window_hours": 24,
+  "method": {"kind": "openai_compat", "model": "<the rank model>"},
+  "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
+            "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "articles_read": 6},
+  "usage": {...}, "usage_by_stage": {"rank": {...}}, "warnings": [],
+  "sections": [
+    {"id": "security", "items": [
+      {"cluster": "c12", "ref": "41", "refs": ["41", "r3"], "headline": "<title of ref 41>",
+       "slug": "<made from the title>", "note": "<one line from the rank step>", "score": 4}]}
+  ],
+  "top": ["c12", "c3"]
+}
+```
+
+- No `overview`, `for_you`, forums or `also` section. `sections` follows the order of `[digest] areas`; an area
+  with no story is left out; each has at most `per_area` items, best first (score, then sources, then newest).
+- `ref` is the item the title comes from; `refs` are all items of the story (the page shows the other sources as
+  "Also: <source>" links). `headline` is that item's title as fetched (not written by a model). `slug` is made
+  from the title in code (ASCII letters and digits; "story-<hash>" for a title without them, and a 6-character
+  title hash added when the slug keeps under 12 characters or under half of the title's letters; unique in the
+  run),
+  so the classic history and the "developing" list see v2 stories.
+- `top`: the cluster ids of the stories whose articles were read (`articles.json`), best first, at most
+  `read_top`. The radio script uses them.
+- `stories`: clusters of the run; `shown_before`: clusters left out because an earlier run showed one of their
+  links; `shown_close`: clusters sent to rank marked `shown` (a title close to an earlier story); `ranked`:
+  stories the rank step kept.
 
 ### 4.3 SQLite (`app.db`)
 
@@ -606,12 +641,6 @@ source_proposals (id INTEGER PK, url TEXT UNIQUE,            -- the candidate UR
           items INT, recent_items INT,
           status TEXT,                                       -- proposed | accepted | rejected | failed (check refused it)
           job_id INT, created_at, decided_at)
-article_understandings (cache_key TEXT PK,                  -- sha256 of url, content_hash, language, prompt_version
-          url TEXT, content_hash TEXT, language TEXT, prompt_version TEXT,
-          note TEXT,                                         -- JSON: language, summary, key_facts, entities, topics
-          method TEXT, model TEXT, answered_model TEXT, created_at,  -- UTC; unused and deleted after 30 days
-          input_tokens INT, output_tokens INT, cost_usd REAL, -- of the call that wrote it
-          batch_size INT)                                    -- notes written by that call; never a profile or user id
 schema_version (version INT)
 ```
 
@@ -911,7 +940,9 @@ copy the style, not the brand: our own name, icons and content, no ElevenLabs lo
    the radio. Scripts written before 2026-12-01 can still have an `act` section: "Try again" reuses them as they
    are, and their chapter is still called "Act now".
 2. **Script** (`radio_script` task): input = section plan + digest text (no refs, no URLs) + the reader profile
-   (in `<reader_profile>`, so the script knows who the listener is) + rules. Rules for `msa-tunisia` (from the
+   (in `<reader_profile>`, so the script knows who the listener is) + rules. For a v2 run the digest text is the
+   area stories (headline, note, source names) and, for its `top` stories, the article text read by the run
+   (at most 2,500 characters each); there is no overview and no `world` section. Rules for `msa-tunisia` (from the
    approved prototype): Modern Standard Arabic, full diacritics, Tunisian month names (ماي، أفريل), numbers
    written as words, facts only from the digest, attribute claims to sources. `plain` rules: same without the
    Arabic-specific parts. Both share the main prompt (owner decision, 2026-12-01): a calm news broadcast style; a neutral

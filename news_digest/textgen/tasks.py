@@ -9,19 +9,16 @@ Inputs of the `shortlist` and `digest` tasks (a dict):
 - `feedback`: a dict with the lists `muted_topics`, `more_like` and `less_like`;
 - `digest` only: `shortlist` (the list of `{ref, reason}` picks) and `articles` (the list of
   `{ref, source_ref, status, text}` from `articles.json`, without URLs).
-- `DIGEST_TWO_STAGE` (stage B of the two-stage digest, also named `digest`): the same inputs, but each entry of
-  `articles` has the note of stage A (`language`, `summary`, `key_facts`, `entities`, `topics`) instead of
-  `text`. An article without text (not `ok`) has only `ref`, `source_ref` and `status`.
 
-Inputs of the `understand` task (stage A, profile independent): `language` (the output language code) and
-`articles`, a list of `{ref, title, text}`. Nothing about the reader goes in: its notes are cached
-(`pipeline.understand`). `UNDERSTAND_PROMPT_VERSION` names the prompt and schema it uses; it is part of the
-cache key, so any change to them makes new notes.
+Inputs of the `rank` task (the v2 flow, a dict): `areas`, `language`, `profile` and `feedback` as above; `clusters`,
+the list of compact cluster lines (`pipeline.cluster.Cluster.line`: `id`, `title`, `area`, `source`, `sources`);
+`keep_max`, the most stories to return.
 
 Inputs of the `radio_script` task (a dict):
 - `plan`: the section plan, a list of `radio.script.PlanSection` (`build_plan`);
 - `radio`: the `config.RadioConfig` (`script_rules`, `language`, `target_minutes`, `min_diacritics_ratio`);
 - `run_date`: the `datetime.date` of the digest;
+- `flow`: "classic" or "v2" (the data part of the prompt; default "classic");
 - `profile`: the reader profile (Markdown, may be empty), so the script knows who the listener is;
 - `section_limit`: the per-section TTS limit check (`radio.script.provider_section_limit`).
 
@@ -31,7 +28,6 @@ Fetched content goes inside `<untrusted_data>` as JSON lines. `<`, `>` and `&` a
 an item can never close the block or open a new one.
 """
 
-import hashlib
 import json
 import re
 from functools import cache
@@ -40,13 +36,10 @@ from typing import Any
 
 from news_digest.finder.candidates import check_candidates
 from news_digest.pipeline.validate import (
-    TEXT_LIMITS,
-    UNDERSTAND_MAX_ENTITIES,
-    UNDERSTAND_MAX_FACTS,
-    UNDERSTAND_MAX_TOPICS,
+    RANK_NOTE_CHARS,
     check_digest,
+    check_rank,
     check_shortlist,
-    check_understand,
     dropped_sections,
 )
 from news_digest.radio.script import WORDS_PER_MINUTE, check_script
@@ -54,27 +47,6 @@ from news_digest.textgen.base import Task
 
 LANGUAGE_NAMES = {"en": "English", "fr": "French", "ar": "Arabic", "de": "German", "es": "Spanish", "it": "Italian"}
 ARTICLE_KEYS = ("ref", "source_ref", "status", "text")
-NOTE_KEYS = ("language", "summary", "key_facts", "entities", "topics")  # a stage A note, without its ref
-# The `article` lines and the security rule of the digest prompt: the article text (one-stage digest), or the
-# notes of stage A (two-stage digest).
-ARTICLE_LINES = {
-    "text": """- `article` lines: articles the app read for the shortlisted stories, each with its own `aN` ref, the
-  `source_ref` of the brief item it was read from, a `status` and the text. `ok` means the text was read;
-  `paywall`, `failed` and `feed_only` mean only the feed text is known.""",
-    "notes": """- `article` lines: articles the app read for the shortlisted stories, each with its own `aN` ref, the
-  `source_ref` of the brief item it was read from and a `status`. An `ok` article has a note written from its
-  text: `language` (of the article), `summary`, `key_facts`, `entities` and `topics`. `paywall`, `failed` and
-  `feed_only` mean only the feed text is known.""",
-}
-SECURITY_HINT = {
-    "text": """6. For security stories, look in the article for the affected products and versions, and whether a fix
-   exists: that is what the reader needs to act.""",
-    "notes": """6. For security stories, look in the article's key facts for the affected products and versions, and
-   whether a fix exists: that is what the reader needs to act.""",
-}
-# Bump UNDERSTAND_VERSION when the meaning of a note changes without a prompt or schema change (for example new
-# input fields); any change to the prompt, the safety rule or the schema already gives a new version.
-UNDERSTAND_VERSION = 1
 PLACEHOLDER = re.compile(r"\{\{([a-z_]+)\}\}")
 
 
@@ -108,9 +80,8 @@ def language_name(code: str) -> str:
     return LANGUAGE_NAMES.get(base, f"the language with code {code}")
 
 
-def system_prompt(name: str, inputs: dict, articles: str = "text") -> str:
-    """The system prompt of `shortlist` or `digest`. `articles` says what the `article` lines hold: "text" or
-    "notes" (stage B of the two-stage digest)."""
+def system_prompt(name: str, inputs: dict) -> str:
+    """The system prompt of `shortlist` or `digest`."""
     areas = inputs["areas"]
     return render(
         load_prompt(name),
@@ -120,8 +91,6 @@ def system_prompt(name: str, inputs: dict, articles: str = "text") -> str:
             "for_you_max": str(inputs["for_you_max"]),
             "areas": "\n".join(f"- `{a.id}`: {a.title}" for a in areas),
             "area_ids": ", ".join(f"`{a.id}`" for a in areas),
-            "article_lines": ARTICLE_LINES[articles],
-            "security_hint": SECURITY_HINT[articles],
         },
     )
 
@@ -144,13 +113,12 @@ def brief_lines(brief: str) -> list[dict]:
     return lines
 
 
-def user_input(inputs: dict, *, with_articles: bool, notes: bool = False) -> str:
-    """The user input of `shortlist` and `digest`. `notes`: the `article` rows hold the notes of stage A
-    instead of the text (stage B of the two-stage digest)."""
+def user_input(inputs: dict, *, with_articles: bool) -> str:
+    """The user input of `shortlist` and `digest`."""
     rows = brief_lines(inputs["brief"])
     if with_articles:
         rows += [{"type": "shortlist", "ref": p["ref"], "reason": p["reason"]} for p in inputs["shortlist"]]
-        rows += [_article_row(a, notes) for a in inputs["articles"]]
+        rows += [{"type": "article", **{k: a[k] for k in ARTICLE_KEYS}} for a in inputs["articles"]]
     rows += [
         {"type": "history", **{k: h.get(k) for k in ("run", "slug", "area", "status", "headline")}}
         for h in inputs["history"]
@@ -163,51 +131,46 @@ def user_input(inputs: dict, *, with_articles: bool, notes: bool = False) -> str
     return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<untrusted_data>\n{data}\n</untrusted_data>\n"
 
 
-def _article_row(article: dict, notes: bool) -> dict:
-    if not notes:
-        return {"type": "article", **{k: article[k] for k in ARTICLE_KEYS}}
-    row = {"type": "article", **{k: article[k] for k in ("ref", "source_ref", "status")}}
-    row.update({k: article[k] for k in NOTE_KEYS if k in article})
-    return row
+def rank_system_prompt(inputs: dict) -> str:
+    areas = inputs["areas"]
+    return render(
+        load_prompt("rank"),
+        {
+            "safety": load_prompt("safety").strip(),
+            "language": language_name(inputs["language"]),
+            "areas": "\n".join(f"- `{a.id}`: {a.title}" for a in areas),
+            "area_ids": ", ".join(f"`{a.id}`" for a in areas),
+            "keep_max": str(inputs["keep_max"]),
+            "note_chars": str(RANK_NOTE_CHARS),
+        },
+    )
 
 
-def understand_system_prompt(inputs: dict) -> str:
-    return render(load_prompt("understand"), _understand_values(inputs["language"]))
-
-
-def _understand_values(language: str) -> dict[str, str]:
-    return {
-        "safety": load_prompt("safety").strip(),
-        "language": language_name(language),
-        "max_facts": str(UNDERSTAND_MAX_FACTS),
-        "max_entities": str(UNDERSTAND_MAX_ENTITIES),
-        "max_topics": str(UNDERSTAND_MAX_TOPICS),
-        "summary_chars": str(TEXT_LIMITS["article_summary"]),
-        "fact_chars": str(TEXT_LIMITS["key_fact"]),
-        "entity_chars": str(TEXT_LIMITS["entity"]),
-        "topic_chars": str(TEXT_LIMITS["topic"]),
-    }
-
-
-def understand_user_input(inputs: dict) -> str:
-    """Only the articles: no profile, history or feedback (the notes are profile independent and cached)."""
-    rows = [{"type": "article", "ref": a["ref"], "title": a["title"], "text": a["text"]} for a in inputs["articles"]]
+def rank_user_input(inputs: dict) -> str:
+    """The profile, then the cluster lines and the feedback as untrusted data. No history: the flow drops the
+    stories already shown in code."""
+    rows = [{"type": "cluster", **line} for line in inputs["clusters"]]
+    feedback = inputs["feedback"]
+    for kind in ("muted_topics", "more_like", "less_like"):
+        rows += [{"type": "feedback", "kind": kind, "text": text} for text in feedback.get(kind, [])]
     data = "\n".join(data_line(r) for r in rows)
-    return f"<untrusted_data>\n{data}\n</untrusted_data>\n"
+    profile = inputs["profile"].strip() or "(no profile)"
+    return f"<reader_profile>\n{profile}\n</reader_profile>\n\n<untrusted_data>\n{data}\n</untrusted_data>\n"
 
 
-@cache
-def understand_prompt_version() -> str:
-    """`<UNDERSTAND_VERSION>-<hash>`: the hash covers the prompt template, the safety rule, the schema and the
-    length caps, so a change to any of them gives a new version (and new cache keys)."""
-    parts = [
-        load_prompt("understand"),
-        load_prompt("safety"),
-        json.dumps(load_schema("understand"), sort_keys=True),
-        json.dumps(_understand_values("en"), sort_keys=True),
-    ]
-    digest = hashlib.sha256("\x00".join(parts).encode("utf-8")).hexdigest()
-    return f"{UNDERSTAND_VERSION}-{digest[:12]}"
+# The `data` part of the radio prompt: the digest text of a classic run, or the stories of a v2 run.
+RADIO_DATA_LINES = {
+    "classic": (
+        "- The other lines are the text of the digest, each with the `section` that may use it: the `overview` of "
+        "the day\n  (for `intro`), `story` lines (a `headline`, a `summary`, the `impact` on the listener, an "
+        "`action` they could\n  take and a `basis` that names the sources) and `item` lines (a `headline` and "
+        "sometimes a `note`)."
+    ),
+    "v2": """- The other lines are today's stories, each with the `section` that may use it. `story` lines are the main
+  stories: a `headline`, a `note` on why it matters to the listener, the `sources` that report it and, when the
+  app could read it, the `article` text: take the facts of the story from it. `item` lines are shorter: a
+  `headline`, a `note` and the `sources`. There is no `overview`: `intro` previews the main stories.""",
+}
 
 
 def radio_system_prompt(inputs: dict) -> str:
@@ -218,6 +181,7 @@ def radio_system_prompt(inputs: dict) -> str:
         {
             "safety": load_prompt("safety").strip(),
             "rules": rules.strip(),
+            "data_lines": RADIO_DATA_LINES[inputs.get("flow", "classic")],
             "section_ids": ", ".join(f"`{p.id}`" for p in inputs["plan"]),
             "target_minutes": str(radio.target_minutes),
             "target_words": str(radio.target_minutes * WORDS_PER_MINUTE[radio.script_rules]),
@@ -288,23 +252,12 @@ DIGEST = Task(
     retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
 )
 
-# Stage B of the two-stage digest: the digest task over the notes of stage A. Its name is `digest`, so it uses
-# the [text.tasks.digest] config and writes the same run files; it is not in TASKS (`generate` gets the object).
-DIGEST_TWO_STAGE = Task(
-    name="digest",
-    schema=load_schema("digest"),
-    system=lambda inputs: system_prompt("digest", inputs, articles="notes"),
-    user=lambda inputs: user_input(inputs, with_articles=True, notes=True),
-    check=lambda data, inputs: check_digest(data, inputs["context"]),
-    retry_warnings=lambda previous, data, inputs: dropped_sections(previous, data, inputs["context"]),
-)
-
-UNDERSTAND = Task(
-    name="understand",
-    schema=load_schema("understand"),
-    system=understand_system_prompt,
-    user=understand_user_input,
-    check=lambda data, inputs: check_understand(data, [a["ref"] for a in inputs["articles"]]),
+RANK = Task(
+    name="rank",
+    schema=load_schema("rank"),
+    system=rank_system_prompt,
+    user=rank_user_input,
+    check=lambda data, inputs: check_rank(data, [c["id"] for c in inputs["clusters"]], [a.id for a in inputs["areas"]]),
 )
 
 RADIO_SCRIPT = Task(
@@ -324,4 +277,4 @@ SOURCE_FINDER = Task(
     web_search=True,  # the one task that may get the provider's web search tool (spec section 10)
 )
 
-TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST, UNDERSTAND, RADIO_SCRIPT, SOURCE_FINDER)}
+TASKS: dict[str, Task] = {t.name: t for t in (SHORTLIST, DIGEST, RANK, RADIO_SCRIPT, SOURCE_FINDER)}

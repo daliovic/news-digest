@@ -4,7 +4,10 @@
 
 1. **Script**: `radio/script.json` is reused when it exists, so a new radio job on the same run ("Try again")
    never runs the `radio_script` task again. Only `rewrite_script` runs it again (its estimate warns that every
-   section is then synthesized again, because the cache is keyed by the text).
+   section is then synthesized again, because the cache is keyed by the text). For a v2 run (`"flow": "v2"`) the
+   plan holds its area stories and the text of the articles read for its top stories (`plan_for_run`). A new
+   script.json keeps the usage and the model of its `radio_script` call (`usage`, `model`), which `compare-runs`
+   reads.
 2. **TTS**: one request per section through the TTS layer (`tts.engine.SectionTts`): sections already in the
    cache cost nothing, the local daily cap is checked for all sections before the first request, and nothing
    is retried. A per-day 429 sets the day's count to the cap (the TTS layer does it). After a failure, the
@@ -45,6 +48,7 @@ from news_digest.radio.script import (
     OUTRO,
     WORLD,
     build_plan,
+    build_plan_v2,
     expected_script_chars,
     provider_section_limit,
     section_text,
@@ -137,6 +141,38 @@ def load_digest(cfg: Config, run_id: str) -> dict:
     if not isinstance(digest, dict) or digest.get("version") != 2:
         raise RadioError(f"run {run_id} has a version 1 digest; radio episodes need a version 2 digest")
     return digest
+
+
+def plan_for_run(cfg: Config, run_id: str, digest: dict) -> list:
+    """The section plan of the run: `build_plan` for a classic digest; for a v2 digest `build_plan_v2` with the
+    text of the articles read `ok` (`articles.json`, by the ref of the item they were read from) and the source
+    names of each story (`raw.json`: the outlet or source of each ref, then the `also_in` sources)."""
+    if digest.get("flow") != "v2":
+        return build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
+    folder = runs.run_dir(cfg.data_dir, run_id)
+    articles = _read_json(folder / "articles.json").get("articles") or []
+    texts = {str(a.get("source_ref")): str(a.get("text") or "") for a in articles if a.get("status") == "ok"}
+    raw_items = {str(i.get("ref")): i for i in _read_json(folder / "raw.json").get("items") or []}
+    sources: dict[str, list[str]] = {}
+    for section in digest.get("sections") or []:
+        for item in section.get("items") or []:
+            names: list[str] = []
+            for ref in item.get("refs") or [item.get("ref")]:
+                raw_item = raw_items.get(str(ref)) or {}
+                for name in [raw_item.get("outlet") or raw_item.get("source"), *raw_item.get("also_in", [])]:
+                    if name and name not in names:
+                        names.append(str(name))
+            sources[str(item.get("cluster"))] = names
+    return build_plan_v2(digest, cfg.digest.areas, cfg.radio.max_sections, texts, sources)
+
+
+def _read_json(path: Path) -> dict:
+    """A run file as a dict, or an empty dict when it is missing or broken (the plan then has less text)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
 
 
 def read_script(folder: Path) -> dict | None:
@@ -242,7 +278,7 @@ def estimate(
         raise RadioError("this run has no radio script yet, so there is no section to regenerate")
     # No script yet (or a rewrite): every section of the plan is new text, so none can be in the cache. The
     # length is a guess from the digest text of the plan; the job log gives the real one once the script exists.
-    plan = build_plan(digest, cfg.digest.areas, cfg.radio.max_sections)
+    plan = plan_for_run(cfg, run_id, digest)
     chars = expected_script_chars(plan)
     audio_s = chars * AUDIO_S_PER_CHAR
     cost = _plan_cost(provider.prices, chars, audio_s)
@@ -523,7 +559,7 @@ class _Radio:
             if script is not None:
                 self._detail("reusing radio/script.json (Rewrite script writes a new one)")
                 return script
-        plan = build_plan(digest, self.cfg.digest.areas, self.cfg.radio.max_sections)
+        plan = plan_for_run(self.cfg, self.run_id, digest)
         self._detail(f"section plan: {', '.join(p.id for p in plan)}")
         # A new script is new text, so every section needs a request: check the cap before the model writes it.
         status = self.provider.quota_status()
@@ -539,6 +575,7 @@ class _Radio:
             )
         voice, style = self.cfg.tts.voice, self.cfg.tts.style
         inputs = {
+            "flow": "v2" if digest.get("flow") == "v2" else "classic",
             "plan": plan,
             "radio": self.cfg.radio,
             "run_date": _run_date(self.run_id),
@@ -547,17 +584,23 @@ class _Radio:
                 self.provider, language=self.cfg.radio.language, voice=voice, style=style
             ),
         }
+        text_cfg = self.cfg.text_for("radio_script")
         result = generate(
             "radio_script",
             inputs,
-            self.cfg.text_for("radio_script"),
+            text_cfg,
             self.emit,
             self.cancel,
             adapter=self.adapter,
             run_dir=runs.run_dir(self.cfg.data_dir, self.run_id),
         )
         self.usage = result.usage.as_dict()
-        script = {"language": self.cfg.radio.language, "sections": result.data["sections"]}
+        script = {
+            "language": self.cfg.radio.language,
+            "sections": result.data["sections"],
+            "usage": self.usage,
+            "model": (result.answered_models or (text_cfg.model,))[-1],
+        }
         self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         _write_json(self.folder / "script.json", script)
         self._detail("radio/script.json written")

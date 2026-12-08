@@ -8,7 +8,8 @@
         <h1 class="page-title" id="day">{{ digest.heading }}</h1>
         {% if digest.overview %}<p class="lede">{{ digest.overview }}</p>{% endif %}
         <div class="stats">
-          <span>{{ icon("sparkles", "icon-sm") }}{{ digest.for_you|length }} for you</span>
+          {% if digest.flow == "v2" %}<span>{{ icon("sparkles", "icon-sm") }}{{ digest.top|length }} top {{ "story" if digest.top|length == 1 else "stories" }}</span>
+          {% else %}<span>{{ icon("sparkles", "icon-sm") }}{{ digest.for_you|length }} for you</span>{% endif %}
           {% for s in digest.stats[:2] %}<span>{{ stat(s) }}</span>{% endfor %}
           {% if digest.method %}<span>{{ digest.method }}</span>{% endif %}
           {% if digest.cost %}<span>{{ digest.cost }}</span>{% endif %}
@@ -46,6 +47,32 @@
       </section>
       {% endif %}
 
+      {% if digest.flow == "v2" %}
+      <section aria-labelledby="top-h">
+        <div class="section-head">
+          <h2 id="top-h">Top stories</h2>
+          <span class="count">{{ digest.top|length }} {{ "story" if digest.top|length == 1 else "stories" }}</span>
+          <span class="spacer"></span>
+          <a class="btn btn-secondary btn-sm" href="/r/{{ digest.run_id }}">Open digest {{ icon("chevron-right", "icon-sm") }}</a>
+        </div>
+        <div class="card">
+          {% if digest.top %}
+          <ul class="list">
+            {% for t in digest.top %}
+            <li>
+              <div class="row-main">
+                <a class="row-title" href="/r/{{ digest.run_id }}#{{ t.anchor }}">{{ t.item.headline }}</a>
+                <div class="row-meta"><span>{{ t.area.title }}</span>{% if t.item.note %}<span>{{ t.item.note }}</span>{% endif %}</div>
+              </div>
+            </li>
+            {% endfor %}
+          </ul>
+          {% else %}
+          <p class="empty">No story for you today. The digest has the area lists.</p>
+          {% endif %}
+        </div>
+      </section>
+      {% else %}
       <section aria-labelledby="foryou-h">
         <div class="section-head">
           <h2 id="foryou-h">For you</h2>
@@ -72,6 +99,7 @@
           {% endif %}
         </div>
       </section>
+      {% endif %}
 
       <section aria-labelledby="runs-h" id="run">
         <div class="section-head">

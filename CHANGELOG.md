@@ -16,6 +16,31 @@ All notable changes to this project are listed here. The format follows
   of 8000 output tokens on reasoning, so the digest was cut). The config check and the Settings save refuse the
   line for other servers (9router included), `anthropic_compat`, `claude_cli` and `codex_cli`; a step that takes it
   from `[text]` but uses such a provider does not send it, and `doctor` warns.
+- Flow v2, behind `[digest] flow = "v2"` (Settings > AI providers > Writing, "Digest flow"; the default stays
+  "classic"). The app groups the items of the same story in code (same canonical URL or close titles), drops the
+  stories shown in the last `history_runs` runs, and one small `rank` call (its own model row, "Rank the stories")
+  scores the stories and writes one note each from compact lines: no brief and no article text go to the model.
+  The app builds the area sections (`per_area` stories each, title, note, sources and time) and reads the
+  articles of the best `read_top` stories. No "For you", forums or "Also happening" in v2 runs; the home page
+  lists the top stories. `digest.json` gets `flow`, and v2 runs `top`.
+- Radio for v2 runs: the script gets the area stories with their notes and source names, and the text of the
+  articles read for the top stories (capped). `radio/script.json` keeps the usage and model of its call.
+- `news-digest compare-runs` compares a classic and a v2 run: tokens and cost of every step (shortlist, digest,
+  rank, radio script), totals with and without the radio script, top stories in both runs and section items with
+  the same link.
+- The example config shows one OpenRouter key with two models: `google/gemini-3.8-flash` for writing and
+  `google/gemini-3.5-flash-lite` for the rank step (ids and prices from the OpenRouter model list, 2026-12-08).
+
+### Removed
+
+- The two-stage digest (`[digest] pipeline`, the "Understand articles" step, `[text.tasks.understand]` and its
+  note cache). The live comparison of 2026-12-08 showed no saving (about 5% more tokens than one digest step).
+  Migration 0006 drops the `article_understandings` table. A config that still sets `[digest] pipeline` or
+  `[text.tasks.understand]` must remove it.
+
+### Changed
+
+- The job log line of every digest run shows the tokens and cost per model step (it did only for two-stage runs).
 
 ## [0.1.3] - 2026-12-08
 

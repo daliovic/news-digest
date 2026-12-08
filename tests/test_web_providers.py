@@ -1438,47 +1438,6 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     )
 
 
-def test_worst_case_counts_the_understand_step_of_a_two_stage_digest(config_path):
-    from dataclasses import replace
-
-    from news_digest.config import TextPrices
-    from news_digest.web.settings import worst_case
-
-    cfg = load_config_file(config_path)
-    prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
-    priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
-    two = replace(priced, digest=replace(priced.digest, pipeline="two_stage"))
-    # 8 articles at most (for_you_max): one batch of 8, but public and private articles are batched apart, so up
-    # to 2 understand calls; 4 task calls of 108,000 tokens
-    assert worst_case(two) == (
-        "about $0.86 (8 calls, 864,000 tokens); up to $1.73 (16 calls) if the provider fails and the retries run"
-    )
-    more = replace(two, digest=replace(two.digest, for_you_max=20))  # up to 4 understand calls
-    assert worst_case(more).startswith("about $1.30 (12 calls, 1,296,000 tokens)")
-    # a small understand input limit: no two long articles fit one call, so one call per article
-    small = replace(two.text, max_input_tokens=4000)
-    few = replace(two, text_tasks={"understand": small})
-    # shortlist and digest 108,000 tokens per call, 8 understand calls of 12,000 (4,000 in, 8,000 out), each twice
-    assert worst_case(few).startswith("about $0.62 (20 calls, 624,000 tokens)")
-
-
-def test_the_digest_pipeline_is_a_select_of_the_writing_card(site, config_path):
-    client, _ = site
-    html = client.get("/settings/providers").text
-    assert page_form(client)["digest.pipeline"] == ""  # not in the file: the default applies
-    assert "Default (One step: the digest reads the articles)" in html
-    assert "Understand the articles (two stages only)" in html  # its own model row
-    r = save(client, digest__pipeline="two_stage")
-    assert r.status_code == 303
-    assert tomllib.loads(config_path.read_text())["digest"] == {"pipeline": "two_stage"}
-    assert load_config_file(config_path).digest.pipeline == "two_stage"
-    assert page_form(client)["digest.pipeline"] == "two_stage"
-    r = save(client, digest__pipeline="")
-    assert r.status_code == 303 and "pipeline" not in tomllib.loads(config_path.read_text()).get("digest", {})
-    r = save(client, digest__pipeline="both")
-    assert r.status_code == 400 and "must be one of: single, two_stage" in r.text
-
-
 # --- reasoning ----------------------------------------------------------------------------------------------
 
 
@@ -1544,3 +1503,37 @@ def test_a_provider_without_reasoning_empties_the_field():
     assert pv.apply_provider(values, "text", "gemini", old).values["text.reasoning"] == "low"
     for provider in ("9router", "claude_cli", "anthropic"):
         assert pv.apply_provider(values, "text", provider, old, check=False).values["text.reasoning"] == "", provider
+
+
+def test_the_digest_flow_is_a_select_of_the_writing_card(site, config_path):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    assert page_form(client)["digest.flow"] == ""  # not in the file: the default applies
+    assert "Default (Classic: the model picks and writes every section from all the headlines)" in html
+    assert "Rank the stories (v2)" in html  # its own model row
+    r = save(client, digest__flow="v2")
+    assert r.status_code == 303
+    assert tomllib.loads(config_path.read_text())["digest"] == {"flow": "v2"}
+    assert load_config_file(config_path).digest.flow == "v2"
+    assert page_form(client)["digest.flow"] == "v2"
+    r = save(client, digest__flow="")
+    assert r.status_code == 303 and "flow" not in tomllib.loads(config_path.read_text()).get("digest", {})
+    r = save(client, digest__flow="both")
+    assert r.status_code == 400 and "must be one of: classic, v2" in r.text
+
+
+def test_worst_case_of_a_v2_run_counts_the_rank_step_only(config_path):
+    from dataclasses import replace
+
+    from news_digest.config import TextPrices
+    from news_digest.web.settings import worst_case
+
+    cfg = load_config_file(config_path)
+    prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
+    priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
+    v2 = replace(priced, digest=replace(priced.digest, flow="v2"))
+    assert worst_case(v2) == (
+        "about $0.22 (2 calls, 216,000 tokens); up to $0.43 (4 calls) if the provider fails and the retries run"
+    )
+    own = replace(v2, text_tasks={"rank": replace(v2.text, model="cheap/model")})
+    assert "set [text.tasks.rank.prices] in the config file" in worst_case(own)

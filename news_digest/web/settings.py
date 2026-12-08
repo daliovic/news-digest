@@ -22,7 +22,6 @@ from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
 from news_digest.pipeline.brief import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
-from news_digest.pipeline.understand import worst_case_calls
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
@@ -384,9 +383,7 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has two text tasks (shortlist and digest), plus the understand task of a two-stage run (`[digest]
-    pipeline`), which makes one call per batch of articles (at most `for_you_max` are read), counted with the
-    batching rule of the step for articles of the largest size (`understand.worst_case_calls`). The usual worst case
+    A classic run has two text tasks (shortlist and digest), a v2 run one (rank). The usual worst case
     is MAX_ATTEMPTS calls per task call (one retry for invalid output), each up to the task's `max_input_tokens`
     plus `max_output_tokens`. The bound after it adds the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per
     task. Those failed calls are usually not billed, but one that fails after the provider did the work (a
@@ -397,12 +394,7 @@ def worst_case(cfg: Config) -> str | None:
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tasks = {"shortlist": 1, "digest": 1}
-    if cfg.digest.pipeline == "two_stage":
-        understand = cfg.text_for("understand")
-        tasks["understand"] = max(
-            1, worst_case_calls(cfg.digest.for_you_max, cfg.language, understand.max_input_tokens)
-        )
+    tasks = {"rank": 1} if cfg.digest.flow == "v2" else {"shortlist": 1, "digest": 1}
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)

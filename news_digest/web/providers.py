@@ -26,7 +26,7 @@ from typing import Any
 
 from news_digest import config_edit as ce
 from news_digest.config import (
-    DIGEST_PIPELINES,
+    DIGEST_FLOWS,
     FINDER_METHODS,
     REASONING_LEVELS,
     SECRET_VALUE,
@@ -84,8 +84,8 @@ CHOICE_LABELS = {
     "none": "None (the app checks the text)",
     "max_tokens": "max_tokens",
     "max_completion_tokens": "max_completion_tokens (OpenAI reasoning models)",
-    "single": "One step: the digest reads the articles",
-    "two_stage": "Two stages: a short note per article (kept 30 days), then the digest from the notes",
+    "classic": "Classic: the model picks and writes every section from all the headlines",
+    "v2": "v2: the app groups the stories, one cheap call ranks them and writes a note each",
 }
 
 
@@ -270,28 +270,26 @@ TTS_FIELDS = (
 
 STEP_NAMES = {
     "shortlist": "Pick the stories",
-    "understand": "Understand the articles (two stages only)",
     "digest": "Write the digest",
+    "rank": "Rank the stories (v2)",
     "radio_script": "Write the radio script",
 }
-# `[digest] pipeline` sits in the Writing card: it decides which steps of that card a run uses.
-PIPELINE_SECTION = Section(
+# `[digest] flow` sits in the Writing card: it decides which steps of that card a run uses.
+FLOW_SECTION = Section(
     "digest",
-    "How the digest is written",
+    "How the digest is made",
     (
         Field(
-            "pipeline",
-            "Digest steps",
+            "flow",
+            "Digest flow",
             widget="select",
-            choices=DIGEST_PIPELINES,
-            help="Two stages send short notes to the digest step instead of the article text, and keep the notes "
-            'for 30 days so a later run can reuse them. The step "Understand the articles" can use a cheaper '
-            "model.",
+            choices=DIGEST_FLOWS,
+            help='Classic uses "Pick the stories" and "Write the digest". v2 uses only "Rank the stories": a cheap '
+            "model is enough there; the radio script can keep a better one.",
         ),
     ),
     defaults=lambda cfg: DigestConfig(),
 )
-
 TEXT_SECTIONS = (
     Section("text", "Writing", _text_fields(top=True), defaults=lambda cfg: TextConfig(), test="text"),
     Section(
@@ -311,7 +309,7 @@ TEXT_SECTIONS = (
         )
         for task in TEXT_TASKS
     ),
-    PIPELINE_SECTION,
+    FLOW_SECTION,
 )
 TTS_SECTIONS = (
     Section("tts", "Voice", TTS_FIELDS, defaults=lambda cfg: TtsConfig(), test="tts"),

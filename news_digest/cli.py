@@ -62,7 +62,7 @@ def build_parser() -> argparse.ArgumentParser:
     compare = commands.add_parser(
         "compare-runs",
         help="compare two digest runs: tokens and cost per step, stories, overlap (reads run folders only)",
-        description="Compare two digest runs, for example one of each [digest] pipeline: input and output tokens "
+        description="Compare two digest runs: input and output tokens "
         "and cost per model step, the number of For you stories and which stories both runs chose. It reads the "
         "run folders only: no model call and no network.",
     )
