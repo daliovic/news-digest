@@ -308,9 +308,11 @@ class _Run:
             retry_input("", [WIDE_CHAR * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN),
         )
         lines, left_out = flow_v2.rank_lines(kept, budget, rank_lines_tokens)
+        close = sum(1 for c in kept if c.shown)
         detail = (
-            f"{len(raw.get('items', []))} items in {len(clusters)} stories; {len(dropped)} shown in the last "
-            f"{cfg.digest.history_runs} runs left out; {len(lines)} sent to rank"
+            f"{len(raw.get('items', []))} items in {len(clusters)} stories; {len(dropped)} with a link shown in the "
+            f"last {cfg.digest.history_runs} runs left out; {close} with a title close to an earlier story marked "
+            f"shown; {len(lines)} sent to rank"
         )
         self.on_event({"type": "detail", "detail": detail})
         if left_out:
@@ -354,6 +356,7 @@ class _Run:
                 "feed_errors": self.feed_errors,
                 "stories": len(clusters),
                 "shown_before": len(dropped),
+                "shown_close": close,
                 "ranked": len(ranked),
                 "articles_read": sum(1 for a in articles if a.get("status") == "ok"),
             },

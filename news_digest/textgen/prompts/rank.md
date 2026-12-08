@@ -21,6 +21,8 @@ The decision areas, in priority order:
 
 - `cluster` lines: one per story, with its `id`, a `title` (from one of its sources), an `area` (the area of its
   source, or null when the source has none), the main `source` and `sources` (how many sources carry the story).
+  `"shown": true` means an earlier digest had a story with a close title: keep it only when the title says
+  something new (a follow-up, a fix, a decision), else leave it out.
 - `feedback` lines: the reader's muted topics and the stories they liked or disliked.
 
 ## How to judge every story

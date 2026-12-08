@@ -50,7 +50,7 @@ def test_same_canonical_url_is_one_story_across_sources():
     [c] = cluster_items(items, AREAS)
     assert c.refs == ["1", "2", "r1"] and c.primary == "1"
     assert c.sources == ["Wire", "Other", "r/x"] and c.urls == ["https://news.example.com/a/skimmers"]
-    assert c.area == "security" and c.items == 3
+    assert c.area == "security" and c.line()["sources"] == 3
 
 
 def test_similar_titles_are_one_story():
@@ -104,7 +104,7 @@ def test_cluster_title_area_sources_and_time():
     first, second = cluster_items(items, AREAS)
     # the title comes from the first item that is not a Reddit post or a Google News item
     assert first.primary == "4" and first.title.endswith("today")
-    assert first.sources == ["Dev Blog", "Hacker News", "r/homelab"] and first.items == 3
+    assert first.sources == ["Dev Blog", "Hacker News", "r/homelab"]
     assert first.area is None  # neither "tech" nor "stack" is a configured area: rank decides
     assert first.published == "2026-11-28T06:00+00:00"
     assert second.sources == ["Sampleton Times"] and second.area == "life"
@@ -121,7 +121,7 @@ def test_fixture_items_give_one_story_each():
 # --- history drop -----------------------------------------------------------------------------------------
 
 
-def test_drop_shown_by_url_and_by_title():
+def test_drop_shown_by_url_and_mark_close_titles():
     items = [
         item("1", "Bank warns about card skimmers", "https://a.example/skim"),
         item("2", "Router firmware patch fixes remote login flaw", "https://b.example/router"),
@@ -130,10 +130,54 @@ def test_drop_shown_by_url_and_by_title():
     clusters = cluster_items(items, AREAS)
     shown = [
         ShownStory("2026-11-27-0800", frozenset({"https://a.example/skim"}), "Something else"),
-        ShownStory("2026-11-27-0800", frozenset(), "Router firmware patch fixes a remote login flaw"),
+        ShownStory("2026-11-27-0800", frozenset(), "Router firmware patch fixes remote login flaw today"),
     ]
     kept, dropped = drop_shown(clusters, shown)
-    assert [c.refs for c in kept] == [["3"]] and [c.refs for c in dropped] == [["1"], ["2"]]
+    # only a shown link drops a story; a close title is kept and marked, the rank step decides
+    assert [c.refs for c in dropped] == [["1"]] and [c.refs for c in kept] == [["2"], ["3"]]
+    assert [c.shown for c in kept] == [True, False]
+    assert kept[0].line()["shown"] is True and "shown" not in kept[1].line()
+
+
+def test_a_follow_up_with_a_new_link_is_not_dropped():
+    [follow_up] = cluster_items(
+        [item("1", "Sam Altman returns to OpenAI after board reversal", "https://n.example/return")], AREAS
+    )
+    shown = [ShownStory("2026-11-27-0800", frozenset({"https://n.example/fired"}), "OpenAI board fires Sam Altman")]
+    kept, dropped = drop_shown([follow_up], shown)
+    assert kept == [follow_up] and dropped == []
+
+
+def test_items_without_a_url_are_not_one_story():
+    items = [
+        {"ref": "1", "section": "money", "source": "Bank feed", "title": "Bank of Tunisia raises rates"},
+        {"ref": "2", "section": "tech", "source": "Dev feed", "title": "Linux kernel 6.20 released", "url": ""},
+    ]
+    clusters = cluster_items(items, AREAS)
+    assert [c.refs for c in clusters] == [["1"], ["2"]] and clusters[0].urls == [] and clusters[1].urls == []
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        ("Apple releases iOS update", "Apple releases macOS update"),
+        ("Ask HN: What are you working on? (December 2026)", "Ask HN: Who is hiring? (December 2026)"),
+        ("البنك المركزي التونسي يرفع نسبة الفائدة", "البنك المركزي التونسي يبقي على نسبة الفائدة"),
+        ("La BCT relève son taux directeur en décembre", "La BCT maintient son taux directeur en décembre"),
+        ("زيادة في أسعار الخبز من وزارة التجارة", "تراجع في أسعار النفط من وزارة الطاقة"),
+    ],
+)
+def test_close_but_different_titles_are_not_merged(a, b):
+    assert len(cluster_items([item("1", a, "https://a.example/1"), item("2", b, "https://b.example/2")], AREAS)) == 2
+
+
+def test_titles_do_not_chain_into_one_story():
+    a = "alpha bravo charlie delta echo foxtrot golf hotel"
+    b = a + " india juliet"  # all of a: the same story
+    c = "echo foxtrot golf hotel india juliet kilo lima"  # close to b (Jaccard 0.5), not to a
+    assert similar(title_words(b), title_words(c)) and not similar(title_words(a), title_words(c))
+    items = [item(str(n), t, f"https://x.example/{n}") for n, t in enumerate((a, b, c), 1)]
+    assert [cl.refs for cl in cluster_items(items, AREAS)] == [["1", "2"], ["3"]]
 
 
 def test_shown_stories_read_both_flows(tmp_path):
@@ -160,6 +204,24 @@ def test_shown_stories_read_both_flows(tmp_path):
     # a classic "For you" story links an article (a1): its final URL and the URL of its item
     assert skimming and "https://security.example.com/2026/11/examplia-bank-skimming" in skimming[0].urls
     assert shown_stories(tmp_path, 0) == []
+
+
+def test_story_slugs_are_made_in_code_and_unique():
+    assert flow_v2.story_slug("Sample Runtime 9.1: faster startup!") == "sample-runtime-9-1-faster-startup"
+    assert flow_v2.story_slug("Café à Tunis") == "cafe-a-tunis"
+    arabic = flow_v2.story_slug("البنك المركزي التونسي")
+    assert arabic.startswith("story-") and arabic == flow_v2.story_slug("البنك المركزي التونسي")
+    assert len(flow_v2.story_slug("word " * 40)) <= 60
+
+
+def test_a_classic_run_after_a_v2_run_sees_its_stories_in_history(cfg, db):
+    from news_digest.pipeline.history import recent_history
+
+    do_run(cfg, db, FakeText({"rank": [RANK_ANSWER]}))
+    entries = recent_history(cfg.data_dir, 5)
+    title = "Fictional Bank of Examplia warns customers about card skimming"
+    assert flow_v2.story_slug(title) in {e.slug for e in entries}
+    assert all(e.run == RUN_ID for e in entries) and len(entries) == 5
 
 
 # --- rank task ------------------------------------------------------------------------------------------
@@ -248,6 +310,7 @@ def test_sections_keep_the_best_per_area_in_config_order():
         "ref": "3",
         "refs": ["3"],
         "headline": "Made-up router firmware patch fixes a remote login flaw",
+        "slug": "made-up-router-firmware-patch-fixes-a-remote-login-flaw",
         "note": "Router.",
         "score": 4,
     }
@@ -332,7 +395,10 @@ def test_v2_run_writes_sections_reads_the_top_stories_and_records_the_rank_cost(
     stages = [e["stage"] for e in events if e["type"] == "stage"]
     assert stages == ["fetch", "context", "cluster", "rank", "validate", "read", "save"]
     detail = next(e["detail"] for e in events if e["type"] == "detail" and "stories" in e.get("detail", ""))
-    assert detail == "13 items in 13 stories; 0 shown in the last 5 runs left out; 13 sent to rank"
+    assert detail == (
+        "13 items in 13 stories; 0 with a link shown in the last 5 runs left out; 0 with a title close to an earlier "
+        "story marked shown; 13 sent to rank"
+    )
     done = events[-1]
     assert done["type"] == "done" and done["flow"] == "v2" and done["stages"] == {"rank": one}
     assert event_text(done) == "Digest saved: 3000 tokens in, 300 out, $0.00; rank 3000 in, 300 out, $0.002"
@@ -349,7 +415,7 @@ def test_v2_run_drops_stories_shown_in_earlier_runs(cfg, db):
     fake = FakeText({"rank": [{"keep": []}]})
     steps = dataclasses.replace(fixture_steps(), shown=lambda limit: shown_stories(cfg.data_dir, limit))
     second = do_run(cfg, db, fake, steps=steps, run_id=later)
-    # the same fetch again: the 5 stories shown by the first run are not sent to rank
+    # the same fetch again: the 5 stories shown by the first run (same links) are not sent to rank
     assert second.digest["stats"]["shown_before"] == 5
     sent = [
         json.loads(r)["id"]

@@ -8,16 +8,24 @@ area sections and the stories to read. `pipeline.digest` runs the flow; this mod
   retry: the answer is valid, only longer than asked).
 - `build_sections`: one section per configured area with stories, in config order, each with the best `per_area`
   stories of its area. An item has the cluster id, the ref of its title (`ref`), all its refs (`refs`), the title
-  (`headline`), the note and the score. The page takes the link, source and time from the refs.
+  (`headline`), a `slug` made from the title in code (`story_slug`, unique in the run, so the classic history and
+  the "developing" list see v2 stories too), the note and the score. The page takes the link, source and time
+  from the refs.
 - `top_stories`: the best `read_top` stories of all sections, whose articles the read step fetches (`read_ref`).
 """
 
 import datetime as dt
+import hashlib
+import re
+import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
 from news_digest.config import Area
 from news_digest.pipeline.cluster import Cluster
+
+SLUG_CHARS = 60
+NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
 @dataclass(frozen=True)
@@ -33,7 +41,7 @@ def rank_lines(clusters: Sequence[Cluster], budget: int, cost: Callable[[list[di
     lines = [c.line() for c in clusters]
     if cost(lines) <= budget:
         return lines, 0
-    order = sorted(clusters, key=lambda c: (c.items, _time(c.published), -_num(c.id)), reverse=True)
+    order = sorted(clusters, key=lambda c: (len(c.sources), _time(c.published), -_num(c.id)), reverse=True)
     low, high = 0, len(order)  # the most stories that fit, by bisection on the priority order
     while low < high:
         mid = (low + high + 1) // 2
@@ -60,12 +68,25 @@ def ranked_stories(
 
 def build_sections(ranked: Sequence[Ranked], areas: Sequence[Area], per_area: int) -> list[dict]:
     """The area sections of digest.json, in config order; areas without stories are left out."""
-    sections = []
+    sections: list[dict] = []
+    slugs: set[str] = set()
     for area in areas:
         stories = [r for r in ranked if r.area == area.id][:per_area]  # `ranked` is already best first
         if stories:
-            sections.append({"id": area.id, "items": [_item(r) for r in stories]})
+            sections.append({"id": area.id, "items": [_item(r, slugs) for r in stories]})
     return sections
+
+
+def story_slug(title: str) -> str:
+    """A slug (`^[a-z0-9-]{1,80}$`) from a title: its ASCII letters and digits, at most SLUG_CHARS, cut at a word.
+    A title without them (Arabic) gets "story-" and a hash of the title, so the same title keeps the same slug."""
+    ascii_text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
+    slug = NOT_SLUG.sub("-", ascii_text).strip("-")
+    if len(slug) > SLUG_CHARS:
+        slug = slug[:SLUG_CHARS].rsplit("-", 1)[0]
+    if not slug:
+        slug = "story-" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:10]
+    return slug
 
 
 def top_stories(ranked: Sequence[Ranked], sections: Sequence[Mapping], read_top: int) -> list[Ranked]:
@@ -80,20 +101,26 @@ def read_ref(cluster: Cluster) -> str:
     return cluster.primary
 
 
-def _item(r: Ranked) -> dict:
+def _item(r: Ranked, slugs: set[str]) -> dict:
     c = r.cluster
+    base = story_slug(c.title)
+    slug, n = base, 2
+    while slug in slugs:  # two stories with the same title words in one run
+        slug, n = f"{base}-{n}", n + 1
+    slugs.add(slug)
     return {
         "cluster": c.id,
         "ref": c.primary,
         "refs": list(c.refs),
         "headline": c.title,
+        "slug": slug,
         "note": r.note,
         "score": r.score,
     }
 
 
 def _order(r: Ranked) -> tuple:
-    return (-r.score, -r.cluster.items, -_time(r.cluster.published), _num(r.cluster.id))
+    return (-r.score, -len(r.cluster.sources), -_time(r.cluster.published), _num(r.cluster.id))
 
 
 def _time(iso: str) -> float:

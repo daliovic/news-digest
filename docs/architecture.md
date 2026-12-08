@@ -284,16 +284,21 @@ models, each retry repeating about 30k tokens.
 1. **Fetch**: as above. The brief is still written (for reading and debugging) but never trimmed: it is not a
    model input in v2.
 2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
-   (`urls.canonical_url`), or close titles: lowercase words without stop words, at least 3 shared words and a
-   Jaccard index of 0.5 or more, or 80% of the shorter title in the longer one; titles whose numbers differ
-   ("9.1", "9.2") never match. Single link: an item joins every cluster it matches. A cluster has an id (`cN`),
-   the title of its first item that is not a Reddit post or a Google News item, its sources (with the `also_in`
-   of the fetch dedupe), canonical URLs, the area of its source section when that is a configured area (else
-   none: the rank step gives one), the newest time and its item count. Then the stories shown in the last
-   `history_runs` runs are dropped (`history.shown_stories`: every story and item of those runs, both flows, with
-   the URLs of their refs; a cluster goes when it shares a URL or has a close title).
+   (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
+   stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), at least 3 shared words; a title of
+   at most 6 such words must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two
+   stories), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5; titles
+   whose numbers differ ("9.1", "9.2") never match. An item joins a cluster by title only when it is close to an
+   item of the cluster and to its first item, so titles do not chain. A cluster has an id (`cN`), the title of
+   its first item that is not a Reddit post or a Google News item, its distinct sources (with the `also_in` of
+   the fetch dedupe), canonical URLs, the area of its source section when that is a configured area (else none:
+   the rank step gives one) and the newest time. Then the stories shown in the last `history_runs` runs
+   (`history.shown_stories`: every story and item of those runs, both flows, with the URLs of their refs) are
+   used: a cluster that shares a URL with one is dropped; a cluster whose title is only close to a shown headline
+   is kept and its rank line says `"shown": true`, so the rank step keeps a follow-up and leaves out a repeat.
 3. **Rank** (task `rank`, `[text.tasks.rank]`, meant for a cheap model): input = profile, feedback and one compact
-   line per cluster (`id`, `title`, `area`, main `source`, number of `sources`; no URL, no description). Output
+   line per cluster (`id`, `title`, `area`, main `source`, number of distinct `sources`, and `shown` when set; no
+   URL, no description). Output
    `{"keep": [{"id", "score" (1 to 5), "area", "note"}]}`: a flat list; stories that are not for the reader are
    left out. Rules (`check_rank`): known ids, no repeats, a configured area, a note with the usual text rules
    (cap 200 characters, the prompt asks for 160). More stories than `per_area` times the number of areas is not

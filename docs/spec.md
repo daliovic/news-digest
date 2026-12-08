@@ -589,12 +589,12 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
   "version": 2, "flow": "v2", "run_id": "2026-12-09-0800", "generated_at": "...", "window_hours": 24,
   "method": {"kind": "openai_compat", "model": "<the rank model>"},
   "stats": {"items": 412, "feeds": 30, "reddit": 4, "feed_errors": 1,
-            "stories": 300, "shown_before": 40, "ranked": 22, "articles_read": 6},
+            "stories": 300, "shown_before": 40, "shown_close": 5, "ranked": 22, "articles_read": 6},
   "usage": {...}, "usage_by_stage": {"rank": {...}}, "warnings": [],
   "sections": [
     {"id": "security", "items": [
       {"cluster": "c12", "ref": "41", "refs": ["41", "r3"], "headline": "<title of ref 41>",
-       "note": "<one line from the rank step>", "score": 4}]}
+       "slug": "<made from the title>", "note": "<one line from the rank step>", "score": 4}]}
   ],
   "top": ["c12", "c3"]
 }
@@ -603,10 +603,13 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
 - No `overview`, `for_you`, forums or `also` section. `sections` follows the order of `[digest] areas`; an area
   with no story is left out; each has at most `per_area` items, best first (score, then sources, then newest).
 - `ref` is the item the title comes from; `refs` are all items of the story (the page shows the other sources as
-  "Also: <source>" links). `headline` is that item's title as fetched (not written by a model).
+  "Also: <source>" links). `headline` is that item's title as fetched (not written by a model). `slug` is made
+  from the title in code (ASCII letters and digits, "story-<hash>" for a title without them, unique in the run),
+  so the classic history and the "developing" list see v2 stories.
 - `top`: the cluster ids of the stories whose articles were read (`articles.json`), best first, at most
   `read_top`. The radio script uses them.
-- `stories`: clusters of the run; `shown_before`: clusters left out because an earlier run showed them; `ranked`:
+- `stories`: clusters of the run; `shown_before`: clusters left out because an earlier run showed one of their
+  links; `shown_close`: clusters sent to rank marked `shown` (a title close to an earlier story); `ranked`:
   stories the rank step kept.
 
 ### 4.3 SQLite (`app.db`)
