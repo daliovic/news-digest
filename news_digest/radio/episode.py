@@ -156,21 +156,34 @@ def article_brief(article: dict) -> str:
     """What the radio script gets for one story (spec section 11): the article text when the page was read, then
     the key facts of the pages other outlets give (`more`: a fallback page for an article not read, context pages),
     one line per outlet. Facts are only added: they never replace the text of a page that was read (its own facts
-    come from that text). The text is cut so the outlet lines fit in RADIO_ARTICLE_CHARS, keeping at least half
-    for the text. No text when the extract step said the page is about another story. Empty when there is nothing
-    to tell."""
+    come from that text). No text when the extract step said the page is about another story. Empty when there is
+    nothing to tell.
+
+    The brief fits in RADIO_ARTICLE_CHARS (the cap of `build_plan`), so nothing is cut in the middle of a fact: the
+    outlet lines keep whole facts while they fit in the room the text leaves (the text keeps at least half), an
+    outlet with no fact that fits is left out, and the text gets the rest."""
     text = ""
     if article.get("status") == "ok" and article.get("same_story") is not False:
         text = str(article.get("text") or "")
-    others = [
-        f"{page.get('outlet') or 'another outlet'}: " + " ".join(str(f) for f in page["facts"])
-        for page in article.get("more") or []
-        if isinstance(page, dict) and isinstance(page.get("facts"), list) and page["facts"]
-    ]
-    if text and others:
-        room = RADIO_ARTICLE_CHARS - sum(len(line) + 1 for line in others)
-        text = text[: max(room, RADIO_ARTICLE_CHARS // 2)]
-    return "\n".join([text, *others] if text else others)
+    room = RADIO_ARTICLE_CHARS - (min(len(text), RADIO_ARTICLE_CHARS // 2) + 1 if text else 0)
+    others: list[str] = []
+    used = 0  # characters of the outlet lines, each with its newline
+    for page in article.get("more") or []:
+        if not (isinstance(page, dict) and isinstance(page.get("facts"), list)):
+            continue
+        line = f"{page.get('outlet') or 'another outlet'}:"
+        facts = 0
+        for fact in page["facts"]:
+            if used + len(line) + len(str(fact)) + 2 > room:  # the space before the fact and the line's newline
+                break
+            line += " " + str(fact)
+            facts += 1
+        if facts:
+            others.append(line)
+            used += len(line) + 1
+    if not text:
+        return "\n".join(others)
+    return "\n".join([text[: RADIO_ARTICLE_CHARS - used], *others])
 
 
 def _read_json(path: Path) -> dict:

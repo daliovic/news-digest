@@ -15,7 +15,7 @@ from news_digest.jobs import event_text
 from news_digest.pipeline.articles import PageRead, published_time, read_page
 from news_digest.pipeline.digest import run_digest
 from news_digest.pipeline.fetch import Response, iso_minutes
-from news_digest.pipeline.validate import check_extract
+from news_digest.pipeline.validate import MAX_FACTS, check_extract
 from news_digest.pipeline.web import Query, news_items
 from news_digest.radio.episode import article_brief, plan_for_run
 from news_digest.radio.script import RADIO_ARTICLE_CHARS
@@ -400,7 +400,26 @@ def test_article_brief_keeps_the_text_and_adds_the_other_outlets():
     brief = article_brief(long)
     assert len(brief) <= RADIO_ARTICLE_CHARS and brief.endswith("ctx.example: Two arrests. Cards blocked.")
     many = [{"outlet": f"o{n}.example", "facts": ["f" * 300]} for n in range(10)]
-    assert article_brief({**read, "text": "x" * 5000, "more": many}).startswith("x" * (RADIO_ARTICLE_CHARS // 2) + "\n")
+    brief = article_brief({**read, "text": "x" * 5000, "more": many})
+    text, *lines = brief.split("\n")
+    assert len(brief) <= RADIO_ARTICLE_CHARS and len(text) >= RADIO_ARTICLE_CHARS // 2
+    assert lines and all(line.endswith("f" * 300) for line in lines)  # whole facts only, the rest left out
+
+
+def test_article_brief_with_two_full_context_pages_cuts_no_fact():
+    """Two context pages of 6 facts of 240 characters (the most the extract step keeps): the brief fits in
+    RADIO_ARTICLE_CHARS, so build_plan cuts nothing, and every outlet line ends on a whole fact."""
+    facts = [f"{n}" + "z" * 239 for n in range(MAX_FACTS)]
+    more = [{"outlet": "one.example", "facts": facts}, {"outlet": "two.example", "facts": facts}]
+    for article in (
+        {"status": "ok", "same_story": True, "text": "The bank found skimmers. " * 200, "more": more},
+        {"status": "paywall", "more": more},  # no text: the outlet lines get all the room
+    ):
+        brief = article_brief(article)
+        assert len(brief) <= RADIO_ARTICLE_CHARS
+        lines = [line for line in brief.split("\n") if line.startswith(("one.example:", "two.example:"))]
+        assert lines and all(line.split(": ", 1)[1].split(" ") == facts[: line.count(" ")] for line in lines)
+    assert article_brief({"status": "paywall", "more": more}).count("\n") == 1  # both outlets have a line
 
 
 def test_no_search_plan_call_when_the_budget_allows_no_search(cfg, db):
