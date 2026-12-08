@@ -1,7 +1,7 @@
 """Command line entry point: `news-digest <command>`.
 
-Every command works: `init`, `serve`, `run`, `radio`, `doctor`, `import`, `install-service` and `user` (accounts
-of `remote_access = "login"`).
+Every command works: `init`, `serve`, `run`, `radio`, `doctor`, `compare-runs`, `import`, `install-service`, `keys`
+and `user` (accounts of `remote_access = "login"`).
 """
 
 import argparse
@@ -59,6 +59,15 @@ def build_parser() -> argparse.ArgumentParser:
     radio.add_argument("--section", metavar="ID", help="regenerate one section (one request), then mix again")
     radio.add_argument("--yes", action="store_true", help="start without asking after the estimate")
     commands.add_parser("doctor", help="check Python, ffmpeg, logins, keys, the data folder and ports (no quota)")
+    compare = commands.add_parser(
+        "compare-runs",
+        help="compare two digest runs: tokens and cost per step, stories, overlap (reads run folders only)",
+        description="Compare two digest runs, for example one of each [digest] pipeline: input and output tokens "
+        "and cost per model step, the number of For you stories and which stories both runs chose. It reads the "
+        "run folders only: no model call and no network.",
+    )
+    compare.add_argument("run_a", help="run id, for example 2026-12-08-0800")
+    compare.add_argument("run_b", help="the other run id")
     imp = commands.add_parser("import", help="import an old ~/news-digests archive (read only)")
     imp.add_argument("--archive", required=True, metavar="DIR", help="old archive folder")
     imp.add_argument("--profile", required=True, metavar="FILE", help="old profile.md")
@@ -429,6 +438,21 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_compare_runs(args: argparse.Namespace) -> int:
+    from news_digest.compare import CompareError, compare_runs
+
+    try:
+        cfg = load_config(args.config)
+        print(compare_runs(cfg.data_dir, args.run_a, args.run_b))
+    except ConfigError as e:
+        print("\n".join(e.errors), file=sys.stderr)
+        return 1
+    except (CompareError, ValueError) as e:
+        print(f"news-digest compare-runs: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def cmd_install_service(args: argparse.Namespace, runner=None) -> int:
     from news_digest.service import ServiceError, install, plan_service
 
@@ -566,6 +590,7 @@ COMMANDS = {
     "run": cmd_run,
     "radio": cmd_radio,
     "doctor": cmd_doctor,
+    "compare-runs": cmd_compare_runs,
     "import": cmd_import,
     "install-service": cmd_install_service,
     "user": cmd_user,

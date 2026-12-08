@@ -22,6 +22,7 @@ from news_digest.config import API_TEXT_METHODS, Config
 from news_digest.pipeline import reddit
 from news_digest.pipeline.brief import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
+from news_digest.pipeline.understand import BATCH_MAX
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
@@ -383,8 +384,10 @@ class ProviderChecks:
 def worst_case(cfg: Config) -> str | None:
     """API methods have no spend cap: the most one run can cost (architecture 3.5, F21). None for CLI methods.
 
-    A run has two text tasks (shortlist and digest). The usual worst case is MAX_ATTEMPTS calls per task (one retry
-    for invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds
+    A run has two text tasks (shortlist and digest), plus the understand task of a two-stage run
+    (`[digest] pipeline`), which makes one call per batch of up to `understand.BATCH_MAX` articles (at most
+    `for_you_max` articles are read). The usual worst case is MAX_ATTEMPTS calls per task call (one retry for
+    invalid output), each up to the task's `max_input_tokens` plus `max_output_tokens`. The bound after it adds
     the retries of a provider error (HTTP 429, 5xx): MAX_CALLS per task. Those failed calls are usually not billed,
     but one that fails after the provider did the work (a connection reset while reading the answer) may be, so the
     bound counts them in full. With prices for the model of each task (prices belong to the model of the table that
@@ -394,17 +397,22 @@ def worst_case(cfg: Config) -> str | None:
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    tokens, cost, hints = 0, 0.0, []
-    for task in ("shortlist", "digest"):
+    tasks = {"shortlist": 1, "digest": 1}
+    if cfg.digest.pipeline == "two_stage":
+        tasks["understand"] = max(1, -(-cfg.digest.for_you_max // BATCH_MAX))
+    tokens, cost, hints, task_calls = 0, 0.0, [], 0
+    for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)
-        tokens += MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
+        task_calls += calls_of_task
+        tokens += calls_of_task * MAX_ATTEMPTS * (t.max_input_tokens + t.max_output_tokens)
         if t.prices is not None and t.prices.model == t.model:
-            cost += MAX_ATTEMPTS * (t.max_input_tokens * t.prices.input + t.max_output_tokens * t.prices.output) / 1e6
+            per_call = (t.max_input_tokens * t.prices.input + t.max_output_tokens * t.prices.output) / 1e6
+            cost += calls_of_task * MAX_ATTEMPTS * per_call
         elif t.model == cfg.text.model:
             hints.append("set prices")
         else:
             hints.append(f"set [text.tasks.{task}.prices] in the config file")
-    calls, bound_calls = 2 * MAX_ATTEMPTS, 2 * MAX_CALLS
+    calls, bound_calls = task_calls * MAX_ATTEMPTS, task_calls * MAX_CALLS
     retries = "if the provider fails and the retries run"
     if not hints:
         bound = cost * MAX_CALLS / MAX_ATTEMPTS

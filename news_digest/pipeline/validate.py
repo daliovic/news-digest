@@ -19,6 +19,10 @@ Rules for `digest`:
 
 Rules for `shortlist`: 0 to `for_you_max` refs, each a brief item (not an article), no repeats, and a short
 reason with the same text rules.
+
+Rules for `understand` (stage A of the two-stage digest): exactly one note per article ref of the input, a
+language code, a summary, and at most UNDERSTAND_MAX_FACTS key facts, UNDERSTAND_MAX_ENTITIES entities and
+UNDERSTAND_MAX_TOPICS topics, all with the same text rules.
 """
 
 import json
@@ -56,7 +60,16 @@ TEXT_LIMITS = {
     "note": 300,
     "label": 60,
     "reason": 200,
+    # understand (stage A)
+    "article_summary": 600,
+    "key_fact": 200,
+    "entity": 80,
+    "topic": 40,
 }
+UNDERSTAND_MAX_FACTS = 6
+UNDERSTAND_MAX_ENTITIES = 8
+UNDERSTAND_MAX_TOPICS = 5
+LANGUAGE_CODE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 
 
 @dataclass(frozen=True)
@@ -143,6 +156,43 @@ def check_shortlist(data: Mapping[str, Any], ctx: RunContext) -> list[str]:
             errors.append(f"{p}.ref: ref {_q(ref)} is repeated")
         seen.add(ref)
         errors += text_errors(f"{p}.reason", "reason", pick["reason"])
+    return errors
+
+
+# --- understand -----------------------------------------------------------------------------------------
+
+
+def check_understand(data: Mapping[str, Any], refs: Iterable[str]) -> list[str]:
+    """App rules for the notes of stage A: one note per ref of `refs` (the article refs of the input), no other
+    ref, and the text rules on every field."""
+    errors: list[str] = []
+    expected = list(refs)
+    seen: set[str] = set()
+    lists = (
+        ("key_facts", "key_fact", UNDERSTAND_MAX_FACTS),
+        ("entities", "entity", UNDERSTAND_MAX_ENTITIES),
+        ("topics", "topic", UNDERSTAND_MAX_TOPICS),
+    )
+    for i, note in enumerate(data.get("articles", [])):
+        p = f"articles[{i}]"
+        ref = note["ref"]
+        if ref not in expected:
+            errors.append(f"{p}.ref: unknown ref {_q(ref)} (use only the refs of the article lines)")
+        elif ref in seen:
+            errors.append(f"{p}.ref: ref {_q(ref)} is repeated")
+        seen.add(ref)
+        if not LANGUAGE_CODE.fullmatch(note["language"]):
+            errors.append(f"{p}.language: {_q(note['language'])} is not a language code (like en, fr, ar)")
+        errors += text_errors(f"{p}.summary", "article_summary", note["summary"])
+        for key, kind, most in lists:
+            values = note[key]
+            if len(values) > most:
+                errors.append(f"{p}.{key}: has {len(values)} entries, the most allowed is {most}")
+            for j, value in enumerate(values):
+                errors += text_errors(f"{p}.{key}[{j}]", kind, value)
+    missing = [ref for ref in expected if ref not in seen]
+    if missing:
+        errors.append(f"articles: no note for {', '.join(_q(r) for r in missing)} (write one note per article)")
     return errors
 
 
@@ -323,6 +373,7 @@ __all__ = [
     "brief_refs",
     "check_digest",
     "check_shortlist",
+    "check_understand",
     "has_web_address",
     "load_context",
     "text_errors",

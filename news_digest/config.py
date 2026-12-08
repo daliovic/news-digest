@@ -41,7 +41,8 @@ API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
 DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
-TEXT_TASKS = ("shortlist", "digest", "radio_script")
+TEXT_TASKS = ("shortlist", "understand", "digest", "radio_script")  # `understand`: two-stage digest only
+DIGEST_PIPELINES = ("single", "two_stage")  # [digest] pipeline; "single" is the default
 FINDER_METHODS = ("claude_cli", "openai_compat", "anthropic_compat")  # codex_cli comes with M12
 OPENROUTER_HOST = "openrouter.ai"  # the only openai_compat server whose web search tool the source finder knows
 REMOTE_ACCESS_MODES = ("off", "tailscale", "login")
@@ -111,6 +112,9 @@ class DigestConfig:
     for_you_max: int = 8
     history_runs: int = 5
     areas: tuple[Area, ...] = ()
+    # "single": the digest task reads the article text. "two_stage": an `understand` step writes a short note per
+    # article (cached), and the digest task reads the notes instead (pipeline/understand.py).
+    pipeline: str = "single"
 
 
 @dataclass(frozen=True)
@@ -295,7 +299,7 @@ SERVER_KEYS = {
     "secure_cookies",
     "trusted_proxies",
 }
-DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas"}
+DIGEST_KEYS = {"window", "for_you_max", "history_runs", "areas", "pipeline"}
 AREA_KEYS = {"id", "title"}
 TEXT_KEYS = {
     "method",
@@ -559,7 +563,8 @@ def _parse_digest(c: "_Checker", t: dict) -> DigestConfig:
     raw_areas = t.get("areas", _MISSING)
     if raw_areas is not _MISSING:
         areas = _parse_areas(c, raw_areas)
-    return DigestConfig(window, hours, for_you_max, history_runs, areas)
+    pipeline = c.get(t, "pipeline", p, "str", "single", check=_enum(DIGEST_PIPELINES))
+    return DigestConfig(window, hours, for_you_max, history_runs, areas, pipeline)
 
 
 def _parse_areas(c: "_Checker", raw: Any) -> tuple[Area, ...]:

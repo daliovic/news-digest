@@ -96,13 +96,18 @@ def test_full_run_writes_a_valid_v2_digest(cfg, db):
     assert calls == [("fetch", 24), ("read", ["2", "4", "6"])]
     stages = [e["stage"] for e in events if e["type"] == "stage"]
     assert stages == ["fetch", "context", "shortlist", "validate", "read", "digest", "validate", "save"]
+    one_call = {"input_tokens": 1000, "output_tokens": 200, "cost_usd": pytest.approx(0.01)}
     assert events[-1] == {
         "type": "done",
         "run_id": RUN_ID,
         "input_tokens": 2000,
         "output_tokens": 400,
         "cost_usd": pytest.approx(0.02),
+        "pipeline": "single",
+        "stages": {"shortlist": one_call, "digest": one_call},
     }
+    assert saved["pipeline"] == "single" and "understand" not in saved
+    assert saved["usage_by_stage"] == {"shortlist": one_call, "digest": one_call}
 
     # Files of spec 4.1 and the run row.
     assert sorted(p.name for p in (folder / "outputs").iterdir()) == [
@@ -434,7 +439,8 @@ def test_done_event_names_the_models_that_answered(cfg, db):
     done = events[-1]
     assert done["answered_models"] == ["gemini-a", "gemini-b"]
     assert event_text(done) == (
-        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]), answered by models gemini-a, gemini-b"
+        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]), answered by models gemini-a, "
+        "gemini-b; shortlist 1000 in, 200 out; digest 1000 in, 200 out"
     )
 
 
@@ -444,7 +450,10 @@ def test_an_api_run_without_text_prices_says_cost_unknown(cfg, db):
     events = fake_api_run(api_cfg(cfg), db, None)
     done = events[-1]
     assert done["cost_usd"] is None and done["cost_note"] == "cost unknown (no [text.prices])"
-    assert event_text(done) == "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices])"
+    assert event_text(done) == (
+        "Digest saved: 2000 tokens in, 400 out, cost unknown (no [text.prices]); shortlist 1000 in, 200 out; "
+        "digest 1000 in, 200 out"
+    )
 
 
 def test_text_prices_for_another_model_say_so(cfg, db):

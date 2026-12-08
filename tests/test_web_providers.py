@@ -588,9 +588,18 @@ def test_prune_backups_ignores_other_files(tmp_path):
 
 
 def test_every_form_field_is_a_known_config_key():
-    from news_digest.config import FINDER_KEYS, PRICE_KEYS, TASK_KEYS, TEXT_KEYS, TTS_FALLBACK_KEYS, TTS_KEYS
+    from news_digest.config import (
+        DIGEST_KEYS,
+        FINDER_KEYS,
+        PRICE_KEYS,
+        TASK_KEYS,
+        TEXT_KEYS,
+        TTS_FALLBACK_KEYS,
+        TTS_KEYS,
+    )
 
     known = {
+        "digest": DIGEST_KEYS,
         "text": TEXT_KEYS,
         "text.prices": PRICE_KEYS,
         "tts": TTS_KEYS,
@@ -1427,3 +1436,38 @@ def test_worst_case_prices_belong_to_their_model(config_path):
     assert worst_case(own) == (
         f"4 calls, 432,000 tokens (set [text.tasks.digest.prices] in the config file to see the cost){RETRIES}"
     )
+
+
+def test_worst_case_counts_the_understand_step_of_a_two_stage_digest(config_path):
+    from dataclasses import replace
+
+    from news_digest.config import TextPrices
+    from news_digest.web.settings import worst_case
+
+    cfg = load_config_file(config_path)
+    prices = TextPrices(dt.date(2026, 12, 1), 1.0, 1.0, cfg.text.model)
+    priced = replace(cfg, text=replace(cfg.text, prices=prices), text_tasks={})
+    two = replace(priced, digest=replace(priced.digest, pipeline="two_stage"))
+    # 8 articles at most (for_you_max), one understand call per batch of 8: 3 task calls of 108,000 tokens
+    assert worst_case(two) == (
+        "about $0.65 (6 calls, 648,000 tokens); up to $1.30 (12 calls) if the provider fails and the retries run"
+    )
+    more = replace(two, digest=replace(two.digest, for_you_max=20))  # 3 understand batches
+    assert worst_case(more).startswith("about $1.08 (10 calls, 1,080,000 tokens)")
+
+
+def test_the_digest_pipeline_is_a_select_of_the_writing_card(site, config_path):
+    client, _ = site
+    html = client.get("/settings/providers").text
+    assert page_form(client)["digest.pipeline"] == ""  # not in the file: the default applies
+    assert "Default (One step: the digest reads the articles)" in html
+    assert "Understand the articles (two stages only)" in html  # its own model row
+    r = save(client, digest__pipeline="two_stage")
+    assert r.status_code == 303
+    assert tomllib.loads(config_path.read_text())["digest"] == {"pipeline": "two_stage"}
+    assert load_config_file(config_path).digest.pipeline == "two_stage"
+    assert page_form(client)["digest.pipeline"] == "two_stage"
+    r = save(client, digest__pipeline="")
+    assert r.status_code == 303 and "pipeline" not in tomllib.loads(config_path.read_text()).get("digest", {})
+    r = save(client, digest__pipeline="both")
+    assert r.status_code == 400 and "must be one of: single, two_stage" in r.text

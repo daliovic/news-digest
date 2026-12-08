@@ -134,13 +134,15 @@
 {#- The blocks of one card, in order (spec section 3): the block with a Provider choice; Writing: "Different model
     per step"; Voice: the backup voice switch; then one "Prices for cost estimates" fold. -#}
 {% macro card_blocks(job) -%}
-{% set ns = namespace(tasks=[], prices=[], backup=none) %}
+{% set ns = namespace(tasks=[], prices=[], backup=none, pipeline=none) %}
 {% for s in job.sections %}
 {% if s.id.startswith("text.tasks.") %}{% set ns.tasks = ns.tasks + [s] %}
+{% elif s.id == "digest" %}{% set ns.pipeline = s %}
 {% elif s.id.endswith(".prices") %}{% set ns.prices = ns.prices + [s] %}
 {% elif s.id == "tts.fallback" %}{% set ns.backup = s %}{% endif %}
 {% endfor %}
 {{ provider_block(job.sections[0]) }}
+{% if ns.pipeline %}<div class="card-pad provider-fields" data-pipeline><div class="form-grid">{% for f in ns.pipeline.fields %}{{ provider_field(ns.pipeline, f) }}{% endfor %}</div></div>{% endif %}
 {% if ns.tasks %}{{ step_models(ns.tasks) }}{% endif %}
 {% if ns.backup %}{{ backup_voice(ns.backup) }}{% endif %}
 {{ prices_fold(job, ns.prices) }}
