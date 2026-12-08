@@ -25,6 +25,7 @@ from news_digest.config import Area
 from news_digest.pipeline.cluster import Cluster
 
 SLUG_CHARS = 60
+SLUG_MIN_CHARS = 12  # a shorter slug gets the title hash, as does one that keeps under half of the title's letters
 NOT_SLUG = re.compile(r"[^a-z0-9]+")
 
 
@@ -79,13 +80,20 @@ def build_sections(ranked: Sequence[Ranked], areas: Sequence[Area], per_area: in
 
 def story_slug(title: str) -> str:
     """A slug (`^[a-z0-9-]{1,80}$`) from a title: its ASCII letters and digits, at most SLUG_CHARS, cut at a word.
-    A title without them (Arabic) gets "story-" and a hash of the title, so the same title keeps the same slug."""
+    A title without them (Arabic) gets "story-" and a hash of the title. When the slug keeps little of the title
+    (under SLUG_MIN_CHARS, or under half of its letters and digits: a mixed Arabic and Latin title, or a long word
+    cut off), "-" and 6 characters of the hash are added, so two titles that share only a brand name do not get
+    the same slug in different runs. The same title always gives the same slug."""
+    digest = hashlib.sha256(title.encode("utf-8")).hexdigest()
     ascii_text = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode("ascii").lower()
     slug = NOT_SLUG.sub("-", ascii_text).strip("-")
     if len(slug) > SLUG_CHARS:
         slug = slug[:SLUG_CHARS].rsplit("-", 1)[0]
     if not slug:
-        slug = "story-" + hashlib.sha256(title.encode("utf-8")).hexdigest()[:10]
+        return "story-" + digest[:10]
+    kept = sum(ch.isalnum() for ch in slug)
+    if len(slug) < SLUG_MIN_CHARS or kept * 2 < sum(ch.isalnum() for ch in title):
+        slug = f"{slug}-{digest[:6]}"
     return slug
 
 

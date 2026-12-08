@@ -286,8 +286,9 @@ models, each retry repeating about 30k tokens.
 2. **Cluster** (`pipeline/cluster.py`, no model): the items become stories. Same canonical URL
    (`urls.canonical_url`; an item without a URL never matches by URL), or close titles: lowercase words without
    stop words (English, French, Arabic, and the "Show HN" / "Ask HN" prefixes), at least 3 shared words; a title of
-   at most 6 such words must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two
-   stories), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5; titles
+   at most 4 such words must be fully in the other ("Apple releases iOS update" and "... macOS update" stay two
+   stories), one of 5 or 6 words may miss one word ("central bank cuts key rate to 7%" and "central bank lowers
+   key interest rate to 7%" are one story), a longer one needs 80% of the shorter title in the longer one or a Jaccard index of 0.5; titles
    whose numbers differ ("9.1", "9.2") never match. An item joins a cluster by title only when it is close to an
    item of the cluster and to its first item, so titles do not chain. A cluster has an id (`cN`), the title of
    its first item that is not a Reddit post or a Google News item, its distinct sources (with the `also_in` of
@@ -295,7 +296,8 @@ models, each retry repeating about 30k tokens.
    the rank step gives one) and the newest time. Then the stories shown in the last `history_runs` runs
    (`history.shown_stories`: every story and item of those runs, both flows, with the URLs of their refs) are
    used: a cluster that shares a URL with one is dropped; a cluster whose title is only close to a shown headline
-   is kept and its rank line says `"shown": true`, so the rank step keeps a follow-up and leaves out a repeat.
+   is kept and its rank line says `"shown": "<that earlier headline>"`, so the rank step can keep a follow-up and
+   leave out a repeat.
 3. **Rank** (task `rank`, `[text.tasks.rank]`, meant for a cheap model): input = profile, feedback and one compact
    line per cluster (`id`, `title`, `area`, main `source`, number of distinct `sources`, and `shown` when set; no
    URL, no description). Output

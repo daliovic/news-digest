@@ -135,8 +135,10 @@ def test_drop_shown_by_url_and_mark_close_titles():
     kept, dropped = drop_shown(clusters, shown)
     # only a shown link drops a story; a close title is kept and marked, the rank step decides
     assert [c.refs for c in dropped] == [["1"]] and [c.refs for c in kept] == [["2"], ["3"]]
-    assert [c.shown for c in kept] == [True, False]
-    assert kept[0].line()["shown"] is True and "shown" not in kept[1].line()
+    # the line carries the earlier headline, so the model can see what is new
+    assert [c.shown for c in kept] == ["Router firmware patch fixes remote login flaw today", ""]
+    assert kept[0].line()["shown"] == "Router firmware patch fixes remote login flaw today"
+    assert "shown" not in kept[1].line()
 
 
 def test_a_follow_up_with_a_new_link_is_not_dropped():
@@ -162,13 +164,27 @@ def test_items_without_a_url_are_not_one_story():
     [
         ("Apple releases iOS update", "Apple releases macOS update"),
         ("Ask HN: What are you working on? (December 2026)", "Ask HN: Who is hiring? (December 2026)"),
-        ("البنك المركزي التونسي يرفع نسبة الفائدة", "البنك المركزي التونسي يبقي على نسبة الفائدة"),
-        ("La BCT relève son taux directeur en décembre", "La BCT maintient son taux directeur en décembre"),
+        ("La BCT relève son taux", "La BCT maintient son taux"),
         ("زيادة في أسعار الخبز من وزارة التجارة", "تراجع في أسعار النفط من وزارة الطاقة"),
     ],
 )
 def test_close_but_different_titles_are_not_merged(a, b):
     assert len(cluster_items([item("1", a, "https://a.example/1"), item("2", b, "https://b.example/2")], AREAS)) == 2
+
+
+@pytest.mark.parametrize(
+    "a, b",
+    [
+        ("Tunisia central bank cuts key rate to 7%", "Tunisia's central bank lowers key interest rate to 7%"),
+        ("Linux 6.20 released", "Linux 6.20 released with new scheduler"),
+        # two same-day headlines on one rate decision ("raises" and "keeps"): one event, so one story
+        ("البنك المركزي التونسي يرفع نسبة الفائدة", "البنك المركزي التونسي يبقي على نسبة الفائدة"),
+        ("La BCT relève son taux directeur en décembre", "La BCT maintient son taux directeur en décembre"),
+    ],
+)
+def test_cross_outlet_titles_of_one_story_are_merged(a, b):
+    [c] = cluster_items([item("1", a, "https://a.example/1"), item("2", b, "https://b.example/2")], AREAS)
+    assert c.refs == ["1", "2"]
 
 
 def test_titles_do_not_chain_into_one_story():
@@ -211,7 +227,16 @@ def test_story_slugs_are_made_in_code_and_unique():
     assert flow_v2.story_slug("Café à Tunis") == "cafe-a-tunis"
     arabic = flow_v2.story_slug("البنك المركزي التونسي")
     assert arabic.startswith("story-") and arabic == flow_v2.story_slug("البنك المركزي التونسي")
-    assert len(flow_v2.story_slug("word " * 40)) <= 60
+    long_word = flow_v2.story_slug("Show HN: " + "x" * 90)
+    assert long_word.startswith("show-hn-") and len(long_word) == len("show-hn-") + 6  # little kept: hash added
+    assert len(flow_v2.story_slug("word " * 40)) <= 80
+    # mixed Arabic and Latin titles that share a product name get different slugs, stable for the same title
+    one, two = flow_v2.story_slug("آبل تطلق iPhone 17 في تونس"), flow_v2.story_slug("آبل تطلق iPhone 17 بسعر جديد")
+    assert one.startswith("iphone-17-") and two.startswith("iphone-17-") and one != two
+    assert one == flow_v2.story_slug("آبل تطلق iPhone 17 في تونس")
+    from news_digest.pipeline.validate import SLUG
+
+    assert all(SLUG.fullmatch(x) for x in (one, two, long_word, arabic))
 
 
 def test_a_classic_run_after_a_v2_run_sees_its_stories_in_history(cfg, db):

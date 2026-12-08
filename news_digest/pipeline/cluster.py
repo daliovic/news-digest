@@ -8,8 +8,11 @@ No model and no embeddings: two items are the same story when
 2. their titles are close (`similar`): after `title_words` (lowercase words, punctuation and a small list of
    English, French and Arabic stop words and Hacker News prefixes removed; a number such as "9.1" or
    "CVE-2026-1234" is one word), they share at least MIN_SHARED words, and
-   - when the shorter title has at most SHORT_TITLE words, all its words are in the longer one ("Apple releases
-     iOS update" and "Apple releases macOS update" are two stories);
+   - when the shorter title has at most SHORT_TITLE_EXACT words, all its words are in the longer one ("Apple
+     releases iOS update" and "Apple releases macOS update" are two stories);
+   - when it has at most SHORT_TITLE words, all of them but one are ("Tunisia central bank cuts key rate to 7%"
+     and "Tunisia's central bank lowers key interest rate to 7%" are one story; two same-day headlines on one
+     decision, such as "raises" and "keeps" the rate, are one event too);
    - else at least OVERLAP of the shorter title is in the longer one, or the Jaccard index is at least JACCARD.
    When both titles have numbers and share none ("version 9.1" and "version 9.2"), they are different stories.
 
@@ -23,8 +26,8 @@ a source when it is a configured area id, else None) and the newest time.
 
 `drop_shown` uses the stories shown in the last runs (`ShownStory`, from `history.shown_stories`): a cluster is
 dropped when one of its URLs was shown. A cluster whose title is only close to a shown headline (rule 2, on the
-cluster title) is kept and marked `shown`: it may be a follow-up, so the rank step decides (its line says
-`"shown": true`).
+cluster title) is kept with that earlier headline in `shown` (the closest one): it may be a follow-up, so the rank
+step decides, and its line says `"shown": "<earlier headline>"` so the model can see what is new.
 """
 
 import re
@@ -35,7 +38,8 @@ from dataclasses import dataclass
 from news_digest.pipeline.urls import canonical_url
 
 MIN_SHARED = 3  # words two titles must share to match by title
-SHORT_TITLE = 6  # a title of at most this many words matches only when all its words are in the other title
+SHORT_TITLE_EXACT = 4  # a title of at most this many words matches only when all its words are in the other title
+SHORT_TITLE = 6  # up to this many words, all of them but one must be in the other title
 JACCARD = 0.5  # shared words / all words of both titles (longer titles)
 OVERLAP = 0.8  # shared words / words of the shorter title (longer titles)
 WORD = re.compile(r"\w+(?:[.\-]\w+)*", re.UNICODE)  # "9.1", "cve-2026-1234" and "e-mail" stay one word
@@ -71,13 +75,13 @@ class Cluster:
     urls: list[str]  # canonical, in item order, without repeats
     area: str | None
     published: str  # the newest item time (ISO), or ""
-    shown: bool = False  # the title is close to a story of the last runs (`drop_shown`): maybe a follow-up
+    shown: str = ""  # the closest earlier headline when the title is close to one (`drop_shown`): maybe a follow-up
 
     def line(self) -> dict:
-        """The compact line the rank task gets: no URL, no description. `shown` only when it is true."""
+        """The compact line the rank task gets: no URL, no description. `shown` only when it is set."""
         line = {"id": self.id, "title": self.title, "area": self.area, "source": self.sources[0]}
         line["sources"] = len(self.sources)
-        return line | ({"shown": True} if self.shown else {})
+        return line | ({"shown": self.shown} if self.shown else {})
 
 
 def title_words(title: str) -> frozenset[str]:
@@ -95,8 +99,10 @@ def similar(a: frozenset[str], b: frozenset[str]) -> bool:
     if numbers_a and numbers_b and not numbers_a & numbers_b:
         return False
     shorter = min(len(a), len(b))
-    if shorter <= SHORT_TITLE:
+    if shorter <= SHORT_TITLE_EXACT:
         return shared == shorter
+    if shorter <= SHORT_TITLE:
+        return shared >= shorter - 1
     return shared / shorter >= OVERLAP or shared / len(a | b) >= JACCARD
 
 
@@ -140,16 +146,18 @@ def cluster_items(items: Sequence[Mapping], area_ids: Iterable[str]) -> list[Clu
 
 def drop_shown(clusters: Sequence[Cluster], shown: Sequence[ShownStory]) -> tuple[list[Cluster], list[Cluster]]:
     """(kept, dropped): a cluster that shares a URL with a shown story is dropped; a kept cluster whose title is
-    close to a shown headline gets `shown` (the rank step keeps it only when it says something new)."""
+    close to a shown headline gets that headline in `shown` (the one that shares the most words; the rank step
+    keeps the story only when it adds something to it)."""
     urls = {u for s in shown for u in s.urls}
-    headlines = [title_words(s.headline) for s in shown]
+    headlines = [(title_words(s.headline), s.headline) for s in shown]
     kept, dropped = [], []
     for c in clusters:
         if any(u in urls for u in c.urls):
             dropped.append(c)
             continue
         words = title_words(c.title)
-        c.shown = any(similar(words, h) for h in headlines)
+        close = [(len(words & h), text) for h, text in headlines if similar(words, h)]
+        c.shown = max(close, key=lambda m: m[0])[1] if close else ""  # the first of a tie: the newest run
         kept.append(c)
     return kept, dropped
 

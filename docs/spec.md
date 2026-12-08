@@ -604,7 +604,9 @@ Written by the app only (the rank answer is small, see architecture 3.4 "Flow v2
   with no story is left out; each has at most `per_area` items, best first (score, then sources, then newest).
 - `ref` is the item the title comes from; `refs` are all items of the story (the page shows the other sources as
   "Also: <source>" links). `headline` is that item's title as fetched (not written by a model). `slug` is made
-  from the title in code (ASCII letters and digits, "story-<hash>" for a title without them, unique in the run),
+  from the title in code (ASCII letters and digits; "story-<hash>" for a title without them, and a 6-character
+  title hash added when the slug keeps under 12 characters or under half of the title's letters; unique in the
+  run),
   so the classic history and the "developing" list see v2 stories.
 - `top`: the cluster ids of the stories whose articles were read (`articles.json`), best first, at most
   `read_top`. The radio script uses them.
