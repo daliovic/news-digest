@@ -122,6 +122,7 @@ TYPED_URL = frozenset({"9router", "openai_compat", "anthropic_compat"})
 REASONING_PROVIDERS = frozenset({"openrouter", "gemini", "openai_compat"})
 REASONING_LABELS = (
     ("none", "None (no reasoning, where the model allows it)"),
+    ("minimal", "Minimal"),
     ("low", "Low"),
     ("medium", "Medium"),
     ("high", "High"),
@@ -210,6 +211,7 @@ def _text_fields(*, top: bool) -> tuple[Field, ...]:
                 "How much the model thinks before it answers. Reasoning uses output tokens: lower it when answers "
                 "are cut. "
                 + ("Default: nothing is sent, so the model's own default applies. " if top else blank + " ")
+                + "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there. "
                 + "OpenRouter, OpenAI and Google Gemini only."
             ),
             show=REASONING_PROVIDERS,

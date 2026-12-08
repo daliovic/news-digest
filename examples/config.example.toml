@@ -37,8 +37,9 @@ api_key_file = "~/.config/openrouter/api-key"
 # models = ["provider/model-id"]     # run page choices; needs model, which must be one of them (default: model alone)
 structured = "json_schema"           # json_schema | json_object | none
 token_param = "max_tokens"           # or "max_completion_tokens" (OpenAI reasoning models); openai_compat only
-# reasoning = "low"                  # none | low | medium | high; absent (default): not sent. openai_compat on
-#                                    # OpenRouter, OpenAI or Google Gemini only; also per step in [text.tasks.<task>]
+# reasoning = "low"                  # none | minimal | low | medium | high; absent (default): not sent. On
+#                                    # OpenRouter, OpenAI or Google Gemini only; also per step in [text.tasks.<task>].
+#                                    # Gemini 3 and some OpenAI models refuse none: use minimal or low there
 timeout_s = 600
 max_input_tokens = 100000
 max_output_tokens = 8000             # required by Anthropic-compatible APIs

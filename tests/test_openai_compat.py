@@ -356,7 +356,7 @@ OPENAI = "https://api.openai.com/v1"
 GEMINI = "https://generativelanguage.googleapis.com/v1beta/openai"
 
 
-@pytest.mark.parametrize("level", ["none", "low", "medium", "high"])
+@pytest.mark.parametrize("level", ["none", "minimal", "low", "medium", "high"])
 @pytest.mark.parametrize(
     ("base_url", "field"),
     [(OPENROUTER, "openrouter"), (OPENAI, "reasoning_effort"), (GEMINI, "reasoning_effort")],

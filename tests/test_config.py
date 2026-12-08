@@ -967,8 +967,9 @@ def test_a_step_can_set_reasoning_alone(tmp_path):
     ],
 )
 def test_reasoning_is_accepted_for_the_known_servers(tmp_path, base_url):
-    body = f'[text]\nmethod = "openai_compat"\nbase_url = "{base_url}"\nmodel = "m"\nreasoning = "medium"\n'
-    assert load_config_file(write(tmp_path, body)).text.reasoning == "medium"
+    for level in ("none", "minimal", "low", "medium", "high"):
+        body = f'[text]\nmethod = "openai_compat"\nbase_url = "{base_url}"\nmodel = "m"\nreasoning = "{level}"\n'
+        assert load_config_file(write(tmp_path, body)).text.reasoning == level
 
 
 @pytest.mark.parametrize(

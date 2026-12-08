@@ -41,7 +41,7 @@ API_TEXT_METHODS = ("openai_compat", "anthropic_compat")
 DEFAULT_CLI_MODEL = "haiku"  # a Claude Code alias: the default model of the CLI methods, never of an API method
 STRUCTURED_MODES = ("json_schema", "json_object", "none")
 TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")  # openai_compat only
-REASONING_LEVELS = ("none", "low", "medium", "high")  # [text] reasoning; absent: no reasoning field is sent
+REASONING_LEVELS = ("none", "minimal", "low", "medium", "high")  # [text] reasoning; absent: no reasoning field is sent
 # The reasoning field of each openai_compat server whose docs we checked, by base_url host (architecture 3.5):
 # "openrouter" sends OpenRouter's `reasoning: {effort}` object, "openai" the Chat Completions `reasoning_effort`
 # (OpenAI, and Google's OpenAI compatibility layer). Other servers (9router, local servers) are not supported.

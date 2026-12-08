@@ -1494,6 +1494,12 @@ def test_reasoning_is_a_select_in_advanced_and_in_each_step(site):
     assert '<option value="">Default</option>' in writing
     assert '<option value="none">None (no reasoning, where the model allows it)</option>' in writing
     assert '<option value="low">Low</option>' in writing and '<option value="high">High</option>' in writing
+    assert (
+        writing.index('value="none"')
+        < writing.index('<option value="minimal">Minimal</option>')
+        < writing.index('value="low"')
+    )
+    assert "Gemini 3 and some OpenAI models refuse None, so pick Minimal or Low there." in html
     field = html[html.rindex('<div class="field', 0, html.index('name="text.reasoning"')) :]
     assert field.startswith('<div class="field" data-show-for="gemini openai_compat openrouter">')
     assert "Same as Writing</option>" in _select(html, "text.tasks.digest.reasoning")
