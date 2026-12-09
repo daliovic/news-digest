@@ -1207,8 +1207,11 @@ backend's address) and the budget. Its Test makes no search and calls no model.
 use. Each call counts before it is made (a provider that reports more counts them all), so a run never makes more
 calls than the budget. The run page shows the worst case (searches and cost, `GET /api/search/estimate`), and
 `doctor` too. It includes the model steps that come with search: `search_plan` when the run makes news searches,
-`extract` when `extract_facts` is on, each at its configured token limits with one retry (`claude_cli`: its
-`max_budget_usd` per call). The cost is null (unknown) when it cannot be an upper limit: a model backend
+`extract` when `extract_facts` is on, each with one retry (`claude_cli`: its `max_budget_usd` per call). An API
+step is priced at the input it can really receive (profile.md and the saved muted topics for `search_plan`, the
+pages of the read stage for `extract`), capped at `max_input_tokens`, plus `max_output_tokens`. The line names the
+model of each step (the config's: a model picked on the run page is not counted). Before this worst case, the run
+page and the Web search card show the last run's measured cost of the same stages (`usage_by_stage`). The cost is null (unknown) when it cannot be an upper limit: a model backend
 (OpenRouter, Anthropic) without `[search.prices]`, whose model tokens are then not counted, or a step without
 prices for its model. The Web search card suggests a small model for both steps. The search_plan step runs only when the budget
 allows a news search (`news_searches` and `max_searches` above 0). A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
@@ -1229,9 +1232,10 @@ allows a news search (`news_searches` and `max_searches` above 0). A run records
    the capped article text of a page that was read; the facts of the pages of other outlets (fallback, context) are
    added to it, one line per outlet. When
    an article is a paywall, a Google News link, failed, or read with less than 1,000 characters of text (a menu
-   or a stub), a `fallback` search with the story's title finds another outlet's page. OpenRouter and Anthropic
+   or a stub), a `fallback` search with the story's title finds another outlet's page. The stories with no text go
+   first, then the short pages, each in top order. OpenRouter and Anthropic
    ignore the date of a search, so a hit or a page dated more than 7 days back is skipped, and the hits whose title
-   shares the most words with the story's title are read first.
+   shares the most words (at least 2) with the story's title are read first.
 3. More context for the radio: for the top stories (the ones the radio tells in full), a `context` search finds up
    to 2 pages of outlets the story does not have yet. The stories without text of their own go first (no fallback
    page, then a fallback page only), then the others, best first within each group. The radio script gets their facts as one line

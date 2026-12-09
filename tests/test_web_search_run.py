@@ -17,10 +17,12 @@ from news_digest.pipeline.digest import run_digest
 from news_digest.pipeline.fetch import Response, iso_minutes
 from news_digest.pipeline.validate import MAX_FACTS, check_extract
 from news_digest.pipeline.web import (
+    CLOSE_WORDS,
     FALLBACK_DAYS,
     SHORT_TEXT_CHARS,
     Query,
     Story,
+    _closest_first,
     context_order,
     context_pages,
     fallback_pages,
@@ -614,3 +616,34 @@ def test_a_news_hit_dated_only_to_the_day_is_written_as_a_date():
         read_page=lambda url: PageRead(url, "failed"), muted=(), cancel=threading.Event(),
     )  # fmt: skip
     assert [i["published"] for i in items] == [NOW.date().isoformat()]
+
+
+def test_stories_with_no_text_get_the_fallback_before_short_pages():
+    """A short brief higher in the top never takes the search of a lower story with no text (review of PR #23)."""
+    stories = [
+        story(1, "Short brief at the top", "ok", "x" * 600),
+        story(2, "Paywalled story", "paywall"),
+        story(3, "Another short brief", "ok", "x" * 900),
+        story(4, "Google News story", "feed_only"),
+    ]
+    queries, _ = run_fallback(stories, {"*": []}, {}, fallback=3)
+    assert queries == ["Paywalled story", "Google News story", "Short brief at the top"]
+
+
+@pytest.mark.parametrize(
+    ("title", "hits", "first"),
+    [
+        # one shared word (a country) does not move a hit above the engine's order
+        ("Grève générale en Tunisie", ["Tunisie : le tourisme repart", "Grève générale annoncée"], 1),
+        ("Grève générale en Tunisie", ["Tunisie : le tourisme repart", "Grève générale en Tunisie"], 1),
+        # accents differ: "Greve generale" shares no word with "Grève générale", so only "Tunisie" is shared
+        ("Grève générale en Tunisie", ["Tunisie actualités", "Greve generale en Tunisie"], 0),
+        # an Arabic prefix ("والبنك") makes the word differ: one shared word only, the engine's order stays
+        ("البنك المركزي يرفع الفائدة", ["تونس والبنك المركزي", "أخبار المركزي"], 0),
+        ("البنك المركزي يرفع الفائدة", ["أخبار تونس", "البنك المركزي يرفع"], 1),
+    ],
+)
+def test_closest_first_needs_close_words_shared_words(title, hits, first):
+    found = [Hit(f"https://h{n}.example/a", t, FRESH) for n, t in enumerate(hits)]
+    assert CLOSE_WORDS == 2
+    assert _closest_first(title, found)[0] is found[first]

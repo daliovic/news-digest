@@ -167,6 +167,7 @@
                 <span><b>{{ provider_label("search") }}</b></span>
                 {% if ws.enabled %}
                 {% if ws.model %}<span>Model <b>{{ ws.model }}</b></span>{% endif %}
+                {% if search_estimate.last_run %}<span data-search-last-run>Last run <b>{{ search_estimate.last_run_label }}</b></span>{% endif %}
                 <span>Up to <b>{{ search_estimate.searches }}</b> searches per run, {% if search_estimate.search_cost_usd is not none %}at most <b>${{ "%.3f"|format(search_estimate.search_cost_usd) }}</b>{% else %}cost unknown{% endif %}</span>
                 {% for st in search_estimate.steps %}<span data-search-step="{{ st.task }}"><span class="mono">{{ st.task }}</span> step {% if st.model %}({{ st.model }}) {% endif %}{% if st.cost_usd is not none %}at most <b>${{ "%.3f"|format(st.cost_usd) }}</b>{% else %}cost unknown{% endif %}</span>{% endfor %}
                 {{ key_state(ws) }}

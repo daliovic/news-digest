@@ -548,7 +548,7 @@ def test_web_search_shows_the_worst_case_and_checks_the_key(tmp_path):
     checks = run_doctor(str(write_config(tmp_path, body)), probes(Calls()))
     detail = by_name(checks, "web search")[0].detail
     # claude_cli [text]: each step stops at max_budget_usd (1 USD), with one retry: 2 x 2 USD on top of 0.070
-    assert "exa: up to 10 searches and the search_plan and extract steps per run, at most 4.070 USD" in detail
+    assert "exa: up to 10 searches and the search_plan and extract steps on haiku per run, at most 4.070 USD" in detail
     assert by_name(checks, "search key")[0].status == OK and SECRET not in output(checks)
     (tmp_path / "b").mkdir()
     checks = run_doctor(str(write_config(tmp_path / "b", '[search]\nbackend = "exa"\n')), probes(Calls()))

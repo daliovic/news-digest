@@ -12,10 +12,11 @@ Three uses, all held to one `search.base.SearchBudget`:
    it as a time of day.
 2. **Fallback** (`fallback_pages`, in the read stage): a top story whose article is a paywall, a Google News link,
    failed, or read `ok` with less than SHORT_TEXT_CHARS of text (a menu or a stub, not an article) gets one search
-   with its title (since FALLBACK_DAYS). The backends without a date filter ignore `since`, so a hit or a page
-   dated before it is skipped, and the hits whose title shares the most words with the story title are tried
-   first. The first other outlet's page that reads `ok` (and is not old) is added to the article as a `fallback`
-   page.
+   with its title (since FALLBACK_DAYS): first the stories with no text (paywall, Google News link, failed) in top
+   order, then the short `ok` pages, so a short brief never takes the search of a story with nothing. The backends
+   without a date filter ignore `since`, so a hit or a page dated before it is skipped, and the hits whose title
+   shares at least CLOSE_WORDS words with the story title are tried first. The first other outlet's page that
+   reads `ok` (and is not old) is added to the article as a `fallback` page.
 3. **Context** (`context_pages`, in the read stage): the top stories the radio uses get one search each (since
    CONTEXT_DAYS) while the budget lasts, first the stories without text of their own (no fallback page, then a
    fallback page only), then the others, best first within each group; up to CONTEXT_PAGES pages of outlets the
@@ -49,6 +50,9 @@ CONTEXT_PAGES = 2  # other outlets read per context search
 FALLBACK_TRIES = 3  # pages tried per fallback search, until one reads ok
 NEEDS_FALLBACK = ("paywall", "feed_only", "failed")
 SHORT_TEXT_CHARS = 1_000  # an `ok` article with less text than this is a menu or a stub: it gets a fallback too
+# Title words a fallback hit must share with the story to be tried before the engine's order. One shared word is
+# often a country or a generic word ("Tunisie", accents and Arabic prefixes make others miss), so it does not count.
+CLOSE_WORDS = 2
 
 ReadPage = Callable[[str], PageRead]
 
@@ -183,14 +187,15 @@ def needs_fallback(article: Mapping[str, Any]) -> bool:
 def fallback_pages(
     budget: SearchBudget, stories: Sequence[Story], *, now: dt.datetime, read_page: ReadPage, cancel: threading.Event
 ) -> None:
-    """For each story without text, in top order, one search and the first other outlet's page that reads ok and
-    is not older than FALLBACK_DAYS. Stops only when the fallback budget is used up (or the run is cancelled)."""
+    """For each story without text, one search and the first other outlet's page that reads ok and is not older
+    than FALLBACK_DAYS: first the stories with no text at all (NEEDS_FALLBACK), then the short `ok` pages, each in
+    top order. Stops only when the fallback budget is used up (or the run is cancelled)."""
     since = now - dt.timedelta(days=FALLBACK_DAYS)
-    for story in stories:
+    none = [s for s in stories if s.article.get("status") in NEEDS_FALLBACK]
+    short = [s for s in stories if needs_fallback(s.article) and s.article.get("status") not in NEEDS_FALLBACK]
+    for story in [*none, *short]:
         if cancel.is_set():
             return
-        if not needs_fallback(story.article):
-            continue
         hits = budget.search("fallback", story.title, since=since, cancel=cancel)
         if hits is None:
             return  # no fallback search left
@@ -213,9 +218,15 @@ def _old_hit(hit: Hit, since: dt.datetime) -> bool:
 
 
 def _closest_first(title: str, hits: Sequence[Hit]) -> list[Hit]:
-    """The hits whose title shares the most words with `title` first; the search order among equals."""
+    """The hits whose title shares the most words with `title` first, counting only CLOSE_WORDS or more shared
+    words; the search order among equals (and for every hit that shares fewer)."""
     words = title_words(title)
-    return sorted(hits, key=lambda h: -len(words & title_words(h.title)))
+
+    def shared(h: Hit) -> int:
+        n = len(words & title_words(h.title))
+        return n if n >= CLOSE_WORDS else 0
+
+    return sorted(hits, key=lambda h: -shared(h))
 
 
 def context_order(stories: Sequence[Story]) -> list[Story]:

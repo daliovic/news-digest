@@ -73,6 +73,7 @@ from news_digest.radio import music as music_lib
 from news_digest.resources import examples_dir
 from news_digest.scheduler import Scheduler
 from news_digest.search import estimate as search_estimate
+from news_digest.search.estimate import SearchEstimate
 from news_digest.store import db, source_failures
 from news_digest.store import feedback as fb
 from news_digest.store import prefs as prefs_store
@@ -271,6 +272,14 @@ class App:
             yield conn
         finally:
             conn.close()
+
+    def _search_estimate(self) -> SearchEstimate:
+        """The web search worst case, with the measured cost of the last run's search stages and the saved muted
+        topics (search_plan reads them; without the database: the most there can be)."""
+        run_id = self.store.latest_id()
+        with self._read_db() as conn:
+            topics = _safe(lambda: prefs_store.muted_list(conn, "topic"), None) if conn else None
+        return search_estimate.estimate(self.cfg, self.store.digest(run_id) if run_id else None, topics)
 
     def _latest_digest(self) -> views.Digest | None:
         run_id = self.store.latest_id()
@@ -484,7 +493,7 @@ class App:
             quota=quota,
             fallback_quota=fallback_quota,
             worst_case=st.worst_case(self.cfg),
-            search_estimate=search_estimate.estimate(self.cfg),
+            search_estimate=self._search_estimate(),
             music_choices=music_lib.choices(self.cfg),
             providers=self._provider_form(
                 provider_values,
@@ -1235,7 +1244,7 @@ class App:
 
     async def search_estimate(self, request: Request) -> Response:
         """`GET /api/search/estimate`: the worst case of the web searches of one digest run (local, no network)."""
-        return JSONResponse(search_estimate.estimate(self.cfg).as_dict())
+        return JSONResponse(self._search_estimate().as_dict())
 
     async def sources_estimate(self, request: Request) -> Response:
         """`GET /api/sources/estimate`: the worst case of one source finder job (local, no network call)."""
@@ -1428,7 +1437,7 @@ class App:
             jobs=[self._job_row(j) for j in jobs],
             models=self.cfg.text.models,
             default_model=self.runner.default_model(),
-            search_estimate=search_estimate.estimate(self.cfg),
+            search_estimate=self._search_estimate(),
             radio_runs=[
                 {"run_id": run_id, "title": views.run_title(run_id, self.tz)}
                 for run_id, _ in self.store.digests()[:RECENT_JOB_RUNS]
