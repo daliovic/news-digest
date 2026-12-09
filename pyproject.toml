@@ -1,6 +1,6 @@
 [project]
 name = "news-digest"
-version = "0.1.3"
+version = "0.2.0"
 description = "A personal news digest that ranks recent news by what it changes for you, with an optional radio bulletin."
 readme = "README.md"
 license = "MIT"
