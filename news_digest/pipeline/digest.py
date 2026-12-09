@@ -39,7 +39,7 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -54,12 +54,12 @@ from news_digest.pipeline.cluster import ShownStory, cluster_items, drop_shown
 from news_digest.pipeline.collect import estimate_tokens, fetch_into, input_budget, source_outcomes
 from news_digest.pipeline.context import FeedbackSummary
 from news_digest.pipeline.feedback import feedback_step
-from news_digest.pipeline.fetch import Transport, urllib_transport
+from news_digest.pipeline.fetch import TITLE_CHARS, Transport, urllib_transport
 from news_digest.pipeline.history import shown_stories
 from news_digest.search import backend_for
 from news_digest.search.base import Backend, SearchBudget
 from news_digest.store import runs, source_failures
-from news_digest.store.prefs import muted_sources
+from news_digest.store.prefs import MAX_MUTE_CHARS, MAX_MUTED, muted_sources
 from news_digest.store.runs import DIGEST_VERSION
 from news_digest.textgen.base import (
     MAX_ERRORS_SHOWN,
@@ -502,6 +502,59 @@ class _Run:
     def _check_cancel(self) -> None:
         if self.cancel.is_set():
             raise Cancelled("digest run cancelled")
+
+
+def step_input_bound(cfg: Config, task: str, profile: str, muted_topics: Sequence[str] | None = None) -> int:
+    """The most input tokens (`estimate_tokens`) one call of `search_plan` or `extract` can send in a run of this
+    config, retry reserve included, capped at the step's max_input_tokens (for the worst case of
+    `search.estimate`). Text is counted as Arabic (WIDE_CHAR, 2 bytes a character), the worst case of the estimate.
+
+    search_plan: the system prompt, `profile` (profile.md as it is now) and `muted_topics` (the saved list; None:
+    the most there can be, MAX_MUTED of MAX_MUTE_CHARS). extract: every page the read stage can have (read_top
+    articles, a fallback page per fallback search, CONTEXT_PAGES per context search) at the full page cut; when
+    that is over max_input_tokens, `_fit_extract` cuts the pages, but never under EXTRACT_MIN_CHARS, so that floor
+    can be over the cap."""
+    limit = cfg.text_for(task).max_input_tokens
+    reserve = [WIDE_CHAR * RETRY_ERROR_CHARS] * MAX_ERRORS_SHOWN
+
+    def tokens(t: Any, inputs: dict) -> int:
+        return (
+            estimate_tokens(t.system(inputs))
+            + estimate_tokens(json.dumps(t.schema))
+            + estimate_tokens(retry_input(t.user(inputs), reserve))
+        )
+
+    if task == "search_plan":
+        inputs = {
+            "areas": list(cfg.digest.areas),
+            "profile": profile,
+            "run_date": dt.date(2026, 12, 9),  # a Wednesday: the longest weekday name
+            "muted_topics": list(muted_topics)
+            if muted_topics is not None
+            else [WIDE_CHAR * MAX_MUTE_CHARS] * MAX_MUTED,
+            "max_queries": min(cfg.search.news_searches, len(cfg.digest.areas)),
+            "window_hours": cfg.digest.window_hours,
+        }
+        return min(tokens(SEARCH_PLAN, inputs), limit)
+    if task != "extract":
+        raise ValueError(f"no input bound for task {task}")
+    s = cfg.search
+    top = cfg.digest.read_top
+    fallback = min(s.fallback_searches, s.max_searches, top) if s.enabled else 0
+    context = min(s.context_searches, s.max_searches, top) if s.enabled else 0
+    pages = top + fallback + context * web_step.CONTEXT_PAGES
+
+    def at(chars: int) -> int:
+        page = {"story": "c9999", "outlet": "x" * 100, "text": WIDE_CHAR * chars}
+        inputs = {
+            "language": cfg.language,
+            "stories": [{"id": f"c{n}", "title": WIDE_CHAR * TITLE_CHARS} for n in range(top)],
+            "pages": [{"id": f"a{n}.m{n}", **page} for n in range(pages)],
+        }
+        return tokens(EXTRACT, inputs)
+
+    full = at(ARTICLE_TEXT_CHARS)
+    return full if full <= limit else max(limit, at(EXTRACT_MIN_CHARS))
 
 
 def rank_inputs(cfg: Config, profile: str, feedback: FeedbackSummary, lines: list[dict]) -> dict[str, Any]:

@@ -45,6 +45,7 @@ from news_digest.config import (
     TextConfig,
     TtsConfig,
     default_max_output_tokens,
+    default_news_searches,
     parse_config,
 )
 
@@ -448,7 +449,8 @@ SEARCH_FIELDS = (
         "Searches for news",
         kind="int",
         widget="number",
-        help="At most one per area, from your profile.",
+        help="At most one per area, from your profile. Empty: 4 with Exa, 0 with OpenRouter and Anthropic: they "
+        "have no date filter, so news searches find old pages that are left out.",
         show=SEARCH_ON,
     ),
     Field(
@@ -509,7 +511,7 @@ SEARCH_SECTIONS = (
         "search",
         "Web search",
         SEARCH_FIELDS,
-        defaults=lambda cfg: SearchConfig(),
+        defaults=lambda cfg: SearchConfig(news_searches=default_news_searches(cfg.search.backend)),
         test="search",
         note="Optional. A digest run searches the web for news, for paywalled stories and for radio context.",
     ),

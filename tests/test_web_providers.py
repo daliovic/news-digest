@@ -1444,7 +1444,7 @@ def test_worst_case_prices_belong_to_their_model(config_path):
         f"2 calls, 216,000 tokens (set [text.tasks.rank.prices] in the config file to see the cost){RETRIES}"
     )
     # web search adds the search_plan step, and extract on adds its step
-    search = replace(priced, search=replace(priced.search, backend="exa"))
+    search = replace(priced, search=replace(priced.search, backend="exa", news_searches=4))
     assert worst_case(search).startswith("about $0.43 (4 calls, 432,000 tokens)")
     extract = replace(search, digest=replace(search.digest, extract_facts=True))
     assert worst_case(extract).startswith("about $0.65 (6 calls, 648,000 tokens)")

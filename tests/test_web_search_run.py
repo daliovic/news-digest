@@ -16,7 +16,18 @@ from news_digest.pipeline.articles import PageRead, published_time, read_page
 from news_digest.pipeline.digest import run_digest
 from news_digest.pipeline.fetch import Response, iso_minutes
 from news_digest.pipeline.validate import MAX_FACTS, check_extract
-from news_digest.pipeline.web import Query, news_items
+from news_digest.pipeline.web import (
+    CLOSE_WORDS,
+    FALLBACK_DAYS,
+    SHORT_TEXT_CHARS,
+    Query,
+    Story,
+    _closest_first,
+    context_order,
+    context_pages,
+    fallback_pages,
+    news_items,
+)
 from news_digest.radio.episode import article_brief, plan_for_run
 from news_digest.radio.script import RADIO_ARTICLE_CHARS
 from news_digest.search.base import Hit, SearchBudget, SearchError
@@ -108,6 +119,22 @@ def db(cfg):
 
 def steps_with(search, reads=None, muted=frozenset({"muted-outlet.example"})):
     return dataclasses.replace(fixture_steps(), search=search, read_page=page_reader(reads), muted=lambda: set(muted))
+
+
+def with_long_text(steps, ref="a1"):
+    """`steps` whose article `ref` has a full text (the fixture's is shorter than SHORT_TEXT_CHARS)."""
+
+    def read_articles(run_dir, refs, cancel):
+        warnings = steps.read_articles(run_dir, refs, cancel)
+        path = run_dir / "articles.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        for a in data["articles"]:
+            if a["ref"] == ref:
+                a["text"] = (a["text"] + " ") * (SHORT_TEXT_CHARS // len(a["text"]) + 1)
+        path.write_text(json.dumps(data), encoding="utf-8")
+        return warnings
+
+    return dataclasses.replace(steps, read_articles=read_articles)
 
 
 def do_run(cfg, db, fake, steps, events=None):
@@ -229,13 +256,16 @@ def test_fallback_for_a_paywall_and_context_for_the_top_stories(cfg, db):
                 page["same_story"] = False
         return data
 
-    no_news = dataclasses.replace(cfg.search, news_searches=0)
+    no_news = dataclasses.replace(cfg.search, news_searches=0, context_searches=2)
     run_cfg = dataclasses.replace(cfg, search=no_news)
     search = FakeSearch(results)
-    outcome = do_run(run_cfg, db, FakeText({"rank": [FIXTURE_RANK_ANSWER], "extract": [extract]}), steps_with(search))
+    steps = with_long_text(steps_with(search))
+    outcome = do_run(run_cfg, db, FakeText({"rank": [FIXTURE_RANK_ANSWER], "extract": [extract]}), steps)
     assert [(c["query"]) for c in search.calls] == [
         "Made-up router firmware patch fixes a remote login flaw",  # fallback (the paywall)
-        "Fictional Bank of Examplia warns customers about card skimming",  # context (context_searches 1)
+        # context: first the story without text of its own (its hits are outlets it has now), then the other
+        "Made-up router firmware patch fixes a remote login flaw",
+        "Fictional Bank of Examplia warns customers about card skimming",
     ]
     articles = {a["ref"]: a for a in load(outcome.run_dir / "articles.json")["articles"]}
     router = articles["a2"]
@@ -470,3 +500,150 @@ def test_a_day_precision_age_at_the_window_edge_is_checked_on_the_page():
         muted=(), cancel=threading.Event(),
     )  # fmt: skip
     assert [i["url"] for i in items] == ["https://old-page.example/a"] and reads == []
+
+
+# --- fallback and context order (live test of 2026-12-09, findings 2 to 4) -----------------------------------
+
+LONG = "A full article text. " * (SHORT_TEXT_CHARS // 20 + 1)
+
+
+def story(n: int, title: str, status: str, text: str = "") -> Story:
+    article = {"ref": f"a{n}", "status": status, "url": f"https://feed-{n}.example/story"}
+    if text:
+        article["text"] = text
+    return Story(f"c{n}", title, frozenset({f"feed-{n}.example"}), article)
+
+
+def run_fallback(stories, hits, pages, *, fallback=3, context=0):
+    reads: list[str] = []
+
+    def read(url):
+        reads.append(url)
+        return pages.get(url, PageRead(url, "failed", error="HTTP 404"))
+
+    search = FakeSearch(hits)
+    cfg = SearchConfig(backend="exa", api_key_env="X", fallback_searches=fallback, context_searches=context)
+    budget = SearchBudget(search, cfg)
+    fallback_pages(budget, stories, now=NOW, read_page=read, cancel=threading.Event())
+    context_pages(budget, stories, now=NOW, read_page=read, cancel=threading.Event())
+    return [c["query"] for c in search.calls], reads
+
+
+def test_fallback_skips_old_hits_and_pages_and_tries_the_closest_title_first():
+    old = NOW - dt.timedelta(days=FALLBACK_DAYS + 1)
+    title = "Young doctors start an open strike in public hospitals"
+    hits = {
+        title: [
+            Hit("https://old-hit.example/a", "Young doctors start an open strike in public hospitals", old),  # old
+            Hit("https://tag-page.example/greve", "Strike news", FRESH),  # a generic page: few shared words
+            Hit("https://old-page.example/b", "Young doctors open strike in hospitals", None),  # its page is old
+            Hit("https://good.example/c", "Young doctors strike in public hospitals", FRESH),
+        ]
+    }
+    pages = {
+        "https://tag-page.example/greve": PageRead("https://tag-page.example/greve", "ok", LONG),
+        "https://old-page.example/b": PageRead("https://old-page.example/b", "ok", LONG, old),
+        "https://good.example/c": PageRead("https://good.example/c", "ok", LONG, FRESH),
+    }
+    doctors = story(1, title, "feed_only")
+    queries, reads = run_fallback([doctors], hits, pages)
+    assert queries == [title]
+    # the old hit is never read; the closest titles come before the generic page; the old page is not kept
+    assert reads == ["https://old-page.example/b", "https://good.example/c"]
+    assert [(m["use"], m["url"]) for m in doctors.article["more"]] == [("fallback", "https://good.example/c")]
+
+
+def test_fallback_day_precision_hit_date_gets_a_day_of_room():
+    since = NOW - dt.timedelta(days=FALLBACK_DAYS)
+    edge = since - dt.timedelta(hours=12)  # "7 days ago": maybe inside the 7 days
+    hits = {"*": [Hit("https://edge.example/a", "Water cut in Monastir", edge, exact=False)]}
+    pages = {"https://edge.example/a": PageRead("https://edge.example/a", "ok", LONG)}
+    water = story(1, "Water cut in Monastir", "failed")
+    run_fallback([water], hits, pages)
+    assert [m["url"] for m in water.article["more"]] == ["https://edge.example/a"]
+
+
+def test_an_ok_page_with_a_short_text_gets_a_fallback_too():
+    hits = {"*": [Hit("https://other.example/x", "Prompt injection on 531 websites", FRESH)]}
+    pages = {"https://other.example/x": PageRead("https://other.example/x", "ok", LONG, FRESH)}
+    stub = story(1, "Prompt injection on 531 websites", "ok", "x" * (SHORT_TEXT_CHARS - 1))  # a 444-char HN page
+    full = story(2, "Patch Tuesday fixes 1,500 flaws", "ok", LONG)
+    queries, _ = run_fallback([full, stub], hits, pages)
+    assert queries == ["Prompt injection on 531 websites"]  # the full article gets no fallback search
+    assert [m["use"] for m in stub.article["more"]] == ["fallback"]
+    assert stub.article["text"] == "x" * (SHORT_TEXT_CHARS - 1)  # the page itself stays as read
+
+
+def test_fallback_goes_on_past_stories_with_text_while_the_budget_lasts():
+    stories = [
+        story(1, "First without text", "paywall"),
+        story(2, "Second has text", "ok", LONG),
+        story(3, "Third without text", "failed"),
+        story(4, "Fourth has text", "ok", LONG),
+        story(5, "Fifth without text", "feed_only"),
+        story(6, "Sixth without text", "feed_only"),
+    ]
+    queries, _ = run_fallback(stories, {"*": []}, {}, fallback=3)
+    assert queries == ["First without text", "Third without text", "Fifth without text"]  # the cap of 3
+
+
+def test_context_searches_go_first_to_the_stories_without_text():
+    hits = {"Rescued by fallback": [Hit("https://fb.example/x", "Rescued by fallback", FRESH)]}
+    pages = {"https://fb.example/x": PageRead("https://fb.example/x", "ok", LONG, FRESH)}
+    stories = [
+        story(1, "Best story read in full", "ok", LONG),
+        story(2, "Rescued by fallback", "paywall"),
+        story(3, "Nothing found for it", "failed"),
+        story(4, "Second story read in full", "ok", LONG),
+    ]
+    queries, _ = run_fallback(stories, hits, pages, fallback=2, context=3)
+    assert queries == [
+        "Rescued by fallback",  # fallback
+        "Nothing found for it",  # fallback, no page
+        "Nothing found for it",  # context: no text of its own and no fallback page
+        "Rescued by fallback",  # context: a fallback page only
+        "Best story read in full",  # context: the best of the stories with text
+    ]
+    assert [s.id for s in context_order(stories)] == ["c3", "c2", "c1", "c4"]
+
+
+def test_a_news_hit_dated_only_to_the_day_is_written_as_a_date():
+    """Anthropic's page_age "0 days ago" is a day, not the run's start time: raw.json gets the date alone."""
+    hits = [Hit("https://day.example/a", "A story of today", NOW, exact=False)]
+    budget = SearchBudget(FakeSearch({"*": hits}), SearchConfig(backend="exa", api_key_env="X", news_searches=1))
+    items, _ = news_items(
+        budget, [Query("money", "q")], {"items": []}, since=NOW - dt.timedelta(hours=72), now=NOW,
+        read_page=lambda url: PageRead(url, "failed"), muted=(), cancel=threading.Event(),
+    )  # fmt: skip
+    assert [i["published"] for i in items] == [NOW.date().isoformat()]
+
+
+def test_stories_with_no_text_get_the_fallback_before_short_pages():
+    """A short brief higher in the top never takes the search of a lower story with no text (review of PR #23)."""
+    stories = [
+        story(1, "Short brief at the top", "ok", "x" * 600),
+        story(2, "Paywalled story", "paywall"),
+        story(3, "Another short brief", "ok", "x" * 900),
+        story(4, "Google News story", "feed_only"),
+    ]
+    queries, _ = run_fallback(stories, {"*": []}, {}, fallback=3)
+    assert queries == ["Paywalled story", "Google News story", "Short brief at the top"]
+
+
+@pytest.mark.parametrize(
+    ("title", "hits", "first"),
+    [
+        # one shared word (a country) does not move a hit above the engine's order
+        ("Grève générale en Tunisie", ["Tunisie : le tourisme repart", "Grève générale annoncée"], 1),
+        ("Grève générale en Tunisie", ["Tunisie : le tourisme repart", "Grève générale en Tunisie"], 1),
+        # accents differ: "Greve generale" shares no word with "Grève générale", so only "Tunisie" is shared
+        ("Grève générale en Tunisie", ["Tunisie actualités", "Greve generale en Tunisie"], 0),
+        # an Arabic prefix ("والبنك") makes the word differ: one shared word only, the engine's order stays
+        ("البنك المركزي يرفع الفائدة", ["تونس والبنك المركزي", "أخبار المركزي"], 0),
+        ("البنك المركزي يرفع الفائدة", ["أخبار تونس", "البنك المركزي يرفع"], 1),
+    ],
+)
+def test_closest_first_needs_close_words_shared_words(title, hits, first):
+    found = [Hit(f"https://h{n}.example/a", t, FRESH) for n, t in enumerate(hits)]
+    assert CLOSE_WORDS == 2
+    assert _closest_first(title, found)[0] is found[first]

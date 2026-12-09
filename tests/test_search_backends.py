@@ -13,12 +13,14 @@ from news_digest.config import SearchConfig, TextPrices
 from news_digest.search import base as search_base
 from news_digest.search.anthropic import ANTHROPIC_SEARCH_USD, AnthropicSearch
 from news_digest.search.base import Hit, SearchBudget, SearchError, clean_hits, in_window, parse_age
-from news_digest.search.estimate import estimate, max_searches
+from news_digest.search.estimate import SearchEstimate, max_searches
+from news_digest.search.estimate import estimate as estimate_run
 from news_digest.search.exa import ExaSearch
 from news_digest.search.fake import FakeSearch
 from news_digest.search.openrouter import OpenRouterSearch
 from news_digest.textgen.base import Usage
 from news_digest.textgen.http_api import HttpResponse
+from tests.digest_helpers import example_config
 from tests.textgen_http import FAKE_KEY, FakeTransport
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "search"
@@ -33,7 +35,8 @@ def recorded(name: str) -> HttpResponse:
 
 def search_cfg(backend: str, **changes) -> SearchConfig:
     model = "claude-haiku-5-5" if backend == "anthropic" else "google/gemini-3.5-flash-lite"
-    values = {"backend": backend, "api_key_env": "SEARCH_KEY", "model": None if backend == "exa" else model}
+    values = {"backend": backend, "api_key_env": "SEARCH_KEY", "model": None if backend == "exa" else model,
+              "news_searches": 4}  # fmt: skip
     values.update(changes)
     return SearchConfig(**values)
 
@@ -292,6 +295,15 @@ def test_query_is_cleaned_and_capped():
 
 
 # --- worst case --------------------------------------------------------------------------------------------
+
+
+def estimate(search: SearchConfig) -> SearchEstimate:
+    """The estimate of the searches alone (extract off, so only a news search adds a step)."""
+    cfg = example_config()
+    run = dataclasses.replace(cfg, search=search, digest=dataclasses.replace(cfg.digest, extract_facts=False))
+    est = estimate_run(run)
+    assert all(s.task == "search_plan" for s in est.steps)
+    return dataclasses.replace(est, steps=())
 
 
 def test_estimate_per_backend():
