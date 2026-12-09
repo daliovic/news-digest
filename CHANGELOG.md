@@ -6,6 +6,8 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-09
+
 ### Added
 
 - Web search in the digest (`[search]`, off by default; spec section 11). Backends: Exa with its own key
@@ -379,7 +381,8 @@ server.
 - CI: ruff, pytest, a gitleaks scan of the history and the tree, and a Docker build with a smoke test on every pull
   request. A version tag pushes the image to GHCR (`:latest` for a final release only).
 
-[Unreleased]: https://github.com/daliovic/news-digest/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/daliovic/news-digest/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/daliovic/news-digest/compare/v0.1.3...v0.2.0
 [0.1.3]: https://github.com/daliovic/news-digest/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/daliovic/news-digest/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/daliovic/news-digest/compare/v0.1.0...v0.1.1
