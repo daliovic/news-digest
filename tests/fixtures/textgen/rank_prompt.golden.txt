@@ -78,11 +78,15 @@ The page shows at most 6 stories in each area, best first. This is a maximum, no
 A line with `shown` is close to a story of an earlier digest (`shown` is that story's headline). Most such lines
 are the same news again.
 
-- Keep the line only when its title says something the `shown` headline does not: a new version or number, a
-  fix, a decision, a date, a new place or victim. Then write that new thing in `new`, in a few words taken from
-  the title, and say it in the note.
+- Keep the line only when its title says something the `shown` headline does not: a new version or number (but
+  not a routine new figure of a trend, see below), a fix, a decision, a date, a new place or victim. Then write
+  that new thing in `new`, in a few words taken from the title, and say it in the note.
 - When the title says the same thing as the `shown` headline, in other words or in another language, leave the
   line out. A new source, more outlets or another wording is not new.
+- A new figure that continues an ongoing trend or indicator (reserves, an exchange rate, inflation, prices, a
+  slow-moving situation) is not new. Keep such a line only when the update crosses a threshold the source names,
+  reverses the trend, or comes with a decision or measure (a new rule, a rate change, an official action). A
+  routine new number in the same direction goes out: leave `new` empty.
 - The app sets `shown` from shared words, so it can be wrong: when the line is clearly a different event than
   the `shown` headline (another company, another country, another product), ignore `shown`, judge the story as
   usual and write in `new` what makes it a different event.

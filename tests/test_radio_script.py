@@ -349,7 +349,9 @@ def test_system_prompt_rules_of_the_new_script_prompt():
     assert "do not pad it and do not repeat" in text
     assert "exact versions, long numbers, ids and counts" in text
     assert '"discussed on Hacker News"' in text and "one user's report" in text
-    assert "## How to write a story for radio" in text and 'Speak to the listener as "you"' in text
+    assert "## How to write a story for radio" in text and "neutral bulletin in the third person" in text
+    assert 'Speak to the listener as "you"' not in text and "Never speak to the listener" in text
+    assert '"Users are advised to update the app."' in text and "If you took cash" not in text
     assert "`<reader_profile>`" in text
     assert "act now" not in text.lower() and "`act`" not in text  # no act section and no act airtime
 

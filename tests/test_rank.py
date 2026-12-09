@@ -996,6 +996,9 @@ def test_the_rank_prompt_explains_shown_and_new():
     system = " ".join(RANK.system(rank_task_inputs()).split())
     assert "## Stories shown before" in system
     assert "A new source, more outlets or another wording is not new" in system
+    assert "A new figure that continues an ongoing trend or indicator" in system
+    assert "A routine new number in the same direction goes out" in system
+    assert "comes with a decision or measure (a new rule, a rate change, an official action)" in system
     assert "The app leaves out a kept line with `shown` whose `new` is empty" in system
     assert '`""` for a line without `shown`' in system
 
