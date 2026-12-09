@@ -6,6 +6,14 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- Radio: the script is a neutral bulletin in the third person. It no longer speaks to the listener as "you", says
+  how a story affects them or gives commands; only an urgent case (an exploited flaw in widely used software, an
+  active scam, a costly deadline) gets one short neutral line such as "users are advised to...". Rank: a new figure
+  that only continues a trend (reserves, exchange rate, inflation, prices) is not new for a story shown before,
+  unless it crosses a threshold the source names, reverses the trend, or comes with a decision or measure.
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
