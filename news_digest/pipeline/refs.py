@@ -36,6 +36,7 @@ class Ref:
     source: str | None = None  # the outlet for a Google News item, else the feed or forum name
     feed: str | None = None  # the source entry the item came from (for "Mute this source")
     published: dt.datetime | None = None
+    day_only: bool = False  # `published` is a date with no time (a web search hit dated only to the day)
     score: int | None = None
     comments: int | None = None
     title: str | None = None
@@ -149,6 +150,7 @@ def build_refs(raw: Any, articles: Any = None) -> RefIndex:
             source=source.source if source else None,
             feed=source.feed if source else None,
             published=source.published if source else None,
+            day_only=source.day_only if source else False,
             score=source.score if source else None,
             comments=source.comments if source else None,
             title=source.title if source else None,
@@ -158,10 +160,18 @@ def build_refs(raw: Any, articles: Any = None) -> RefIndex:
     return RefIndex(refs)
 
 
-def format_time(when: dt.datetime | None, tz: ZoneInfo, today: dt.date) -> str:
-    """Short time for an item: "07:12" on the run's day, "Fri 18:40" within a week before, else "21 Nov 18:40"."""
+def is_day_only(value: Any) -> bool:
+    """True for a date with no time, like "2026-12-08" (raw.json writes a time known only to the day so)."""
+    return isinstance(value, str) and len(value) == 10 and parse_time(value) is not None
+
+
+def format_time(when: dt.datetime | None, tz: ZoneInfo, today: dt.date, day_only: bool = False) -> str:
+    """Short time for an item: "07:12" on the run's day, "Fri 18:40" within a week before, else "21 Nov 18:40".
+    A time known only to the day shows its date alone ("8 Dec"), never a time of day."""
     if when is None:
         return ""
+    if day_only:
+        return f"{when.day} {when.strftime('%b')}"
     local = when.astimezone(tz)
     days = (today - local.date()).days
     if days == 0:
@@ -181,6 +191,7 @@ def _item_ref(key: str, item: dict) -> Ref:
         source=outlet or feed,
         feed=feed,
         published=parse_time(item.get("published")),
+        day_only=is_day_only(item.get("published")),
         score=_count(item.get("score")),
         comments=_count(item.get("comments")),
         title=_text(item.get("title")),

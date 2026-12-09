@@ -484,7 +484,7 @@ class App:
             quota=quota,
             fallback_quota=fallback_quota,
             worst_case=st.worst_case(self.cfg),
-            search_estimate=search_estimate.estimate(self.cfg.search),
+            search_estimate=search_estimate.estimate(self.cfg),
             music_choices=music_lib.choices(self.cfg),
             providers=self._provider_form(
                 provider_values,
@@ -1235,7 +1235,7 @@ class App:
 
     async def search_estimate(self, request: Request) -> Response:
         """`GET /api/search/estimate`: the worst case of the web searches of one digest run (local, no network)."""
-        return JSONResponse(search_estimate.estimate(self.cfg.search).as_dict())
+        return JSONResponse(search_estimate.estimate(self.cfg).as_dict())
 
     async def sources_estimate(self, request: Request) -> Response:
         """`GET /api/sources/estimate`: the worst case of one source finder job (local, no network call)."""
@@ -1428,7 +1428,7 @@ class App:
             jobs=[self._job_row(j) for j in jobs],
             models=self.cfg.text.models,
             default_model=self.runner.default_model(),
-            search_estimate=search_estimate.estimate(self.cfg.search),
+            search_estimate=search_estimate.estimate(self.cfg),
             radio_runs=[
                 {"run_id": run_id, "title": views.run_title(run_id, self.tz)}
                 for run_id, _ in self.store.digests()[:RECENT_JOB_RUNS]

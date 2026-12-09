@@ -5,6 +5,7 @@ import datetime as dt
 import pytest
 
 from news_digest.config import load_config_file
+from news_digest.web import providers as pv
 from tests.test_config import errors_of, fake_home, write  # noqa: F401 (fake_home is an autouse fixture there)
 
 
@@ -92,3 +93,28 @@ def test_bad_search_tables(tmp_path, body, words):
     assert any(words in e for e in errors_of(tmp_path, "[search]\n" + body + "\n")), errors_of(
         tmp_path, "[search]\n" + body + "\n"
     )
+
+
+@pytest.mark.parametrize(
+    ("body", "news"),
+    [
+        ('backend = "exa"\napi_key_env = "X"', 4),  # Exa filters by publish date
+        ('backend = "anthropic"\nmodel = "claude-haiku-5-5"\napi_key_env = "X"', 0),  # no date filter
+        ('backend = "openrouter"\nmodel = "m"\napi_key_env = "X"', 0),
+        ('backend = "anthropic"\nmodel = "claude-haiku-5-5"\napi_key_env = "X"\nnews_searches = 2', 2),  # wins
+        ('backend = "exa"\napi_key_env = "X"\nnews_searches = 0', 0),
+    ],
+)
+def test_news_searches_default_follows_the_backend_date_filter(tmp_path, body, news):
+    cfg = load_config_file(write(tmp_path, f"[search]\n{body}\n"))
+    assert cfg.search.news_searches == news
+
+
+def test_settings_says_the_news_searches_default_of_the_backend(tmp_path):
+    anthropic = load_config_file(write(tmp_path, '[search]\nbackend = "anthropic"\nmodel = "m"\napi_key_env = "X"\n'))
+    assert pv.placeholders(anthropic)["search.news_searches"] == "0"
+    (tmp_path / "exa").mkdir()
+    exa = load_config_file(write(tmp_path / "exa", '[search]\nbackend = "exa"\napi_key_env = "X"\n'))
+    assert pv.placeholders(exa)["search.news_searches"] == "4"
+    [field] = [f for f in pv.SEARCH_FIELDS if f.key == "news_searches"]
+    assert "0 with OpenRouter and Anthropic" in field.help

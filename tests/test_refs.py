@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from news_digest.pipeline.refs import build_refs, format_time, load_refs, normalize_ref, safe_url
+from news_digest.pipeline.refs import build_refs, format_time, is_day_only, load_refs, normalize_ref, safe_url
 
 
 def load(path):
@@ -94,6 +94,16 @@ def test_format_time_in_the_configured_zone():
     assert format_time(dt.datetime(2026, 11, 27, 17, 40, tzinfo=dt.UTC), tz, today) == "Fri 18:40"
     assert format_time(dt.datetime(2026, 11, 10, 8, 0, tzinfo=dt.UTC), tz, today) == "10 Nov 09:00"
     assert format_time(None, tz, today) == ""
+
+
+def test_a_time_known_only_to_the_day_shows_the_date_alone():
+    """A web search hit dated only to the day ("0 days ago") is written as a date: never a time like "01:00"."""
+    tz = ZoneInfo("Africa/Tunis")
+    today = dt.date(2026, 11, 28)
+    when = dt.datetime(2026, 11, 28, tzinfo=dt.UTC)
+    assert format_time(when, tz, today, day_only=True) == "28 Nov"
+    assert format_time(when, ZoneInfo("America/New_York"), today, day_only=True) == "28 Nov"  # not the day before
+    assert is_day_only("2026-11-28") and not is_day_only("2026-11-28T07:00+00:00") and not is_day_only(None)
 
 
 def test_feed_text_only_means_tried_without_text(v2):

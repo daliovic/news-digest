@@ -227,7 +227,9 @@ min_interval_s = 0                   # seconds, for every host not listed below 
 # api_key_name / api_key_file / api_key_env   # the backend's key, as in [text]
 # base_url = "https://api.exa.ai"    # default per backend (Exa, OpenRouter, Anthropic)
 # max_searches = 10                  # the whole run (0 to 50)
-# news_searches = 4                  # find news: at most one query per area, written by the search_plan step
+# news_searches = 4                  # find news: at most one query per area, written by the search_plan step;
+#                                    # default 4 with exa, 0 with openrouter and anthropic (no date filter: a
+#                                    # live test found 1 hit inside the window in 100)
 # fallback_searches = 3              # a top story behind a paywall or a Google News link: another outlet
 # context_searches = 3               # the top stories the radio uses: other outlets on the same story
 # results_per_search = 5             # 1 to 10
@@ -1204,8 +1206,11 @@ backend's address) and the budget. Its Test makes no search and calls no model.
 **Budget**: `max_searches` for the run, and `news_searches`, `fallback_searches`, `context_searches` for each
 use. Each call counts before it is made (a provider that reports more counts them all), so a run never makes more
 calls than the budget. The run page shows the worst case (searches and cost, `GET /api/search/estimate`), and
-`doctor` too. The cost is null (unknown) when it cannot be an upper limit: a model backend (OpenRouter, Anthropic)
-without `[search.prices]`, whose model tokens are then not counted. The search_plan step runs only when the budget
+`doctor` too. It includes the model steps that come with search: `search_plan` when the run makes news searches,
+`extract` when `extract_facts` is on, each at its configured token limits with one retry (`claude_cli`: its
+`max_budget_usd` per call). The cost is null (unknown) when it cannot be an upper limit: a model backend
+(OpenRouter, Anthropic) without `[search.prices]`, whose model tokens are then not counted, or a step without
+prices for its model. The Web search card suggests a small model for both steps. The search_plan step runs only when the budget
 allows a news search (`news_searches` and `max_searches` above 0). A run records the searches and their cost like tokens: `digest.json` (`search`, `usage_by_stage`
 `web_search`), the `runs` table (`web_searches`, and `cost_usd` with them) and the `done` event.
 
@@ -1223,10 +1228,13 @@ allows a news search (`news_searches` and `max_searches` above 0). A run records
    top stories and writes up to 6 key facts per page and whether the page reports the story. The radio script keeps
    the capped article text of a page that was read; the facts of the pages of other outlets (fallback, context) are
    added to it, one line per outlet. When
-   an article is a paywall, a Google News link or failed, a `fallback` search with the story's title finds another
-   outlet's page.
-3. More context for the radio: for the top stories (the ones the radio tells in full), best first, a `context`
-   search finds up to 2 pages of outlets the story does not have yet. The radio script gets their facts as one line
+   an article is a paywall, a Google News link, failed, or read with less than 1,000 characters of text (a menu
+   or a stub), a `fallback` search with the story's title finds another outlet's page. OpenRouter and Anthropic
+   ignore the date of a search, so a hit or a page dated more than 7 days back is skipped, and the hits whose title
+   shares the most words with the story's title are read first.
+3. More context for the radio: for the top stories (the ones the radio tells in full), a `context` search finds up
+   to 2 pages of outlets the story does not have yet. The stories without text of their own go first (no fallback
+   page, then a fallback page only), then the others, best first within each group. The radio script gets their facts as one line
    per outlet.
 
 Fallback and context pages are kept only when the extract step says they report the same story, so they run only

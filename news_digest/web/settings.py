@@ -24,6 +24,7 @@ from news_digest.pipeline.collect import source_outcomes
 from news_digest.pipeline.fetch import SourcesError, parse_sources
 from news_digest.profile import missing_areas
 from news_digest.radio import music as music_lib
+from news_digest.search.estimate import web_steps
 from news_digest.store.prefs import MAX_MUTED, SCHEDULE_TIME, Prefs, clean_entry
 from news_digest.store.source_failures import Failing
 from news_digest.textgen.base import MAX_ATTEMPTS, MAX_CALLS
@@ -430,10 +431,8 @@ def worst_case(cfg: Config) -> str | None:
     """
     if cfg.text.method not in API_TEXT_METHODS:
         return None
-    news_searches = min(cfg.search.news_searches, cfg.search.max_searches) if cfg.search.enabled else 0
-    tasks = {"search_plan": int(news_searches > 0), "rank": 1,
-             "extract": int(cfg.digest.extract_facts)}  # fmt: skip
-    tasks = {task: n for task, n in tasks.items() if n}
+    steps = web_steps(cfg)
+    tasks = {task: 1 for task in ("search_plan", "rank", "extract") if task == "rank" or task in steps}
     tokens, cost, hints, task_calls = 0, 0.0, [], 0
     for task, calls_of_task in tasks.items():
         t = cfg.text_for(task)

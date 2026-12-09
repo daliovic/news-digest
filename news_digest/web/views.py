@@ -213,7 +213,7 @@ class Builder:
             note=_text(i.get("note")),
             slug=slug,
             source=(r.source or "") if r else "",
-            time=format_time(r.published, self.tz, today) if r else "",
+            time=format_time(r.published, self.tz, today, r.day_only) if r else "",
             score=r.score if r else None,
             comments=r.comments if r else None,
             discussion_url=discussion if discussion and discussion != url else None,

@@ -82,6 +82,11 @@ SEARCH_URLS = {
     "anthropic": "https://api.anthropic.com",
 }
 MODEL_SEARCH_BACKENDS = ("openrouter", "anthropic")  # a model runs the search tool: `model` is required
+# Backends that filter results by publish date (Exa's startPublishedDate). The others return evergreen pages for a
+# news query, which the date check drops (live test of 2026-12-09: 1 hit in the window of 100), so their default
+# news_searches is 0.
+DATED_SEARCH_BACKENDS = ("exa",)
+NEWS_SEARCHES_DATED = 4
 COUNTRY = re.compile(r"^[A-Z]{2}$")
 DOMAIN = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+(/[^\s?#]*)?$")
 RADIO_SECTION_IDS = ("intro", "outro")  # fixed sections of the radio plan (radio/script.py)
@@ -285,7 +290,7 @@ class SearchConfig:
     `backend` "off" (the default) makes no search. "exa" calls Exa's /search with its own key; "openrouter" and
     "anthropic" give `model` the provider's web search server tool for one search per call (no other tool). The
     key fields work like the [text] ones. `max_searches` caps the whole run; `news_searches`, `fallback_searches`
-    and `context_searches` cap each use inside it."""
+    and `context_searches` cap each use inside it. `news_searches` defaults to `default_news_searches(backend)`."""
 
     backend: str = "off"
     model: str | None = None
@@ -297,7 +302,7 @@ class SearchConfig:
     api_key_typed: str | None = field(default=None, repr=False, compare=False)  # Settings "Test" only
     timeout_s: int = 60
     max_searches: int = 10
-    news_searches: int = 4
+    news_searches: int = 0  # parse_config: default_news_searches(backend)
     fallback_searches: int = 3
     context_searches: int = 3
     results_per_search: int = 5
@@ -1027,7 +1032,7 @@ def _parse_search(c: "_Checker", t: dict) -> SearchConfig:
     key_env = c.get(t, "api_key_env", p, "str", None, check=_check_env_name)
     timeout_s = c.get(t, "timeout_s", p, "int", d.timeout_s, check=_int_range(5, 600))
     total = c.get(t, "max_searches", p, "int", d.max_searches, check=_int_range(0, 50))
-    news = c.get(t, "news_searches", p, "int", d.news_searches, check=_int_range(0, 20))
+    news = c.get(t, "news_searches", p, "int", default_news_searches(backend), check=_int_range(0, 20))
     fallback = c.get(t, "fallback_searches", p, "int", d.fallback_searches, check=_int_range(0, 20))
     context = c.get(t, "context_searches", p, "int", d.context_searches, check=_int_range(0, 20))
     results = c.get(t, "results_per_search", p, "int", d.results_per_search, check=_int_range(1, 10))
@@ -1059,6 +1064,11 @@ def _parse_search(c: "_Checker", t: dict) -> SearchConfig:
         blocked_domains=tuple(domains),
         prices=prices,
     )
+
+
+def default_news_searches(backend: str) -> int:
+    """NEWS_SEARCHES_DATED for a backend with a date filter, else 0 (DATED_SEARCH_BACKENDS)."""
+    return NEWS_SEARCHES_DATED if backend in DATED_SEARCH_BACKENDS else 0
 
 
 def _check_country(value: str) -> str | None:

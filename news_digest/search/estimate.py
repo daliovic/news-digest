@@ -8,15 +8,22 @@ A run makes at most `min(max_searches, news_searches + fallback_searches + conte
   not counted and the searches alone are not an upper limit;
 - anthropic: `price_usd`, else $10 per 1,000 searches, plus the tokens priced with `[search.prices]`: at most
   TOKENS_IN_PER_SEARCH input tokens (the results are input tokens) and MAX_TOKENS output tokens per call.
-The `search_plan` and `extract` model steps are text steps like `rank` (their limits are in `[text]`).
+
+The model steps that come with web search are counted too (`step_estimates`): `search_plan` when the run makes news
+searches, `extract` when `[digest] extract_facts` is on. Each runs at most MAX_ATTEMPTS calls (one retry for an
+invalid answer). A call of `claude_cli` stops at `max_budget_usd`; an API call is priced at its configured limits
+(`max_input_tokens` in, `max_output_tokens` out) with the step's `[text]` prices when they belong to its model, else
+the cost is unknown (as in the source finder estimate). `codex_cli` reports no USD cost. `cost_usd` is the total:
+None when the searches or a step have no known cost.
 """
 
 from dataclasses import dataclass
 
-from news_digest.config import SearchConfig
+from news_digest.config import Config, SearchConfig, TextConfig
 from news_digest.search import anthropic as anthropic_search
 from news_digest.search import openrouter as openrouter_search
 from news_digest.search.exa import EXA_SEARCH_USD
+from news_digest.textgen.base import MAX_ATTEMPTS
 
 # Input tokens of one search call at most, for the worst case: the live check of 2026-12-08 read 14,236 input
 # tokens for one Anthropic search with 10 results; OpenRouter about 3,700 for 5 results.
@@ -24,18 +31,64 @@ TOKENS_IN_PER_SEARCH = 25_000
 
 
 @dataclass(frozen=True)
+class StepEstimate:
+    """The worst case of one model step that comes with web search (`search_plan` or `extract`)."""
+
+    task: str
+    method: str
+    model: str | None
+    calls: int
+    cost_usd: float | None  # None: not known (no prices for this model, or codex_cli)
+    note: str | None = None  # why the cost is not known
+
+    def as_dict(self) -> dict:
+        return {
+            "task": self.task,
+            "method": self.method,
+            "model": self.model,
+            "calls": self.calls,
+            "cost_usd": self.cost_usd,
+            "note": self.note,
+        }
+
+
+@dataclass(frozen=True)
 class SearchEstimate:
     backend: str
     searches: int
     price_per_search: float | None
-    cost_usd: float | None
+    search_cost_usd: float | None  # the searches alone
+    steps: tuple[StepEstimate, ...] = ()
     notes: tuple[str, ...] = ()
+
+    @property
+    def steps_label(self) -> str:
+        """The model steps for a sentence: "", "the extract step", "the search_plan and extract steps"."""
+        if not self.steps:
+            return ""
+        names = " and ".join(s.task for s in self.steps)
+        return f"the {names} step{'s' if len(self.steps) > 1 else ''}"
+
+    @property
+    def steps_cost_usd(self) -> float | None:
+        """The model steps together; None when one of them has no known cost."""
+        costs = [s.cost_usd for s in self.steps]
+        return None if any(c is None for c in costs) else sum(c for c in costs if c is not None)
+
+    @property
+    def cost_usd(self) -> float | None:
+        """Searches and model steps together; None when one part has no known cost."""
+        steps = self.steps_cost_usd
+        return None if self.search_cost_usd is None or steps is None else self.search_cost_usd + steps
 
     def as_dict(self) -> dict:
         return {
             "backend": self.backend,
             "searches": self.searches,
             "price_per_search": self.price_per_search,
+            "search_cost_usd": self.search_cost_usd,
+            "steps": [s.as_dict() for s in self.steps],
+            "steps_cost_usd": self.steps_cost_usd,
             "cost_usd": self.cost_usd,
             "notes": list(self.notes),
         }
@@ -47,15 +100,58 @@ def max_searches(cfg: SearchConfig) -> int:
     return min(cfg.max_searches, cfg.news_searches + cfg.fallback_searches + cfg.context_searches)
 
 
-def estimate(cfg: SearchConfig) -> SearchEstimate:
-    n = max_searches(cfg)
+def estimate(config: Config) -> SearchEstimate:
+    """The worst case of the web search part of one digest run: the searches and their model steps."""
+    cfg = config.search
     if not cfg.enabled:
-        return SearchEstimate("off", 0, None, 0.0, ("web search is off",))
+        return SearchEstimate("off", 0, None, 0.0, (), ("web search is off",))
+    n, price, cost, notes = _searches(cfg)
+    steps = step_estimates(config)
+    notes += [s.note for s in steps if s.note]
+    if steps:
+        notes.append(
+            "the model steps are counted at their configured limits (max_input_tokens, max_output_tokens) with one "
+            "retry; a run usually uses much less"
+        )
+    return SearchEstimate(cfg.backend, n, price, cost, steps, tuple(notes))
+
+
+def web_steps(config: Config) -> tuple[str, ...]:
+    """The model steps that come with web search in a run: `search_plan` when the budget allows a news search,
+    `extract` when [digest] extract_facts is on (also the Writing card's worst case, `web.settings.worst_case`)."""
+    cfg = config.search
+    news = cfg.enabled and min(cfg.news_searches, cfg.max_searches) > 0
+    return tuple(t for t, on in (("search_plan", news), ("extract", config.digest.extract_facts)) if on)
+
+
+def step_estimates(config: Config) -> tuple[StepEstimate, ...]:
+    return tuple(_step(task, config.text_for(task)) for task in web_steps(config))
+
+
+def _step(task: str, t: TextConfig) -> StepEstimate:
+    def unknown(why: str) -> StepEstimate:
+        return StepEstimate(task, t.method, t.model, MAX_ATTEMPTS, None, f"{task} step: cost unknown ({why})")
+
+    if t.method == "claude_cli":
+        return StepEstimate(task, t.method, t.model, MAX_ATTEMPTS, MAX_ATTEMPTS * t.max_budget_usd)
+    if t.method == "codex_cli":
+        return unknown("codex_cli reports no USD cost")
+    if t.prices is None:
+        return unknown(f"no prices for {t.model} in [text] or [text.tasks.{task}]")
+    if t.prices.model != t.model:
+        return unknown(f"the prices are for {t.prices.model}, not {t.model}")
+    per_call = t.max_input_tokens * t.prices.input + t.max_output_tokens * t.prices.output
+    return StepEstimate(task, t.method, t.model, MAX_ATTEMPTS, MAX_ATTEMPTS * per_call / 1_000_000)
+
+
+def _searches(cfg: SearchConfig) -> tuple[int, float, float | None, list[str]]:
+    """The searches of a run at most, the price of one, their cost (None: unknown) and the notes."""
+    n = max_searches(cfg)
     notes: list[str] = []
     if cfg.backend == "exa":
         price = cfg.price_usd if cfg.price_usd is not None else EXA_SEARCH_USD
         notes.append("the job log shows the cost Exa reports")
-        return SearchEstimate(cfg.backend, n, price, n * price, tuple(notes))
+        return n, price, n * price, notes
     if cfg.backend == "openrouter":
         price = cfg.price_usd if cfg.price_usd is not None else EXA_SEARCH_USD
         out_tokens = openrouter_search.MAX_TOKENS
@@ -76,4 +172,4 @@ def estimate(cfg: SearchConfig) -> SearchEstimate:
             "cost unknown: the model tokens are not counted (set [search.prices]); OpenRouter reports "
             "the real cost after the run"
         )
-    return SearchEstimate(cfg.backend, n, price, cost, tuple(notes))
+    return n, price, cost, notes

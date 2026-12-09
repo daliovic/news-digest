@@ -70,6 +70,13 @@ All notable changes to this project are listed here. The format follows
 
 ### Changed
 
+- Web search, from the live test of 2026-12-09: `news_searches` defaults to 0 for `openrouter` and `anthropic`
+  (they have no date filter, so news queries found 1 usable hit in 100) and stays 4 for `exa`; a written value
+  wins. The fallback skips a hit or page dated more than 7 days back, tries first the hits whose title shares the
+  most words with the story's, and also runs for a page read with less than 1,000 characters of text. Context
+  searches go first to the top stories without text of their own. The run page, Settings and `doctor` estimate
+  now include the `search_plan` and `extract` steps (unknown without prices for their model), and the Web search
+  card suggests a small model for them. A search hit dated only to the day shows its date, not a time.
 - The rank step writes a short headline in the configured language for each story (French sources showed French
   headlines before) and a note on why it matters to the reader, which must not repeat the headline. The page
   shows the headline; the source title is the link's tooltip. Items in `digest.json` get `title` and `sources`.

@@ -44,8 +44,8 @@
             </div>
           </div>
           {% set se = search_estimate %}
-          <p class="help" data-search-estimate>{% if se.searches %}Web search ({{ se.backend }}): up to {{ se.searches }} searches,
-            {% if se.cost_usd is not none %}at most ${{ "%.3f"|format(se.cost_usd) }}{% else %}cost unknown{% endif %} on top of the model steps.
+          <p class="help" data-search-estimate>{% if se.searches %}Web search ({{ se.backend }}): up to {{ se.searches }} searches{% if se.steps %} and {{ se.steps_label }}{% endif %},
+            {% if se.cost_usd is not none %}at most ${{ "%.3f"|format(se.cost_usd) }}{% else %}cost unknown{% endif %} on top of the other model steps.
             {% else %}Web search is off (<span class="mono">[search] backend</span>): the digest uses your feeds only.{% endif %}</p>
           <div class="form-foot btn-row">
             <button class="btn btn-primary" type="submit" data-run-now{% if running %} disabled title="A job is running"{% endif %}>{{ icon("zap", "icon-sm") }}Run now</button>
